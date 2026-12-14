@@ -1,3 +1,14 @@
+#include "ToolBox.h"
+#include "ColorSwatches.h"
+#include <QVBoxLayout>
+#include <QLabel>
+#include <QSpinBox>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QFormLayout>
+#include <QDialogButtonBox>
+#include <QDialog>
+#include "panels/LayerCompsPanel.h"
 #include "LayerAlign.h"
 #include <QSettings>
 #include <QFileInfo>
@@ -57,6 +68,8 @@ void MainWindow::createLayerDocks(const std::function<QDockWidget*(const QString
 {
     m_properties = new PropertiesPanel(this);
     m_propertiesDock = makeDock("Properties", "PropertiesDock", m_properties);
+    m_comps = new LayerCompsPanel(this);
+    m_compsDock = makeDock("Layer Comps", "LayerCompsDock", m_comps);
     connect(m_properties, &PropertiesPanel::layerStyleRequested, this, [this] { openLayerStyle(0); });
     connect(m_layers, &LayersPanel::layerStyleRequested, this, [this] { openLayerStyle(0); });
     connect(m_layers, &LayersPanel::addMaskRequested, this, [this] {
@@ -75,6 +88,8 @@ void MainWindow::setLayerPanelsDocument(Document* doc)
 {
     if (m_properties)
         m_properties->setDocument(doc);
+    if (m_comps)
+        m_comps->setDocument(doc);
 }
 
 void MainWindow::createAdjustmentsMenu(QMenu* adj)
@@ -302,6 +317,9 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     QList<QAction*> all = layer->actions();
     const int idx = int(all.indexOf(anchor));
     QAction* before = idx >= 0 && idx + 1 < all.size() ? all[idx + 1] : nullptr;
+
+    doc(newMenu->addAction("Artboard…", this, [this] { newArtboard(false); }));
+    doc(newMenu->addAction("Artboard from Layers…", this, [this] { newArtboard(true); }));
 
     auto* fill = new QMenu("New Fill Layer", layer);
     doc(fill->addAction("Solid Color…", this, [this] { newFillLayer(0); }));
@@ -634,4 +652,130 @@ void MainWindow::alignLayers(int what)
         statusBar()->showMessage(what < 6 ? "Nothing to align: select layers in the Layers panel (Ctrl-click for several), "
                                             "or make a selection to align one layer to it."
                                           : "Select three or more layers (Ctrl-click in the Layers panel) to distribute them.", 6000);
+}
+
+// ------------------------------------------------------------------ artboards
+
+void MainWindow::newArtboard(bool fromLayers)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+
+    // Where existing artboards end, so a new one goes to their right.
+    QRect used;
+    ImageOps::forEachLayer(d->root(), [&](Layer* l) {
+        if (l->isArtboard())
+            used |= l->artboard;
+    });
+    std::vector<Layer*> sel;
+    QRect content;
+    if (fromLayers) {
+        for (Layer* l : d->selectedLayers()) {
+            if (l->isBackground || l->isArtboard())
+                continue;
+            bool inside = false;
+            for (Layer* o : d->selectedLayers())
+                if (o != l && o->isAncestorOf(l))
+                    inside = true;
+            if (!inside) {
+                sel.push_back(l);
+                content |= l->contentBounds();
+            }
+        }
+        if (sel.empty() || content.isEmpty()) {
+            statusBar()->showMessage("Select the layers to put on the artboard first (not the Background).", 5000);
+            return;
+        }
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(fromLayers ? "Artboard from Layers" : "New Artboard");
+    auto* name = new QLineEdit(d->nextLayerName("Artboard"), &dlg);
+    auto* preset = new QComboBox(&dlg);
+    struct P { const char* n; int w, h; };
+    const P presets[] = {{"Custom", 0, 0}, {"Web 1366 x 768", 1366, 768}, {"Web 1920 x 1080", 1920, 1080},
+                         {"Phone 1080 x 1920", 1080, 1920}, {"Phone 1170 x 2532", 1170, 2532},
+                         {"Tablet 1620 x 2160", 1620, 2160}, {"Square 1080 x 1080", 1080, 1080},
+                         {"Icon 1024 x 1024", 1024, 1024}, {"A4 at 300 ppi", 2480, 3508}};
+    for (const P& p : presets)
+        preset->addItem(p.n, QSize(p.w, p.h));
+    auto* w = new QSpinBox(&dlg);
+    auto* h = new QSpinBox(&dlg);
+    for (QSpinBox* sb : {w, h}) {
+        sb->setRange(1, 30000);
+        sb->setSuffix(" px");
+    }
+    const QSize start = fromLayers ? content.size() : (used.isEmpty() ? d->size() : used.size());
+    w->setValue(start.width());
+    h->setValue(start.height());
+    auto* bg = new QComboBox(&dlg);
+    bg->addItems({"White", "Black", "Transparent", "Background Color"});
+    connect(preset, &QComboBox::currentIndexChanged, &dlg, [preset, w, h](int) {
+        const QSize s = preset->currentData().toSize();
+        if (!s.isEmpty()) {
+            w->setValue(s.width());
+            h->setValue(s.height());
+        }
+    });
+    auto* form = new QFormLayout;
+    form->addRow("Name:", name);
+    if (!fromLayers) {
+        form->addRow("Preset:", preset);
+        form->addRow("Width:", w);
+        form->addRow("Height:", h);
+    }
+    form->addRow("Background:", bg);
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->addLayout(form);
+    lay->addWidget(new QLabel(fromLayers ? "The artboard fits around the selected layers."
+                                         : "The artboard is placed to the right of the existing ones. "
+                                           "The canvas grows to make room if needed.", &dlg));
+    lay->addWidget(box);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+
+    QRect frame;
+    if (fromLayers)
+        frame = content;
+    else if (used.isEmpty())
+        frame = QRect(QPoint(0, 0), QSize(w->value(), h->value()));
+    else
+        frame = QRect(QPoint(used.right() + 1 + 100, used.top()), QSize(w->value(), h->value()));
+    // Grow the canvas to fit.
+    const QRect canvas(QPoint(0, 0), d->size());
+    if (!canvas.contains(frame)) {
+        const QRect need = canvas.united(frame);
+        ImageOps::crop(d, need, false, m_toolBox->swatches()->background(), "Canvas Size");
+        frame.translate(-need.topLeft());
+        sel.clear();
+        if (fromLayers)
+            for (Layer* l : d->selectedLayers())
+                if (!l->isBackground && !l->isArtboard())
+                    sel.push_back(l);
+    }
+    auto ab = Layer::createGroup(name->text().trimmed().isEmpty() ? d->nextLayerName("Artboard") : name->text().trimmed());
+    ab->artboard = frame;
+    ab->blend = BlendMode::PassThrough;
+    const int b = bg->currentIndex();
+    ab->artboardColor = b == 0 ? QColor(Qt::white) : b == 1 ? QColor(Qt::black) : b == 2 ? QColor(0, 0, 0, 0)
+                                                                     : m_toolBox->swatches()->background();
+    Layer* group = ab.get();
+    if (fromLayers && !sel.empty()) {
+        Layer* top = sel.back();
+        top->parent->addChild(ab, top->indexInParent() + 1);
+        for (Layer* l : sel) {
+            LayerPtr taken = l->parent->takeChild(l);
+            group->addChild(taken);
+        }
+    } else {
+        d->root()->addChild(ab);
+    }
+    d->setActiveLayer(group);
+    d->commit(fromLayers ? "Artboard from Layers" : "New Artboard");
 }

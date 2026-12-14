@@ -182,6 +182,8 @@ private:
     class PropertiesPanel* m_properties = nullptr;
     QDockWidget* m_propertiesDock = nullptr;
     QJsonObject m_styleClipboard;
+    class LayerCompsPanel* m_comps = nullptr;
+    QDockWidget* m_compsDock = nullptr;
     // Smart object contents opened with Edit Contents: temp file path -> where to put it back.
     struct SmartLink {
         QPointer<Document> parent;
@@ -189,6 +191,7 @@ private:
     };
     QHash<QString, SmartLink> m_smartLinks;
     void placeEmbedded();
+    void newArtboard(bool fromLayers);
     void alignLayers(int what); // 0-5 align edges, 6-13 distribute
     void editSmartContents();
     void smartContentsSaved(Document* doc);

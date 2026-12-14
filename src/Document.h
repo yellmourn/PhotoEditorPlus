@@ -4,6 +4,7 @@
 
 #include <QImage>
 #include <QObject>
+#include <QJsonObject>
 #include <QString>
 
 #include <vector>
@@ -44,6 +45,9 @@ public:
     bool isModified() const { return m_modified; }
     void setModified(bool modified);
 
+    // Document-wide extras saved in the PSD (layer comps, ...). Not part of undo.
+    QJsonObject& meta() { return m_meta; }
+    const QJsonObject& meta() const { return m_meta; }
     double dpi() const { return m_dpi; }
     void setDpi(double dpi) { m_dpi = dpi; }
     bool hasAlpha() const;
@@ -188,6 +192,7 @@ private:
     QStringList m_loadWarnings;
     bool m_modified = false;
     double m_dpi = 72.0;
+    QJsonObject m_meta;
     QImage m_selection;
     QImage m_lastSelection;
     bool m_quickMask = false;

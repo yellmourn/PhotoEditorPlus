@@ -78,7 +78,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 5;
+constexpr int kStateVersion = 6;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -279,7 +279,7 @@ QList<QWidget*> MainWindow::workspaceWidgets() const
 QList<QDockWidget*> MainWindow::allDocks() const
 {
     return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
-            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock};
+            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock};
 }
 
 void MainWindow::createDocks()
@@ -350,8 +350,11 @@ void MainWindow::resetWorkspace()
     tabifyDockWidget(m_colorDock, m_propertiesDock);
     tabifyDockWidget(m_historyDock, m_infoDock);
     tabifyDockWidget(m_historyDock, m_brushesDock);
+    tabifyDockWidget(m_historyDock, m_compsDock);
     for (QDockWidget* d : docks)
         d->show();
+    m_compsDock->hide(); // Window > Layer Comps
+    m_historyDock->raise();
     // Brush Settings opens as a floating panel (F5 or the button next to the brush picker).
     addDockWidget(Qt::RightDockWidgetArea, m_brushSettingsDock);
     m_brushSettingsDock->setFloating(true);

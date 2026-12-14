@@ -12,6 +12,7 @@
 #include "SelectOps.h"
 #include "SmartObject.h"
 #include "LayerAlign.h"
+#include "LayerComps.h"
 #include "SmartGuides.h"
 #include <algorithm>
 #include "tools/Tool.h"
@@ -664,6 +665,62 @@ int main(int argc, char* argv[])
         // Changing the active layer some other way drops the extra selection.
         d->setActiveLayer(d->root()->children.front().get());
         CHECK(d->selectedLayers().size() == 1);
+        delete d;
+    }
+
+    // Layer comps survive saving and loading.
+    {
+        Document* d = Document::createBlank(50, 50, Qt::white, 72, "lc");
+        Layer* l = d->addLayer();
+        { QPainter p(&l->image); p.fillRect(5, 5, 10, 10, Qt::red); }
+        LayerComps::create(d, "A", "", 7);
+        l->visible = false;
+        l->offset = QPoint(20, 0);
+        d->commit("change");
+        LayerComps::create(d, "B", "", 7);
+        CHECK(LayerComps::apply(d, 0));
+        l = d->activeLayer();
+        CHECK(l->visible && l->offset == QPoint(0, 0));
+        QString why;
+        const QString path = tmp.filePath("lc.psd");
+        CHECK(d->save(path, 90, &why));
+        Document* d2 = Document::load(path, &why);
+        CHECK(d2 && LayerComps::count(d2) == 2);
+        if (d2) {
+            CHECK(LayerComps::apply(d2, 1));
+            Layer* l2 = nullptr;
+            ImageOps::forEachLayer(d2->root(), [&](Layer* x) { if (!x->isBackground) l2 = x; });
+            CHECK(l2 && !l2->visible && l2->offset == QPoint(20, 0));
+        }
+        delete d2;
+        delete d;
+    }
+
+    // Artboards: background inside the frame, children cut off at the edge, saved and loaded.
+    {
+        Document* d = Document::createBlank(60, 40, Qt::white, 72, "ab");
+        d->root()->children.front()->visible = false;
+        auto ab = Layer::createGroup("Artboard 1");
+        ab->artboard = QRect(10, 10, 20, 20);
+        ab->artboardColor = Qt::blue;
+        ab->blend = BlendMode::PassThrough;
+        QImage img(60, 40, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::red);
+        ab->addChild(Layer::createPixelLayer("big", QImage(img.copy(0, 0, 25, 40))));
+        d->root()->addChild(ab);
+        d->refresh();
+        CHECK(qAlpha(d->image().pixel(5, 5)) == 0);                // outside: cut off
+        CHECK(qRed(d->image().pixel(15, 15)) == 255);              // child on top
+        CHECK(qBlue(d->image().pixel(27, 15)) == 255);             // background colour
+        QString why;
+        const QString path = tmp.filePath("ab.psd");
+        CHECK(d->save(path, 90, &why));
+        Document* d2 = Document::load(path, &why);
+        bool found = false;
+        if (d2)
+            ImageOps::forEachLayer(d2->root(), [&](Layer* x) { if (x->isArtboard() && x->artboard == QRect(10, 10, 20, 20)) found = true; });
+        CHECK(found);
+        delete d2;
         delete d;
     }
 

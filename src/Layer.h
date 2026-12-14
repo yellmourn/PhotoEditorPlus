@@ -106,6 +106,12 @@ public:
     mutable std::shared_ptr<const Adjustments::Processor> adjProc;
     mutable const AdjustmentData* adjProcFor = nullptr;
 
+    // Artboards are groups with their own frame: children are cut off at the frame, which is
+    // filled with a background colour (alpha 0 = transparent).
+    QRect artboard;
+    QColor artboardColor = Qt::white;
+    bool isArtboard() const { return isGroup && !artboard.isNull(); }
+
     bool isAdjustment() const { return bool(adjustment); }
     bool isFill() const { return bool(fill); }
     bool isSpecial() const { return adjustment || fill; } // no pixels of its own

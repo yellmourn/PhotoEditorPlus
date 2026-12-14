@@ -95,6 +95,8 @@ QRect Layer::contentBounds() const
 {
     if (!isGroup)
         return bounds();
+    if (isArtboard())
+        return artboard; // nothing shows outside the frame
     QRect r;
     for (const auto& c : children)
         r |= c->contentBounds();

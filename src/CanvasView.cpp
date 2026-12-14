@@ -1,4 +1,5 @@
 #include "CanvasView.h"
+#include <functional>
 #include "Preferences.h"
 #include "Document.h"
 #include "ToolSettings.h"
@@ -764,6 +765,29 @@ void CanvasView::paintEvent(QPaintEvent* event)
     }
 
     paintGridAndGuides(p, target);
+
+    // Artboard names above their frames, plus a thin outline.
+    {
+        std::function<void(const Layer*)> walk = [&](const Layer* g) {
+            for (const auto& c : g->children) {
+                if (c->isArtboard() && c->visible) {
+                    const QRectF r(imageToView(c->artboard.topLeft()), imageToView(c->artboard.bottomRight() + QPoint(1, 1)));
+                    p.setPen(QPen(QColor(0x80, 0x80, 0x80), 1));
+                    p.setBrush(Qt::NoBrush);
+                    p.drawRect(r.adjusted(-0.5, -0.5, 0.5, 0.5));
+                    QFont f = p.font();
+                    f.setPixelSize(11);
+                    p.setFont(f);
+                    p.setPen(c.get() == m_doc->activeLayer() || (m_doc->activeLayer() && c->isAncestorOf(m_doc->activeLayer()))
+                                 ? QColor(0xe8, 0xe8, 0xe8) : QColor(0xa0, 0xa0, 0xa0));
+                    p.drawText(QPointF(r.left(), r.top() - 5), c->name);
+                }
+                if (c->isGroup)
+                    walk(c.get());
+            }
+        };
+        walk(m_doc->root());
+    }
 
     if (!m_quickMaskOverlay.isNull() && !target.isEmpty()) {
         const QRectF src((target.topLeft() - o) / m_zoom, target.size() / m_zoom);

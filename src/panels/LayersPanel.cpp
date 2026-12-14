@@ -528,6 +528,18 @@ QPixmap LayersPanel::thumbnail(const Layer& layer) const
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     if (layer.isGroup) {
+        if (layer.isArtboard()) {
+            // Artboard: a small frame with corner ticks.
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.2));
+            p.setBrush(Qt::NoBrush);
+            const QRectF f(10.5, 10.5, kThumb - 21, kThumb - 21);
+            p.drawRect(f);
+            p.drawLine(QPointF(f.left(), 5), QPointF(f.left(), 8.5));
+            p.drawLine(QPointF(5, f.top()), QPointF(8.5, f.top()));
+            p.drawLine(QPointF(f.right(), f.bottom() + 2), QPointF(f.right(), f.bottom() + 5.5));
+            p.drawLine(QPointF(f.right() + 2, f.bottom()), QPointF(f.right() + 5.5, f.bottom()));
+        } else
         QIcon(":/icons/folder.svg").paint(&p, QRect(5, 5, kThumb - 10, kThumb - 10));
         return pm;
     }

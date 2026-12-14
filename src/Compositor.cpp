@@ -320,7 +320,22 @@ void renderLayerSource(const Layer& layer, const QRect& tile, Buffer& out, bool 
 {
     if (layer.isGroup) {
         std::fill(out.begin(), out.end(), Px{0, 0, 0, 0});
-        compositeChildren(layer, tile, out);
+        if (layer.isArtboard()) {
+            // Background colour inside the frame, children cut off at its edges.
+            const QRect frame = layer.artboard.intersected(tile);
+            const QColor c = layer.artboardColor;
+            const Px bg{float(c.redF()), float(c.greenF()), float(c.blueF()), float(c.alphaF())};
+            for (int y = frame.top(); y <= frame.bottom(); ++y)
+                for (int x = frame.left(); x <= frame.right(); ++x)
+                    out[size_t(y - tile.top()) * tile.width() + size_t(x - tile.left())] = bg;
+            compositeChildren(layer, tile, out);
+            for (int y = tile.top(); y <= tile.bottom(); ++y)
+                for (int x = tile.left(); x <= tile.right(); ++x)
+                    if (!frame.contains(x, y))
+                        out[size_t(y - tile.top()) * tile.width() + size_t(x - tile.left())] = Px{0, 0, 0, 0};
+        } else {
+            compositeChildren(layer, tile, out);
+        }
         applyMaskAndOpacity(layer, tile, out, useOpacity);
     } else {
         loadLayer(layer, tile, out, 1.f, useOpacity);
@@ -379,12 +394,12 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         }
         if (!layer.isGroup && !layer.fill && layer.image.isNull())
             continue;
-        if (!layer.fill && !layer.style && !layer.contentBounds().intersects(tile) && !isClipped) {
+        if (!layer.fill && !layer.style && !layer.isArtboard() && !layer.contentBounds().intersects(tile) && !isClipped) {
             // Still need an empty base so clipped layers above are hidden.
             continue;
         }
 
-        const bool passThrough = layer.isGroup && layer.blend == BlendMode::PassThrough
+        const bool passThrough = layer.isGroup && !layer.isArtboard() && layer.blend == BlendMode::PassThrough
                                  && layer.opacity == 255 && layer.fillOpacity == 255 && layer.mask.isNull();
         if (passThrough && !isClipped) {
             // Children blend straight onto what's below.

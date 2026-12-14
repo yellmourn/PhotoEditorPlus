@@ -253,6 +253,7 @@ struct LayerRecord {
     QByteArray lfx2;              // layer effects
     QByteArray ownLayerJson;      // our own block (pepL): adjustment, fill, style
     QByteArray soLd, plLd;        // smart object placement
+    QByteArray artboard;          // artb / artd / abdd descriptor
     std::vector<std::vector<uchar>> planes; // decoded, same order as channels
 };
 
@@ -386,6 +387,8 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
                     L.plLd = r.bytes(int(len));
                 else
                     L.soLd = r.bytes(int(len));
+            } else if (key == "artb" || key == "artd" || key == "abdd") {
+                L.artboard = r.bytes(int(len));
             } else if (key == "pepL") {
                 L.ownLayerJson = r.bytes(int(len));
             } else if (key == "lfx2") {
@@ -496,6 +499,34 @@ void parseLinkedBlock(const QByteArray& block)
         while (r.pos % 4)
             ++r.pos;
     }
+}
+
+constexpr int kOwnResourceId = 4097; // PhotoEditorPlus document data (JSON)
+thread_local QHash<qint64, Layer*> t_pidMap; // saved layer id -> loaded layer
+
+// Replaces keys named "layers" objects' keys (layer ids) using `remap`.
+QJsonObject remapLayerIds(const QJsonObject& o, const QHash<QString, QString>& remap)
+{
+    QJsonObject out;
+    for (auto it = o.begin(); it != o.end(); ++it) {
+        if (it.key() == "layers" && it->isObject()) {
+            QJsonObject m, src = it->toObject();
+            for (auto j = src.begin(); j != src.end(); ++j)
+                if (remap.contains(j.key()))
+                    m.insert(remap.value(j.key()), *j);
+            out.insert(it.key(), m);
+        } else if (it->isObject()) {
+            out.insert(it.key(), remapLayerIds(it->toObject(), remap));
+        } else if (it->isArray()) {
+            QJsonArray a;
+            for (const QJsonValue& v : it->toArray())
+                a.append(v.isObject() ? QJsonValue(remapLayerIds(v.toObject(), remap)) : v);
+            out.insert(it.key(), a);
+        } else {
+            out.insert(it.key(), *it);
+        }
+    }
+    return out;
 }
 
 // Smart object placement from Photoshop's SoLd / PlLd blocks.
@@ -617,6 +648,29 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         left.removeAll("fill");
         left.removeAll("vector"); // the vector mask shape stays in the pixel mask we read
     }
+    if (own.contains("artboard")) {
+        const QJsonArray a = own.value("artboard").toArray();
+        if (a.size() == 4 && layer->isGroup)
+            layer->artboard = QRect(a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt());
+        layer->artboardColor = QColor::fromString(own.value("artboardColor").toString("#ffffffff"));
+    } else if (!L.artboard.isEmpty() && layer->isGroup) {
+        PsdDescReader dr{L.artboard, 4};
+        const QVariantMap m = dr.descriptor();
+        const QVariantMap rect = m.value("artboardRect").toMap();
+        if (!rect.isEmpty()) {
+            const int l = int(std::lround(rect.value("Left").toDouble())), t = int(std::lround(rect.value("Top ").toDouble()));
+            const int r = int(std::lround(rect.value("Rght").toDouble())), b = int(std::lround(rect.value("Btom").toDouble()));
+            if (r > l && b > t)
+                layer->artboard = QRect(l, t, r - l, b - t);
+            const int type = m.value("artboardBackgroundType", 1).toInt();
+            const QVariantMap c = m.value("Clr ").toMap();
+            layer->artboardColor = type == 2 ? QColor(Qt::black) : type == 3 ? QColor(0, 0, 0, 0)
+                                 : type == 4 && c.contains("Rd  ") ? QColor(int(c.value("Rd  ").toDouble()), int(c.value("Grn ").toDouble()), int(c.value("Bl  ").toDouble()))
+                                 : QColor(Qt::white);
+        }
+    }
+    if (own.contains("pid"))
+        t_pidMap.insert(own.value("pid").toString().toLongLong(), layer);
     if (own.contains("smart")) {
         if (auto sd = SmartObjects::fromJson(own.value("smart").toObject())) {
             layer->smart = sd;
@@ -960,6 +1014,11 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
             }
             if (l.smart)
                 own["smart"] = SmartObjects::toJson(*l.smart);
+            own["pid"] = QString::number(l.id()); // lets layer comps find the layer again
+            if (l.isArtboard()) {
+                own["artboard"] = QJsonArray{l.artboard.x(), l.artboard.y(), l.artboard.width(), l.artboard.height()};
+                own["artboardColor"] = l.artboardColor.name(QColor::HexArgb);
+            }
             if (l.style) {
                 own["style"] = l.style->toJson();
                 o.lfx2 = LayerStyles::toPsd(*l.style);
@@ -1055,7 +1114,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
     struct LinkedScope {
         QHash<QString, LinkedFile> saved;
         QString savedFolder;
-        LinkedScope(const QString& folder) : saved(t_linked), savedFolder(t_psdFolder)
+        QHash<qint64, Layer*> savedPids;
+        LinkedScope(const QString& folder) : saved(t_linked), savedFolder(t_psdFolder), savedPids(t_pidMap)
         {
             t_linked.clear();
             t_psdFolder = folder;
@@ -1064,6 +1124,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         {
             t_linked = saved;
             t_psdFolder = savedFolder;
+            t_pidMap = savedPids;
         }
     } linkedScope(QFileInfo(path).absolutePath());
     QFile file(path);
@@ -1116,8 +1177,9 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         }
         r.seek(cmEnd);
 
-        // Image resources (we only need the resolution)
+        // Image resources (the resolution, and our own document data)
         double dpi = 72.0;
+        QJsonObject ownMeta;
         const quint32 resLen = r.u32();
         const qint64 resEnd = r.pos() + resLen;
         while (r.pos() + 12 <= resEnd) {
@@ -1133,6 +1195,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 dpi = hRes / 65536.0;
                 if (dpi < 1)
                     dpi = 72.0;
+            } else if (id == kOwnResourceId && size > 4) {
+                ownMeta = QJsonDocument::fromJson(r.bytes(size)).object();
             }
             r.seek(dataEnd + (size % 2));
         }
@@ -1177,6 +1241,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
 
         auto* doc = new Document(QSize(h.width, h.height), parent);
         doc->setDpi(dpi);
+        t_pidMap.clear();
 
         if (records.empty()) {
             // No layers: use the flattened image.
@@ -1258,6 +1323,13 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
 
         doc->refresh();
         doc->loadWarnings() = ctx.warnings;
+        if (!ownMeta.isEmpty()) {
+            // Layer references in our data use the ids layers had when saved.
+            QHash<QString, QString> remap;
+            for (auto it = t_pidMap.begin(); it != t_pidMap.end(); ++it)
+                remap.insert(QString::number(it.key()), QString::number(it.value()->id()));
+            doc->meta() = remapLayerIds(ownMeta, remap);
+        }
         return doc;
     } catch (const std::exception& e) {
         if (errorMessage)
@@ -1365,6 +1437,16 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         const quint32 fixedDpi = quint32(std::lround(doc.dpi() * 65536.0));
         res.u32(fixedDpi); res.u16(1); res.u16(1);
         res.u32(fixedDpi); res.u16(1); res.u16(1);
+        if (!doc.meta().isEmpty()) {
+            const QByteArray json = QJsonDocument(doc.meta()).toJson(QJsonDocument::Compact);
+            res.raw("8BIM", 4);
+            res.u16(kOwnResourceId);
+            res.u16(0);
+            res.u32(quint32(json.size()));
+            res.raw(json);
+            if (json.size() % 2)
+                res.raw("\0", 1);
+        }
         w.u32(quint32(res.data.size()));
         w.raw(res.data);
     }
