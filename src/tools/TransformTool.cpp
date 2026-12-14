@@ -181,7 +181,7 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
     m_drag = None;
     updateView();
     emit m_view->transformChanged();
-    status("Drag the handles to transform. Enter applies, Esc cancels. Ctrl+drag a corner to distort.");
+    status("Drag the handles to transform. Enter applies, Esc cancels. Ctrl+drag a corner to distort, Ctrl+Shift+drag a corner to skew just that point.");
     return true;
 }
 
@@ -497,6 +497,8 @@ void TransformTool::move(const ToolEvent& e)
         const int ci = m_handle / 2; // corner index for corners; for edges, the first corner of the edge
         const bool distort = corner && (m_mode == Mode::Distort || (ctrl && !shift && !alt));
         const bool perspective = corner && (m_mode == Mode::Perspective || (ctrl && alt && shift));
+        const bool cornerSkew = corner && !perspective && !distort &&
+                                (m_mode == Mode::Skew || (ctrl && shift && !alt));
         const bool skew = !corner && (m_mode == Mode::Skew || m_mode == Mode::Distort || m_mode == Mode::Perspective ||
                                       (ctrl && !alt));
         m_quad = m_quadStart;
@@ -515,7 +517,16 @@ void TransformTool::move(const ToolEvent& e)
                 m_quad[partnerV[ci]] = m_quadStart[partnerV[ci]] - v * dv;
             }
         } else if (distort) {
-            m_quad[ci] = m_quadStart[ci] + delta;
+            QPointF d = delta;
+            if (shift) // Distort mode + Shift: keep the point on its row / column
+                std::abs(d.x()) > std::abs(d.y()) ? d.setY(0) : d.setX(0);
+            m_quad[ci] = m_quadStart[ci] + d;
+        } else if (cornerSkew) {
+            // Only this corner moves, sliding along one of its two edges.
+            const QPointF u = unit(m_quadStart[1] - m_quadStart[0]);
+            const QPointF v = unit(m_quadStart[3] - m_quadStart[0]);
+            const double du = dot(delta, u), dv = dot(delta, v);
+            m_quad[ci] = m_quadStart[ci] + (std::abs(du) >= std::abs(dv) ? u * du : v * dv);
         } else if (skew) {
             // Slide the edge along its own direction.
             const int a = ci, b = (ci + 1) % 4;
