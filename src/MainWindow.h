@@ -44,6 +44,8 @@ private:
     void createStatusBar();
     QWidget* createWelcomePage();
     void showHome(bool on);
+    bool startTransform(int mode, bool selectionOnly);
+    void quickTransform(int degrees, int flip);
     QList<QWidget*> workspaceWidgets() const;
     void resetWorkspace();
     void updateDockTitles();

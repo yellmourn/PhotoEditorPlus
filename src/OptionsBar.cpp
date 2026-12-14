@@ -4,6 +4,7 @@
 #include "ScrubField.h"
 #include "ToolSettings.h"
 
+#include <QTimer>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -16,6 +17,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QToolButton>
+#include <cmath>
 
 namespace {
 QPushButton* smallButton(const QString& text, QWidget* parent)
@@ -30,6 +32,11 @@ QLabel* hintLabel(const QString& text, QWidget* parent)
 {
     auto* l = new QLabel(text, parent);
     l->setStyleSheet("color: #8c8c8c; padding-left: 10px;");
+    // Hints take whatever room is left, so a long one never pushes the bar into overflow.
+    l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    l->setMinimumWidth(0);
+    l->setToolTip(text);
+    l->setProperty("pepHint", true);
     return l;
 }
 
@@ -67,6 +74,7 @@ OptionsBar::OptionsBar(ToolSettings* settings, QWidget* parent)
     addSeparator();
 
     m_stack = new QStackedWidget(this);
+    m_stack->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     addWidget(m_stack);
     setTool(ToolId::Hand);
 }
@@ -289,6 +297,50 @@ QWidget* OptionsBar::buildGradientPage()
     return w;
 }
 
+QWidget* OptionsBar::buildTransformPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(10);
+    const char* labels[5] = {"X:", "Y:", "W:", "H:", "Angle:"};
+    const char* suffix[5] = {" px", " px", "%", "%", "°"};
+    const int mins[5] = {-100000, -100000, -100000, -100000, -180};
+    const int maxs[5] = {100000, 100000, 100000, 100000, 180};
+    for (int i = 0; i < 5; ++i) {
+        m_tf[i] = new ScrubField(labels[i], mins[i], maxs[i], suffix[i], false, w);
+        m_tf[i]->setFieldWidth(i < 2 ? 62 : 52);
+        lay->addWidget(m_tf[i]);
+        if (i == 1 || i == 3)
+            lay->addWidget(vline(w));
+        connect(m_tf[i], &ScrubField::valueChanged, this, [this] {
+            emit transformValuesEdited(m_tf[0]->value(), m_tf[1]->value(), m_tf[2]->value(), m_tf[3]->value(),
+                                       m_tf[4]->value());
+        });
+    }
+    lay->addSpacing(12);
+    auto* cancel = smallButton("✕ Cancel", w);
+    auto* commit = smallButton("✓ Apply", w);
+    cancel->setToolTip("Cancel transform (Esc)");
+    commit->setToolTip("Apply transform (Enter)");
+    connect(cancel, &QPushButton::clicked, this, &OptionsBar::transformCancelRequested);
+    connect(commit, &QPushButton::clicked, this, &OptionsBar::transformCommitRequested);
+    lay->addWidget(cancel);
+    lay->addWidget(commit);
+    lay->addWidget(hintLabel("Drag inside to move, outside to rotate. Shift: free scale. Alt: from the centre. "
+                             "Ctrl: distort. Ctrl+Shift: skew. Ctrl+Alt+Shift: perspective.", w));
+    lay->addStretch();
+    return w;
+}
+
+void OptionsBar::setTransformValues(double x, double y, double w, double h, double angle)
+{
+    if (!m_tf[0])
+        return;
+    const double v[5] = {x, y, w, h, angle};
+    for (int i = 0; i < 5; ++i)
+        m_tf[i]->setValue(int(std::lround(v[i])));
+}
+
 QWidget* OptionsBar::buildPlaceholderPage(const QString& text)
 {
     auto* w = new QWidget(this);
@@ -316,8 +368,13 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Crop: w = buildCropPage(); break;
     case ToolId::PaintBucket: w = buildBucketPage(); break;
     case ToolId::Gradient: w = buildGradientPage(); break;
+    case ToolId::Transform: w = buildTransformPage(); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
     }
+    if (auto* box = qobject_cast<QBoxLayout*>(w->layout()))
+        for (QLabel* l : w->findChildren<QLabel*>())
+            if (l->property("pepHint").toBool())
+                box->setStretchFactor(l, 1);
     m_stack->addWidget(w);
     m_pages.push_back({int(id), w});
     return w;

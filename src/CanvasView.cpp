@@ -2,6 +2,7 @@
 #include "Document.h"
 #include "ToolSettings.h"
 #include "tools/BrushTool.h"
+#include "tools/TransformTool.h"
 #include "tools/CropTool.h"
 #include "tools/FillTools.h"
 #include "tools/MoveTool.h"
@@ -104,11 +105,21 @@ Tool* CanvasView::currentTool()
     case ToolId::Eraser: t = std::make_unique<BrushTool>(this, m_settings, true); break;
     case ToolId::PaintBucket: t = std::make_unique<BucketTool>(this, m_settings); break;
     case ToolId::Gradient: t = std::make_unique<GradientTool>(this, m_settings); break;
+    case ToolId::Transform: t = std::make_unique<TransformTool>(this, m_settings); break;
     default: return nullptr;
     }
     Tool* raw = t.get();
     m_tools[int(m_tool)] = std::move(t);
     return raw;
+}
+
+TransformTool* CanvasView::transformTool()
+{
+    const ToolId saved = m_tool;
+    m_tool = ToolId::Transform;
+    Tool* t = currentTool();
+    m_tool = saved;
+    return static_cast<TransformTool*>(t);
 }
 
 void CanvasView::finishTool()

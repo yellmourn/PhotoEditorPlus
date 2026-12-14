@@ -11,14 +11,59 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPainter>
+#include <QPainterPath>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardItemModel>
+#include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 namespace {
 constexpr int kThumb = 34;
+constexpr int kVisibleRole = Qt::UserRole + 40;
+
+// Paints the visibility column: a small eye (white eyeball, dark pupil) when the
+// layer is shown, an empty square when hidden. Small enough for narrow panels.
+class VisibilityDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& idx) const override
+    {
+        QStyleOptionViewItem o(opt);
+        initStyleOption(&o, idx);
+        o.icon = QIcon();
+        o.text.clear();
+        o.state &= ~QStyle::State_HasFocus;
+        QStyledItemDelegate::paint(p, o, QModelIndex());
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        const QPointF c = QRectF(opt.rect).center();
+        if (idx.data(kVisibleRole).toBool()) {
+            // Almond-shaped eye, 14 x 9 px.
+            QPainterPath eye;
+            eye.moveTo(c.x() - 7, c.y());
+            eye.quadTo(c.x(), c.y() - 7.5, c.x() + 7, c.y());
+            eye.quadTo(c.x(), c.y() + 7.5, c.x() - 7, c.y());
+            p->setPen(QPen(QColor(0x1c, 0x1c, 0x1c), 1.0));
+            p->setBrush(QColor(0xec, 0xec, 0xec));
+            p->drawPath(eye);
+            p->setPen(Qt::NoPen);
+            p->setBrush(QColor(0x2a, 0x2a, 0x2a));
+            p->drawEllipse(c, 2.6, 2.6);
+        } else {
+            p->setPen(QPen(QColor(0x6a, 0x6a, 0x6a), 1.0));
+            p->setBrush(Qt::NoBrush);
+            p->drawRect(QRectF(c.x() - 5.5, c.y() - 5.5, 11, 11));
+        }
+        p->restore();
+    }
+    QSize sizeHint(const QStyleOptionViewItem& opt, const QModelIndex& idx) const override
+    {
+        QSize s = QStyledItemDelegate::sizeHint(opt, idx);
+        return QSize(22, s.height());
+    }
+};
 constexpr int kLayerRole = Qt::UserRole + 1;
 }
 
@@ -104,7 +149,8 @@ LayersPanel::LayersPanel(QWidget* parent)
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Fixed);
     m_tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-    m_tree->header()->resizeSection(0, 30);
+    m_tree->header()->resizeSection(0, 22);
+    m_tree->setItemDelegateForColumn(0, new VisibilityDelegate(m_tree));
     m_tree->header()->setStretchLastSection(true);
     // The eye column comes first; the tree's expand arrows live in column 1.
     m_tree->setTreePosition(1);
@@ -286,13 +332,13 @@ QIcon LayersPanel::thumbnail(const Layer& layer) const
 
 void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
 {
-    static const QIcon eye(":/icons/eye.svg");
     // Top of the stack is shown first.
     for (auto it = group->children.rbegin(); it != group->children.rend(); ++it) {
         Layer* l = it->get();
         auto* item = parentItem ? new QTreeWidgetItem(parentItem) : new QTreeWidgetItem(m_tree);
         item->setData(1, kLayerRole, QVariant::fromValue(quintptr(l)));
-        item->setIcon(0, l->visible ? eye : QIcon());
+        item->setData(0, kVisibleRole, l->visible);
+        item->setToolTip(0, l->visible ? "Hide layer" : "Show layer");
         item->setText(1, l->name);
         item->setIcon(1, thumbnail(*l));
         Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;

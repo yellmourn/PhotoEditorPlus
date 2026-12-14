@@ -5,6 +5,7 @@
 #include "CanvasView.h"
 #include "ImageOps.h"
 #include "ToolSettings.h"
+#include "tools/TransformTool.h"
 #include "tools/Tool.h"
 
 #include <QApplication>
@@ -279,6 +280,37 @@ int main(int argc, char* argv[])
         QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
         CHECK(view.currentTool()->key(&enter));
         CHECK(d->size() == QSize(50, 40));
+
+        // Free Transform: scale a layer to 50% and undo
+        {
+            auto lay = d->addLayer("T");
+            Layer* tl = d->activeLayer();
+            QImage im(20, 10, QImage::Format_ARGB32_Premultiplied);
+            im.fill(Qt::red);
+            tl->image = im;
+            tl->offset = QPoint(10, 10);
+            d->commit("setup");
+            TransformTool* tt = view.transformTool();
+            CHECK(tt->begin(TransformTool::Mode::Free, false));
+            auto v = tt->values();
+            CHECK(std::abs(v.w - 100) < 0.01 && std::abs(v.x - 20) < 0.01);
+            tt->setValues({v.x, v.y, 50, 50, 0});
+            tt->commit();
+            tl = d->activeLayer();
+            const QRect b = tl->contentBounds();
+            CHECK(b.width() <= 12 && b.width() >= 10);
+            d->undo();
+            tl = d->activeLayer();
+            CHECK(tl->image.size() == QSize(20, 10));
+            // Transform Selection
+            d->selectAll();
+            CHECK(tt->begin(TransformTool::Mode::Free, true));
+            auto sv = tt->values();
+            tt->setValues({sv.x, sv.y, 50, 50, 0});
+            tt->commit();
+            CHECK(d->selectionBounds().width() <= d->width() / 2 + 2);
+            d->deselect();
+        }
 
         // History is capped
         for (int i = 0; i < Document::historyLimit() + 10; ++i)

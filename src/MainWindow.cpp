@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "HomePage.h"
+#include "tools/TransformTool.h"
 #include <QTimer>
 
 #include "CanvasView.h"
@@ -114,6 +115,12 @@ MainWindow::MainWindow(QWidget* parent)
             if (auto* crop = dynamic_cast<CropTool*>(v->currentTool()))
                 crop->commit();
     });
+    connect(m_optionsBar, &OptionsBar::transformValuesEdited, this, [this](double x, double y, double w, double h, double a) {
+        if (auto* v = currentView())
+            v->transformTool()->setValues({x, y, w, h, a});
+    });
+    connect(m_optionsBar, &OptionsBar::transformCommitRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->commit(); });
+    connect(m_optionsBar, &OptionsBar::transformCancelRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->cancel(); });
     connect(m_optionsBar, &OptionsBar::cropCancelRequested, this, [this] {
         if (auto* v = currentView())
             if (auto* crop = dynamic_cast<CropTool*>(v->currentTool()))
@@ -366,7 +373,18 @@ void MainWindow::createMenus()
         if (auto* v = currentView())
             ImageOps::fillSelection(v->document(), m_settings.background, 1.0, "Fill");
     }));
-    placeholder(edit, "Free Transform", "Step 4", QKeySequence("Ctrl+T"));
+    docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
+    QMenu* tr = edit->addMenu("Transfor&m");
+    const char* trNames[] = {"Scale", "Rotate", "Skew", "Distort", "Perspective"};
+    for (int i = 0; i < 5; ++i)
+        docAction(tr->addAction(trNames[i], this, [this, i] { startTransform(i + 1, false); }));
+    tr->addSeparator();
+    docAction(tr->addAction("Rotate 180°", this, [this] { quickTransform(180, 0); }));
+    docAction(tr->addAction("Rotate 90° Clockwise", this, [this] { quickTransform(90, 0); }));
+    docAction(tr->addAction("Rotate 90° Counter Clockwise", this, [this] { quickTransform(-90, 0); }));
+    tr->addSeparator();
+    docAction(tr->addAction("Flip Horizontal", this, [this] { quickTransform(0, 1); }));
+    docAction(tr->addAction("Flip Vertical", this, [this] { quickTransform(0, 2); }));
 
     // Image
     QMenu* image = mb->addMenu("&Image");
@@ -490,6 +508,8 @@ void MainWindow::createMenus()
     docAction(select->addAction("Deselect", QKeySequence("Ctrl+D"), this, [this] { if (auto* v = currentView()) v->document()->deselect(); }));
     docAction(select->addAction("Reselect", QKeySequence("Shift+Ctrl+D"), this, [this] { if (auto* v = currentView()) v->document()->reselect(); }));
     docAction(select->addAction("Inverse", QKeySequence("Shift+Ctrl+I"), this, [this] { if (auto* v = currentView()) v->document()->invertSelection(); }));
+    select->addSeparator();
+    docAction(select->addAction("Transform Selection", this, [this] { startTransform(0, true); }));
 
     // Filter
     QMenu* filter = mb->addMenu("Fil&ter");
@@ -639,6 +659,18 @@ void MainWindow::addDocument(Document* doc, bool isNew)
     doc->resetHistory(isNew ? "New" : "Open");
     view->setTool(m_toolBox->currentTool());
     connect(view, &CanvasView::statusMessage, this, [this](const QString& m) { statusBar()->showMessage(m, 4000); });
+    connect(view, &CanvasView::transformChanged, this, [this, view] {
+        if (view != currentView())
+            return;
+        const auto val = view->transformTool()->values();
+        m_optionsBar->setTransformValues(val.x, val.y, val.w, val.h, val.angle);
+    });
+    connect(view, &CanvasView::transformFinished, this, [this, view] {
+        // Back to the tool that was in use before Ctrl+T.
+        view->setTool(m_toolBox->currentTool());
+        if (view == currentView())
+            onToolChanged(m_toolBox->currentTool());
+    });
     connect(view, &CanvasView::toolSettingsChanged, m_optionsBar, &OptionsBar::refresh);
     connect(doc, &Document::historyChanged, this, [this] { updateUndoActions(); });
     connect(doc, &Document::sizeChanged, this, [this, view] {
@@ -1028,6 +1060,44 @@ void MainWindow::onCursorMoved(const QPoint& pos, bool inside)
     }
     m_info->setPixel(pos, v->document()->sampleColor(pos.x(), pos.y()));
     m_statusPos->setText(QString("X: %1  Y: %2").arg(pos.x()).arg(pos.y()));
+}
+
+// mode: 0 free, 1 scale, 2 rotate, 3 skew, 4 distort, 5 perspective
+bool MainWindow::startTransform(int mode, bool selectionOnly)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return false;
+    TransformTool* t = v->transformTool();
+    if (t->active())
+        return true;
+    v->finishTool();
+    if (!t->begin(TransformTool::Mode(mode), selectionOnly))
+        return false;
+    v->setTool(ToolId::Transform);
+    m_optionsBar->setTool(ToolId::Transform);
+    const auto val = t->values();
+    m_optionsBar->setTransformValues(val.x, val.y, val.w, val.h, val.angle);
+    return true;
+}
+
+// Rotate/flip straight from the menu: in a running transform it changes the box,
+// otherwise it applies to the layer (or selected pixels) at once.
+void MainWindow::quickTransform(int degrees, int flip)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    TransformTool* t = v->transformTool();
+    const bool wasActive = t->active();
+    if (!wasActive && !startTransform(0, false))
+        return;
+    if (degrees)
+        t->rotateBy(degrees);
+    if (flip)
+        t->flip(flip == 1);
+    if (!wasActive)
+        t->commit();
 }
 
 void MainWindow::onToolChanged(ToolId id)

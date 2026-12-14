@@ -18,7 +18,8 @@ enum class ToolId {
     Gradient,
     Type,
     Hand,
-    Zoom
+    Zoom,
+    Transform // Free Transform (Ctrl+T); not shown in the tool bar
 };
 
 struct ToolInfo {
@@ -45,6 +46,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::Type,        "Type Tool",                ":/icons/type.svg",       QKeySequence("T"), false, true},
         {ToolId::Hand,        "Hand Tool",                ":/icons/hand.svg",       QKeySequence("H"), true,  true},
         {ToolId::Zoom,        "Zoom Tool",                ":/icons/zoom.svg",       QKeySequence("Z"), true,  false},
+        {ToolId::Transform,   "Free Transform",           ":/icons/move.svg",       QKeySequence("Ctrl+T"), true, false},
     };
     return tools;
 }

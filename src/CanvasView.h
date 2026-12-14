@@ -37,6 +37,7 @@ public:
     void setTool(ToolId tool);
     Tool* currentTool();
     void finishTool(); // commit/cancel anything pending in the current tool
+    class TransformTool* transformTool(); // created on first use
     void setPixelGridVisible(bool visible);
 
     // Area of the image (in image pixels) currently visible.
@@ -57,6 +58,8 @@ signals:
     void colorPicked(const QColor& color, bool foreground);
     void statusMessage(const QString& message);
     void toolSettingsChanged();
+    void transformChanged();  // the Free Transform box moved
+    void transformFinished(); // applied or cancelled
 
 protected:
     void paintEvent(QPaintEvent* event) override;
