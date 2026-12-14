@@ -28,6 +28,9 @@ struct Prefs {
     int cacheLevels = 4;
     int cacheTileKB = 1024;         // 128 .. 1024
     bool useGpu = true;
+    int gpuDrawingMode = 1;         // 0 basic, 1 normal, 2 advanced
+    bool gpuAntialiasGuides = true;
+    bool multithreadedCompositing = true;
     QStringList scratchDisks;       // folders; empty = system temp folder
     // File handling
     bool lowerCaseExtension = true;

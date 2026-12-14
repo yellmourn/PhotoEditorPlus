@@ -2,7 +2,14 @@
 
 #include "dialogs/ColorPickerDialog.h"
 
+#include <QAbstractButton>
 #include <QCheckBox>
+#include <QEvent>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QIntValidator>
+#include <QSettings>
+#include <QStyle>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -32,7 +39,7 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     : QDialog(parent), m_prefs(Preferences::get())
 {
     setWindowTitle("Preferences");
-    resize(780, 520);
+    resize(1080, 620);
     m_list = new QListWidget(this);
     m_list->setFixedWidth(170);
     m_list->setStyleSheet("QListWidget::item { padding: 4px 6px; }");
@@ -118,26 +125,98 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     addCheck(f, "Show font names in English", &Prefs::fontNamesInEnglish);
     addCombo(f, "Font Preview Size:", {"Small", "Medium", "Large", "Extra Large"}, &Prefs::fontPreviewSize);
 
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults, this);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+    // Right-hand buttons: OK, Cancel, Prev, Next (and Restore Defaults at the bottom).
+    auto* ok = new QPushButton("OK", this);
+    ok->setDefault(true);
+    auto* cancel = new QPushButton("Cancel", this);
+    auto* prev = new QPushButton("Prev", this);
+    auto* next = new QPushButton("Next", this);
+    auto* reset = new QPushButton("Reset All", this);
+    reset->setToolTip("Restore every preference to its default value");
+    auto* side = new QVBoxLayout;
+    for (QPushButton* b : {ok, cancel, prev, next}) {
+        b->setMinimumWidth(84);
+        side->addWidget(b);
+    }
+    side->addStretch();
+    side->addWidget(reset);
+    connect(ok, &QPushButton::clicked, this, [this] {
         Preferences::instance()->set(m_prefs);
         accept();
     });
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, this, [this] {
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(reset, &QPushButton::clicked, this, [this] {
         m_prefs = Prefs();
         load();
     });
+    auto step = [this](int dir) {
+        int r = m_list->currentRow();
+        for (int i = 0; i < m_list->count(); ++i) {
+            r = (r + dir + m_list->count()) % m_list->count();
+            if (!m_list->item(r)->isHidden())
+                break;
+        }
+        m_list->setCurrentRow(r);
+    };
+    connect(prev, &QPushButton::clicked, this, [step] { step(-1); });
+    connect(next, &QPushButton::clicked, this, [step] { step(1); });
+
+    auto* search = new QLineEdit(this);
+    search->setPlaceholderText("Search Preferences");
+    search->setClearButtonEnabled(true);
+    search->setFixedWidth(260);
+    connect(search, &QLineEdit::textChanged, this, &PreferencesDialog::filterPages);
+    auto* searchRow = new QHBoxLayout;
+    searchRow->addStretch();
+    searchRow->addWidget(search);
 
     connect(m_list, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
     m_list->setCurrentRow(std::clamp(page, 0, m_list->count() - 1));
     auto* top = new QHBoxLayout;
     top->addWidget(m_list);
     top->addWidget(m_pages, 1);
+    top->addLayout(side);
     auto* lay = new QVBoxLayout(this);
+    lay->addLayout(searchRow);
     lay->addLayout(top, 1);
-    lay->addWidget(buttons);
     load();
+}
+
+void PreferencesDialog::filterPages(const QString& text)
+{
+    const QString t = text.trimmed();
+    int first = -1;
+    for (int i = 0; i < m_list->count(); ++i) {
+        bool hit = t.isEmpty() || m_list->item(i)->text().contains(t, Qt::CaseInsensitive);
+        QWidget* pg = m_pages->widget(i);
+        for (QLabel* l : pg->findChildren<QLabel*>())
+            hit = hit || l->text().contains(t, Qt::CaseInsensitive);
+        for (QAbstractButton* b : pg->findChildren<QAbstractButton*>())
+            hit = hit || b->text().contains(t, Qt::CaseInsensitive);
+        for (QGroupBox* g : pg->findChildren<QGroupBox*>())
+            hit = hit || g->title().contains(t, Qt::CaseInsensitive);
+        m_list->item(i)->setHidden(!hit);
+        if (hit && first < 0)
+            first = i;
+    }
+    if (first >= 0 && m_list->item(m_list->currentRow())->isHidden())
+        m_list->setCurrentRow(first);
+}
+
+void PreferencesDialog::describe(QWidget* w, const QString& text)
+{
+    w->setProperty("pepDescription", text);
+    w->installEventFilter(this);
+}
+
+bool PreferencesDialog::eventFilter(QObject* o, QEvent* e)
+{
+    if (m_desc && (e->type() == QEvent::Enter || e->type() == QEvent::Leave)) {
+        const QString d = o->property("pepDescription").toString();
+        if (!d.isEmpty())
+            m_desc->setText(e->type() == QEvent::Enter ? d : QString());
+    }
+    return QDialog::eventFilter(o, e);
 }
 
 QFormLayout* PreferencesDialog::addPage(const QString& name)
@@ -208,70 +287,257 @@ void PreferencesDialog::addColor(QFormLayout* f, const QString& label, QColor Pr
     });
 }
 
+namespace {
+// Name and maker of the main graphics card, as Windows lists it.
+QString detectGpu()
+{
+#ifdef Q_OS_WIN
+    QSettings reg("HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\"
+                  "{4d36e968-e325-11ce-bfc1-08002be10318}",
+                  QSettings::Registry64Format);
+    QString fallback;
+    for (const QString& g : reg.childGroups()) {
+        if (g.size() != 4 || !g.at(0).isDigit())
+            continue;
+        const QString name = reg.value(g + "/DriverDesc").toString();
+        const QString maker = reg.value(g + "/ProviderName").toString();
+        if (name.isEmpty())
+            continue;
+        const QString full = maker.isEmpty() ? name : QString("%1 (%2)").arg(name, maker);
+        if (name.contains("Basic", Qt::CaseInsensitive) || name.contains("Virtual", Qt::CaseInsensitive)) {
+            if (fallback.isEmpty())
+                fallback = full;
+            continue;
+        }
+        return full;
+    }
+    if (!fallback.isEmpty())
+        return fallback;
+#endif
+    return "Not detected";
+}
+} // namespace
+
 void PreferencesDialog::buildPerformance(QFormLayout* f)
 {
+    // This page has its own layout (boxes side by side), so it fills the page instead of the form.
+    QWidget* page = m_pages->widget(m_pages->count() - 1);
+    auto* outer = static_cast<QVBoxLayout*>(page->layout());
+    auto* body = new QWidget(page);
+    outer->insertWidget(1, body, 1);
+    outer->removeItem(outer->itemAt(outer->count() - 1)); // drop the stretch: the description box fills down
+    (void)f;
+    auto* v = new QVBoxLayout(body);
+    v->setContentsMargins(0, 0, 0, 0);
+
+    // --- Memory Usage
     const qint64 total = Preferences::installedMemoryMB();
-    auto* avail = new QLabel(QString("%1 MB").arg(total), this);
-    auto* ideal = new QLabel(QString("%1–%2 MB").arg(total * 55 / 100).arg(total * 80 / 100), this);
-    f->addRow("Installed RAM:", avail);
-    f->addRow("Ideal Range:", ideal);
-    auto* row = new QHBoxLayout;
-    auto* slider = new QSlider(Qt::Horizontal, this);
-    slider->setRange(10, 100);
-    auto* mb = new QSpinBox(this);
+    auto* mem = new QGroupBox("Memory Usage", body);
+    auto* mg = new QGridLayout(mem);
+    mg->setColumnStretch(0, 1);
+    mg->setColumnStretch(3, 1);
+    auto rightLabel = [mem](const QString& t) {
+        auto* l = new QLabel(t, mem);
+        l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        return l;
+    };
+    mg->addWidget(rightLabel("Available RAM:"), 0, 1);
+    mg->addWidget(new QLabel(QString("%1 MB").arg(total), mem), 0, 2);
+    mg->addWidget(rightLabel("Ideal Range:"), 1, 1);
+    mg->addWidget(new QLabel(QString("%1-%2 MB").arg(total * 55 / 100).arg(total * 72 / 100), mem), 1, 2);
+    auto* useLabel = rightLabel("Let PhotoEditorPlus Use:");
+    mg->addWidget(useLabel, 2, 1);
+    auto* mbRow = new QHBoxLayout;
+    auto* mb = new QSpinBox(mem);
+    mb->setButtonSymbols(QAbstractSpinBox::NoButtons);
     mb->setRange(int(total / 10), int(total));
-    mb->setSuffix(" MB");
-    auto* pct = new QLabel(this);
-    row->addWidget(mb);
-    row->addWidget(slider, 1);
-    row->addWidget(pct);
-    f->addRow("Let PhotoEditorPlus Use:", row);
+    mb->setFixedWidth(64);
+    auto* pct = new QLabel(mem);
+    mbRow->addWidget(mb);
+    mbRow->addWidget(pct);
+    mbRow->addStretch();
+    mg->addLayout(mbRow, 2, 2);
+    auto* sliderRow = new QHBoxLayout;
+    auto* minus = new QToolButton(mem);
+    minus->setText("−");
+    minus->setAutoRaise(true);
+    auto* slider = new QSlider(Qt::Horizontal, mem);
+    slider->setRange(10, 100);
+    slider->setTickPosition(QSlider::TicksBelow);
+    slider->setTickInterval(10);
+    slider->setMinimumWidth(170);
+    auto* plus = new QToolButton(mem);
+    plus->setText("+");
+    plus->setAutoRaise(true);
+    sliderRow->addStretch();
+    sliderRow->addWidget(minus);
+    sliderRow->addWidget(slider);
+    sliderRow->addWidget(plus);
+    sliderRow->addStretch();
+    mg->addLayout(sliderRow, 3, 0, 1, 4);
     auto sync = [this, slider, mb, pct, total] {
         QSignalBlocker b1(slider), b2(mb);
         slider->setValue(m_prefs.memoryPercent);
         mb->setValue(int(total * m_prefs.memoryPercent / 100));
-        pct->setText(QString("%1%").arg(m_prefs.memoryPercent));
+        pct->setText(QString("MB (%1%)").arg(m_prefs.memoryPercent));
     };
     m_loaders.push_back(sync);
-    connect(slider, &QSlider::valueChanged, this, [this, sync](int v) { m_prefs.memoryPercent = v; sync(); });
-    connect(mb, &QSpinBox::valueChanged, this, [this, sync, total](int v) {
-        m_prefs.memoryPercent = std::clamp(int(qint64(v) * 100 / std::max<qint64>(1, total)), 10, 100);
+    connect(slider, &QSlider::valueChanged, this, [this, sync](int val) { m_prefs.memoryPercent = val; sync(); });
+    connect(mb, &QSpinBox::valueChanged, this, [this, sync, total](int val) {
+        m_prefs.memoryPercent = std::clamp(int(qint64(val) * 100 / std::max<qint64>(1, total)), 10, 100);
         sync();
     });
-    f->addRow(new QLabel("<i>Images that would need more memory than this are refused when opening, "
-                         "instead of slowing the computer down.</i>", this));
-    addSpin(f, "History States:", &Prefs::historyStates, 1, 1000);
-    addSpin(f, "Cache Levels:", &Prefs::cacheLevels, 1, 8);
-    addCombo(f, "Cache Tile Size:", {"128K", "256K", "512K", "1024K"}, nullptr);
-    {
-        auto* combo = qobject_cast<QComboBox*>(f->itemAt(f->rowCount() - 1, QFormLayout::FieldRole)->widget());
-        const int sizes[] = {128, 256, 512, 1024};
-        auto s2 = [this, combo, sizes] {
-            QSignalBlocker b(combo);
-            for (int i = 0; i < 4; ++i)
-                if (sizes[i] == m_prefs.cacheTileKB)
-                    combo->setCurrentIndex(i);
-        };
-        m_loaders.push_back(s2);
-        connect(combo, &QComboBox::currentIndexChanged, this, [this, sizes](int i) { m_prefs.cacheTileKB = sizes[i]; });
-    }
-    auto* presets = new QHBoxLayout;
-    auto preset = [this, presets](const QString& name, int levels, int tile) {
+    connect(minus, &QToolButton::clicked, slider, [slider] { slider->setValue(slider->value() - 1); });
+    connect(plus, &QToolButton::clicked, slider, [slider] { slider->setValue(slider->value() + 1); });
+    const QString memDesc = "How much of the computer's memory PhotoEditorPlus may use. Images that would need more "
+                            "than this are refused when opening, instead of slowing the whole computer down. "
+                            "Changes take effect the next time the app starts.";
+    for (QWidget* w : {static_cast<QWidget*>(mb), static_cast<QWidget*>(slider), static_cast<QWidget*>(useLabel)})
+        describe(w, memDesc);
+
+    // --- Graphics Processor Settings
+    auto* gpu = new QGroupBox("Graphics Processor Settings", body);
+    auto* gv = new QVBoxLayout(gpu);
+    gv->addWidget(new QLabel("Detected Graphics Processor:", gpu));
+    auto* gpuName = new QLabel(detectGpu(), gpu);
+    gpuName->setStyleSheet("font-size: 8pt;");
+    gv->addWidget(gpuName);
+    gv->addSpacing(8);
+    auto* useGpu = new QCheckBox("Use Graphics Processor", gpu);
+    gv->addWidget(useGpu);
+    m_loaders.push_back([this, useGpu] { useGpu->setChecked(m_prefs.useGpu); });
+    connect(useGpu, &QCheckBox::toggled, this, [this](bool on) { m_prefs.useGpu = on; });
+    describe(useGpu, "Uses the graphics card for smoother zooming and panning of the canvas.");
+    auto* adv = new QPushButton("Advanced Settings…", gpu);
+    auto* advRow = new QHBoxLayout;
+    advRow->addWidget(adv);
+    advRow->addStretch();
+    gv->addLayout(advRow);
+    gv->addStretch();
+    describe(adv, "Fine-tune how the graphics card draws the canvas.");
+    connect(useGpu, &QCheckBox::toggled, adv, &QWidget::setEnabled);
+    connect(adv, &QPushButton::clicked, this, [this] {
+        QDialog d(this);
+        d.setWindowTitle("Advanced Graphics Processor Settings");
+        auto* fl = new QFormLayout(&d);
+        auto* mode = new QComboBox(&d);
+        mode->addItems({"Basic", "Normal", "Advanced"});
+        mode->setCurrentIndex(m_prefs.gpuDrawingMode);
+        fl->addRow("Drawing Mode:", mode);
+        auto* aa = new QCheckBox("Anti-alias Guides and Paths", &d);
+        aa->setChecked(m_prefs.gpuAntialiasGuides);
+        fl->addRow(aa);
+        auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &d);
+        connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+        connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+        fl->addRow(bb);
+        if (d.exec() == QDialog::Accepted) {
+            m_prefs.gpuDrawingMode = mode->currentIndex();
+            m_prefs.gpuAntialiasGuides = aa->isChecked();
+        }
+    });
+
+    auto* topRow = new QHBoxLayout;
+    topRow->addWidget(mem, 3);
+    topRow->addWidget(gpu, 2);
+    v->addLayout(topRow);
+
+    // --- History & Cache
+    auto* hc = new QGroupBox("History && Cache", body);
+    auto* hg = new QGridLayout(hc);
+    hg->addWidget(new QLabel("Optimize Cache Levels and Tile Size for:", hc), 0, 0);
+    auto* cacheLevels = new QComboBox(hc);
+    auto* tile = new QComboBox(hc);
+    const int sizes[] = {128, 256, 512, 1024};
+    auto preset = [this](const QString& name, int levels, int tileKB, const QString& desc) {
         auto* b = new QPushButton(name, this);
-        connect(b, &QPushButton::clicked, this, [this, levels, tile] {
+        b->setMinimumWidth(220);
+        connect(b, &QPushButton::clicked, this, [this, levels, tileKB] {
             m_prefs.cacheLevels = levels;
-            m_prefs.cacheTileKB = tile;
+            m_prefs.cacheTileKB = tileKB;
             load();
         });
-        presets->addWidget(b);
+        describe(b, desc);
+        return b;
     };
-    preset("Web / UI Design", 2, 128);
-    preset("Default / Photos", 4, 1024);
-    preset("Huge Pixel Dimensions", 6, 1024);
-    f->addRow("Cache Presets:", presets);
-    f->addRow(new QLabel("<i>More history states use more memory. Bigger tiles suit large images; "
-                         "the tile size is used for newly opened documents.</i>", this));
-    addCheck(f, "Use Graphics Processor (for smooth zooming)", &Prefs::useGpu);
+    hg->addWidget(preset("Web / UI Design", 2, 128,
+                         "For documents with small pixel sizes and many layers, such as web and screen designs."),
+                  1, 0);
+    hg->addWidget(preset("Default / Photos", 4, 1024,
+                         "For documents of moderate pixel size and few layers, such as photos."),
+                  2, 0);
+    hg->addWidget(preset("Huge Pixel Dimensions", 6, 1024,
+                         "For documents with very large pixel sizes, such as panoramas and big scans."),
+                  3, 0);
+    hg->setColumnStretch(1, 1);
+
+    auto addRight = [hc, hg](int row, const QString& label, QWidget* w) {
+        auto* l = new QLabel(label, hc);
+        l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        hg->addWidget(l, row, 2);
+        w->setFixedWidth(64);
+        hg->addWidget(w, row, 3);
+    };
+    auto* history = new QComboBox(hc);
+    history->setEditable(true);
+    history->setValidator(new QIntValidator(1, 1000, history));
+    for (int n : {1, 10, 20, 50, 100, 200, 500, 1000})
+        history->addItem(QString::number(n));
+    addRight(0, "History States:", history);
+    for (int n = 1; n <= 8; ++n)
+        cacheLevels->addItem(QString::number(n));
+    addRight(1, "Cache Levels:", cacheLevels);
+    for (int k : sizes)
+        tile->addItem(QString("%1K").arg(k));
+    addRight(2, "Cache Tile Size:", tile);
+    auto* noteRow = new QHBoxLayout;
+    auto* icon = new QLabel(hc);
+    icon->setPixmap(style()->standardIcon(QStyle::SP_MessageBoxInformation).pixmap(22, 22));
+    auto* note = new QLabel("Set Cache Levels to 2 or higher for\noptimum graphics processor performance.", hc);
+    note->setStyleSheet("font-size: 8pt;");
+    noteRow->addWidget(icon);
+    noteRow->addWidget(note);
+    hg->addLayout(noteRow, 3, 2, 1, 2);
+    m_loaders.push_back([this, history, cacheLevels, tile, sizes] {
+        QSignalBlocker b1(history), b2(cacheLevels), b3(tile);
+        history->setEditText(QString::number(m_prefs.historyStates));
+        cacheLevels->setCurrentIndex(std::clamp(m_prefs.cacheLevels, 1, 8) - 1);
+        for (int i = 0; i < 4; ++i)
+            if (sizes[i] == m_prefs.cacheTileKB)
+                tile->setCurrentIndex(i);
+    });
+    connect(history, &QComboBox::currentTextChanged, this, [this](const QString& t) {
+        bool okNum = false;
+        const int n = t.toInt(&okNum);
+        if (okNum)
+            m_prefs.historyStates = std::clamp(n, 1, 1000);
+    });
+    connect(cacheLevels, &QComboBox::currentIndexChanged, this, [this](int i) { m_prefs.cacheLevels = i + 1; });
+    connect(tile, &QComboBox::currentIndexChanged, this, [this, sizes](int i) { m_prefs.cacheTileKB = sizes[i]; });
+    describe(history, "How many steps the History panel keeps for undo. More steps use more memory.");
+    describe(cacheLevels, "How many reduced-size copies of the image are kept for fast drawing when zoomed out. "
+                          "More levels make large images redraw faster but use more memory.");
+    describe(tile, "The size of the pieces the image is processed in. Bigger tiles suit large images with few "
+                   "layers; smaller tiles suit small images with many layers. Used for newly opened documents.");
+    v->addWidget(hc);
+
+    // --- Multithreaded compositing
+    auto* mt = new QCheckBox("Multithreaded compositing", body);
+    m_loaders.push_back([this, mt] { mt->setChecked(m_prefs.multithreadedCompositing); });
+    connect(mt, &QCheckBox::toggled, this, [this](bool on) { m_prefs.multithreadedCompositing = on; });
+    describe(mt, "Uses all processor cores to combine layers, which keeps painting and moving smooth. "
+                 "Turn it off only if you see drawing glitches.");
+    v->addWidget(mt);
+
+    // --- Description (hover an option to read about it)
+    auto* descBox = new QGroupBox("Description", body);
+    auto* dv = new QVBoxLayout(descBox);
+    m_desc = new QLabel(descBox);
+    m_desc->setWordWrap(true);
+    m_desc->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    dv->addWidget(m_desc);
+    descBox->setMinimumHeight(120);
+    v->addWidget(descBox, 1);
 }
 
 void PreferencesDialog::buildScratchDisks(QFormLayout* f)

@@ -11,6 +11,7 @@ class QListWidget;
 class QStackedWidget;
 class QFormLayout;
 class QLabel;
+class QEvent;
 
 // Edit > Preferences (Ctrl+K): General, Interface, Tools, History & Cache,
 // File Handling, Performance, Scratch Disks, Cursors, Transparency, Units & Rulers,
@@ -31,9 +32,13 @@ private:
     void buildPerformance(QFormLayout* f);
     void buildScratchDisks(QFormLayout* f);
     void load();
+    void describe(QWidget* w, const QString& text);
+    void filterPages(const QString& text);
+    bool eventFilter(QObject* o, QEvent* e) override;
 
     Prefs m_prefs;
     QListWidget* m_list;
     QStackedWidget* m_pages;
     std::vector<std::function<void()>> m_loaders;
+    QLabel* m_desc = nullptr;
 };

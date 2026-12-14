@@ -345,7 +345,12 @@ void render(const Layer& root, QImage& target, const QRect& rect)
     for (int y = y0; y <= area.bottom(); y += kTile)
         for (int x = x0; x <= area.right(); x += kTile)
             tiles.push_back(QRect(x, y, kTile, kTile).intersected(area));
-    QtConcurrent::blockingMap(tiles, [&](const QRect& t) { renderTile(root, target, t); });
+    if (Preferences::get().multithreadedCompositing) {
+        QtConcurrent::blockingMap(tiles, [&](const QRect& t) { renderTile(root, target, t); });
+    } else {
+        for (const QRect& t : tiles)
+            renderTile(root, target, t);
+    }
 }
 
 QImage render(const Layer& root, const QSize& size)
