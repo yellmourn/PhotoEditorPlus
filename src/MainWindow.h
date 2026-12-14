@@ -195,6 +195,8 @@ private:
     void updateColorActions();
     void changeMode(int mode);
     void profileCommand(bool convert);
+    void createAutoActions(QMenu* image);
+    void autoAdjust(int which); // 0 tone, 1 contrast, 2 color
     QList<QAction*> m_modeActions;
     QAction* m_colorTableAction = nullptr;
     QAction* m_proofAction = nullptr;

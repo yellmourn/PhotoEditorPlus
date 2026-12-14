@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 
 #include <array>
 #include <memory>
@@ -35,6 +36,8 @@ enum class AdjKind {
     Desaturate,
     Equalize,
     ReplaceColor,
+    ColorLookup,  // adjustment layer too (see canBeLayer)
+    HDRToning,
     Count
 };
 
@@ -72,7 +75,14 @@ private:
     double m_a[48] = {};
     QColor m_c1, m_c2;
     std::vector<QRgb> m_gradient; // 256 entries
+    std::vector<float> m_lut3;    // Color Lookup: n*n*n RGB entries, red fastest
+    int m_lut3Size = 0;
 };
+
+// Color Lookup: built-in looks and 3D LUT files.
+QStringList lookNames();                       // built-in looks
+// Reads a .cube or .3dl file's text into an n*n*n table (red fastest). Returns false if it isn't one.
+bool parseLut(const QByteArray& text, std::vector<float>& table, int& size);
 
 // Applies to a layer's pixels (limited to the selection). `docImage` gives whole-image
 // statistics for Equalize; pass the layer image when unsure.

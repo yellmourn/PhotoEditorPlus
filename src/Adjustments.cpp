@@ -248,6 +248,8 @@ QString name(AdjKind k)
     case AdjKind::Desaturate: return "Desaturate";
     case AdjKind::Equalize: return "Equalize";
     case AdjKind::ReplaceColor: return "Replace Color";
+    case AdjKind::ColorLookup: return "Color Lookup";
+    case AdjKind::HDRToning: return "HDR Toning";
     default: return {};
     }
 }
@@ -276,7 +278,7 @@ QString psdKey(AdjKind k)
 
 bool canBeLayer(AdjKind k)
 {
-    return int(k) < int(AdjKind::ShadowsHighlights);
+    return int(k) < int(AdjKind::ShadowsHighlights) || k == AdjKind::ColorLookup;
 }
 
 bool hasDialog(AdjKind k)
@@ -385,10 +387,175 @@ QJsonObject defaults(AdjKind k)
         o["saturation"] = 0;
         o["lightness"] = 0;
         break;
+    case AdjKind::ColorLookup:
+        o["look"] = "Warm";
+        o["cube"] = "";      // qCompress'd, base64 text of a loaded .cube / .3dl file
+        o["cubeName"] = "";
+        break;
+    case AdjKind::HDRToning:
+        o["radius"] = 60;
+        o["strength"] = 0.6;
+        o["gamma"] = 1.0;
+        o["exposure"] = 0.0;
+        o["detail"] = 30;
+        o["vibrance"] = 0;
+        o["saturation"] = 20;
+        break;
     default:
         break;
     }
     return o;
+}
+
+QStringList lookNames()
+{
+    return {"Warm", "Cool", "Teal & Orange", "Faded Film", "Bleach Bypass", "Day for Night", "Sepia", "Crisp",
+            "Soft Pastel", "Moonlight"};
+}
+
+namespace {
+void lookColor(const QString& look, float& r, float& g, float& b)
+{
+    const float l = lum(r, g, b);
+    auto mixTo = [&](float tr, float tg, float tb, float t) {
+        r = r + (tr - r) * t;
+        g = g + (tg - g) * t;
+        b = b + (tb - b) * t;
+    };
+    auto sat = [&](float k) {
+        const float L = lum(r, g, b);
+        r = L + (r - L) * k;
+        g = L + (g - L) * k;
+        b = L + (b - L) * k;
+    };
+    auto contrast = [&](float k) {
+        r = 0.5f + (r - 0.5f) * k;
+        g = 0.5f + (g - 0.5f) * k;
+        b = 0.5f + (b - 0.5f) * k;
+    };
+    if (look == "Warm") {
+        r = r * 1.06f + 0.02f;
+        g = g * 1.01f;
+        b = b * 0.90f;
+    } else if (look == "Cool") {
+        r = r * 0.92f;
+        g = g * 0.99f;
+        b = b * 1.07f + 0.02f;
+    } else if (look == "Teal & Orange") {
+        // Shadows towards teal, highlights and skin towards orange.
+        const float t = std::clamp((l - 0.15f) / 0.7f, 0.f, 1.f);
+        mixTo(r * (0.75f + 0.45f * t), g * (0.95f + 0.05f * t), b * (1.18f - 0.45f * t), 0.6f);
+        contrast(1.08f);
+    } else if (look == "Faded Film") {
+        contrast(0.82f);
+        r = r * 0.95f + 0.06f;
+        g = g * 0.93f + 0.05f;
+        b = b * 0.88f + 0.08f;
+        sat(0.8f);
+    } else if (look == "Bleach Bypass") {
+        sat(0.45f);
+        contrast(1.3f);
+    } else if (look == "Day for Night") {
+        sat(0.35f);
+        r = r * 0.45f;
+        g = g * 0.55f;
+        b = b * 0.85f + 0.03f;
+        contrast(1.1f);
+    } else if (look == "Sepia") {
+        mixTo(l * 1.07f + 0.04f, l * 0.87f + 0.03f, l * 0.62f, 0.9f);
+    } else if (look == "Crisp") {
+        contrast(1.18f);
+        sat(1.15f);
+    } else if (look == "Soft Pastel") {
+        contrast(0.85f);
+        sat(0.75f);
+        mixTo(1.f, 0.96f, 0.98f, 0.12f);
+    } else if (look == "Moonlight") {
+        sat(0.2f);
+        r *= 0.8f;
+        g *= 0.9f;
+        b = b * 1.05f + 0.05f;
+    }
+    r = clamp01(r);
+    g = clamp01(g);
+    b = clamp01(b);
+}
+} // namespace
+
+bool parseLut(const QByteArray& text, std::vector<float>& table, int& size)
+{
+    size = 0;
+    table.clear();
+    const QList<QByteArray> lines = text.split('\n');
+    std::vector<float> values;
+    bool cube = false;
+    std::vector<int> ints;
+    int meshCount = 0;
+    float dmin[3] = {0, 0, 0}, dmax[3] = {1, 1, 1};
+    for (QByteArray line : lines) {
+        line = line.trimmed();
+        if (line.isEmpty() || line.startsWith('#'))
+            continue;
+        if (line.startsWith("LUT_3D_SIZE")) {
+            size = line.mid(11).trimmed().toInt();
+            cube = true;
+            continue;
+        }
+        if (line.startsWith("DOMAIN_MIN") || line.startsWith("DOMAIN_MAX")) {
+            const QList<QByteArray> p = line.mid(10).simplified().split(' ');
+            float* d = line.startsWith("DOMAIN_MIN") ? dmin : dmax;
+            for (int i = 0; i < 3 && i < p.size(); ++i)
+                d[i] = p[i].toFloat();
+            continue;
+        }
+        if (line.startsWith("TITLE") || line.startsWith("LUT_1D") || line.startsWith("LUT_3D_INPUT"))
+            continue;
+        const QList<QByteArray> parts = line.simplified().split(' ');
+        if (!cube && meshCount == 0 && parts.size() > 3) {
+            // .3dl: the first line lists the input mesh points.
+            meshCount = int(parts.size());
+            continue;
+        }
+        if (parts.size() != 3)
+            continue;
+        bool ok1, ok2, ok3;
+        const float a = parts[0].toFloat(&ok1), b = parts[1].toFloat(&ok2), c = parts[2].toFloat(&ok3);
+        if (!ok1 || !ok2 || !ok3)
+            continue;
+        values.push_back(a);
+        values.push_back(b);
+        values.push_back(c);
+    }
+    if (cube) {
+        if (size < 2 || size > 256 || values.size() != size_t(size) * size * size * 3)
+            return false;
+        for (size_t i = 0; i < values.size(); ++i) {
+            const int c = int(i % 3);
+            values[i] = (values[i] - dmin[c]) / std::max(1e-6f, dmax[c] - dmin[c]);
+        }
+        table = std::move(values);
+        return true;
+    }
+    // .3dl: integer values, blue fastest; work out the scale from the largest value.
+    const size_t n = values.size() / 3;
+    int s = int(std::lround(std::cbrt(double(n))));
+    if (s < 2 || size_t(s) * s * s != n)
+        return false;
+    float maxv = 1.f;
+    for (float v : values)
+        maxv = std::max(maxv, v);
+    const float scale = maxv > 4095.f ? 65535.f : maxv > 1023.f ? 4095.f : maxv > 255.f ? 1023.f : maxv > 1.f ? 255.f : 1.f;
+    table.assign(n * 3, 0.f);
+    for (int ri = 0; ri < s; ++ri)
+        for (int gi = 0; gi < s; ++gi)
+            for (int bi = 0; bi < s; ++bi) {
+                const size_t src = (size_t(ri) * s * s + size_t(gi) * s + bi) * 3;
+                const size_t dst = (size_t(bi) * s * s + size_t(gi) * s + ri) * 3;
+                for (int c = 0; c < 3; ++c)
+                    table[dst + c] = values[src + c] / scale;
+            }
+    size = s;
+    return true;
 }
 
 // ------------------------------------------------------------------ processor
@@ -515,6 +682,31 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
             const QJsonArray a = p.value(ranges[r]).toArray();
             for (int c = 0; c < 3; ++c)
                 m_a[r * 3 + c] = (c < a.size() ? a[c].toDouble() : 0) / 100.0;
+        }
+        break;
+    }
+    case AdjKind::ColorLookup: {
+        bool loaded = false;
+        const QString cube = p.value("cube").toString();
+        if (!cube.isEmpty()) {
+            const QByteArray text = qUncompress(QByteArray::fromBase64(cube.toLatin1()));
+            loaded = parseLut(text, m_lut3, m_lut3Size);
+        }
+        if (!loaded) {
+            // Built-in look sampled into a 17-point table.
+            const QString look = p.value("look").toString();
+            m_lut3Size = 17;
+            m_lut3.resize(size_t(17) * 17 * 17 * 3);
+            for (int bi = 0; bi < 17; ++bi)
+                for (int gi = 0; gi < 17; ++gi)
+                    for (int ri = 0; ri < 17; ++ri) {
+                        float r = ri / 16.f, g = gi / 16.f, b = bi / 16.f;
+                        lookColor(look, r, g, b);
+                        const size_t i = (size_t(bi) * 17 * 17 + size_t(gi) * 17 + ri) * 3;
+                        m_lut3[i] = r;
+                        m_lut3[i + 1] = g;
+                        m_lut3[i + 2] = b;
+                    }
         }
         break;
     }
@@ -656,6 +848,28 @@ void Processor::apply(float& r, float& g, float& b) const
         b = qBlue(c) / 255.f;
         break;
     }
+    case AdjKind::ColorLookup: {
+        const int n = m_lut3Size;
+        if (n < 2)
+            break;
+        const float fr = clamp01(r) * (n - 1), fg = clamp01(g) * (n - 1), fb = clamp01(b) * (n - 1);
+        const int r0 = std::min(int(fr), n - 2), g0 = std::min(int(fg), n - 2), b0 = std::min(int(fb), n - 2);
+        const float tr = fr - r0, tg = fg - g0, tb = fb - b0;
+        float out[3] = {0, 0, 0};
+        for (int dz = 0; dz < 2; ++dz)
+            for (int dy = 0; dy < 2; ++dy)
+                for (int dx = 0; dx < 2; ++dx) {
+                    const float w = (dx ? tr : 1 - tr) * (dy ? tg : 1 - tg) * (dz ? tb : 1 - tb);
+                    const size_t i = (size_t(b0 + dz) * n * n + size_t(g0 + dy) * n + size_t(r0 + dx)) * 3;
+                    out[0] += m_lut3[i] * w;
+                    out[1] += m_lut3[i + 1] * w;
+                    out[2] += m_lut3[i + 2] * w;
+                }
+        r = clamp01(out[0]);
+        g = clamp01(out[1]);
+        b = clamp01(out[2]);
+        break;
+    }
     case AdjKind::SelectiveColor: {
         const bool absolute = p.value("absolute").toBool();
         float v[3] = {r, g, b};
@@ -731,7 +945,7 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
     std::vector<float> blurLum;
     Processor proc(d);
     std::vector<float> eqLut;
-    if (d.kind == AdjKind::ShadowsHighlights) {
+    if (d.kind == AdjKind::ShadowsHighlights || d.kind == AdjKind::HDRToning) {
         blurLum.resize(size_t(w) * h);
         for (int y = 0; y < h; ++y) {
             const QRgb* s = reinterpret_cast<const QRgb*>(out.constScanLine(y));
@@ -740,7 +954,7 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
                 blurLum[size_t(y) * w + x] = a ? lum(qRed(s[x]), qGreen(s[x]), qBlue(s[x])) / a : 0.f;
             }
         }
-        blurPlane(blurLum, w, h, std::max(1, int(num(d.params, "radius", 30) / 3)));
+        blurPlane(blurLum, w, h, std::max(1, int(num(d.params, "radius", d.kind == AdjKind::HDRToning ? 60 : 30) / 3)));
     } else if (d.kind == AdjKind::Equalize) {
         std::array<long long, 256> hist{};
         long long total = 0;
@@ -784,6 +998,31 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
                 r = clamp01(r * k);
                 g = clamp01(g * k);
                 b = clamp01(b * k);
+            } else if (d.kind == AdjKind::HDRToning) {
+                // Local contrast (the image minus its blurred self), then tone and colour.
+                const float bl = blurLum[size_t(y) * w + x];
+                const float l = lum(r, g, b);
+                const float strength = float(num(d.params, "strength", 0.6));
+                const float detail = float(num(d.params, "detail", 30) / 100.0);
+                const float local = (l - bl) * (strength * 1.5f + detail);
+                // Compress the overall range towards the middle so local detail can show.
+                const float base = 0.5f + (bl - 0.5f) * (1.f - strength * 0.5f);
+                float nl = clamp01(base + (l - bl) + local);
+                nl = clamp01(nl * std::pow(2.f, float(num(d.params, "exposure", 0))));
+                nl = std::pow(nl, 1.f / float(std::max(0.1, num(d.params, "gamma", 1.0))));
+                const float k = l > 1e-4f ? nl / l : 1.f;
+                r = clamp01(r * k);
+                g = clamp01(g * k);
+                b = clamp01(b * k);
+                if (l <= 1e-4f)
+                    r = g = b = nl;
+                const float vib = float(num(d.params, "vibrance", 0) / 100.0), sa = float(num(d.params, "saturation", 20) / 100.0);
+                const float L2 = lum(r, g, b);
+                const float s0 = std::max({r, g, b}) - std::min({r, g, b});
+                const float ks = (1.f + vib * (1.f - s0)) * (1.f + sa);
+                r = clamp01(L2 + (r - L2) * ks);
+                g = clamp01(L2 + (g - L2) * ks);
+                b = clamp01(L2 + (b - L2) * ks);
             } else if (d.kind == AdjKind::Equalize) {
                 const float l = lum(r, g, b);
                 const float nl = eqLut[size_t(std::clamp(int(l * 255.f + 0.5f), 0, 255))];

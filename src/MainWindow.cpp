@@ -558,6 +558,8 @@ void MainWindow::createMenus()
     QMenu* adj = image->addMenu("Adjustments");
     createAdjustmentsMenu(adj);
     image->addSeparator();
+    createAutoActions(image);
+    image->addSeparator();
     docAction(image->addAction("Image Size…", QKeySequence("Alt+Ctrl+I"), this, [this] {
         auto* v = currentView();
         if (!v) return;

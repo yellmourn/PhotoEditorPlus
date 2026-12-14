@@ -6,6 +6,8 @@
 #include "Channels.h"
 #include "Document.h"
 #include "Layer.h"
+#include "Adjustments.h"
+#include "dialogs/AdjustmentDialogs.h"
 #include "dialogs/ModeDialogs.h"
 #include "panels/ChannelsPanel.h"
 
@@ -17,7 +19,10 @@
 #include <QMessageBox>
 #include <QStatusBar>
 
+#include <QJsonArray>
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -400,4 +405,83 @@ void MainWindow::createChannelsDock(const std::function<QDockWidget*(const QStri
         });
         addAction(a);
     }
+}
+
+void MainWindow::createAutoActions(QMenu* image)
+{
+    m_docActions << image->addAction("Auto Tone", QKeySequence("Shift+Ctrl+L"), this, [this] { autoAdjust(0); });
+    m_docActions << image->addAction("Auto Contrast", QKeySequence("Alt+Shift+Ctrl+L"), this, [this] { autoAdjust(1); });
+    m_docActions << image->addAction("Auto Color", QKeySequence("Shift+Ctrl+B"), this, [this] { autoAdjust(2); });
+}
+
+void MainWindow::autoAdjust(int which)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    if (!AdjustmentDialog::canAdjust(d, this))
+        return;
+    Layer* l = d->activeLayer();
+    // Histograms of the layer (red, green, blue, and all together).
+    std::array<std::array<qint64, 256>, 4> hist{};
+    qint64 n = 0;
+    double sum[3] = {0, 0, 0};
+    for (int y = 0; y < l->image.height(); ++y) {
+        const QRgb* s = reinterpret_cast<const QRgb*>(l->image.constScanLine(y));
+        for (int x = 0; x < l->image.width(); ++x) {
+            if (qAlpha(s[x]) < 128)
+                continue;
+            const QRgb u = qUnpremultiply(s[x]);
+            const int c[3] = {qRed(u), qGreen(u), qBlue(u)};
+            for (int k = 0; k < 3; ++k) {
+                ++hist[size_t(k)][size_t(c[k])];
+                ++hist[3][size_t(c[k])];
+                sum[k] += c[k];
+            }
+            ++n;
+        }
+    }
+    if (n == 0)
+        return;
+    // Clip 0.1% at each end, like the familiar defaults.
+    auto ends = [](const std::array<qint64, 256>& h, qint64 total, int& lo, int& hi) {
+        const qint64 clip = std::max<qint64>(1, total / 1000);
+        qint64 acc = 0;
+        for (lo = 0; lo < 255; ++lo)
+            if ((acc += h[size_t(lo)]) > clip)
+                break;
+        acc = 0;
+        for (hi = 255; hi > 0; --hi)
+            if ((acc += h[size_t(hi)]) > clip)
+                break;
+        if (hi <= lo)
+            hi = std::min(255, lo + 1);
+    };
+    AdjustmentData a{AdjKind::Levels, Adjustments::defaults(AdjKind::Levels)};
+    const char* keys[3] = {"r", "g", "b"};
+    if (which == 1) {
+        int lo, hi;
+        ends(hist[3], n * 3, lo, hi);
+        a.params["rgb"] = QJsonArray({lo, hi, 1.0, 0, 255});
+    } else {
+        const double meanAll = (sum[0] + sum[1] + sum[2]) / (3.0 * n);
+        for (int k = 0; k < 3; ++k) {
+            int lo, hi;
+            ends(hist[size_t(k)], n, lo, hi);
+            double gamma = 1.0;
+            if (which == 2) {
+                // Auto Color: also pull each channel's midtone towards neutral grey.
+                const double mean = sum[k] / n;
+                const double t = std::clamp((mean - lo) / double(hi - lo), 0.02, 0.98);
+                const double target = std::clamp((meanAll - lo) / double(hi - lo), 0.02, 0.98);
+                // Levels maps x to x^(1/gamma): pick gamma so this channel's mean lands on the overall mean.
+                gamma = std::clamp(std::log(t) / std::log(target), 0.5, 2.0);
+            }
+            a.params[keys[k]] = QJsonArray({lo, hi, gamma, 0, 255});
+        }
+    }
+    l->image = Adjustments::apply(l->image, a, l, d);
+    d->commit(which == 0 ? "Auto Tone" : which == 1 ? "Auto Contrast" : "Auto Color");
 }

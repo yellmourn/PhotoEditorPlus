@@ -15,6 +15,7 @@
 #include "LayerComps.h"
 #include "VectorPath.h"
 #include "Channels.h"
+#include "Adjustments.h"
 #include <cstring>
 #include <QFile>
 #include "SmartGuides.h"
@@ -892,6 +893,48 @@ int main(int argc, char* argv[])
             delete r;
             delete d;
         }
+    }
+
+    // Color Lookup (built-in look and a .cube file) and HDR Toning.
+    {
+        QByteArray cube = "TITLE \"swap\"\nLUT_3D_SIZE 2\n";
+        // Swap red and blue.
+        for (int b = 0; b < 2; ++b)
+            for (int g = 0; g < 2; ++g)
+                for (int r = 0; r < 2; ++r)
+                    cube += QByteArray::number(b) + " " + QByteArray::number(g) + " " + QByteArray::number(r) + "\n";
+        std::vector<float> table;
+        int n = 0;
+        CHECK(Adjustments::parseLut(cube, table, n) && n == 2);
+        AdjustmentData a{AdjKind::ColorLookup, Adjustments::defaults(AdjKind::ColorLookup)};
+        a.params["cube"] = QString::fromLatin1(qCompress(cube, 9).toBase64());
+        Adjustments::Processor proc(a);
+        float r = 1.f, g = 0.5f, b = 0.f;
+        proc.apply(r, g, b);
+        CHECK(std::abs(r) < 0.01f && std::abs(g - 0.5f) < 0.01f && std::abs(b - 1.f) < 0.01f);
+        AdjustmentData warm{AdjKind::ColorLookup, Adjustments::defaults(AdjKind::ColorLookup)};
+        Adjustments::Processor wp(warm);
+        r = g = b = 0.5f;
+        wp.apply(r, g, b);
+        CHECK(r > b);
+        Document* d = Document::createBlank(40, 30, QColor(90, 120, 160), 72, "lut");
+        auto adj = Layer::createPixelLayer("Color Lookup 1", QImage());
+        adj->adjustment = std::make_shared<AdjustmentData>(a);
+        d->insertLayer(adj);
+        d->refresh();
+        const QRgb px = d->image().pixel(5, 5);
+        CHECK(qRed(px) == 160 && qBlue(px) == 90);
+        const QString path = tmp.filePath("lut.psd");
+        QString why;
+        CHECK(d->save(path, 90, &why));
+        Document* r2 = Document::load(path, &why);
+        CHECK(r2 && r2->image().pixel(5, 5) == px);
+        delete r2;
+        AdjustmentData hdr{AdjKind::HDRToning, Adjustments::defaults(AdjKind::HDRToning)};
+        Layer* bg = d->root()->children.front().get();
+        const QImage out = Adjustments::apply(bg->image, hdr, bg, d);
+        CHECK(out.size() == bg->image.size());
+        delete d;
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

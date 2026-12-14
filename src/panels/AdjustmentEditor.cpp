@@ -1,4 +1,8 @@
 #include "panels/AdjustmentEditor.h"
+#include <QMessageBox>
+#include <QFileInfo>
+#include <QFile>
+#include <QFileDialog>
 
 #include "ImageOps.h"
 #include "dialogs/AdjustmentWidgets.h"
@@ -362,6 +366,72 @@ void AdjustmentEditor::build()
         slider("Hue", "hue", -1, -180, 180);
         slider("Saturation", "saturation", -1, -100, 100);
         slider("Lightness", "lightness", -1, -100, 100);
+        break;
+    case AdjKind::ColorLookup: {
+        auto* combo = new QComboBox(this);
+        combo->addItems(Adjustments::lookNames());
+        combo->addItem("Load 3D LUT…");
+        auto* fileLabel = new QLabel(this);
+        fileLabel->setStyleSheet("color: #9a9a9a;");
+        fileLabel->setWordWrap(true);
+        m_grid->addWidget(new QLabel("Look", this), m_row, 0);
+        m_grid->addWidget(combo, m_row++, 1, 1, 2);
+        m_grid->addWidget(fileLabel, m_row++, 0, 1, 3);
+        m_loaders.push_back([this, combo, fileLabel] {
+            QSignalBlocker b(combo);
+            const QString name = m_params.value("cubeName").toString();
+            if (!m_params.value("cube").toString().isEmpty()) {
+                if (combo->count() == Adjustments::lookNames().size() + 1)
+                    combo->addItem(name);
+                combo->setItemText(combo->count() - 1, name);
+                combo->setCurrentIndex(combo->count() - 1);
+                fileLabel->setText("3D LUT file: " + name);
+            } else {
+                combo->setCurrentText(m_params.value("look").toString());
+                fileLabel->clear();
+            }
+        });
+        connect(combo, &QComboBox::activated, this, [this, combo](int i) {
+            const int nLooks = Adjustments::lookNames().size();
+            if (i < nLooks) {
+                m_params["look"] = combo->itemText(i);
+                m_params["cube"] = "";
+                m_params["cubeName"] = "";
+            } else if (i == nLooks) {
+                const QString path = QFileDialog::getOpenFileName(this, "Load 3D LUT", QString(),
+                                                                  "3D LUT files (*.cube *.CUBE *.3dl *.3DL)");
+                QFile f(path);
+                if (path.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+                    reload();
+                    return;
+                }
+                const QByteArray text = f.readAll();
+                std::vector<float> table;
+                int n = 0;
+                if (!Adjustments::parseLut(text, table, n)) {
+                    QMessageBox::warning(this, "Color Lookup", "This file isn't a 3D LUT that can be read (.cube or .3dl).");
+                    reload();
+                    return;
+                }
+                m_params["cube"] = QString::fromLatin1(qCompress(text, 9).toBase64());
+                m_params["cubeName"] = QFileInfo(path).fileName();
+            } else {
+                return;
+            }
+            reload();
+            emitChanged();
+            emit committed();
+        });
+        break;
+    }
+    case AdjKind::HDRToning:
+        slider("Radius", "radius", -1, 1, 500);
+        slider("Strength", "strength", -1, 0.1, 4.0, 2);
+        slider("Gamma", "gamma", -1, 0.1, 2.0, 2);
+        slider("Exposure", "exposure", -1, -5.0, 5.0, 2);
+        slider("Detail", "detail", -1, -100, 300);
+        slider("Vibrance", "vibrance", -1, -100, 100);
+        slider("Saturation", "saturation", -1, -100, 100);
         break;
     default:
         m_top->addWidget(new QLabel("This adjustment has no settings.", this));

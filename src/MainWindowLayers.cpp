@@ -51,10 +51,10 @@ namespace {
 const int kAdjustmentOrder[] = {
     int(AdjKind::BrightnessContrast), int(AdjKind::Levels), int(AdjKind::Curves), int(AdjKind::Exposure), -1,
     int(AdjKind::Vibrance), int(AdjKind::HueSaturation), int(AdjKind::ColorBalance), int(AdjKind::BlackWhite),
-    int(AdjKind::PhotoFilter), int(AdjKind::ChannelMixer), -1,
+    int(AdjKind::PhotoFilter), int(AdjKind::ChannelMixer), int(AdjKind::ColorLookup), -1,
     int(AdjKind::Invert), int(AdjKind::Posterize), int(AdjKind::Threshold), int(AdjKind::GradientMap),
     int(AdjKind::SelectiveColor), -1,
-    int(AdjKind::ShadowsHighlights), -1,
+    int(AdjKind::ShadowsHighlights), int(AdjKind::HDRToning), -1,
     int(AdjKind::Desaturate), int(AdjKind::ReplaceColor), int(AdjKind::Equalize),
 };
 
