@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Adjustments.h"
+
 #include <QDialog>
 #include <QImage>
 #include <QPointer>
@@ -42,55 +44,17 @@ private:
     QString m_title;
 };
 
-class BrightnessContrastDialog : public AdjustmentDialog
+class AdjustmentEditor;
+
+// Image > Adjustments: one dialog for every kind of adjustment.
+class AdjustmentEditDialog : public AdjustmentDialog
 {
     Q_OBJECT
 public:
-    BrightnessContrastDialog(Document* doc, QWidget* parent);
+    AdjustmentEditDialog(Document* doc, AdjKind kind, QWidget* parent);
 protected:
     QImage compute(const QImage& base) override;
+    void done(int result) override;
 private:
-    int m_brightness = 0, m_contrast = 0;
-};
-
-class HueSaturationDialog : public AdjustmentDialog
-{
-    Q_OBJECT
-public:
-    HueSaturationDialog(Document* doc, QWidget* parent);
-protected:
-    QImage compute(const QImage& base) override;
-private:
-    int m_hue = 0, m_sat = 0, m_light = 0;
-    bool m_colorize = false;
-};
-
-class HistogramWidget;
-
-class LevelsDialog : public AdjustmentDialog
-{
-    Q_OBJECT
-public:
-    LevelsDialog(Document* doc, QWidget* parent);
-protected:
-    QImage compute(const QImage& base) override;
-private:
-    struct Params { int inBlack = 0, inWhite = 255, outBlack = 0, outWhite = 255; double gamma = 1.0; };
-    Params m_params[4]; // RGB, R, G, B
-    int m_channel = 0;
-};
-
-class CurveWidget;
-
-class CurvesDialog : public AdjustmentDialog
-{
-    Q_OBJECT
-public:
-    CurvesDialog(Document* doc, QWidget* parent);
-protected:
-    QImage compute(const QImage& base) override;
-private:
-    std::vector<QPointF> m_points[4]; // RGB, R, G, B
-    int m_channel = 0;
-    CurveWidget* m_curve = nullptr;
+    AdjustmentEditor* m_editor = nullptr;
 };

@@ -77,7 +77,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 4;
+constexpr int kStateVersion = 5;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -277,7 +277,7 @@ QList<QWidget*> MainWindow::workspaceWidgets() const
 QList<QDockWidget*> MainWindow::allDocks() const
 {
     return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
-            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock};
+            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock};
 }
 
 void MainWindow::createDocks()
@@ -325,6 +325,7 @@ void MainWindow::createDocks()
         }
         v->setFocus();
     });
+    createLayerDocks(makeDock);
     connect(m_character, &CharacterPanel::charEdited, this, &MainWindow::applyTypeChar);
     connect(m_character, &CharacterPanel::antiAliasEdited, this, &MainWindow::applyTypeAntiAlias);
     connect(m_paragraph, &ParagraphPanel::paraEdited, this, &MainWindow::applyTypePara);
@@ -344,6 +345,7 @@ void MainWindow::resetWorkspace()
     splitDockWidget(m_colorDock, m_layersDock, Qt::Vertical);
     tabifyDockWidget(m_colorDock, m_swatchesDock);
     tabifyDockWidget(m_colorDock, m_navigatorDock);
+    tabifyDockWidget(m_colorDock, m_propertiesDock);
     tabifyDockWidget(m_historyDock, m_infoDock);
     tabifyDockWidget(m_historyDock, m_brushesDock);
     for (QDockWidget* d : docks)
@@ -540,29 +542,7 @@ void MainWindow::createMenus()
     bits->setEnabled(false);
     image->addSeparator();
     QMenu* adj = image->addMenu("Adjustments");
-    docAction(adj->addAction("Brightness/Contrast…", this, [this] { runAdjustment<BrightnessContrastDialog>(); }));
-    adj->addSeparator();
-    docAction(adj->addAction("Levels…", QKeySequence("Ctrl+L"), this, [this] { runAdjustment<LevelsDialog>(); }));
-    docAction(adj->addAction("Curves…", QKeySequence("Ctrl+M"), this, [this] { runAdjustment<CurvesDialog>(); }));
-    adj->addSeparator();
-    docAction(adj->addAction("Hue/Saturation…", QKeySequence("Ctrl+U"), this, [this] { runAdjustment<HueSaturationDialog>(); }));
-    docAction(adj->addAction("Desaturate", QKeySequence("Shift+Ctrl+U"), this, [this] {
-        auto* v = currentView();
-        if (!v || !AdjustmentDialog::canAdjust(v->document(), this)) return;
-        Layer* l = v->document()->activeLayer();
-        l->image = ImageOps::applyDesaturate(l->image, l, v->document());
-        v->document()->commit("Desaturate");
-    }));
-    adj->addSeparator();
-    docAction(adj->addAction("Invert", QKeySequence("Ctrl+I"), this, [this] {
-        auto* v = currentView();
-        if (!v || !AdjustmentDialog::canAdjust(v->document(), this)) return;
-        Layer* l = v->document()->activeLayer();
-        ImageOps::Lut inv;
-        for (int i = 0; i < 256; ++i) inv[size_t(i)] = uchar(255 - i);
-        l->image = ImageOps::applyLuts(l->image, {inv, inv, inv}, l, v->document());
-        v->document()->commit("Invert");
-    }));
+    createAdjustmentsMenu(adj);
     image->addSeparator();
     docAction(image->addAction("Image Size…", QKeySequence("Alt+Ctrl+I"), this, [this] {
         auto* v = currentView();
@@ -643,7 +623,9 @@ void MainWindow::createMenus()
     layerAction(layer, "Merge Visible", QKeySequence("Shift+Ctrl+E"), [](Document* d) { d->mergeVisible(); });
     m_layerActions.flatten = layerAction(layer, "Flatten Image", QKeySequence(), [](Document* d) { d->flatten(); });
     layer->addSeparator();
-    layer->addMenu("Rasteri&ze")->addAction("Type", this, &MainWindow::rasterizeType);
+    QMenu* raster = layer->addMenu("Rasteri&ze");
+    raster->addAction("Type", this, &MainWindow::rasterizeType);
+    createLayerExtrasMenus(layer, newMenu, raster);
 
     // Select
     QMenu* select = mb->addMenu("&Select");
@@ -1317,17 +1299,6 @@ void MainWindow::definePattern()
     statusBar()->showMessage("Pattern added. It shows up in Fill, the Pattern Stamp and brush textures.", 4000);
 }
 
-template <typename Dialog>
-void MainWindow::runAdjustment()
-{
-    CanvasView* v = currentView();
-    if (!v || !AdjustmentDialog::canAdjust(v->document(), this))
-        return;
-    v->finishTool();
-    Dialog dlg(v->document(), this);
-    dlg.exec();
-}
-
 void MainWindow::pasteAsNewDocument()
 {
     const QImage img = QApplication::clipboard()->image();
@@ -1352,6 +1323,7 @@ void MainWindow::currentTabChanged()
     CanvasView* view = currentView();
     m_navigator->setView(view);
     m_layers->setDocument(view ? view->document() : nullptr);
+    setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {
         m_history->setDocument(view->document());
         m_info->setDocumentInfo(view->document()->size(), view->document()->dpi());

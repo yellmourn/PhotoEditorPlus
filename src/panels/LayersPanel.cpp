@@ -2,6 +2,12 @@
 
 #include "ScrubField.h"
 #include "Document.h"
+#include "Adjustments.h"
+#include "LayerStyle.h"
+
+#include <QGuiApplication>
+#include <QApplication>
+#include <functional>
 
 #include <QComboBox>
 #include <QDropEvent>
@@ -35,7 +41,8 @@ public:
         o.icon = QIcon();
         o.text.clear();
         o.state &= ~QStyle::State_HasFocus;
-        QStyledItemDelegate::paint(p, o, QModelIndex());
+        QStyle* st = o.widget ? o.widget->style() : QApplication::style();
+        st->drawPrimitive(QStyle::PE_PanelItemViewItem, &o, p, o.widget);
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
         const QPointF c = QRectF(opt.rect).center();
@@ -65,6 +72,84 @@ public:
     }
 };
 constexpr int kLayerRole = Qt::UserRole + 1;
+constexpr int kThumbRole = Qt::UserRole + 41;
+constexpr int kMaskRole = Qt::UserRole + 42;
+constexpr int kTargetRole = Qt::UserRole + 43; // 0 pixels, 1 mask
+constexpr int kFxRole = Qt::UserRole + 44;
+constexpr int kMaskOffRole = Qt::UserRole + 45;
+
+// Name column: layer thumbnail, mask thumbnail, name, and an "fx" badge for layer effects.
+class LayerRowDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    static QRect thumbRect(const QRect& cell) { return QRect(cell.left() + 2, cell.center().y() - kThumb / 2, kThumb, kThumb); }
+    static QRect maskRect(const QRect& cell) { return thumbRect(cell).translated(kThumb + 4, 0); }
+    static QRect fxRect(const QRect& cell) { return QRect(cell.right() - 22, cell.center().y() - 8, 20, 16); }
+    void paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& idx) const override
+    {
+        QStyleOptionViewItem o(opt);
+        initStyleOption(&o, idx);
+        const QString text = o.text;
+        o.text.clear();
+        o.icon = QIcon();
+        o.state &= ~QStyle::State_HasFocus;
+        // Background painted by hand (the default paint would draw the text again).
+        if (opt.state & QStyle::State_Selected)
+            p->fillRect(opt.rect, QColor(0x4a, 0x4a, 0x4a));
+        p->fillRect(QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), QColor(0x1e, 0x1e, 0x1e));
+        p->save();
+        const QRect cell = opt.rect;
+        const QPixmap thumb = idx.data(kThumbRole).value<QPixmap>();
+        const QPixmap mask = idx.data(kMaskRole).value<QPixmap>();
+        const int target = idx.data(kTargetRole).toInt();
+        const bool selected = opt.state & QStyle::State_Selected;
+        QRect tr = thumbRect(cell);
+        if (!thumb.isNull())
+            p->drawPixmap(tr, thumb);
+        int textLeft = tr.right() + 6;
+        auto frame = [p](const QRect& r) {
+            p->setPen(QPen(QColor(0xf0, 0xf0, 0xf0), 1));
+            p->setBrush(Qt::NoBrush);
+            p->drawRect(r.adjusted(-2, -2, 1, 1));
+        };
+        if (!mask.isNull()) {
+            const QRect mr = maskRect(cell);
+            p->drawPixmap(mr, mask);
+            if (idx.data(kMaskOffRole).toBool()) {
+                p->setPen(QPen(QColor(0xe0, 0x30, 0x30), 2));
+                p->drawLine(mr.topLeft(), mr.bottomRight());
+                p->drawLine(mr.topRight(), mr.bottomLeft());
+            }
+            if (selected)
+                frame(target == 1 ? mr : tr);
+            textLeft = mr.right() + 6;
+        }
+        const bool fx = idx.data(kFxRole).toBool();
+        QRect textRect(textLeft, cell.top(), cell.right() - textLeft - (fx ? 26 : 2), cell.height());
+        p->setPen(o.palette.color(selected ? QPalette::HighlightedText : QPalette::Text));
+        const QVariant fg = idx.data(Qt::ForegroundRole);
+        if (fg.isValid())
+            p->setPen(fg.value<QBrush>().color());
+        p->setFont(o.font);
+        p->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, p->fontMetrics().elidedText(text, Qt::ElideRight, textRect.width()));
+        if (fx) {
+            const QRect fr = fxRect(cell);
+            QFont f = o.font;
+            f.setItalic(true);
+            f.setBold(true);
+            f.setPixelSize(11);
+            p->setFont(f);
+            p->setPen(QColor(0xd0, 0xd0, 0xd0));
+            p->drawText(fr, Qt::AlignCenter, "fx");
+        }
+        p->restore();
+    }
+    QSize sizeHint(const QStyleOptionViewItem& opt, const QModelIndex& idx) const override
+    {
+        QSize s = QStyledItemDelegate::sizeHint(opt, idx);
+        return QSize(s.width() + kThumb * 2, std::max(s.height(), kThumb + 6));
+    }
+};
 }
 
 LayerTree::LayerTree(QWidget* parent)
@@ -151,6 +236,7 @@ LayersPanel::LayersPanel(QWidget* parent)
     m_tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_tree->header()->resizeSection(0, 22);
     m_tree->setItemDelegateForColumn(0, new VisibilityDelegate(m_tree));
+    m_tree->setItemDelegateForColumn(1, new LayerRowDelegate(m_tree));
     m_tree->header()->setStretchLastSection(true);
     // The eye column comes first; the tree's expand arrows live in column 1.
     m_tree->setTreePosition(1);
@@ -166,12 +252,50 @@ LayersPanel::LayersPanel(QWidget* parent)
         b->setAutoRaise(true);
         return b;
     };
+    m_fx = makeButton(QString(), "Add a layer style");
+    m_fx->setText("fx");
+    m_fx->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_fx->setPopupMode(QToolButton::InstantPopup);
+    m_fx->setStyleSheet("QToolButton { font-style: italic; font-weight: bold; } QToolButton::menu-indicator { image: none; }");
+    m_maskButton = makeButton(QString(), "Add a layer mask (from the selection if there is one)");
+    {
+        QPixmap pm(18, 18);
+        pm.fill(Qt::transparent);
+        QPainter mp(&pm);
+        mp.setRenderHint(QPainter::Antialiasing);
+        mp.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.2));
+        mp.setBrush(Qt::NoBrush);
+        mp.drawRect(QRectF(2.5, 3.5, 13, 11));
+        mp.setBrush(QColor(0xd0, 0xd0, 0xd0));
+        mp.drawEllipse(QPointF(9, 9), 3.2, 3.2);
+        m_maskButton->setIcon(pm);
+    }
+    m_adjButton = makeButton(QString(), "Create a new fill or adjustment layer");
+    {
+        QPixmap pm(18, 18);
+        pm.fill(Qt::transparent);
+        QPainter ap(&pm);
+        ap.setRenderHint(QPainter::Antialiasing);
+        ap.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.2));
+        ap.setBrush(QColor(0xd0, 0xd0, 0xd0));
+        ap.drawEllipse(QRectF(3, 3, 12, 12));
+        ap.setBrush(QColor(0x30, 0x30, 0x30));
+        ap.drawPie(QRectF(3, 3, 12, 12), 90 * 16, 180 * 16);
+        m_adjButton->setIcon(pm);
+    }
+    m_adjButton->setPopupMode(QToolButton::InstantPopup);
+    m_adjButton->setStyleSheet("QToolButton::menu-indicator { image: none; }");
+    m_adjMenu = new QMenu(this);
+    m_adjButton->setMenu(m_adjMenu);
     m_newGroup = makeButton(":/icons/folder.svg", "Create a new group");
     m_newLayer = makeButton(":/icons/layer-new.svg", "Create a new layer");
     m_duplicate = makeButton(":/icons/duplicate.svg", "Duplicate layer");
     m_delete = makeButton(":/icons/trash.svg", "Delete layer");
     auto* bottom = new QHBoxLayout;
     bottom->addStretch();
+    bottom->addWidget(m_fx);
+    bottom->addWidget(m_maskButton);
+    bottom->addWidget(m_adjButton);
     bottom->addWidget(m_newGroup);
     bottom->addWidget(m_newLayer);
     bottom->addWidget(m_duplicate);
@@ -186,6 +310,7 @@ LayersPanel::LayersPanel(QWidget* parent)
     lay->addLayout(bottom);
 
     connect(m_newLayer, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->addLayer(); });
+    connect(m_maskButton, &QToolButton::clicked, this, &LayersPanel::addMaskRequested);
     connect(m_newGroup, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->addGroup(); });
     connect(m_duplicate, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->duplicateLayer(m_doc->activeLayer()); });
     connect(m_delete, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->deleteLayer(m_doc->activeLayer()); });
@@ -223,17 +348,90 @@ LayersPanel::LayersPanel(QWidget* parent)
         m_doc->setActiveLayer(layerFor(item));
     });
     connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
-        if (column == 0 && m_doc)
-            if (Layer* l = layerFor(item))
-                m_doc->setLayerVisible(l, !l->visible);
+        if (!m_doc)
+            return;
+        Layer* l = layerFor(item);
+        if (!l)
+            return;
+        if (column == 0) {
+            if (QGuiApplication::keyboardModifiers() & Qt::AltModifier) {
+                // Alt-click the eye: show only this layer (again: show all).
+                bool othersHidden = true;
+                std::function<void(Layer*)> scan = [&](Layer* g) {
+                    for (const auto& c : g->children) {
+                        if (c.get() != l && !c->isAncestorOf(l) && !l->isAncestorOf(c.get()) && c->visible)
+                            othersHidden = false;
+                        scan(c.get());
+                    }
+                };
+                scan(m_doc->root());
+                std::function<void(Layer*)> setAll = [&](Layer* g) {
+                    for (const auto& c : g->children) {
+                        if (c.get() != l && !c->isAncestorOf(l) && !l->isAncestorOf(c.get()))
+                            c->visible = othersHidden;
+                        setAll(c.get());
+                    }
+                };
+                setAll(m_doc->root());
+                l->visible = true;
+                m_doc->commit(othersHidden ? "Show All Layers" : "Show Only This Layer");
+                return;
+            }
+            m_doc->setLayerVisible(l, !l->visible);
+            return;
+        }
+        const Qt::KeyboardModifiers mods = QGuiApplication::keyboardModifiers();
+        const int part = hitPart(item, m_tree->viewport()->mapFromGlobal(QCursor::pos()));
+        if (part == 1) {
+            if (mods & Qt::ControlModifier) {
+                selectionFromMask(l, true);
+            } else if (mods & Qt::AltModifier) {
+                m_doc->setMaskEditing(true);
+                m_doc->setMaskView(!m_doc->maskView());
+            } else if (mods & Qt::ShiftModifier) {
+                l->mask.enabled = !l->mask.enabled;
+                m_doc->commit(l->mask.enabled ? "Enable Layer Mask" : "Disable Layer Mask");
+            } else {
+                m_doc->setMaskEditing(true);
+                m_doc->setMaskView(false);
+                rebuild();
+            }
+        } else if (part == 0) {
+            if (mods & Qt::ControlModifier) {
+                selectionFromMask(l, false);
+            } else if (!l->isSpecial()) {
+                m_doc->setMaskEditing(false);
+                m_doc->setMaskView(false);
+                rebuild();
+            }
+        } else if (part == 2) {
+            emit layerStyleRequested();
+        }
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
         // Double-clicking a type layer's thumbnail edits its text.
         if (column == 1 && m_doc) {
             Layer* l = layerFor(item);
             const int x = m_tree->viewport()->mapFromGlobal(QCursor::pos()).x() - m_tree->header()->sectionPosition(1);
-            if (l && l->text && x < kThumb + 8) {
+            Q_UNUSED(x);
+            const int part = hitPart(item, m_tree->viewport()->mapFromGlobal(QCursor::pos()));
+            if (l && l->text && part == 0) {
                 emit editTextRequested(l);
+                return;
+            }
+            if (l && l->isSpecial() && (part == 0 || part == 1)) {
+                emit propertiesRequested();
+                return;
+            }
+            if (l && part == 2) {
+                emit layerStyleRequested();
+                return;
+            }
+            if (l && l->isBackground) {
+                // Double-click the Background: make it a normal layer.
+                l->isBackground = false;
+                l->name = "Layer 0";
+                m_doc->commit("Layer From Background");
                 return;
             }
         }
@@ -306,7 +504,7 @@ Layer* LayersPanel::layerFor(QTreeWidgetItem* item) const
     return item ? reinterpret_cast<Layer*>(item->data(1, kLayerRole).value<quintptr>()) : nullptr;
 }
 
-QIcon LayersPanel::thumbnail(const Layer& layer) const
+QPixmap LayersPanel::thumbnail(const Layer& layer) const
 {
     const qreal dpr = devicePixelRatioF();
     QPixmap pm(QSize(kThumb, kThumb) * dpr);
@@ -315,7 +513,23 @@ QIcon LayersPanel::thumbnail(const Layer& layer) const
     QPainter p(&pm);
     if (layer.isGroup) {
         QIcon(":/icons/folder.svg").paint(&p, QRect(5, 5, kThumb - 10, kThumb - 10));
-        return QIcon(pm);
+        return pm;
+    }
+    if (layer.adjustment) {
+        p.drawImage(QRect(2, 2, kThumb - 4, kThumb - 4), Adjustments::layerIcon(layer.adjustment->kind, int((kThumb - 4) * dpr)));
+        return pm;
+    }
+    if (layer.fill) {
+        const QRect r(3, 3, kThumb - 6, kThumb - 6);
+        QImage sw(r.size() * dpr, QImage::Format_ARGB32_Premultiplied);
+        const FillData& f = *layer.fill;
+        for (int y = 0; y < sw.height(); ++y)
+            for (int x = 0; x < sw.width(); ++x)
+                sw.setPixel(x, y, qPremultiply(f.colorAt(x * 4.0, y * 4.0, sw.size() * 4)));
+        p.drawImage(r, sw);
+        p.setPen(QColor(0x14, 0x14, 0x14));
+        p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
+        return pm;
     }
     if (layer.text) {
         // Type layers show a "T" badge instead of their pixels.
@@ -330,7 +544,7 @@ QIcon LayersPanel::thumbnail(const Layer& layer) const
         p.setFont(f);
         p.setPen(QColor(0x30, 0x30, 0x30));
         p.drawText(r, Qt::AlignCenter, "T");
-        return QIcon(pm);
+        return pm;
     }
     // Box with the document's proportions.
     const QSize docSize = m_doc->size();
@@ -351,7 +565,76 @@ QIcon LayersPanel::thumbnail(const Layer& layer) const
     p.setClipping(false);
     p.setPen(QColor(0x14, 0x14, 0x14));
     p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
-    return QIcon(pm);
+    return pm;
+}
+
+QPixmap LayersPanel::maskThumbnail(const Layer& layer) const
+{
+    if (layer.mask.isNull() && !layer.isSpecial())
+        return QPixmap();
+    const qreal dpr = devicePixelRatioF();
+    QPixmap pm(QSize(kThumb, kThumb) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    const QSize docSize = m_doc->size();
+    const QSize box = docSize.scaled(kThumb - 4, kThumb - 4, Qt::KeepAspectRatio);
+    const QRect r((kThumb - box.width()) / 2, (kThumb - box.height()) / 2, box.width(), box.height());
+    QImage img(box * dpr, QImage::Format_Grayscale8);
+    for (int y = 0; y < img.height(); ++y) {
+        uchar* o = img.scanLine(y);
+        for (int x = 0; x < img.width(); ++x)
+            o[x] = layer.mask.valueAt(int(x * double(docSize.width()) / img.width()), int(y * double(docSize.height()) / img.height()));
+    }
+    p.drawImage(r, img);
+    p.setPen(QColor(0x14, 0x14, 0x14));
+    p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
+    return pm;
+}
+
+int LayersPanel::hitPart(QTreeWidgetItem* item, const QPoint& pos) const
+{
+    const QRect cell = m_tree->cellRect(item, 1);
+    if (LayerRowDelegate::thumbRect(cell).adjusted(-2, -2, 2, 2).contains(pos))
+        return 0;
+    if (!item->data(1, kMaskRole).value<QPixmap>().isNull() && LayerRowDelegate::maskRect(cell).adjusted(-2, -2, 2, 2).contains(pos))
+        return 1;
+    if (item->data(1, kFxRole).toBool() && LayerRowDelegate::fxRect(cell).contains(pos))
+        return 2;
+    return -1;
+}
+
+void LayersPanel::selectionFromMask(Layer* l, bool fromMask)
+{
+    QImage sel(m_doc->size(), QImage::Format_Grayscale8);
+    for (int y = 0; y < sel.height(); ++y) {
+        uchar* o = sel.scanLine(y);
+        for (int x = 0; x < sel.width(); ++x) {
+            if (fromMask) {
+                o[x] = l->mask.valueAt(x, y);
+            } else {
+                const int lx = x - l->offset.x(), ly = y - l->offset.y();
+                o[x] = (lx >= 0 && ly >= 0 && lx < l->image.width() && ly < l->image.height())
+                           ? uchar(qAlpha(l->image.pixel(lx, ly))) : 0;
+            }
+        }
+    }
+    m_doc->setSelection(sel, "Load Selection");
+}
+
+void LayersPanel::setAdjustmentMenus(QMenu* fill, QMenu* adjustment)
+{
+    m_adjMenu->clear();
+    for (QAction* a : fill->actions())
+        m_adjMenu->addAction(a);
+    m_adjMenu->addSeparator();
+    for (QAction* a : adjustment->actions())
+        a->isSeparator() ? (void)m_adjMenu->addSeparator() : (void)m_adjMenu->addAction(a);
+}
+
+void LayersPanel::setStyleMenu(QMenu* style)
+{
+    m_fx->setMenu(style);
 }
 
 void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
@@ -364,7 +647,11 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         item->setData(0, kVisibleRole, l->visible);
         item->setToolTip(0, l->visible ? "Hide layer" : "Show layer");
         item->setText(1, l->name);
-        item->setIcon(1, thumbnail(*l));
+        item->setData(1, kThumbRole, thumbnail(*l));
+        item->setData(1, kMaskRole, maskThumbnail(*l));
+        item->setData(1, kMaskOffRole, !l->mask.enabled);
+        item->setData(1, kTargetRole, (l == m_doc->activeLayer() && m_doc->maskEditing()) ? 1 : 0);
+        item->setData(1, kFxRole, l->style && (l->style->any() || !l->style->activeNames().isEmpty()));
         Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
         if (l->isGroup)
             flags |= Qt::ItemIsDropEnabled;
@@ -376,7 +663,14 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         if (l->clipped)
             tip << "Clipped to the layer below";
         if (!l->mask.isNull())
-            tip << "Has a layer mask";
+            tip << "Has a layer mask: click its thumbnail to paint on it, Shift-click to turn it off, "
+                   "Alt-click to view it, Ctrl-click to load it as a selection";
+        if (l->adjustment)
+            tip << QString("Adjustment layer (%1): double-click to edit").arg(Adjustments::name(l->adjustment->kind));
+        if (l->fill)
+            tip << "Fill layer: double-click to edit";
+        if (l->style && !l->style->activeNames().isEmpty())
+            tip << "Effects: " + l->style->activeNames().join(", ");
         if (l->blend != BlendMode::Normal && l->blend != BlendMode::PassThrough)
             tip << QString("Blend mode: %1").arg(blendModeInfo(l->blend).name);
         if (!l->unsupportedNote.isEmpty()) {

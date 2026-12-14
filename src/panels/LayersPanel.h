@@ -20,6 +20,7 @@ class LayerTree : public QTreeWidget
 public:
     explicit LayerTree(QWidget* parent = nullptr);
     std::function<void(Layer* layer, Layer* newParent, int index)> onMove;
+    QRect cellRect(QTreeWidgetItem* item, int column) const { return visualRect(indexFromItem(item, column)); }
 
 protected:
     void dropEvent(QDropEvent* event) override;
@@ -32,15 +33,23 @@ public:
     explicit LayersPanel(QWidget* parent = nullptr);
     void setDocument(Document* doc);
     void setContextActions(const QList<QAction*>& actions) { m_contextActions = actions; }
+    void setAdjustmentMenus(QMenu* fill, QMenu* adjustment);
+    void setStyleMenu(QMenu* style);
 
 signals:
     void editTextRequested(Layer* layer); // double-click on a type layer's thumbnail
+    void layerStyleRequested();           // double-click the fx badge
+    void propertiesRequested();           // double-click an adjustment or fill layer
+    void addMaskRequested();
 
 private:
     void rebuild();
     void syncControls();
     void addItems(Layer* group, QTreeWidgetItem* parentItem);
-    QIcon thumbnail(const Layer& layer) const;
+    QPixmap thumbnail(const Layer& layer) const;
+    QPixmap maskThumbnail(const Layer& layer) const;
+    int hitPart(QTreeWidgetItem* item, const QPoint& viewportPos) const; // 0 layer thumb, 1 mask thumb, 2 fx, -1 other
+    void selectionFromMask(Layer* l, bool fromMask);
     Layer* layerFor(QTreeWidgetItem* item) const;
 
     QPointer<Document> m_doc;
@@ -53,6 +62,10 @@ private:
     QToolButton* m_newGroup = nullptr;
     QToolButton* m_duplicate = nullptr;
     QToolButton* m_delete = nullptr;
+    QToolButton* m_fx = nullptr;
+    QToolButton* m_maskButton = nullptr;
+    QToolButton* m_adjButton = nullptr;
+    QMenu* m_adjMenu = nullptr;
     QList<QMetaObject::Connection> m_conns;
     QList<QAction*> m_contextActions;
     bool m_updating = false;

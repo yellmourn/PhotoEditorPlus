@@ -1,0 +1,47 @@
+#pragma once
+
+#include <QPointer>
+#include <QWidget>
+
+class Document;
+class Layer;
+class QLabel;
+class QTimer;
+class QVBoxLayout;
+class AdjustmentEditor;
+
+// Properties panel: settings of the selected adjustment or fill layer (live), and
+// mask / position details for other layers.
+class PropertiesPanel : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit PropertiesPanel(QWidget* parent = nullptr);
+    void setDocument(Document* doc);
+
+signals:
+    void layerStyleRequested();   // "fx" button
+    void smartObjectEditRequested();
+
+private:
+    void rebuild();
+    void clearBody();
+    void buildAdjustment(Layer* l);
+    void buildFill(Layer* l);
+    void buildLayerInfo(Layer* l);
+    void buildMaskSection(Layer* l);
+    void scheduleCommit(const QString& name);
+    Layer* currentLayer() const;
+
+    QPointer<Document> m_doc;
+    QList<QMetaObject::Connection> m_conns;
+    QLabel* m_title = nullptr;
+    QWidget* m_body = nullptr;
+    QVBoxLayout* m_bodyLayout = nullptr;
+    quint64 m_layerId = 0;
+    int m_shownKind = -1;          // what the body shows (to avoid rebuilding while editing)
+    AdjustmentEditor* m_editor = nullptr;
+    QTimer* m_commitTimer = nullptr;
+    QString m_commitName;
+    bool m_committing = false;
+};

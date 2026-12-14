@@ -1,0 +1,370 @@
+#include "panels/AdjustmentEditor.h"
+
+#include "ImageOps.h"
+#include "dialogs/AdjustmentWidgets.h"
+#include "dialogs/ColorPickerDialog.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QGridLayout>
+#include <QJsonArray>
+#include <QLabel>
+#include <QPushButton>
+#include <QSlider>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <cmath>
+
+// Keys written as "@" mean "the array of the channel picked in the channel box".
+
+AdjustmentEditor::AdjustmentEditor(AdjKind kind, const QJsonObject& params, const QImage& histogramSource, QWidget* parent)
+    : QWidget(parent), m_kind(kind), m_params(Adjustments::defaults(kind)), m_histSource(histogramSource)
+{
+    for (auto it = params.begin(); it != params.end(); ++it)
+        m_params[it.key()] = it.value();
+    m_top = new QVBoxLayout(this);
+    m_top->setContentsMargins(0, 0, 0, 0);
+    m_grid = new QGridLayout;
+    m_grid->setColumnStretch(1, 1);
+    build();
+    m_top->addLayout(m_grid);
+    m_top->addStretch();
+    reload();
+}
+
+void AdjustmentEditor::setParams(const QJsonObject& p)
+{
+    m_params = Adjustments::defaults(m_kind);
+    for (auto it = p.begin(); it != p.end(); ++it)
+        m_params[it.key()] = it.value();
+    reload();
+}
+
+double AdjustmentEditor::get(const QString& key, int index, double def) const
+{
+    const QString k = key == "@" ? m_channelKey : key;
+    const QJsonValue v = m_params.value(k);
+    if (index < 0)
+        return v.isBool() ? (v.toBool() ? 1 : 0) : v.toDouble(def);
+    const QJsonArray a = v.toArray();
+    return index < a.size() ? a[index].toDouble(def) : def;
+}
+
+void AdjustmentEditor::set(const QString& key, int index, double value)
+{
+    const QString k = key == "@" ? m_channelKey : key;
+    if (index < 0) {
+        m_params[k] = value;
+    } else {
+        QJsonArray a = m_params.value(k).toArray();
+        while (a.size() <= index)
+            a.append(0);
+        a[index] = value;
+        m_params[k] = a;
+    }
+}
+
+void AdjustmentEditor::emitChanged()
+{
+    if (m_loading)
+        return;
+    if (m_hist)
+        m_hist->update();
+    emit changed();
+}
+
+void AdjustmentEditor::reload()
+{
+    m_loading = true;
+    for (auto& f : m_loaders)
+        f();
+    m_loading = false;
+}
+
+void AdjustmentEditor::slider(const QString& label, const QString& key, int index, double min, double max, int decimals,
+                              const QString&)
+{
+    const double scale = std::pow(10.0, decimals);
+    auto* l = new QLabel(label, this);
+    auto* s = new QSlider(Qt::Horizontal, this);
+    s->setRange(int(std::lround(min * scale)), int(std::lround(max * scale)));
+    s->setMinimumWidth(120);
+    auto* spin = new QDoubleSpinBox(this);
+    spin->setDecimals(decimals);
+    spin->setRange(min, max);
+    spin->setSingleStep(decimals ? 1.0 / scale * 5 : 1);
+    spin->setFixedWidth(70);
+    spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_grid->addWidget(l, m_row, 0);
+    m_grid->addWidget(s, m_row, 1);
+    m_grid->addWidget(spin, m_row, 2);
+    ++m_row;
+    m_loaders.push_back([this, s, spin, key, index, scale] {
+        const double v = get(key, index);
+        QSignalBlocker b1(s), b2(spin);
+        s->setValue(int(std::lround(v * scale)));
+        spin->setValue(v);
+    });
+    connect(s, &QSlider::valueChanged, this, [this, spin, key, index, scale](int v) {
+        if (m_loading)
+            return;
+        QSignalBlocker b(spin);
+        spin->setValue(v / scale);
+        set(key, index, v / scale);
+        emitChanged();
+    });
+    connect(s, &QSlider::sliderReleased, this, &AdjustmentEditor::committed);
+    connect(spin, &QDoubleSpinBox::valueChanged, this, [this, s, key, index, scale](double v) {
+        if (m_loading)
+            return;
+        QSignalBlocker b(s);
+        s->setValue(int(std::lround(v * scale)));
+        set(key, index, v);
+        emitChanged();
+    });
+    connect(spin, &QDoubleSpinBox::editingFinished, this, &AdjustmentEditor::committed);
+}
+
+void AdjustmentEditor::check(const QString& label, const QString& key)
+{
+    auto* c = new QCheckBox(label, this);
+    m_grid->addWidget(c, m_row++, 0, 1, 3);
+    m_loaders.push_back([this, c, key] {
+        QSignalBlocker b(c);
+        c->setChecked(m_params.value(key).toBool());
+    });
+    connect(c, &QCheckBox::toggled, this, [this, key](bool on) {
+        if (m_loading)
+            return;
+        m_params[key] = on;
+        emitChanged();
+        emit committed();
+    });
+}
+
+void AdjustmentEditor::color(const QString& label, const QString& key)
+{
+    auto* l = new QLabel(label, this);
+    auto* b = new QToolButton(this);
+    b->setFixedSize(56, 20);
+    m_grid->addWidget(l, m_row, 0);
+    m_grid->addWidget(b, m_row++, 1, 1, 2, Qt::AlignLeft);
+    auto paint = [this, b, key] {
+        QPixmap pm(50, 14);
+        pm.fill(QColor(m_params.value(key).toString()));
+        b->setIcon(pm);
+        b->setIconSize(pm.size());
+    };
+    m_loaders.push_back(paint);
+    connect(b, &QToolButton::clicked, this, [this, key, paint] {
+        const QColor c = ColorPickerDialog::getColor(QColor(m_params.value(key).toString()), this, "Choose a Color");
+        if (!c.isValid())
+            return;
+        m_params[key] = c.name();
+        paint();
+        emitChanged();
+        emit committed();
+    });
+}
+
+void AdjustmentEditor::channelCombo(const QStringList& names, const QStringList& keys)
+{
+    auto* combo = new QComboBox(this);
+    combo->addItems(names);
+    m_channelKeys = keys;
+    m_channelKey = keys.value(0);
+    auto* row = new QHBoxLayout;
+    row->addWidget(combo, 1);
+    m_top->addLayout(row);
+    connect(combo, &QComboBox::currentIndexChanged, this, [this](int i) {
+        m_channelKey = m_channelKeys.value(i);
+        reload();
+    });
+}
+
+void AdjustmentEditor::build()
+{
+    switch (m_kind) {
+    case AdjKind::BrightnessContrast:
+        slider("Brightness", "brightness", -1, -150, 150);
+        slider("Contrast", "contrast", -1, -50, 100);
+        check("Use Legacy", "legacy");
+        break;
+    case AdjKind::Levels: {
+        channelCombo({"RGB", "Red", "Green", "Blue"}, {"rgb", "r", "g", "b"});
+        m_hist = new HistogramWidget(this);
+        m_top->addWidget(m_hist, 0, Qt::AlignHCenter);
+        m_hist->decorate = [this](QPainter& p) {
+            p.setPen(QPen(QColor(0x2d, 0x7d, 0xe0), 1));
+            const int b = int(get("@", 0)), w = int(get("@", 1, 255));
+            p.drawLine(b + 1, 0, b + 1, 130);
+            p.drawLine(w + 1, 0, w + 1, 130);
+        };
+        m_loaders.push_back([this] {
+            const int ch = std::max(0, int(m_channelKeys.indexOf(m_channelKey)));
+            m_hist->setData(ImageOps::histogram(m_histSource, ch));
+        });
+        slider("Shadows (input)", "@", 0, 0, 253);
+        slider("Midtones (gamma)", "@", 2, 0.1, 9.99, 2);
+        slider("Highlights (input)", "@", 1, 2, 255);
+        slider("Output black", "@", 3, 0, 255);
+        slider("Output white", "@", 4, 0, 255);
+        auto* autoBtn = new QPushButton("Auto", this);
+        m_grid->addWidget(autoBtn, m_row++, 0);
+        connect(autoBtn, &QPushButton::clicked, this, [this] {
+            // Clip 0.1% of the darkest and brightest pixels in each colour channel.
+            const char* keys[3] = {"r", "g", "b"};
+            for (int c = 1; c <= 3; ++c) {
+                const auto h = ImageOps::histogram(m_histSource, c);
+                long long total = 0;
+                for (int v : h)
+                    total += v;
+                const long long clip = total / 1000;
+                long long acc = 0;
+                int lo = 0, hi = 255;
+                for (int i = 0; i < 256; ++i) { acc += h[size_t(i)]; if (acc > clip) { lo = i; break; } }
+                acc = 0;
+                for (int i = 255; i >= 0; --i) { acc += h[size_t(i)]; if (acc > clip) { hi = i; break; } }
+                QJsonArray a = m_params.value(keys[c - 1]).toArray();
+                a[0] = lo;
+                a[1] = std::max(hi, lo + 2);
+                m_params[keys[c - 1]] = a;
+            }
+            reload();
+            emitChanged();
+            emit committed();
+        });
+        break;
+    }
+    case AdjKind::Curves: {
+        channelCombo({"RGB", "Red", "Green", "Blue"}, {"rgb", "r", "g", "b"});
+        m_curve = new CurveWidget(this);
+        m_top->addWidget(m_curve, 0, Qt::AlignHCenter);
+        m_curve->points = &m_curvePoints;
+        m_loaders.push_back([this] {
+            const QJsonArray a = m_params.value(m_channelKey).toArray();
+            m_curvePoints.clear();
+            for (int i = 0; i + 1 < a.size(); i += 2)
+                m_curvePoints.push_back(QPointF(a[i].toDouble(), a[i + 1].toDouble()));
+            const int ch = std::max(0, int(m_channelKeys.indexOf(m_channelKey)));
+            const QColor colors[4] = {QColor(0xe0, 0xe0, 0xe0), QColor(0xff, 0x50, 0x50), QColor(0x50, 0xe0, 0x50),
+                                      QColor(0x50, 0x90, 0xff)};
+            m_curve->color = colors[ch];
+            m_curve->hist = ImageOps::histogram(m_histSource, ch);
+            m_curve->update();
+        });
+        m_curve->changed = [this] {
+            QJsonArray a;
+            for (const QPointF& p : m_curvePoints) {
+                a.append(std::round(p.x()));
+                a.append(std::round(p.y()));
+            }
+            m_params[m_channelKey] = a;
+            emitChanged();
+        };
+        auto* reset = new QPushButton("Reset Channel", this);
+        m_top->addWidget(reset, 0, Qt::AlignLeft);
+        connect(reset, &QPushButton::clicked, this, [this] {
+            m_params[m_channelKey] = QJsonArray{0, 0, 255, 255};
+            reload();
+            emitChanged();
+            emit committed();
+        });
+        auto* hint = new QLabel("Click the line to add a point, drag to bend it.\nDrag a point off the graph to remove it.", this);
+        hint->setStyleSheet("color: #8c8c8c;");
+        m_top->addWidget(hint);
+        break;
+    }
+    case AdjKind::Exposure:
+        slider("Exposure", "exposure", -1, -20, 20, 2);
+        slider("Offset", "offset", -1, -0.5, 0.5, 4);
+        slider("Gamma Correction", "gamma", -1, 0.01, 9.99, 2);
+        break;
+    case AdjKind::Vibrance:
+        slider("Vibrance", "vibrance", -1, -100, 100);
+        slider("Saturation", "saturation", -1, -100, 100);
+        break;
+    case AdjKind::HueSaturation:
+        slider("Hue", "hue", -1, -180, 180);
+        slider("Saturation", "saturation", -1, -100, 100);
+        slider("Lightness", "lightness", -1, -100, 100);
+        check("Colorize", "colorize");
+        break;
+    case AdjKind::ColorBalance:
+        channelCombo({"Midtones", "Shadows", "Highlights"}, {"midtones", "shadows", "highlights"});
+        slider("Cyan ↔ Red", "@", 0, -100, 100);
+        slider("Magenta ↔ Green", "@", 1, -100, 100);
+        slider("Yellow ↔ Blue", "@", 2, -100, 100);
+        check("Preserve Luminosity", "preserveLuminosity");
+        break;
+    case AdjKind::BlackWhite:
+        slider("Reds", "reds", -1, -200, 300);
+        slider("Yellows", "yellows", -1, -200, 300);
+        slider("Greens", "greens", -1, -200, 300);
+        slider("Cyans", "cyans", -1, -200, 300);
+        slider("Blues", "blues", -1, -200, 300);
+        slider("Magentas", "magentas", -1, -200, 300);
+        check("Tint", "tint");
+        color("Tint color", "tintColor");
+        break;
+    case AdjKind::PhotoFilter:
+        color("Filter color", "color");
+        slider("Density", "density", -1, 1, 100);
+        check("Preserve Luminosity", "preserveLuminosity");
+        break;
+    case AdjKind::ChannelMixer:
+        channelCombo({"Output: Red", "Output: Green", "Output: Blue"}, {"red", "green", "blue"});
+        slider("Red", "@", 0, -200, 200);
+        slider("Green", "@", 1, -200, 200);
+        slider("Blue", "@", 2, -200, 200);
+        slider("Constant", "@", 3, -200, 200);
+        check("Monochrome", "monochrome");
+        break;
+    case AdjKind::Posterize:
+        slider("Levels", "levels", -1, 2, 255);
+        break;
+    case AdjKind::Threshold: {
+        m_hist = new HistogramWidget(this);
+        m_top->addWidget(m_hist, 0, Qt::AlignHCenter);
+        m_hist->setData(ImageOps::histogram(m_histSource, 0));
+        m_hist->decorate = [this](QPainter& p) {
+            p.setPen(QPen(QColor(0x2d, 0x7d, 0xe0), 1));
+            const int t = int(get("level", -1, 128));
+            p.drawLine(t + 1, 0, t + 1, 130);
+        };
+        slider("Threshold Level", "level", -1, 1, 255);
+        break;
+    }
+    case AdjKind::GradientMap:
+        color("Dark color", "color1");
+        color("Light color", "color2");
+        check("Reverse", "reverse");
+        break;
+    case AdjKind::SelectiveColor:
+        channelCombo({"Reds", "Yellows", "Greens", "Cyans", "Blues", "Magentas", "Whites", "Neutrals", "Blacks"},
+                     {"reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"});
+        slider("Cyan", "@", 0, -100, 100);
+        slider("Magenta", "@", 1, -100, 100);
+        slider("Yellow", "@", 2, -100, 100);
+        slider("Black", "@", 3, -100, 100);
+        check("Absolute (instead of Relative)", "absolute");
+        break;
+    case AdjKind::ShadowsHighlights:
+        slider("Shadows amount", "shadows", -1, 0, 100);
+        slider("Highlights amount", "highlights", -1, 0, 100);
+        slider("Radius", "radius", -1, 1, 300);
+        break;
+    case AdjKind::ReplaceColor:
+        color("Color to replace", "color");
+        slider("Fuzziness", "fuzziness", -1, 1, 200);
+        slider("Hue", "hue", -1, -180, 180);
+        slider("Saturation", "saturation", -1, -100, 100);
+        slider("Lightness", "lightness", -1, -100, 100);
+        break;
+    default:
+        m_top->addWidget(new QLabel("This adjustment has no settings.", this));
+        break;
+    }
+}

@@ -4,7 +4,10 @@
 #include "Tools.h"
 
 #include <QMainWindow>
+#include <QJsonObject>
 #include <QPointer>
+
+#include <functional>
 
 class QAction;
 class QDockWidget;
@@ -164,5 +167,19 @@ private:
     QList<QAction*> m_undoActions; // undo, redo
     void editPaste();
     void editFill();
-    template <typename Dialog> void runAdjustment();
+
+    // layers (MainWindowLayers.cpp)
+    void createAdjustmentsMenu(QMenu* adj);
+    void createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* rasterize);
+    void createLayerDocks(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
+    void setLayerPanelsDocument(Document* doc);
+    void runAdjustmentDialog(int kind);
+    void newAdjustmentLayer(int kind);
+    void newFillLayer(int type);
+    void openLayerStyle(int page);
+    void addLayerMask(int how); // 0 reveal all, 1 hide all, 2 reveal selection, 3 hide selection
+    void rasterizeLayer(int what); // 0 fill content, 1 layer style, 2 smart object, 3 layer
+    class PropertiesPanel* m_properties = nullptr;
+    QDockWidget* m_propertiesDock = nullptr;
+    QJsonObject m_styleClipboard;
 };
