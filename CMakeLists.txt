@@ -10,98 +10,34 @@ set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent)
 
-set(SOURCES
-    src/main.cpp
-    src/Theme.cpp
-    src/Layer.cpp
-    src/Compositor.cpp
-    src/PsdFormat.cpp
-    src/Document.cpp
-    src/ImageOps.cpp
-    src/tools/Tool.cpp
-    src/tools/SelectionTools.cpp
-    src/tools/MoveTool.cpp
-    src/tools/CropTool.cpp
-    src/tools/BrushTool.cpp
-    src/tools/FillTools.cpp
-    src/tools/TransformTool.cpp
-    src/dialogs/AdjustmentDialogs.cpp
-    src/dialogs/SizeDialogs.cpp
-    src/CanvasView.cpp
-    src/ToolBox.cpp
-    src/OptionsBar.cpp
-    src/ScrubField.cpp
-    src/BrushPicker.cpp
-    src/HomePage.cpp
-    src/ColorSwatches.cpp
-    src/NewDocumentDialog.cpp
-    src/MainWindow.cpp
-    src/panels/ColorPanel.cpp
-    src/panels/NavigatorPanel.cpp
-    src/panels/InfoPanel.cpp
-    src/panels/LayersPanel.cpp
-    src/panels/HistoryPanel.cpp
-)
-
-set(HEADERS
-    src/Theme.h
-    src/Tools.h
-    src/Layer.h
-    src/Compositor.h
-    src/PsdFormat.h
-    src/Document.h
-    src/ToolSettings.h
-    src/ImageOps.h
-    src/tools/Tool.h
-    src/tools/SelectionTools.h
-    src/tools/MoveTool.h
-    src/tools/CropTool.h
-    src/tools/BrushTool.h
-    src/tools/FillTools.h
-    src/tools/TransformTool.h
-    src/dialogs/AdjustmentDialogs.h
-    src/dialogs/SizeDialogs.h
-    src/CanvasView.h
-    src/ToolBox.h
-    src/OptionsBar.h
-    src/ScrubField.h
-    src/BrushPicker.h
-    src/HomePage.h
-    src/ColorSwatches.h
-    src/NewDocumentDialog.h
-    src/MainWindow.h
-    src/panels/ColorPanel.h
-    src/panels/NavigatorPanel.h
-    src/panels/InfoPanel.h
-    src/panels/LayersPanel.h
-    src/panels/HistoryPanel.h
-)
+# Everything except main.cpp goes into one object library shared by the app and the dev tools.
+file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
+list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
+add_library(pepcore OBJECT ${PEP_ALL_SOURCES})
+target_include_directories(pepcore PUBLIC src)
+target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
+target_link_libraries(pepcore PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent)
 
 if(WIN32)
     set(PLATFORM_RESOURCES resources/app.rc)
 endif()
 
-add_executable(PhotoEditorPlus WIN32 ${SOURCES} ${HEADERS} resources/resources.qrc ${PLATFORM_RESOURCES})
-target_include_directories(PhotoEditorPlus PRIVATE src)
-target_compile_definitions(PhotoEditorPlus PRIVATE APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(PhotoEditorPlus PRIVATE Qt6::Widgets Qt6::Svg Qt6::Concurrent)
+add_executable(PhotoEditorPlus WIN32 src/main.cpp resources/resources.qrc ${PLATFORM_RESOURCES})
+target_link_libraries(PhotoEditorPlus PRIVATE pepcore)
 
 if(MSVC)
+    target_compile_options(pepcore PRIVATE /W4 /permissive- /utf-8)
     target_compile_options(PhotoEditorPlus PRIVATE /W4 /permissive- /utf-8)
 else()
+    target_compile_options(pepcore PRIVATE -Wall -Wextra)
     target_compile_options(PhotoEditorPlus PRIVATE -Wall -Wextra)
 endif()
 
 # Developer tool for checking .psd reading/writing (not shipped).
 option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
-    file(GLOB PEP_TOOL_SOURCES src/tools/*.cpp)
-    set(PEP_CORE_SOURCES src/Layer.cpp src/Compositor.cpp src/PsdFormat.cpp src/Document.cpp src/Document.h src/ImageOps.cpp
-        src/CanvasView.cpp src/CanvasView.h ${PEP_TOOL_SOURCES})
-    add_executable(psdtool tests/psdtool.cpp ${PEP_CORE_SOURCES})
-    target_include_directories(psdtool PRIVATE src)
-    target_link_libraries(psdtool PRIVATE Qt6::Widgets Qt6::Concurrent)
-    add_executable(layerops tests/layerops.cpp ${PEP_CORE_SOURCES})
-    target_include_directories(layerops PRIVATE src)
-    target_link_libraries(layerops PRIVATE Qt6::Widgets Qt6::Concurrent)
+    add_executable(psdtool tests/psdtool.cpp)
+    target_link_libraries(psdtool PRIVATE pepcore)
+    add_executable(layerops tests/layerops.cpp)
+    target_link_libraries(layerops PRIVATE pepcore)
 endif()

@@ -3,6 +3,7 @@
 #include "Compositor.h"
 #include "PsdFormat.h"
 
+#include <algorithm>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QImageWriter>
@@ -532,7 +533,7 @@ void Document::setSelection(const QImage& mask, const QString& historyName, bool
             for (int x = 0; x < m.width(); ++x)
                 if (line[x]) { any = true; break; }
         }
-        if (!any)
+        if (!any && !m_quickMask)
             m = QImage();
     }
     if (!m_selection.isNull())
@@ -541,6 +542,35 @@ void Document::setSelection(const QImage& mask, const QString& historyName, bool
     emit selectionChanged();
     if (record)
         pushHistory(m.isNull() ? QStringLiteral("Deselect") : historyName);
+}
+
+void Document::setQuickMask(bool on)
+{
+    if (m_quickMask == on)
+        return;
+    m_quickMask = on;
+    if (!on && !m_selection.isNull()) {
+        // A mask painted fully black means nothing is selected.
+        bool any = false;
+        for (int y = 0; y < m_selection.height() && !any; ++y) {
+            const uchar* line = m_selection.constScanLine(y);
+            for (int x = 0; x < m_selection.width(); ++x)
+                if (line[x]) { any = true; break; }
+        }
+        if (!any)
+            m_selection = QImage();
+    }
+    emit quickMaskChanged(on);
+    emit selectionChanged();
+}
+
+QImage& Document::editableSelection()
+{
+    if (m_selection.isNull()) {
+        m_selection = QImage(m_size, QImage::Format_Grayscale8);
+        m_selection.fill(255);
+    }
+    return m_selection;
 }
 
 void Document::selectAll()
@@ -645,6 +675,7 @@ void Document::resetHistory(const QString& firstStateName)
     m_history.clear();
     m_history.push_back(captureState(firstStateName));
     m_historyIndex = 0;
+    m_historySource = 0;
     emit historyChanged();
 }
 
@@ -657,10 +688,40 @@ void Document::pushHistory(const QString& name)
     m_history.resize(size_t(m_historyIndex + 1)); // drop redo steps
     m_history.push_back(captureState(name));
     // Keep the first state (so the document can always be reverted) plus the most recent steps.
-    while (int(m_history.size()) > historyLimit() + 1)
+    while (int(m_history.size()) > historyLimit() + 1) {
         m_history.erase(m_history.begin() + 1);
+        if (m_historySource >= 1)
+            m_historySource = std::max(0, m_historySource - 1);
+    }
+    if (m_historySource >= int(m_history.size()))
+        m_historySource = 0;
     m_historyIndex = int(m_history.size()) - 1;
     emit historyChanged();
+}
+
+void Document::setHistorySource(int index)
+{
+    m_historySource = std::clamp(index, 0, int(m_history.size()) - 1);
+    emit historyChanged();
+}
+
+static const Layer* findLayerById(const Layer* l, quint64 id)
+{
+    if (!l)
+        return nullptr;
+    if (l->id() == id)
+        return l;
+    for (const auto& c : l->children)
+        if (const Layer* f = findLayerById(c.get(), id))
+            return f;
+    return nullptr;
+}
+
+const Layer* Document::historySourceLayer(quint64 id) const
+{
+    if (m_historySource < 0 || m_historySource >= int(m_history.size()))
+        return nullptr;
+    return findLayerById(m_history[size_t(m_historySource)].root.get(), id);
 }
 
 void Document::undo()

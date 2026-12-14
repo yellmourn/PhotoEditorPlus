@@ -1,0 +1,81 @@
+#pragma once
+
+#include "tools/Tool.h"
+
+#include <QImage>
+#include <QRandomGenerator>
+
+#include <map>
+#include <memory>
+#include <vector>
+
+// One brush engine for every brush-based tool: Brush, Pencil, Eraser, Background
+// Eraser, Color Replacement, Mixer Brush, Clone/Pattern Stamp, Healing, Spot
+// Healing, History Brush, Blur, Sharpen, Smudge, Dodge, Burn and Sponge.
+// Dabs follow the tip shape and Brush Settings dynamics; most tools build a
+// coverage mask for the stroke and blend a per-tool "target" into the layer.
+class PaintTool : public Tool
+{
+public:
+    PaintTool(CanvasView* view, ToolSettings* settings, ToolId kind);
+    void press(const ToolEvent& e) override;
+    void move(const ToolEvent& e) override;
+    void release(const ToolEvent& e) override;
+    bool key(QKeyEvent* e) override;
+    void paintOverlay(QPainter& p) override;
+    QCursor cursor() const override;
+    bool hidesCursor() const override { return true; }
+    void deactivate() override;
+    bool isBusy() const override { return m_painting; }
+
+    BrushParams& params() const;
+    static QString historyName(ToolId kind);
+    static BrushParams& paramsFor(ToolSettings* settings, ToolId kind); // with per-tool defaults
+
+private:
+    bool smudgeLike() const { return m_kind == ToolId::Smudge || m_kind == ToolId::MixerBrush; }
+    bool usesTip() const;
+    void beginStroke(const ToolEvent& e);
+    void strokeTo(const QPointF& p, qreal pressure);
+    void dab(const QPointF& center, qreal pressure);
+    void stamp(const QPointF& c, double radius, double angle, double roundness, float flow, const QColor& color);
+    void smudgeDab(const QPointF& c, double radius, float strength);
+    float tipValue(double u, double v, double radius) const;
+    void composite(QRect layerRect);
+    void endStroke();
+    void prepareSource();
+    QRgb sourceAt(int lx, int ly) const;
+    void updateQuickMask(const QRect& layerRect);
+    const QImage& sampledTip(int diameter) const;
+
+    ToolId m_kind;
+    bool m_painting = false;
+    Layer* m_layer = nullptr;
+    std::shared_ptr<Layer> m_quickMaskLayer;   // Quick Mask: paints the selection instead
+    QImage m_base;                  // layer pixels before the stroke
+    std::vector<float> m_mask;      // stroke coverage per layer pixel
+    QImage m_colorBuf;              // per-pixel colour when colour dynamics are on
+    QImage m_source;                // clone / history / blur / sharpen source, layer coordinates
+    QPoint m_sourceOffset;          // clone: source = pixel + offset (layer coordinates)
+    QPointF m_cloneSource{-1e9, -1e9}; // Alt+click point (document coordinates)
+    QPointF m_cloneAnchor{-1e9, -1e9}; // first stroke start after setting the source
+    bool m_cloneSourceSet = false;
+    QPointF m_last;
+    QPointF m_smoothPos;
+    qreal m_lastPressure = 1;
+    double m_carry = 0;
+    int m_dabIndex = 0;
+    QRect m_dirty;
+    QRect m_strokeBounds;
+    QPointF m_hover{-1e9, -1e9};
+    QPointF m_lastStrokeEnd{-1e9, -1e9};
+    QColor m_color;
+    QRgb m_sample = 0;              // colour sampled for background eraser / colour replacement
+    bool m_sampled = false;
+    std::vector<float> m_smudgeBuf; // smudge / mixer carried paint (premultiplied RGBA)
+    int m_smudgeR = 0;
+    float m_reservoir = 1.f;        // mixer: paint left in the brush
+    QRandomGenerator m_rng{1234};
+    mutable std::map<int, QImage> m_tipCache;
+    mutable const void* m_tipCacheKey = nullptr;
+};

@@ -18,6 +18,8 @@ namespace ImageOps {
 // ---- painting helpers (layer must cover the canvas)
 void fillLayer(Layer* layer, const QImage& docMask, const QColor& color, double opacity, Document* doc);
 void drawOverLayer(Layer* layer, const QImage& docImage, double opacity, Document* doc);
+// Like fillLayer, but the mask alone decides where paint goes (the selection is ignored).
+void fillLayerMasked(Layer* layer, const QImage& docMask, const QColor& color, double opacity, const QSize& docSize);
 
 // ---- edit menu
 bool fillSelection(Document* doc, const QColor& color, double opacity, const QString& historyName);

@@ -114,6 +114,29 @@ void fillLayer(Layer* layer, const QImage& docMask, const QColor& color, double 
     }
 }
 
+void fillLayerMasked(Layer* layer, const QImage& docMask, const QColor& color, double opacity, const QSize& docSize)
+{
+    const QPoint off = layer->offset;
+    const int cr = color.red(), cg = color.green(), cb = color.blue();
+    for (int dy = 0; dy < docSize.height(); ++dy) {
+        const int ly = dy - off.y();
+        if (ly < 0 || ly >= layer->image.height())
+            continue;
+        const uchar* m = docMask.constScanLine(dy);
+        QRgb* o = reinterpret_cast<QRgb*>(layer->image.scanLine(ly));
+        for (int dx = 0; dx < docSize.width(); ++dx) {
+            const int lx = dx - off.x();
+            if (!m[dx] || lx < 0 || lx >= layer->image.width())
+                continue;
+            const float a = float(m[dx] / 255.0 * opacity);
+            const QRgb p = o[lx];
+            const float k = 1.f - a;
+            o[lx] = qRgba(int(cr * a + qRed(p) * k + 0.5f), int(cg * a + qGreen(p) * k + 0.5f),
+                          int(cb * a + qBlue(p) * k + 0.5f), int(255 * a + qAlpha(p) * k + 0.5f));
+        }
+    }
+}
+
 void drawOverLayer(Layer* layer, const QImage& src, double opacity, Document* doc)
 {
     const QPoint off = layer->offset;

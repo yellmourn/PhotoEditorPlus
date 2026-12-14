@@ -1,7 +1,8 @@
 #include "CanvasView.h"
 #include "Document.h"
 #include "ToolSettings.h"
-#include "tools/BrushTool.h"
+#include "tools/PaintTool.h"
+#include "tools/RetouchTools.h"
 #include "tools/TransformTool.h"
 #include "tools/CropTool.h"
 #include "tools/FillTools.h"
@@ -65,6 +66,10 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     connect(doc, &Document::imageChanged, viewport(), qOverload<>(&QWidget::update));
     connect(doc, &Document::selectionChanged, this, &CanvasView::rebuildSelectionPath);
+    connect(doc, &Document::selectionPixelsChanged, this, [this](const QRect& r) {
+        updateQuickMaskOverlay(r);
+        viewport()->update();
+    });
     connect(doc, &Document::sizeChanged, this, [this] {
         updateScrollBars();
         viewport()->update();
@@ -101,11 +106,33 @@ Tool* CanvasView::currentTool()
     case ToolId::RectMarquee: t = std::make_unique<MarqueeTool>(this, m_settings); break;
     case ToolId::Lasso: t = std::make_unique<LassoTool>(this, m_settings); break;
     case ToolId::Crop: t = std::make_unique<CropTool>(this, m_settings); break;
-    case ToolId::Brush: t = std::make_unique<BrushTool>(this, m_settings, false); break;
-    case ToolId::Eraser: t = std::make_unique<BrushTool>(this, m_settings, true); break;
+    case ToolId::Brush:
+    case ToolId::Eraser:
+    case ToolId::Pencil:
+    case ToolId::ColorReplace:
+    case ToolId::MixerBrush:
+    case ToolId::BgEraser:
+    case ToolId::CloneStamp:
+    case ToolId::PatternStamp:
+    case ToolId::SpotHeal:
+    case ToolId::Heal:
+    case ToolId::HistoryBrush:
+    case ToolId::Blur:
+    case ToolId::Sharpen:
+    case ToolId::Smudge:
+    case ToolId::Dodge:
+    case ToolId::Burn:
+    case ToolId::Sponge: t = std::make_unique<PaintTool>(this, m_settings, m_tool); break;
+    case ToolId::MagicEraser: t = std::make_unique<MagicEraserTool>(this, m_settings); break;
+    case ToolId::RedEye: t = std::make_unique<RedEyeTool>(this, m_settings); break;
+    case ToolId::Patch: t = std::make_unique<PatchTool>(this, m_settings); break;
     case ToolId::PaintBucket: t = std::make_unique<BucketTool>(this, m_settings); break;
     case ToolId::Gradient: t = std::make_unique<GradientTool>(this, m_settings); break;
     case ToolId::Transform: t = std::make_unique<TransformTool>(this, m_settings); break;
+    case ToolId::PolyLasso: t = std::make_unique<PolygonLassoTool>(this, m_settings, false); break;
+    case ToolId::MagneticLasso: t = std::make_unique<PolygonLassoTool>(this, m_settings, true); break;
+    case ToolId::MagicWand: t = std::make_unique<MagicWandTool>(this, m_settings); break;
+    case ToolId::QuickSelect: t = std::make_unique<QuickSelectTool>(this, m_settings); break;
     default: return nullptr;
     }
     Tool* raw = t.get();
@@ -141,9 +168,38 @@ ToolEvent CanvasView::makeEvent(const QPointF& viewPos, Qt::KeyboardModifiers mo
     return e;
 }
 
+void CanvasView::updateQuickMaskOverlay(const QRect& rect)
+{
+    if (!m_doc || !m_doc->quickMask()) {
+        m_quickMaskOverlay = QImage();
+        return;
+    }
+    if (m_quickMaskOverlay.size() != m_doc->size()) {
+        m_quickMaskOverlay = QImage(m_doc->size(), QImage::Format_ARGB32_Premultiplied);
+        m_quickMaskOverlay.fill(Qt::transparent);
+    }
+    const QImage& sel = m_doc->selection();
+    const QRect r = (rect.isNull() ? QRect(QPoint(0, 0), m_doc->size()) : rect) & QRect(QPoint(0, 0), m_doc->size());
+    for (int y = r.top(); y <= r.bottom(); ++y) {
+        QRgb* o = reinterpret_cast<QRgb*>(m_quickMaskOverlay.scanLine(y));
+        const uchar* s = sel.isNull() ? nullptr : sel.constScanLine(y);
+        for (int x = r.left(); x <= r.right(); ++x) {
+            // Masked (unselected) areas get a 50% red tint.
+            const int a = s ? (255 - s[x]) / 2 : 0;
+            o[x] = qRgba(a, 0, 0, a);
+        }
+    }
+}
+
 void CanvasView::rebuildSelectionPath()
 {
     m_selectionPath = QPainterPath();
+    updateQuickMaskOverlay(QRect());
+    if (m_doc && m_doc->quickMask()) {
+        m_antsTimer->stop();
+        viewport()->update();
+        return;
+    }
     if (m_doc && m_doc->hasSelection()) {
         // Outline of the pixels that are at least half selected.
         const QImage& sel = m_doc->selection();
@@ -382,6 +438,11 @@ void CanvasView::paintEvent(QPaintEvent* event)
                 p.drawLine(QPointF(target.left(), vy), QPointF(target.right(), vy));
             }
         }
+    }
+
+    if (!m_quickMaskOverlay.isNull() && !target.isEmpty()) {
+        const QRectF src((target.topLeft() - o) / m_zoom, target.size() / m_zoom);
+        p.drawImage(target, m_quickMaskOverlay, src);
     }
 
     // Marching ants around the selection.

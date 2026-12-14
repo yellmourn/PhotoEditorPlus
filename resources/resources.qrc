@@ -31,6 +31,22 @@
         <file>icons/eraser-magic.svg</file>
         <file>icons/lasso-magnetic.svg</file>
         <file>icons/lasso-polygon.svg</file>
+        <file>icons/quick-select.svg</file>
+        <file>icons/magic-wand.svg</file>
+        <file>icons/brush-settings.svg</file>
+        <file>icons/sponge.svg</file>
+        <file>icons/burn.svg</file>
+        <file>icons/dodge.svg</file>
+        <file>icons/smudge.svg</file>
+        <file>icons/sharpen.svg</file>
+        <file>icons/blur.svg</file>
+        <file>icons/history-brush.svg</file>
+        <file>icons/red-eye.svg</file>
+        <file>icons/patch.svg</file>
+        <file>icons/heal.svg</file>
+        <file>icons/spot-heal.svg</file>
+        <file>icons/pattern-stamp.svg</file>
+        <file>icons/clone-stamp.svg</file>
         <file>icons/marquee-col.svg</file>
         <file>icons/marquee-ellipse.svg</file>
         <file>icons/marquee-row.svg</file>

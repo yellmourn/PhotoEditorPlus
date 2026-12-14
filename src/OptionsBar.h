@@ -31,13 +31,16 @@ signals:
     void transformValuesEdited(double x, double y, double w, double h, double angle);
     void transformCommitRequested();
     void transformCancelRequested();
+    void selectAndMaskRequested();
+    void brushSettingsRequested();
 
 private:
     QWidget* page(ToolId id);
     QWidget* buildZoomPage(bool zoomTool);
     QWidget* buildEyedropperPage();
-    QWidget* buildBrushPage(bool eraser);
-    QWidget* buildSelectionPage(bool marquee);
+    QWidget* buildBrushPage(ToolId id);
+    QWidget* buildRetouchClickPage(ToolId id);
+    QWidget* buildSelectionPage(int kind); // 0 marquee, 1 lasso, 2 polygonal, 3 magnetic, 4 wand, 5 quick
     QWidget* buildMovePage();
     QWidget* buildCropPage();
     QWidget* buildBucketPage();

@@ -83,6 +83,13 @@ public:
     void deselect();
     void reselect();
     void invertSelection();
+    // Quick Mask: the selection is shown as a red overlay and painted with the brush.
+    bool quickMask() const { return m_quickMask; }
+    void setQuickMask(bool on);
+    // Quick Mask painting: edit the selection pixels in place (no history step), then
+    // call selectionPixelsEdited for the changed rectangle.
+    QImage& editableSelection();
+    void selectionPixelsEdited(const QRect& rect) { emit selectionPixelsChanged(rect); }
     uchar selectionAt(int x, int y) const
     {
         return m_selection.isNull() ? 255 : m_selection.constScanLine(y)[x];
@@ -110,6 +117,11 @@ public:
     int historyIndex() const { return m_historyIndex; }
     const std::vector<HistoryEntry>& history() const { return m_history; }
     static int historyLimit();
+    // History Brush source state (the first state unless chosen in the History panel).
+    int historySource() const { return m_historySource; }
+    void setHistorySource(int index);
+    // The layer with this id as it was in the source state (nullptr if it didn't exist).
+    const Layer* historySourceLayer(quint64 id) const;
 
 signals:
     void modifiedChanged(bool modified);
@@ -117,6 +129,8 @@ signals:
     void layersChanged();
     void activeLayerChanged(Layer* layer);
     void selectionChanged();
+    void selectionPixelsChanged(const QRect& rect);
+    void quickMaskChanged(bool on);
     void sizeChanged();
     void historyChanged();
 
@@ -137,6 +151,8 @@ private:
     double m_dpi = 72.0;
     QImage m_selection;
     QImage m_lastSelection;
+    bool m_quickMask = false;
+    int m_historySource = 0;
     std::vector<HistoryEntry> m_history;
     int m_historyIndex = -1;
 };

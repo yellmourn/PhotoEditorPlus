@@ -1,0 +1,250 @@
+#include "tools/RetouchTools.h"
+
+#include "CanvasView.h"
+#include "Document.h"
+#include "Layer.h"
+#include "RetouchOps.h"
+#include "SelectOps.h"
+
+#include <QPainter>
+#include <QPainterPath>
+
+#include <algorithm>
+#include <cmath>
+
+// ------------------------------------------------------------------ magic eraser
+
+void MagicEraserTool::press(const ToolEvent& e)
+{
+    if (e.button != Qt::LeftButton)
+        return;
+    Document* d = doc();
+    Layer* layer = ToolUtil::paintableLayer(m_view, d);
+    if (!layer)
+        return;
+    const QPoint pt(int(std::floor(e.pos.x())), int(std::floor(e.pos.y())));
+    if (!QRect(QPoint(0, 0), d->size()).contains(pt))
+        return;
+    ToolUtil::ensureCoversCanvas(layer, d->size());
+    if (layer->isBackground) {
+        layer->isBackground = false;
+        layer->name = "Layer 0";
+    }
+    const QImage src = SelectOps::samplingImage(d, m_settings->sampleAllLayers);
+    QImage mask = SelectOps::floodMask(src, pt, m_settings->tolerance, m_settings->contiguous, m_settings->antiAlias);
+    const float opacity = m_settings->fillOpacity / 100.f;
+    QImage img = layer->image.copy();
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb* px = reinterpret_cast<QRgb*>(img.scanLine(y));
+        const int dy = y + layer->offset.y();
+        if (dy < 0 || dy >= mask.height())
+            continue;
+        const uchar* m = mask.constScanLine(dy);
+        for (int x = 0; x < img.width(); ++x) {
+            const int dx = x + layer->offset.x();
+            if (dx < 0 || dx >= mask.width() || !m[dx])
+                continue;
+            const float k = 1.f - m[dx] / 255.f * opacity * d->selectionAt(dx, dy) / 255.f;
+            const QRgb p = px[x];
+            px[x] = qRgba(int(qRed(p) * k + 0.5f), int(qGreen(p) * k + 0.5f), int(qBlue(p) * k + 0.5f),
+                          int(qAlpha(p) * k + 0.5f));
+        }
+    }
+    layer->image = img;
+    d->commit("Magic Eraser");
+}
+
+// ------------------------------------------------------------------ red eye
+
+void RedEyeTool::press(const ToolEvent& e)
+{
+    if (e.button != Qt::LeftButton)
+        return;
+    Document* d = doc();
+    Layer* layer = ToolUtil::paintableLayer(m_view, d);
+    if (!layer)
+        return;
+    ToolUtil::ensureCoversCanvas(layer, d->size());
+    QImage img = layer->image.copy();
+    const QPoint c = QPoint(int(std::floor(e.pos.x())), int(std::floor(e.pos.y()))) - layer->offset;
+    // Look in an area that scales with the image, find the red blob around the click.
+    const int r = std::max(12, std::min(d->width(), d->height()) / 25);
+    const QRect area = QRect(c.x() - r, c.y() - r, 2 * r + 1, 2 * r + 1) & img.rect();
+    auto redness = [](QRgb p) {
+        const int a = qAlpha(p);
+        if (!a)
+            return 0.f;
+        const float rr = qRed(p), g = qGreen(p), b = qBlue(p);
+        return std::max(0.f, rr - std::max(g, b)) / std::max(1.f, rr);
+    };
+    const float pupil = 0.15f + (100 - m_settings->redEyePupil) / 100.f * 0.35f;
+    const float darken = m_settings->redEyeDarken / 100.f;
+    int changed = 0;
+    for (int y = area.top(); y <= area.bottom(); ++y) {
+        QRgb* px = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = area.left(); x <= area.right(); ++x) {
+            const float red = redness(px[x]);
+            const double dist = std::hypot(x - c.x(), y - c.y()) / r;
+            if (red < pupil || dist > 1.0)
+                continue;
+            const float w = std::clamp((red - pupil) / 0.15f, 0.f, 1.f) * float(std::clamp((1.0 - dist) * 4, 0.0, 1.0))
+                * d->selectionAt(x + layer->offset.x(), y + layer->offset.y()) / 255.f;
+            const QRgb p = px[x];
+            // Replace red with the average of green and blue, then darken.
+            const int gb = (qGreen(p) + qBlue(p)) / 2;
+            const int nr = int(gb * (1 - darken * 0.6f)), ng = int(qGreen(p) * (1 - darken * 0.6f)),
+                      nb = int(qBlue(p) * (1 - darken * 0.6f));
+            px[x] = qRgba(int(qRed(p) + (nr - qRed(p)) * w), int(qGreen(p) + (ng - qGreen(p)) * w),
+                          int(qBlue(p) + (nb - qBlue(p)) * w), qAlpha(p));
+            ++changed;
+        }
+    }
+    if (!changed) {
+        status("No red eye found here. Click on the centre of the eye.");
+        return;
+    }
+    layer->image = img;
+    d->commit("Red Eye");
+}
+
+// ------------------------------------------------------------------ patch
+
+void PatchTool::press(const ToolEvent& e)
+{
+    if (e.button != Qt::LeftButton)
+        return;
+    Document* d = doc();
+    const QPoint pt(int(std::floor(e.pos.x())), int(std::floor(e.pos.y())));
+    const bool inside = d->hasSelection() && QRect(QPoint(0, 0), d->size()).contains(pt) && d->selectionAt(pt.x(), pt.y()) >= 128
+        && e.modifiers == Qt::NoModifier;
+    if (inside) {
+        m_mode = Dragging;
+        m_start = m_current = e.pos;
+        return;
+    }
+    m_mode = Drawing;
+    m_points.clear();
+    m_points << e.pos;
+    m_selMode = ToolUtil::modeFromModifiers(e.modifiers, SelectionMode::New);
+}
+
+void PatchTool::move(const ToolEvent& e)
+{
+    if (m_mode == Drawing) {
+        if (QLineF(m_points.back(), e.pos).length() * m_view->zoom() >= 1.5)
+            m_points << e.pos;
+        updateView();
+    } else if (m_mode == Dragging) {
+        m_current = e.pos;
+        updateView();
+    }
+}
+
+void PatchTool::release(const ToolEvent& e)
+{
+    Document* d = doc();
+    if (m_mode == Drawing) {
+        m_mode = Idle;
+        m_points << e.pos;
+        if (m_points.size() < 3) {
+            d->deselect();
+            updateView();
+            return;
+        }
+        QPainterPath path;
+        path.addPolygon(m_points);
+        path.closeSubpath();
+        QImage m(d->size(), QImage::Format_Grayscale8);
+        m.fill(0);
+        QPainter p(&m);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillPath(path, Qt::white);
+        p.end();
+        d->setSelection(ToolUtil::combineSelection(d->selection(), m, m_selMode), "Patch Selection");
+        m_points.clear();
+        updateView();
+        return;
+    }
+    if (m_mode != Dragging)
+        return;
+    m_mode = Idle;
+    m_current = e.pos;
+    const QPoint delta = (m_current - m_start).toPoint();
+    if (delta.manhattanLength() < 1) {
+        updateView();
+        return;
+    }
+    Layer* layer = ToolUtil::paintableLayer(m_view, d);
+    if (!layer)
+        return;
+    ToolUtil::ensureCoversCanvas(layer, d->size());
+    const QImage base = layer->image;
+    const QPoint off = layer->offset;
+    const QImage& sel = d->selection();
+    // Source mode: the selected area gets pixels from where it was dragged to.
+    // Destination mode: the dragged-to area gets the selected pixels.
+    const bool source = m_settings->patchMode == 0;
+    QImage moved(d->size(), QImage::Format_Grayscale8);
+    moved.fill(0);
+    {
+        QPainter p(&moved);
+        p.drawImage(delta, sel);
+    }
+    const QImage& target = source ? sel : moved;
+    const QPoint srcOff = source ? delta : -delta; // target pixel + srcOff = where to copy from
+    std::vector<float> mask(size_t(base.width()) * base.height(), 0.f);
+    QRect bounds;
+    for (int y = 0; y < base.height(); ++y)
+        for (int x = 0; x < base.width(); ++x) {
+            const QPoint dp = QPoint(x, y) + off;
+            if (!target.rect().contains(dp))
+                continue;
+            const uchar v = target.constScanLine(dp.y())[dp.x()];
+            if (v) {
+                mask[size_t(y) * base.width() + x] = v / 255.f;
+                bounds |= QRect(x, y, 1, 1);
+            }
+        }
+    if (bounds.isEmpty())
+        return;
+    QImage src = base.copy();
+    for (int y = bounds.top(); y <= bounds.bottom(); ++y) {
+        QRgb* o = reinterpret_cast<QRgb*>(src.scanLine(y));
+        for (int x = bounds.left(); x <= bounds.right(); ++x) {
+            const QPoint s(x + srcOff.x(), y + srcOff.y());
+            if (base.rect().contains(s))
+                o[x] = base.pixel(s);
+        }
+    }
+    QImage out = base.copy();
+    RetouchOps::heal(out, base, src, mask, bounds);
+    layer->image = out;
+    d->commit("Patch Tool");
+    if (!source)
+        d->setSelection(moved, "Patch Selection", false);
+    updateView();
+}
+
+void PatchTool::paintOverlay(QPainter& p)
+{
+    if (m_mode == Drawing && m_points.size() > 1) {
+        QPainterPath path;
+        path.moveTo(m_view->imageToView(m_points.front()));
+        for (int i = 1; i < m_points.size(); ++i)
+            path.lineTo(m_view->imageToView(m_points[i]));
+        p.setPen(QPen(Qt::white, 1));
+        p.drawPath(path);
+        QPen dash(Qt::black, 1, Qt::CustomDashLine);
+        dash.setDashPattern({4, 4});
+        p.setPen(dash);
+        p.drawPath(path);
+    } else if (m_mode == Dragging) {
+        // Show the selection's outline box where it would land.
+        const QRect b = doc()->selectionBounds();
+        const QPointF delta = m_current - m_start;
+        const QRectF r(m_view->imageToView(QPointF(b.topLeft()) + delta), m_view->imageToView(QPointF(b.bottomRight() + QPoint(1, 1)) + delta));
+        p.setPen(QPen(Qt::white, 1, Qt::DashLine));
+        p.setBrush(QColor(255, 255, 255, 30));
+        p.drawRect(r);
+    }
+}

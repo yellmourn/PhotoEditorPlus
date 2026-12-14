@@ -1,6 +1,7 @@
 #include "ColorSwatches.h"
 
-#include <QColorDialog>
+#include "dialogs/ColorPickerDialog.h"
+#include "SwatchLibrary.h"
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -95,10 +96,16 @@ void ColorSwatches::mousePressEvent(QMouseEvent* event)
     } else if (resetRect().contains(pos)) {
         reset();
     } else if (fgRect().contains(pos)) {
-        const QColor c = QColorDialog::getColor(m_fg, this, "Color Picker (Foreground Color)");
+        bool add = false;
+        const QColor c = ColorPickerDialog::getColor(m_fg, this, "Color Picker (Foreground Color)", &add);
+        if (c.isValid() && add)
+            SwatchLibrary::instance()->add(c);
         setForeground(c);
     } else if (bgRect().contains(pos)) {
-        const QColor c = QColorDialog::getColor(m_bg, this, "Color Picker (Background Color)");
+        bool add = false;
+        const QColor c = ColorPickerDialog::getColor(m_bg, this, "Color Picker (Background Color)", &add);
+        if (c.isValid() && add)
+            SwatchLibrary::instance()->add(c);
         setBackground(c);
     }
 }

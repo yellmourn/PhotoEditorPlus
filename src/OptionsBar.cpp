@@ -2,6 +2,8 @@
 
 #include "BrushPicker.h"
 #include "ScrubField.h"
+#include "Patterns.h"
+#include "tools/PaintTool.h"
 #include "ToolSettings.h"
 
 #include <QTimer>
@@ -130,6 +132,26 @@ static QCheckBox* boolControl(QWidget* parent, const QString& label, bool* value
     return c;
 }
 
+// A labelled drop-down bound to an int setting.
+static QWidget* comboControl(QWidget* parent, const QString& label, const QStringList& items, int* value,
+                             std::vector<std::function<void()>>& refreshers)
+{
+    auto* w = new QWidget(parent);
+    auto* lay = new QHBoxLayout(w);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(4);
+    if (!label.isEmpty())
+        lay->addWidget(new QLabel(label, w));
+    auto* c = new QComboBox(w);
+    c->setFocusPolicy(Qt::NoFocus);
+    c->addItems(items);
+    c->setCurrentIndex(*value);
+    QObject::connect(c, &QComboBox::currentIndexChanged, parent, [value](int i) { *value = i; });
+    refreshers.push_back([c, value] { QSignalBlocker b(c); c->setCurrentIndex(*value); });
+    lay->addWidget(c);
+    return w;
+}
+
 QWidget* OptionsBar::buildZoomPage(bool zoomTool)
 {
     auto* w = new QWidget(this);
@@ -169,32 +191,172 @@ QWidget* OptionsBar::buildEyedropperPage()
     return w;
 }
 
-QWidget* OptionsBar::buildBrushPage(bool eraser)
+QWidget* OptionsBar::buildBrushPage(ToolId id)
 {
-    BrushParams& bp = eraser ? m_settings->eraser : m_settings->brush;
+    BrushParams& bp = PaintTool::paramsFor(m_settings, id);
     auto* w = new QWidget(this);
     auto* lay = rowLayout(w);
     lay->setSpacing(8);
     auto* picker = new BrushPicker(&bp, w);
     lay->addWidget(picker);
     m_refreshers.push_back([picker] { picker->refresh(); });
+    auto* settingsBtn = new QToolButton(w);
+    settingsBtn->setIcon(QIcon(":/icons/brush-settings.svg"));
+    settingsBtn->setIconSize(QSize(18, 18));
+    settingsBtn->setToolTip("Brush Settings panel (F5)");
+    settingsBtn->setAutoRaise(true);
+    settingsBtn->setFocusPolicy(Qt::NoFocus);
+    connect(settingsBtn, &QToolButton::clicked, this, &OptionsBar::brushSettingsRequested);
+    lay->addWidget(settingsBtn);
     lay->addWidget(vline(w));
     lay->addSpacing(4);
-    lay->addWidget(intControl(w, "Opacity:", 1, 100, "%", &bp.opacity, true, m_refreshers));
-    lay->addWidget(toggleButton(w, ":/icons/pressure-opacity.svg",
-                                "Pen pressure controls opacity (pressing harder makes the paint stronger)",
-                                &m_settings->pressureOpacity, m_refreshers));
-    lay->addSpacing(6);
-    lay->addWidget(intControl(w, "Flow:", 1, 100, "%", &bp.flow, true, m_refreshers));
-    lay->addSpacing(6);
-    lay->addWidget(toggleButton(w, ":/icons/pressure-size.svg",
-                                "Pen pressure controls size (pressing harder makes the brush bigger)",
-                                &m_settings->pressureSize, m_refreshers));
+    auto opacity = [&](const QString& label) {
+        lay->addWidget(intControl(w, label, 1, 100, "%", &bp.opacity, true, m_refreshers));
+    };
+    auto flow = [&] {
+        lay->addSpacing(6);
+        lay->addWidget(intControl(w, "Flow:", 1, 100, "%", &bp.flow, true, m_refreshers));
+    };
+    auto pressureOpacity = [&] {
+        lay->addWidget(toggleButton(w, ":/icons/pressure-opacity.svg",
+                                    "Pen pressure controls opacity (pressing harder makes the paint stronger)",
+                                    &m_settings->pressureOpacity, m_refreshers));
+    };
+    auto pressureSize = [&] {
+        lay->addSpacing(6);
+        lay->addWidget(toggleButton(w, ":/icons/pressure-size.svg",
+                                    "Pen pressure controls size (pressing harder makes the brush bigger)",
+                                    &m_settings->pressureSize, m_refreshers));
+    };
+    const QStringList sampling{"Continuous", "Once", "Background Swatch"};
+    QString hint;
+    switch (id) {
+    case ToolId::Brush:
+    case ToolId::Pencil:
+    case ToolId::Eraser:
+        opacity("Opacity:");
+        pressureOpacity();
+        if (id != ToolId::Pencil)
+            flow();
+        lay->addSpacing(6);
+        lay->addWidget(intControl(w, "Smoothing:", 0, 100, "%", &m_settings->dyn.smoothing, true, m_refreshers));
+        pressureSize();
+        break;
+    case ToolId::MixerBrush:
+        lay->addWidget(boolControl(w, "Load after each stroke", &m_settings->mixerLoadEach, m_refreshers));
+        lay->addWidget(boolControl(w, "Clean", &m_settings->mixerClean, m_refreshers));
+        lay->addWidget(intControl(w, "Wet:", 0, 100, "%", &m_settings->mixerWet, true, m_refreshers));
+        lay->addWidget(intControl(w, "Load:", 1, 100, "%", &m_settings->mixerLoad, true, m_refreshers));
+        lay->addWidget(intControl(w, "Mix:", 0, 100, "%", &m_settings->mixerMix, true, m_refreshers));
+        flow();
+        pressureSize();
+        break;
+    case ToolId::ColorReplace:
+        lay->addWidget(comboControl(w, "Mode:", {"Hue", "Saturation", "Luminosity", "Color"}, &m_settings->replaceMode,
+                                    m_refreshers));
+        lay->addWidget(comboControl(w, "Sampling:", sampling, &m_settings->replaceSampling, m_refreshers));
+        lay->addWidget(intControl(w, "Tolerance:", 1, 100, "%", &m_settings->replaceTolerance, true, m_refreshers));
+        pressureSize();
+        break;
+    case ToolId::BgEraser:
+        lay->addWidget(comboControl(w, "Sampling:", sampling, &m_settings->bgEraseSampling, m_refreshers));
+        lay->addWidget(intControl(w, "Tolerance:", 1, 100, "%", &m_settings->bgEraseTolerance, true, m_refreshers));
+        lay->addWidget(boolControl(w, "Protect Foreground Color", &m_settings->protectForeground, m_refreshers));
+        pressureSize();
+        break;
+    case ToolId::CloneStamp:
+    case ToolId::Heal:
+        if (id == ToolId::CloneStamp) {
+            opacity("Opacity:");
+            pressureOpacity();
+            flow();
+        }
+        lay->addSpacing(6);
+        lay->addWidget(boolControl(w, "Aligned", &m_settings->cloneAligned, m_refreshers));
+        lay->addWidget(boolControl(w, "Sample All Layers", &m_settings->cloneSampleAll, m_refreshers));
+        hint = "Alt-click to set the source, then paint.";
+        break;
+    case ToolId::PatternStamp: {
+        opacity("Opacity:");
+        pressureOpacity();
+        flow();
+        lay->addSpacing(6);
+        QStringList names;
+        for (const auto& pt : Patterns::all())
+            names << pt.name;
+        lay->addWidget(comboControl(w, "Pattern:", names, &m_settings->pattern, m_refreshers));
+        lay->addWidget(boolControl(w, "Aligned", &m_settings->patternAligned, m_refreshers));
+        break;
+    }
+    case ToolId::SpotHeal:
+        lay->addWidget(comboControl(w, "Type:", {"Content-Aware", "Proximity Match"}, &m_settings->spotHealType,
+                                    m_refreshers));
+        hint = "Paint over a spot or blemish to remove it.";
+        break;
+    case ToolId::HistoryBrush:
+        opacity("Opacity:");
+        pressureOpacity();
+        flow();
+        hint = "Paints back the image as it was in the History source state (set in the History panel).";
+        break;
+    case ToolId::Blur:
+    case ToolId::Sharpen:
+        opacity("Strength:");
+        pressureOpacity();
+        break;
+    case ToolId::Smudge:
+        opacity("Strength:");
+        pressureOpacity();
+        lay->addWidget(boolControl(w, "Finger Painting", &m_settings->fingerPainting, m_refreshers));
+        break;
+    case ToolId::Dodge:
+    case ToolId::Burn:
+        lay->addWidget(comboControl(w, "Range:", {"Shadows", "Midtones", "Highlights"}, &m_settings->toneRange, m_refreshers));
+        opacity("Exposure:");
+        pressureOpacity();
+        lay->addWidget(boolControl(w, "Protect Tones", &m_settings->protectTones, m_refreshers));
+        break;
+    case ToolId::Sponge:
+        lay->addWidget(comboControl(w, "Mode:", {"Desaturate", "Saturate"}, &m_settings->spongeMode, m_refreshers));
+        opacity("Flow:");
+        pressureOpacity();
+        break;
+    default:
+        opacity("Opacity:");
+        break;
+    }
+    if (!hint.isEmpty())
+        lay->addWidget(hintLabel(hint, w));
     lay->addStretch();
     return w;
 }
 
-QWidget* OptionsBar::buildSelectionPage(bool marquee)
+QWidget* OptionsBar::buildRetouchClickPage(ToolId id)
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(10);
+    if (id == ToolId::MagicEraser) {
+        lay->addWidget(intControl(w, "Tolerance:", 0, 255, "", &m_settings->tolerance, false, m_refreshers));
+        lay->addWidget(boolControl(w, "Anti-alias", &m_settings->antiAlias, m_refreshers));
+        lay->addWidget(boolControl(w, "Contiguous", &m_settings->contiguous, m_refreshers));
+        lay->addWidget(boolControl(w, "Sample All Layers", &m_settings->sampleAllLayers, m_refreshers));
+        lay->addWidget(intControl(w, "Opacity:", 1, 100, "%", &m_settings->fillOpacity, true, m_refreshers));
+        lay->addWidget(hintLabel("Click a colour to erase it (and similar colours) to transparency.", w));
+    } else if (id == ToolId::RedEye) {
+        lay->addWidget(intControl(w, "Pupil Size:", 1, 100, "%", &m_settings->redEyePupil, true, m_refreshers));
+        lay->addWidget(intControl(w, "Darken Amount:", 1, 100, "%", &m_settings->redEyeDarken, true, m_refreshers));
+        lay->addWidget(hintLabel("Click the centre of a red eye.", w));
+    } else {
+        lay->addWidget(comboControl(w, "Patch:", {"Source", "Destination"}, &m_settings->patchMode, m_refreshers));
+        lay->addWidget(hintLabel("Draw around an area, then drag it. Source: fill it from where you drag to. "
+                                 "Destination: copy it to where you drag.", w));
+    }
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildSelectionPage(int kind)
 {
     auto* w = new QWidget(this);
     auto* lay = rowLayout(w);
@@ -219,10 +381,12 @@ QWidget* OptionsBar::buildSelectionPage(bool marquee)
     m_refreshers.push_back([this, group] { group->button(int(m_settings->selectionMode))->setChecked(true); });
 
     lay->addSpacing(10);
-    lay->addWidget(intControl(w, "Feather:", 0, 250, " px", &m_settings->feather, false, m_refreshers));
-    lay->addWidget(boolControl(w, "Anti-alias", &m_settings->antiAlias, m_refreshers));
+    if (kind != 4 && kind != 5)
+        lay->addWidget(intControl(w, "Feather:", 0, 250, " px", &m_settings->feather, false, m_refreshers));
+    if (kind != 5)
+        lay->addWidget(boolControl(w, "Anti-alias", &m_settings->antiAlias, m_refreshers));
 
-    if (marquee) {
+    if (kind == 0) {
         lay->addSpacing(10);
         lay->addWidget(new QLabel("Shape:", w));
         auto* shape = new QComboBox(w);
@@ -233,10 +397,33 @@ QWidget* OptionsBar::buildSelectionPage(bool marquee)
                 [this](int i) { m_settings->marqueeShape = MarqueeShape(i); });
         m_refreshers.push_back([this, shape] { QSignalBlocker b(shape); shape->setCurrentIndex(int(m_settings->marqueeShape)); });
         lay->addWidget(shape);
-        lay->addWidget(hintLabel("Hold Shift while dragging for a square, Alt to draw from the centre", w));
-    } else {
-        lay->addWidget(hintLabel("Drag around the area to select", w));
+    } else if (kind == 3) {
+        lay->addWidget(vline(w));
+        lay->addWidget(intControl(w, "Width:", 1, 256, " px", &m_settings->magneticWidth, false, m_refreshers));
+        lay->addWidget(intControl(w, "Contrast:", 1, 100, "%", &m_settings->magneticContrast, true, m_refreshers));
+        lay->addWidget(intControl(w, "Frequency:", 0, 100, "", &m_settings->magneticFrequency, true, m_refreshers));
+    } else if (kind == 4) {
+        lay->addWidget(vline(w));
+        lay->addWidget(intControl(w, "Tolerance:", 0, 255, "", &m_settings->wandTolerance, false, m_refreshers));
+        lay->addWidget(boolControl(w, "Contiguous", &m_settings->wandContiguous, m_refreshers));
+        lay->addWidget(boolControl(w, "Sample All Layers", &m_settings->wandSampleAll, m_refreshers));
+    } else if (kind == 5) {
+        lay->addWidget(vline(w));
+        lay->addWidget(intControl(w, "Size:", 1, 2500, " px", &m_settings->quickSelectSize, true, m_refreshers));
+        lay->addWidget(boolControl(w, "Sample All Layers", &m_settings->wandSampleAll, m_refreshers));
     }
+    lay->addSpacing(10);
+    auto* refine = smallButton("Select and Mask…", w);
+    refine->setToolTip("Refine the selection edge (Alt+Ctrl+R)");
+    connect(refine, &QPushButton::clicked, this, &OptionsBar::selectAndMaskRequested);
+    lay->addWidget(refine);
+    const char* hints[] = {"Hold Shift while dragging for a square, Alt to draw from the centre",
+                           "Drag around the area to select",
+                           "Click to add corners. Double-click or click the first point to close. Backspace removes a point.",
+                           "Click once, then move along an edge. Double-click or Enter closes. Backspace removes a point.",
+                           "Click a colour to select it. Shift adds, Alt subtracts.",
+                           "Paint over an area to select it. Alt subtracts. [ and ] change the size."};
+    lay->addWidget(hintLabel(hints[kind], w));
     lay->addStretch();
     return w;
 }
@@ -360,10 +547,32 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Hand: w = buildZoomPage(false); break;
     case ToolId::Zoom: w = buildZoomPage(true); break;
     case ToolId::Eyedropper: w = buildEyedropperPage(); break;
-    case ToolId::Brush: w = buildBrushPage(false); break;
-    case ToolId::Eraser: w = buildBrushPage(true); break;
-    case ToolId::RectMarquee: w = buildSelectionPage(true); break;
-    case ToolId::Lasso: w = buildSelectionPage(false); break;
+    case ToolId::Brush:
+    case ToolId::Eraser:
+    case ToolId::Pencil:
+    case ToolId::ColorReplace:
+    case ToolId::MixerBrush:
+    case ToolId::BgEraser:
+    case ToolId::CloneStamp:
+    case ToolId::PatternStamp:
+    case ToolId::SpotHeal:
+    case ToolId::Heal:
+    case ToolId::HistoryBrush:
+    case ToolId::Blur:
+    case ToolId::Sharpen:
+    case ToolId::Smudge:
+    case ToolId::Dodge:
+    case ToolId::Burn:
+    case ToolId::Sponge: w = buildBrushPage(id); break;
+    case ToolId::MagicEraser:
+    case ToolId::RedEye:
+    case ToolId::Patch: w = buildRetouchClickPage(id); break;
+    case ToolId::RectMarquee: w = buildSelectionPage(0); break;
+    case ToolId::Lasso: w = buildSelectionPage(1); break;
+    case ToolId::PolyLasso: w = buildSelectionPage(2); break;
+    case ToolId::MagneticLasso: w = buildSelectionPage(3); break;
+    case ToolId::MagicWand: w = buildSelectionPage(4); break;
+    case ToolId::QuickSelect: w = buildSelectionPage(5); break;
     case ToolId::Move: w = buildMovePage(); break;
     case ToolId::Crop: w = buildCropPage(); break;
     case ToolId::PaintBucket: w = buildBucketPage(); break;

@@ -2,6 +2,17 @@
 
 #include "HomePage.h"
 #include "tools/TransformTool.h"
+#include "SelectOps.h"
+#include "dialogs/SelectDialogs.h"
+#include "dialogs/EditDialogs.h"
+#include "BrushLibrary.h"
+#include "Patterns.h"
+#include "panels/BrushPanels.h"
+#include "panels/SwatchesPanel.h"
+#include "tools/PaintTool.h"
+#include <algorithm>
+#include <QInputDialog>
+#include <QPainter>
 #include <QTimer>
 
 #include "CanvasView.h"
@@ -51,7 +62,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 2;
+constexpr int kStateVersion = 3;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 constexpr int kMaxRecentMenu = 10; // shown in File > Open Recent
 
@@ -120,6 +131,7 @@ MainWindow::MainWindow(QWidget* parent)
             v->transformTool()->setValues({x, y, w, h, a});
     });
     connect(m_optionsBar, &OptionsBar::transformCommitRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->commit(); });
+    connect(m_optionsBar, &OptionsBar::selectAndMaskRequested, this, [this] { selectAndMask(); });
     connect(m_optionsBar, &OptionsBar::transformCancelRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->cancel(); });
     connect(m_optionsBar, &OptionsBar::cropCancelRequested, this, [this] {
         if (auto* v = currentView())
@@ -138,6 +150,27 @@ MainWindow::MainWindow(QWidget* parent)
     connect(sw, &ColorSwatches::foregroundChanged, this, [this](const QColor& c) { m_settings.foreground = c; });
     connect(sw, &ColorSwatches::backgroundChanged, this, [this](const QColor& c) { m_settings.background = c; });
     connect(m_colorPanel, &ColorPanel::colorEdited, sw, &ColorSwatches::setForeground);
+    connect(sw, &ColorSwatches::foregroundChanged, m_swatches, &SwatchesPanel::setForeground);
+    connect(m_swatches, &SwatchesPanel::foregroundPicked, sw, &ColorSwatches::setForeground);
+    connect(m_swatches, &SwatchesPanel::backgroundPicked, sw, &ColorSwatches::setBackground);
+    auto brushChanged = [this] {
+        m_optionsBar->refresh();
+        m_brushes->refresh();
+        m_brushSettings->refresh();
+        if (CanvasView* v = currentView())
+            v->viewport()->update();
+    };
+    connect(m_brushes, &BrushesPanel::brushChanged, this, brushChanged);
+    connect(m_brushSettings, &BrushSettingsPanel::brushChanged, this, [this] {
+        m_optionsBar->refresh();
+        m_brushes->refresh();
+        if (CanvasView* v = currentView())
+            v->viewport()->update();
+    });
+    connect(m_optionsBar, &OptionsBar::brushSettingsRequested, this, [this] {
+        m_brushSettingsDock->show();
+        m_brushSettingsDock->raise();
+    });
     auto* swapShortcut = new QShortcut(QKeySequence("X"), this);
     connect(swapShortcut, &QShortcut::activated, sw, &ColorSwatches::swap);
     auto* resetShortcut = new QShortcut(QKeySequence("D"), this);
@@ -201,7 +234,16 @@ void MainWindow::showHome(bool on)
 
 QList<QWidget*> MainWindow::workspaceWidgets() const
 {
-    return {m_colorDock, m_navigatorDock, m_infoDock, m_historyDock, m_layersDock, m_toolBox, m_optionsBar};
+    QList<QWidget*> list = {m_toolBox, m_optionsBar};
+    for (QDockWidget* d : allDocks())
+        list << d;
+    return list;
+}
+
+QList<QDockWidget*> MainWindow::allDocks() const
+{
+    return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
+            m_brushSettingsDock, m_layersDock};
 }
 
 void MainWindow::createDocks()
@@ -226,11 +268,17 @@ void MainWindow::createDocks()
     m_infoDock = makeDock("Info", "InfoDock", m_info);
     m_historyDock = makeDock("History", "HistoryDock", m_history);
     m_layersDock = makeDock("Layers", "LayersDock", m_layers);
+    m_swatches = new SwatchesPanel(this);
+    m_brushes = new BrushesPanel(&m_settings, this);
+    m_brushSettings = new BrushSettingsPanel(&m_settings, this);
+    m_swatchesDock = makeDock("Swatches", "SwatchesDock", m_swatches);
+    m_brushesDock = makeDock("Brushes", "BrushesDock", m_brushes);
+    m_brushSettingsDock = makeDock("Brush Settings", "BrushSettingsDock", m_brushSettings);
 }
 
 void MainWindow::resetWorkspace()
 {
-    const QList<QDockWidget*> docks = {m_colorDock, m_navigatorDock, m_infoDock, m_historyDock, m_layersDock};
+    const QList<QDockWidget*> docks = allDocks();
     for (QDockWidget* d : docks) {
         removeDockWidget(d);
         d->setFloating(false);
@@ -240,10 +288,18 @@ void MainWindow::resetWorkspace()
     addDockWidget(Qt::RightDockWidgetArea, m_historyDock);
     splitDockWidget(m_historyDock, m_colorDock, Qt::Horizontal);
     splitDockWidget(m_colorDock, m_layersDock, Qt::Vertical);
+    tabifyDockWidget(m_colorDock, m_swatchesDock);
     tabifyDockWidget(m_colorDock, m_navigatorDock);
     tabifyDockWidget(m_historyDock, m_infoDock);
+    tabifyDockWidget(m_historyDock, m_brushesDock);
     for (QDockWidget* d : docks)
         d->show();
+    // Brush Settings opens as a floating panel (F5 or the button next to the brush picker).
+    addDockWidget(Qt::RightDockWidgetArea, m_brushSettingsDock);
+    m_brushSettingsDock->setFloating(true);
+    m_brushSettingsDock->resize(460, 400);
+    m_brushSettingsDock->move(geometry().topLeft() + QPoint(260, 120));
+    m_brushSettingsDock->hide();
     m_colorDock->raise();
     m_historyDock->raise();
     resizeDocks({m_historyDock, m_colorDock}, {220, 300}, Qt::Horizontal);
@@ -259,7 +315,7 @@ void MainWindow::updateDockTitles()
 {
     if (m_homeHiding)
         return; // hidden panels don't report their tab groups
-    for (QDockWidget* d : {m_colorDock, m_navigatorDock, m_infoDock, m_historyDock, m_layersDock}) {
+    for (QDockWidget* d : allDocks()) {
         const bool tabbed = !d->isFloating() && !tabifiedDockWidgets(d).isEmpty();
         QWidget* current = d->titleBarWidget();
         if (tabbed && !current) {
@@ -373,6 +429,11 @@ void MainWindow::createMenus()
         if (auto* v = currentView())
             ImageOps::fillSelection(v->document(), m_settings.background, 1.0, "Fill");
     }));
+    docAction(edit->addAction("Stro&ke…", this, &MainWindow::editStroke));
+    edit->addSeparator();
+    docAction(edit->addAction("Define Brush Preset…", this, &MainWindow::defineBrush));
+    docAction(edit->addAction("Define Pattern…", this, &MainWindow::definePattern));
+    edit->addSeparator();
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
     QMenu* tr = edit->addMenu("Transfor&m");
     const char* trNames[] = {"Scale", "Rotate", "Skew", "Distort", "Perspective"};
@@ -509,7 +570,28 @@ void MainWindow::createMenus()
     docAction(select->addAction("Reselect", QKeySequence("Shift+Ctrl+D"), this, [this] { if (auto* v = currentView()) v->document()->reselect(); }));
     docAction(select->addAction("Inverse", QKeySequence("Shift+Ctrl+I"), this, [this] { if (auto* v = currentView()) v->document()->invertSelection(); }));
     select->addSeparator();
+    docAction(select->addAction("Color Range…", this, [this] { colorRange(); }));
+    docAction(select->addAction("Select and Mask…", QKeySequence("Alt+Ctrl+R"), this, [this] { selectAndMask(); }));
+    QMenu* modify = select->addMenu("Modify");
+    docAction(modify->addAction("Border…", this, [this] { modifySelection(0); }));
+    docAction(modify->addAction("Smooth…", this, [this] { modifySelection(1); }));
+    docAction(modify->addAction("Expand…", this, [this] { modifySelection(2); }));
+    docAction(modify->addAction("Contract…", this, [this] { modifySelection(3); }));
+    docAction(modify->addAction("Feather…", QKeySequence("Shift+F6"), this, [this] { modifySelection(4); }));
+    select->addSeparator();
+    docAction(select->addAction("Grow", this, [this] { growSelection(true); }));
+    docAction(select->addAction("Similar", this, [this] { growSelection(false); }));
+    select->addSeparator();
     docAction(select->addAction("Transform Selection", this, [this] { startTransform(0, true); }));
+    select->addSeparator();
+    m_quickMaskAction = docAction(select->addAction("Edit in &Quick Mask Mode", QKeySequence("Q"), this, [this] {
+        if (auto* v = currentView()) {
+            v->finishTool();
+            v->document()->setQuickMask(!v->document()->quickMask());
+            m_quickMaskAction->setChecked(v->document()->quickMask());
+        }
+    }));
+    m_quickMaskAction->setCheckable(true);
 
     // Filter
     QMenu* filter = mb->addMenu("Fil&ter");
@@ -545,8 +627,20 @@ void MainWindow::createMenus()
     QMenu* workspace = window->addMenu("Workspace");
     workspace->addAction("Reset Workspace", this, &MainWindow::resetWorkspace);
     window->addSeparator();
-    for (QDockWidget* d : {m_colorDock, m_historyDock, m_infoDock, m_layersDock, m_navigatorDock})
-        window->addAction(d->toggleViewAction());
+    QList<QDockWidget*> sorted = allDocks();
+    std::sort(sorted.begin(), sorted.end(), [](QDockWidget* a, QDockWidget* b) { return a->windowTitle() < b->windowTitle(); });
+    for (QDockWidget* d : sorted) {
+        QAction* a = d->toggleViewAction();
+        if (d == m_brushSettingsDock)
+            a->setShortcut(QKeySequence("F5"));
+        else if (d == m_layersDock)
+            a->setShortcut(QKeySequence("F7"));
+        else if (d == m_colorDock)
+            a->setShortcut(QKeySequence("F6"));
+        else if (d == m_infoDock)
+            a->setShortcut(QKeySequence("F8"));
+        window->addAction(a);
+    }
     window->addSeparator();
     QAction* opts = m_optionsBar->toggleViewAction();
     opts->setText("Options");
@@ -672,6 +766,10 @@ void MainWindow::addDocument(Document* doc, bool isNew)
             onToolChanged(m_toolBox->currentTool());
     });
     connect(view, &CanvasView::toolSettingsChanged, m_optionsBar, &OptionsBar::refresh);
+    connect(view, &CanvasView::toolSettingsChanged, this, [this] {
+        m_brushes->refresh();
+        m_brushSettings->refresh();
+    });
     connect(doc, &Document::historyChanged, this, [this] { updateUndoActions(); });
     connect(doc, &Document::sizeChanged, this, [this, view] {
         if (view == currentView()) {
@@ -886,15 +984,173 @@ void MainWindow::editFill()
     CanvasView* v = currentView();
     if (!v)
         return;
+    v->finishTool();
+    Document* d = v->document();
+    Layer* layer = d->activeLayer();
+    if (!layer || layer->isGroup) {
+        statusBar()->showMessage("Select a pixel layer to fill.", 3000);
+        return;
+    }
+    FillDialog dlg(m_settings.foreground, m_settings.background, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    ToolUtil::ensureCoversCanvas(layer, d->size());
+    const QImage before = layer->image;
+    layer->image = before.copy();
+    const double opacity = dlg.opacity() / 100.0;
+    const auto kind = dlg.contents();
+    if (kind == FillDialog::Pattern || kind == FillDialog::History) {
+        QImage src(d->size(), QImage::Format_ARGB32_Premultiplied);
+        src.fill(Qt::transparent);
+        QPainter p(&src);
+        if (kind == FillDialog::Pattern) {
+            p.fillRect(src.rect(), QBrush(Patterns::at(dlg.pattern()).image));
+        } else {
+            const Layer* h = d->historySourceLayer(layer->id());
+            if (h && !h->image.isNull())
+                p.drawImage(h->offset, h->image);
+        }
+        p.end();
+        ImageOps::drawOverLayer(layer, src, opacity, d);
+    } else {
+        QImage all(d->size(), QImage::Format_Grayscale8);
+        all.fill(255);
+        ImageOps::fillLayer(layer, all, dlg.color(), opacity, d);
+    }
+    if (dlg.preserveTransparency()) {
+        // Keep each pixel's original transparency.
+        for (int y = 0; y < layer->image.height(); ++y) {
+            QRgb* o = reinterpret_cast<QRgb*>(layer->image.scanLine(y));
+            const QRgb* b = reinterpret_cast<const QRgb*>(before.constScanLine(y));
+            for (int x = 0; x < layer->image.width(); ++x) {
+                const int na = qAlpha(o[x]), oa = qAlpha(b[x]);
+                if (na == oa)
+                    continue;
+                if (na == 0) {
+                    o[x] = b[x];
+                    continue;
+                }
+                o[x] = qRgba(qRed(o[x]) * oa / na, qGreen(o[x]) * oa / na, qBlue(o[x]) * oa / na, oa);
+            }
+        }
+    }
+    d->commit("Fill");
+}
+
+void MainWindow::editStroke()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    Layer* layer = d->activeLayer();
+    if (!layer || layer->isGroup) {
+        statusBar()->showMessage("Select a pixel layer to stroke.", 3000);
+        return;
+    }
+    StrokeDialog dlg(m_settings.foreground, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    QImage sel = d->selection();
+    if (sel.isNull()) {
+        // No selection: stroke the layer's content edge.
+        sel = QImage(d->size(), QImage::Format_Grayscale8);
+        sel.fill(0);
+        for (int y = 0; y < d->height(); ++y) {
+            const int ly = y - layer->offset.y();
+            if (ly < 0 || ly >= layer->image.height())
+                continue;
+            const QRgb* src = reinterpret_cast<const QRgb*>(layer->image.constScanLine(ly));
+            uchar* m = sel.scanLine(y);
+            for (int x = 0; x < d->width(); ++x) {
+                const int lx = x - layer->offset.x();
+                if (lx >= 0 && lx < layer->image.width())
+                    m[x] = uchar(qAlpha(src[lx]));
+            }
+        }
+    }
+    const int w = dlg.width();
+    QImage outer, inner;
+    switch (dlg.location()) {
+    case StrokeDialog::Inside: outer = SelectOps::threshold(sel); inner = SelectOps::contract(sel, w); break;
+    case StrokeDialog::Outside: outer = SelectOps::expand(SelectOps::threshold(sel), w); inner = SelectOps::threshold(sel); break;
+    default: outer = SelectOps::expand(SelectOps::threshold(sel), (w + 1) / 2); inner = SelectOps::contract(sel, w / 2); break;
+    }
+    QImage band(d->size(), QImage::Format_Grayscale8);
+    for (int y = 0; y < d->height(); ++y) {
+        const uchar* o = outer.constScanLine(y);
+        const uchar* i = inner.constScanLine(y);
+        uchar* b = band.scanLine(y);
+        for (int x = 0; x < d->width(); ++x)
+            b[x] = uchar(o[x] * (255 - i[x]) / 255);
+    }
+    ToolUtil::ensureCoversCanvas(layer, d->size());
+    layer->image = layer->image.copy();
+    ImageOps::fillLayerMasked(layer, band, dlg.color(), dlg.opacity() / 100.0, d->size());
+    d->commit("Stroke");
+}
+
+void MainWindow::defineBrush()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    // The selected area of the image (or all of it), darker = more paint.
+    QRect r = d->hasSelection() ? d->selectionBounds() : QRect(QPoint(0, 0), d->size());
+    if (r.width() > 2500 || r.height() > 2500) {
+        QMessageBox::information(this, "Define Brush Preset", "Brushes can be up to 2500 × 2500 pixels. Select a smaller area.");
+        return;
+    }
+    const QImage img = d->image().copy(r);
+    QImage tip(r.size(), QImage::Format_Grayscale8);
+    for (int y = 0; y < r.height(); ++y) {
+        const QRgb* s = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        uchar* o = tip.scanLine(y);
+        for (int x = 0; x < r.width(); ++x) {
+            const int a = qAlpha(s[x]);
+            const int g = a ? qGray(qRgb(qRed(s[x]) * 255 / a, qGreen(s[x]) * 255 / a, qBlue(s[x]) * 255 / a)) : 255;
+            int v2 = (255 - g) * a / 255;
+            if (d->hasSelection())
+                v2 = v2 * d->selectionAt(r.x() + x, r.y() + y) / 255;
+            o[x] = uchar(v2);
+        }
+    }
     bool ok = false;
-    const QStringList items = {"Foreground Color", "Background Color", "Black", "50% Gray", "White"};
-    const QString choice = QInputDialog::getItem(this, "Fill", "Contents:", items, 0, false, &ok);
+    const QString name = QInputDialog::getText(this, "Brush Name", "Name:", QLineEdit::Normal, "Sampled Brush", &ok);
     if (!ok)
         return;
-    QColor c = choice == items[0] ? m_settings.foreground : choice == items[1] ? m_settings.background
-             : choice == items[2] ? QColor(Qt::black) : choice == items[3] ? QColor(128, 128, 128) : QColor(Qt::white);
-    if (!ImageOps::fillSelection(v->document(), c, 1.0, "Fill"))
-        statusBar()->showMessage("Select a pixel layer to fill.", 3000);
+    BrushPreset p;
+    p.name = name;
+    p.tip = tip;
+    p.size = std::max(r.width(), r.height());
+    p.spacing = 25;
+    BrushLibrary::instance()->add(p);
+    m_settings.tip.sampled = tip;
+    m_settings.tip.name = name;
+    statusBar()->showMessage("Brush added to the Brushes panel.", 3000);
+    m_brushes->refresh();
+    m_brushSettings->refresh();
+}
+
+void MainWindow::definePattern()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    const QRect r = d->hasSelection() ? d->selectionBounds() : QRect(QPoint(0, 0), d->size());
+    if (r.width() > 1500 || r.height() > 1500) {
+        QMessageBox::information(this, "Define Pattern", "Patterns can be up to 1500 × 1500 pixels. Select a smaller area.");
+        return;
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, "Pattern Name", "Name:", QLineEdit::Normal, "Pattern", &ok);
+    if (!ok)
+        return;
+    Patterns::add(name, d->image().copy(r));
+    statusBar()->showMessage("Pattern added. It shows up in Fill, the Pattern Stamp and brush textures.", 4000);
 }
 
 template <typename Dialog>
@@ -975,6 +1231,8 @@ void MainWindow::updateActions()
     const bool hasDoc = currentView() != nullptr;
     for (QAction* a : m_docActions)
         a->setEnabled(hasDoc);
+    if (m_quickMaskAction)
+        m_quickMaskAction->setChecked(hasDoc && currentView()->document()->quickMask());
     updateLayerActions();
 }
 
@@ -1109,6 +1367,21 @@ void MainWindow::onToolChanged(ToolId id)
     m_optionsBar->refresh();
     for (int i = 0; i < m_tabs->count(); ++i)
         static_cast<CanvasView*>(m_tabs->widget(i))->setTool(id);
+    updateBrushTargets(id);
+}
+
+void MainWindow::updateBrushTargets(ToolId id)
+{
+    static const ToolId brushTools[] = {ToolId::Brush, ToolId::Eraser, ToolId::Pencil, ToolId::ColorReplace,
+                                        ToolId::MixerBrush, ToolId::BgEraser, ToolId::CloneStamp, ToolId::PatternStamp,
+                                        ToolId::SpotHeal, ToolId::Heal, ToolId::HistoryBrush, ToolId::Blur,
+                                        ToolId::Sharpen, ToolId::Smudge, ToolId::Dodge, ToolId::Burn, ToolId::Sponge};
+    BrushParams* target = nullptr;
+    for (ToolId t : brushTools)
+        if (t == id)
+            target = &PaintTool::paramsFor(&m_settings, id);
+    m_brushes->setTarget(target);
+    m_brushSettings->setTarget(target);
 }
 
 // ---------------------------------------------------------------- events
@@ -1153,4 +1426,120 @@ void MainWindow::dropEvent(QDropEvent* event)
         addDocument(doc, true);
     }
     event->acceptProposedAction();
+}
+
+// ------------------------------------------------------------------ select menu
+
+void MainWindow::colorRange()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    ColorRangeDialog dlg(v->document(), m_settings.foreground, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    v->document()->setSelection(dlg.mask(), "Color Range");
+}
+
+void MainWindow::modifySelection(int kind)
+{
+    CanvasView* v = currentView();
+    if (!v || !v->document()->hasSelection())
+        return;
+    Document* d = v->document();
+    const char* titles[] = {"Border Selection", "Smooth Selection", "Expand Selection", "Contract Selection",
+                            "Feather Selection"};
+    const char* labels[] = {"Width:", "Sample Radius:", "Expand By:", "Contract By:", "Feather Radius:"};
+    bool ok = false;
+    QImage m;
+    if (kind == 4) {
+        const double r = QInputDialog::getDouble(this, titles[kind], labels[kind], m_lastFeather, 0.1, 1000, 1, &ok);
+        if (!ok)
+            return;
+        m_lastFeather = r;
+        m = SelectOps::feather(d->selection(), r);
+        d->setSelection(m, "Feather");
+        return;
+    }
+    const int defaults[] = {m_modifyValues[0], m_modifyValues[1], m_modifyValues[2], m_modifyValues[3]};
+    const int val = QInputDialog::getInt(this, titles[kind], QString(labels[kind]) + " (pixels)", defaults[kind], 1,
+                                         kind == 0 ? 200 : 500, 1, &ok);
+    if (!ok)
+        return;
+    m_modifyValues[kind] = val;
+    const char* names[] = {"Border", "Smooth", "Expand", "Contract"};
+    switch (kind) {
+    case 0: m = SelectOps::border(d->selection(), val); break;
+    case 1: m = SelectOps::smooth(d->selection(), val); break;
+    case 2: m = SelectOps::expand(d->selection(), val); break;
+    default: m = SelectOps::contract(d->selection(), val); break;
+    }
+    d->setSelection(m, names[kind]);
+}
+
+void MainWindow::growSelection(bool contiguous)
+{
+    CanvasView* v = currentView();
+    if (!v || !v->document()->hasSelection())
+        return;
+    Document* d = v->document();
+    const QImage src = SelectOps::samplingImage(d, m_settings.wandSampleAll);
+    d->setSelection(SelectOps::growSimilar(src, d->selection(), m_settings.wandTolerance, contiguous),
+                    contiguous ? "Grow" : "Similar");
+}
+
+void MainWindow::selectAndMask()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    SelectAndMaskDialog dlg(d, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const QImage m = dlg.mask();
+    Layer* layer = d->activeLayer();
+    const auto out = dlg.output();
+    if (out == SelectAndMaskDialog::ToSelection || !layer || layer->isGroup || layer->image.isNull()) {
+        d->setSelection(m, "Select and Mask");
+        return;
+    }
+    if (out == SelectAndMaskDialog::ToLayerMask) {
+        layer->mask.image = m;
+        layer->mask.offset = QPoint();
+        layer->mask.defaultColor = 0;
+        layer->mask.enabled = true;
+        if (layer->isBackground)
+            layer->isBackground = false;
+        d->deselect();
+        d->commit("Select and Mask");
+        return;
+    }
+    // New layer (with the mask applied, or kept as a layer mask).
+    Layer* copy = d->duplicateLayer(layer);
+    if (!copy)
+        return;
+    copy->isBackground = false;
+    if (out == SelectAndMaskDialog::ToNewLayerWithMask) {
+        copy->mask.image = m;
+        copy->mask.offset = QPoint();
+        copy->mask.defaultColor = 0;
+        copy->mask.enabled = true;
+    } else {
+        QImage img = copy->image.copy();
+        for (int y = 0; y < img.height(); ++y) {
+            QRgb* px = reinterpret_cast<QRgb*>(img.scanLine(y));
+            const int dy = y + copy->offset.y();
+            for (int x = 0; x < img.width(); ++x) {
+                const int dx = x + copy->offset.x();
+                const int a = (dx >= 0 && dy >= 0 && dx < m.width() && dy < m.height()) ? m.constScanLine(dy)[dx] : 0;
+                const QRgb p = px[x];
+                px[x] = qRgba(qRed(p) * a / 255, qGreen(p) * a / 255, qBlue(p) * a / 255, qAlpha(p) * a / 255);
+            }
+        }
+        copy->image = img;
+    }
+    layer->visible = false;
+    d->deselect();
+    d->commit("Select and Mask");
 }

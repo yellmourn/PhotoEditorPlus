@@ -6,6 +6,7 @@
 #include "ImageOps.h"
 #include "ToolSettings.h"
 #include "tools/TransformTool.h"
+#include "SelectOps.h"
 #include "tools/Tool.h"
 
 #include <QApplication>
@@ -317,6 +318,161 @@ int main(int argc, char* argv[])
             d->setLayerOpacity(bg, 100 + (i % 2));
         CHECK(int(d->history().size()) == Document::historyLimit() + 1);
         CHECK(d->history().front().name == "New");
+    }
+
+    // ---- Batch A tools: selections, brush engine, retouching
+    {
+        Document* d = Document::createBlank(120, 80, Qt::white, 72, "Tools");
+        ToolSettings settings;
+        CanvasView view(d, &settings);
+        auto ev = [](double x, double y, Qt::MouseButton b = Qt::LeftButton, Qt::KeyboardModifiers m = Qt::NoModifier) {
+            ToolEvent e;
+            e.pos = QPointF(x, y);
+            e.button = b;
+            e.buttons = b;
+            e.modifiers = m;
+            return e;
+        };
+        auto stroke = [&](ToolId id, QPointF a, QPointF b, Qt::KeyboardModifiers m = Qt::NoModifier) {
+            view.setTool(id);
+            view.currentTool()->press(ev(a.x(), a.y(), Qt::LeftButton, m));
+            for (int i = 1; i <= 10; ++i) {
+                const QPointF p = a + (b - a) * (i / 10.0);
+                ToolEvent e = ev(p.x(), p.y(), Qt::NoButton, m);
+                e.buttons = Qt::LeftButton;
+                view.currentTool()->move(e);
+            }
+            view.currentTool()->release(ev(b.x(), b.y(), Qt::LeftButton, m));
+        };
+        Layer* bg = d->activeLayer();
+        // A dark square to work on.
+        {
+            QPainter p(&bg->image);
+            p.fillRect(40, 20, 40, 40, QColor(40, 60, 200));
+        }
+        d->commit("setup");
+
+        // Magic wand selects the square only
+        settings.antiAlias = false;
+        view.setTool(ToolId::MagicWand);
+        view.currentTool()->press(ev(50, 30));
+        settings.antiAlias = true;
+        CHECK(d->selectionBounds() == QRect(40, 20, 40, 40));
+        // Expand / contract / border
+        CHECK(SelectOps::expand(d->selection(), 5).pixel(37, 40) != 0);
+        CHECK((SelectOps::contract(d->selection(), 5).pixel(42, 40) & 0xff) == 0);
+        CHECK((SelectOps::contract(d->selection(), 5).pixel(60, 40) & 0xff) == 255);
+        CHECK((SelectOps::border(d->selection(), 6).pixel(60, 40) & 0xff) == 0);
+        // Similar picks up nothing else here; grow keeps the square
+        CHECK(SelectOps::growSimilar(d->image(), d->selection(), 10, false).pixel(10, 10) == qRgb(0, 0, 0));
+        d->deselect();
+
+        // Polygonal lasso: three clicks and Enter
+        view.setTool(ToolId::PolyLasso);
+        view.currentTool()->press(ev(10, 10));
+        view.currentTool()->release(ev(10, 10));
+        view.currentTool()->press(ev(30, 10));
+        view.currentTool()->release(ev(30, 10));
+        view.currentTool()->press(ev(30, 30));
+        view.currentTool()->release(ev(30, 30));
+        QKeyEvent enter2(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        CHECK(view.currentTool()->key(&enter2));
+        CHECK(d->hasSelection() && d->selectionBounds().intersects(QRect(10, 10, 20, 20)));
+        d->deselect();
+
+        // Quick selection grows over the square
+        settings.quickSelectSize = 6;
+        stroke(ToolId::QuickSelect, QPointF(55, 35), QPointF(65, 45));
+        const QRect qs = d->selectionBounds();
+        CHECK(qs.width() >= 30 && qs.width() <= 44 && qs.left() >= 36);
+        d->deselect();
+
+        // Brush paints, pencil paints hard pixels
+        settings.foreground = Qt::red;
+        stroke(ToolId::Brush, QPointF(5, 70), QPointF(30, 70));
+        CHECK(qRed(px(*d, 15, 70)) > 200 && qGreen(px(*d, 15, 70)) < 50);
+        settings.foreground = Qt::black;
+        stroke(ToolId::Pencil, QPointF(5, 5), QPointF(30, 5));
+        CHECK(qRed(px(*d, 15, 5)) == 0);
+
+        // Dodge brightens, burn darkens the blue square
+        const int before = qGray(px(*d, 50, 30));
+        stroke(ToolId::Dodge, QPointF(45, 30), QPointF(55, 30));
+        CHECK(qGray(px(*d, 50, 30)) > before);
+        stroke(ToolId::Burn, QPointF(45, 50), QPointF(55, 50));
+        CHECK(qGray(px(*d, 50, 50)) < before);
+        // Sponge (desaturate)
+        stroke(ToolId::Sponge, QPointF(70, 40), QPointF(75, 40));
+        {
+            const QColor c = QColor::fromRgb(px(*d, 72, 40));
+            CHECK(c.saturation() < 230);
+        }
+        d->undo();
+        d->undo();
+        d->undo();
+
+        // Clone stamp copies the square's colour onto white
+        bg = d->activeLayer();
+        view.setTool(ToolId::CloneStamp);
+        view.currentTool()->press(ev(60, 40, Qt::LeftButton, Qt::AltModifier));
+        stroke(ToolId::CloneStamp, QPointF(10, 40), QPointF(14, 40));
+        CHECK(qBlue(px(*d, 12, 40)) > 150 && qRed(px(*d, 12, 40)) < 120);
+        d->undo();
+
+        // Spot healing removes a dot from the white area
+        bg = d->activeLayer();
+        {
+            QPainter p(&bg->image);
+            p.fillRect(18, 48, 4, 4, Qt::black);
+        }
+        d->commit("dot");
+        settings.brushFor(int(ToolId::SpotHeal)).size = 12;
+        stroke(ToolId::SpotHeal, QPointF(19, 50), QPointF(21, 50));
+        CHECK(qGray(px(*d, 20, 50)) > 200);
+
+        // Smudge drags blue into the white area
+        stroke(ToolId::Smudge, QPointF(45, 40), QPointF(30, 40));
+        CHECK(qGray(px(*d, 37, 40)) < 250);
+
+        // Background eraser makes white transparent on a layer
+        d->addLayer("E");
+        Layer* el = d->activeLayer();
+        el->image = QImage(120, 80, QImage::Format_ARGB32_Premultiplied);
+        el->image.fill(Qt::white);
+        el->offset = QPoint();
+        d->commit("fill");
+        stroke(ToolId::BgEraser, QPointF(5, 40), QPointF(20, 40));
+        el = d->activeLayer();
+        CHECK(qAlpha(el->image.pixel(12, 40)) < 20);
+        // Magic eraser clears the rest of the white
+        view.setTool(ToolId::MagicEraser);
+        view.currentTool()->press(ev(100, 70));
+        el = d->activeLayer();
+        CHECK(qAlpha(el->image.pixel(100, 70)) == 0);
+
+        // History brush paints back the original (white) layer pixels
+        el->image.fill(Qt::white);
+        d->commit("refill");
+        d->setHistorySource(int(d->history().size()) - 1);
+        settings.foreground = Qt::green;
+        stroke(ToolId::Brush, QPointF(60, 10), QPointF(70, 10));
+        el = d->activeLayer();
+        CHECK(qGreen(el->image.pixel(65, 10)) > 200 && qRed(el->image.pixel(65, 10)) < 50);
+        stroke(ToolId::HistoryBrush, QPointF(60, 10), QPointF(70, 10));
+        el = d->activeLayer();
+        CHECK(qRed(el->image.pixel(65, 10)) > 240);
+
+        // Quick Mask: painting black removes from the selection
+        d->selectAll();
+        d->setQuickMask(true);
+        settings.foreground = Qt::black;
+        settings.brush.size = 10;
+        settings.brush.hardness = 100;
+        stroke(ToolId::Brush, QPointF(10, 10), QPointF(30, 10));
+        CHECK((d->selection().pixel(20, 10) & 0xff) < 30);
+        d->setQuickMask(false);
+        CHECK(d->hasSelection() && d->selectionAt(20, 10) < 30 && d->selectionAt(60, 60) == 255);
+        delete d;
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

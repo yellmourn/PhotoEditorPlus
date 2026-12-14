@@ -81,6 +81,7 @@ private:
     QSizeF scaledSize() const;
     void updateScrollBars();
     void updateCursor();
+    void updateQuickMaskOverlay(const QRect& rect);
     ToolId effectiveTool() const;
     double fitZoom() const;
     bool initialFit();
@@ -105,7 +106,8 @@ private:
 
     ToolSettings* m_settings = nullptr;
     std::map<int, std::unique_ptr<Tool>> m_tools;
-    QPainterPath m_selectionPath;  // image coordinates
+    QPainterPath m_selectionPath;
+    QImage m_quickMaskOverlay;  // image coordinates
     QTimer* m_antsTimer = nullptr;
     int m_antsOffset = 0;
 };

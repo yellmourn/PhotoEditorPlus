@@ -2,7 +2,7 @@
 
 #include <QApplication>
 #include <QClipboard>
-#include <QColorDialog>
+#include "dialogs/ColorPickerDialog.h"
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
@@ -672,14 +672,14 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
     });
     connect(m_background, &QComboBox::currentIndexChanged, this, [this](int i) {
         if (i == 4 && !m_updating) {
-            const QColor c = QColorDialog::getColor(m_customColor, this, "Background Color");
+            const QColor c = ColorPickerDialog::getColor(m_customColor, this, "Background Color");
             if (c.isValid())
                 m_customColor = c;
         }
         updateBackgroundSwatch();
     });
     connect(m_bgSwatch, &QToolButton::clicked, this, [this] {
-        const QColor c = QColorDialog::getColor(fillColor().alpha() ? fillColor() : m_customColor, this, "Background Color");
+        const QColor c = ColorPickerDialog::getColor(fillColor().alpha() ? fillColor() : m_customColor, this, "Background Color");
         if (!c.isValid())
             return;
         m_customColor = c;

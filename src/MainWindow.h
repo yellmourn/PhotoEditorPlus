@@ -45,6 +45,16 @@ private:
     QWidget* createWelcomePage();
     void showHome(bool on);
     bool startTransform(int mode, bool selectionOnly);
+    void colorRange();
+    void modifySelection(int kind); // 0 border, 1 smooth, 2 expand, 3 contract, 4 feather
+    void growSelection(bool contiguous);
+    void selectAndMask();
+    void editStroke();
+    void defineBrush();
+    void definePattern();
+    QAction* m_quickMaskAction = nullptr;
+    double m_lastFeather = 5.0;
+    int m_modifyValues[4] = {5, 2, 5, 5};
     void quickTransform(int degrees, int flip);
     QList<QWidget*> workspaceWidgets() const;
     void resetWorkspace();
@@ -91,6 +101,14 @@ private:
     QDockWidget* m_infoDock = nullptr;
     QDockWidget* m_historyDock = nullptr;
     QDockWidget* m_layersDock = nullptr;
+    QDockWidget* m_swatchesDock = nullptr;
+    QDockWidget* m_brushesDock = nullptr;
+    QDockWidget* m_brushSettingsDock = nullptr;
+    class SwatchesPanel* m_swatches = nullptr;
+    class BrushesPanel* m_brushes = nullptr;
+    class BrushSettingsPanel* m_brushSettings = nullptr;
+    QList<QDockWidget*> allDocks() const;
+    void updateBrushTargets(ToolId id);
     ColorPanel* m_colorPanel = nullptr;
     NavigatorPanel* m_navigator = nullptr;
     InfoPanel* m_info = nullptr;
