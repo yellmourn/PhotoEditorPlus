@@ -219,7 +219,7 @@ LevelsDialog::LevelsDialog(Document* doc, QWidget* parent)
     gamma->setSingleStep(0.05);
     gamma->setDecimals(2);
 
-    auto load = [=, this] {
+    auto load = [=] {
         const Params& pr = m_params[m_channel];
         for (QWidget* w : std::initializer_list<QWidget*>{inBlack, gamma, inWhite, outBlack, outWhite})
             w->blockSignals(true);
@@ -238,7 +238,7 @@ LevelsDialog::LevelsDialog(Document* doc, QWidget* parent)
         p.drawLine(pr.inBlack + 1, 0, pr.inBlack + 1, 130);
         p.drawLine(pr.inWhite + 1, 0, pr.inWhite + 1, 130);
     };
-    auto changed = [=, this] {
+    auto changed = [=] {
         Params& pr = m_params[m_channel];
         pr.inBlack = std::min(inBlack->value(), inWhite->value() - 2);
         pr.inWhite = std::max(inWhite->value(), pr.inBlack + 2);
@@ -254,7 +254,7 @@ LevelsDialog::LevelsDialog(Document* doc, QWidget* parent)
     connect(gamma, &QDoubleSpinBox::valueChanged, this, changed);
 
     auto* autoBtn = new QPushButton("Auto", this);
-    connect(autoBtn, &QPushButton::clicked, this, [=, this] {
+    connect(autoBtn, &QPushButton::clicked, this, [=] {
         // Clip 0.1% of the darkest and brightest pixels in each colour channel.
         for (int c = 1; c <= 3; ++c) {
             const auto h = ImageOps::histogram(base(), c);
