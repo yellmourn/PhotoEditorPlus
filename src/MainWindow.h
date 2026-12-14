@@ -1,0 +1,99 @@
+#pragma once
+
+#include "Tools.h"
+
+#include <QMainWindow>
+#include <QPointer>
+
+class QAction;
+class QDockWidget;
+class QLabel;
+class QListWidget;
+class QMenu;
+class QStackedWidget;
+class QTabWidget;
+class CanvasView;
+class ColorPanel;
+class Document;
+class HistoryPanel;
+class InfoPanel;
+class LayersPanel;
+class NavigatorPanel;
+class OptionsBar;
+class ToolBox;
+
+class MainWindow : public QMainWindow
+{
+    Q_OBJECT
+public:
+    explicit MainWindow(QWidget* parent = nullptr);
+
+    void openFiles(const QStringList& paths);
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
+
+private:
+    // setup
+    void createMenus();
+    void createDocks();
+    void createStatusBar();
+    QWidget* createWelcomePage();
+    void resetWorkspace();
+    void restoreSettings();
+
+    // documents
+    void newDocument();
+    void openDialog();
+    bool openFile(const QString& path);
+    void addDocument(Document* doc, bool isNew);
+    bool saveDocument(CanvasView* view);
+    bool saveDocumentAs(CanvasView* view, bool asCopy);
+    bool closeTab(int index);
+    bool closeAll();
+    bool maybeSave(CanvasView* view);
+    void copyImage();
+    void pasteAsNewDocument();
+
+    // state
+    CanvasView* currentView() const;
+    void currentTabChanged();
+    void updateTabTitle(CanvasView* view);
+    void updateWindowTitle();
+    void updateActions();
+    void addRecentFile(const QString& path);
+    void rebuildRecentMenus();
+    void onCursorMoved(const QPoint& pos, bool inside);
+    void onToolChanged(ToolId id);
+
+    QStackedWidget* m_central = nullptr;
+    QTabWidget* m_tabs = nullptr;
+    QListWidget* m_welcomeRecent = nullptr;
+    ToolBox* m_toolBox = nullptr;
+    OptionsBar* m_optionsBar = nullptr;
+
+    QDockWidget* m_colorDock = nullptr;
+    QDockWidget* m_navigatorDock = nullptr;
+    QDockWidget* m_infoDock = nullptr;
+    QDockWidget* m_historyDock = nullptr;
+    QDockWidget* m_layersDock = nullptr;
+    ColorPanel* m_colorPanel = nullptr;
+    NavigatorPanel* m_navigator = nullptr;
+    InfoPanel* m_info = nullptr;
+    HistoryPanel* m_history = nullptr;
+    LayersPanel* m_layers = nullptr;
+
+    QLabel* m_statusZoom = nullptr;
+    QLabel* m_statusSize = nullptr;
+    QLabel* m_statusPos = nullptr;
+
+    QMenu* m_recentMenu = nullptr;
+    QList<QAction*> m_docActions; // enabled only when a document is open
+    QAction* m_pixelGridAction = nullptr;
+
+    QList<QMetaObject::Connection> m_viewConnections;
+    int m_untitledCounter = 0;
+    int m_eyedropperRadius = 0;
+};

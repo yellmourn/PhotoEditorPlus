@@ -1,0 +1,91 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  QT_VERSION: '6.8.3'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set version
+        shell: pwsh
+        run: echo "APP_VERSION=0.1.${{ github.run_number }}" >> $env:GITHUB_ENV
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtimageformats
+          cache: true
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Ninja and Inno Setup
+        shell: pwsh
+        run: choco install ninja innosetup -y --no-progress
+
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAPP_VERSION="$env:APP_VERSION"
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build
+
+      - name: Gather files
+        shell: pwsh
+        run: |
+          $out = "dist\PhotoEditorPlus"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item build\PhotoEditorPlus.exe $out
+          windeployqt --release --no-translations --no-compiler-runtime "$out\PhotoEditorPlus.exe"
+          # Ship the Visual C++ runtime next to the app so no separate install is needed.
+          Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
+          Get-ChildItem $out
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=$env:APP_VERSION installer\PhotoEditorPlus.iss
+
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path dist\PhotoEditorPlus\* -DestinationPath "dist\PhotoEditorPlus-Portable-$env:APP_VERSION.zip"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoEditorPlus-${{ env.APP_VERSION }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: PhotoEditorPlus ${{ env.APP_VERSION }}
+          body: |
+            Automatic build from commit ${{ github.sha }}.
+            Download **PhotoEditorPlus-Setup-${{ env.APP_VERSION }}.exe** to install, or the Portable zip to run without installing.
+          files: |
+            dist/PhotoEditorPlus-Setup-*.exe
+            dist/PhotoEditorPlus-Portable-*.zip

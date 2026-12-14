@@ -1,0 +1,17 @@
+<RCC>
+    <qresource prefix="/">
+        <file>icons/move.svg</file>
+        <file>icons/marquee.svg</file>
+        <file>icons/lasso.svg</file>
+        <file>icons/crop.svg</file>
+        <file>icons/eyedropper.svg</file>
+        <file>icons/brush.svg</file>
+        <file>icons/eraser.svg</file>
+        <file>icons/bucket.svg</file>
+        <file>icons/gradient.svg</file>
+        <file>icons/type.svg</file>
+        <file>icons/hand.svg</file>
+        <file>icons/zoom.svg</file>
+        <file>icons/app.png</file>
+    </qresource>
+</RCC>
