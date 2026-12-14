@@ -1,4 +1,5 @@
 #include "Compositor.h"
+#include "Preferences.h"
 
 #include <QtConcurrent/QtConcurrentMap>
 
@@ -13,7 +14,6 @@
 
 namespace {
 
-constexpr int kTile = 128;
 
 struct Px {
     float r, g, b, a;
@@ -336,6 +336,9 @@ void render(const Layer& root, QImage& target, const QRect& rect)
     const QRect area = rect.intersected(target.rect());
     if (area.isEmpty())
         return;
+    // Tile size follows Preferences > Performance > Cache Tile Size.
+    const int kb = Preferences::get().cacheTileKB;
+    const int kTile = kb <= 256 ? 128 : 256;
     std::vector<QRect> tiles;
     const int x0 = (area.left() / kTile) * kTile;
     const int y0 = (area.top() / kTile) * kTile;

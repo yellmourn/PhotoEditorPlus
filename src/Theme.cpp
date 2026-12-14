@@ -1,14 +1,58 @@
 #include "Theme.h"
 
+#include "Preferences.h"
+
 #include <QApplication>
+#include <QFont>
 #include <QPalette>
+#include <QRegularExpression>
 #include <QStyleFactory>
 
+#include <algorithm>
+
 namespace Theme {
+
+namespace {
+// Brightness offset for the chosen color theme (Preferences > Interface).
+int themeOffset()
+{
+    static const int offsets[] = {-14, 0, 20, 40};
+    return offsets[std::clamp(Preferences::get().theme, 0, 3)];
+}
+
+// Shift the dark grays (backgrounds, borders) of the UI; light grays (text) stay as they are.
+QColor shade(const QColor& c)
+{
+    if (c.red() != c.green() || c.green() != c.blue() || c.red() >= 0x70)
+        return c;
+    const int v = std::clamp(c.red() + themeOffset(), 0, 255);
+    return QColor(v, v, v);
+}
+
+QString shadeSheet(QString sheet)
+{
+    static const QRegularExpression hex("#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b");
+    QString out;
+    qsizetype last = 0;
+    auto it = hex.globalMatch(sheet);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        out += sheet.mid(last, m.capturedStart() - last);
+        out += shade(QColor(m.captured(0))).name();
+        last = m.capturedEnd();
+    }
+    out += sheet.mid(last);
+    return out;
+}
+} // namespace
 
 void apply(QApplication& app)
 {
     app.setStyle(QStyleFactory::create("Fusion"));
+    QFont font = app.font();
+    static const double sizes[] = {8.0, 9.0, 10.5};
+    font.setPointSizeF(sizes[std::clamp(Preferences::get().uiScale, 0, 2)]);
+    app.setFont(font);
 
     const QColor window(0x32, 0x32, 0x32);
     const QColor base(0x26, 0x26, 0x26);
@@ -19,31 +63,31 @@ void apply(QApplication& app)
     const QColor highlight(0x2d, 0x7d, 0xe0);
 
     QPalette p;
-    p.setColor(QPalette::Window, window);
+    p.setColor(QPalette::Window, shade(window));
     p.setColor(QPalette::WindowText, text);
-    p.setColor(QPalette::Base, base);
-    p.setColor(QPalette::AlternateBase, alternate);
+    p.setColor(QPalette::Base, shade(base));
+    p.setColor(QPalette::AlternateBase, shade(alternate));
     p.setColor(QPalette::ToolTipBase, QColor(0x1e, 0x1e, 0x1e));
     p.setColor(QPalette::ToolTipText, text);
     p.setColor(QPalette::PlaceholderText, disabledText);
     p.setColor(QPalette::Text, text);
-    p.setColor(QPalette::Button, button);
+    p.setColor(QPalette::Button, shade(button));
     p.setColor(QPalette::ButtonText, text);
     p.setColor(QPalette::BrightText, Qt::white);
     p.setColor(QPalette::Highlight, highlight);
     p.setColor(QPalette::HighlightedText, Qt::white);
     p.setColor(QPalette::Link, highlight.lighter(130));
-    p.setColor(QPalette::Light, QColor(0x48, 0x48, 0x48));
-    p.setColor(QPalette::Midlight, QColor(0x40, 0x40, 0x40));
-    p.setColor(QPalette::Mid, QColor(0x2a, 0x2a, 0x2a));
-    p.setColor(QPalette::Dark, QColor(0x20, 0x20, 0x20));
-    p.setColor(QPalette::Shadow, QColor(0x14, 0x14, 0x14));
+    p.setColor(QPalette::Light, shade(QColor(0x48, 0x48, 0x48)));
+    p.setColor(QPalette::Midlight, shade(QColor(0x40, 0x40, 0x40)));
+    p.setColor(QPalette::Mid, shade(QColor(0x2a, 0x2a, 0x2a)));
+    p.setColor(QPalette::Dark, shade(QColor(0x20, 0x20, 0x20)));
+    p.setColor(QPalette::Shadow, shade(QColor(0x14, 0x14, 0x14)));
     p.setColor(QPalette::Disabled, QPalette::Text, disabledText);
     p.setColor(QPalette::Disabled, QPalette::ButtonText, disabledText);
     p.setColor(QPalette::Disabled, QPalette::WindowText, disabledText);
     app.setPalette(p);
 
-    app.setStyleSheet(R"(
+    app.setStyleSheet(shadeSheet(R"(
         QMainWindow::separator { background: #1e1e1e; width: 3px; height: 3px; }
         QMenuBar { background: #2b2b2b; border-bottom: 1px solid #1e1e1e; }
         QMenuBar::item { padding: 4px 9px; background: transparent; }
@@ -89,7 +133,7 @@ void apply(QApplication& app)
         QScrollBar::add-page, QScrollBar::sub-page { background: none; }
         QSlider::groove:horizontal { height: 4px; background: #1e1e1e; border-radius: 2px; }
         QSlider::handle:horizontal { background: #c8c8c8; width: 10px; margin: -5px 0; border-radius: 5px; }
-    )");
+    )"));
 }
 
 } // namespace Theme

@@ -15,6 +15,19 @@ struct ToolEvent;
 struct ToolSettings;
 class QTimer;
 
+// View menu switches shared by every open document.
+struct ViewOptions {
+    bool rulers = false;
+    bool extras = true;      // master switch for guides and grid (Ctrl+H)
+    bool guides = true;
+    bool grid = false;
+    bool snap = true;
+    bool snapGuides = true;
+    bool snapGrid = true;
+    bool snapBounds = true;
+    bool lockGuides = false;
+};
+
 // Shows one document on a grey pasteboard with zoom, scroll and pan.
 class CanvasView : public QAbstractScrollArea
 {
@@ -46,6 +59,15 @@ public:
 
     QPointF viewToImage(const QPointF& viewPos) const;
     QPointF imageToView(const QPointF& imagePos) const;
+
+    static ViewOptions& viewOptions();
+    void viewOptionsChanged();             // rulers shown/hidden, guides, grid...
+    QPointF snapPoint(const QPointF& imagePos) const; // snaps to guides/grid/edges when Snap is on
+    double unitsPerPixel(int unit) const;  // ruler units for one image pixel
+    QPointF imageOrigin() const { return origin(); }
+    QPointF cursorViewPos() const { return m_cursorView; }
+    // Ruler drags create guides.
+    void rulerDrag(bool vertical, const QPoint& globalPos, bool finished);
 
     static double minZoom() { return 0.01; }
     static double maxZoom() { return 64.0; }
@@ -82,6 +104,9 @@ private:
     void updateScrollBars();
     void updateCursor();
     void updateQuickMaskOverlay(const QRect& rect);
+    void layoutRulers();
+    int guideAt(const QPointF& viewPos) const;
+    void paintGridAndGuides(QPainter& p, const QRectF& target);
     ToolId effectiveTool() const;
     double fitZoom() const;
     bool initialFit();
@@ -110,4 +135,12 @@ private:
     QImage m_quickMaskOverlay;  // image coordinates
     QTimer* m_antsTimer = nullptr;
     int m_antsOffset = 0;
+    class Ruler* m_hRuler = nullptr;
+    class Ruler* m_vRuler = nullptr;
+    QWidget* m_rulerCorner = nullptr;
+    QPointF m_cursorView{-1, -1};
+    int m_dragGuide = -1;          // index of the guide being moved
+    bool m_newGuide = false;       // dragging a new guide out of a ruler
+    bool m_newGuideVertical = false;
+    double m_newGuidePos = 0;
 };

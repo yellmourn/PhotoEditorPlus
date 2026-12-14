@@ -6,7 +6,15 @@
 #include <QObject>
 #include <QString>
 
+#include <vector>
+
 // One open image: a tree of layers plus a cached composite of all of them.
+// A guide line: vertical guides sit at an x position, horizontal ones at a y position.
+struct Guide {
+    bool vertical = true;
+    double pos = 0;
+};
+
 class Document : public QObject
 {
     Q_OBJECT
@@ -83,6 +91,11 @@ public:
     void deselect();
     void reselect();
     void invertSelection();
+    // ---- guides (View > Guides)
+    const std::vector<Guide>& guides() const { return m_guides; }
+    void addGuide(bool vertical, double pos) { m_guides.push_back({vertical, pos}); emit guidesChanged(); }
+    void setGuides(const std::vector<Guide>& g) { m_guides = g; emit guidesChanged(); }
+
     // Quick Mask: the selection is shown as a red overlay and painted with the brush.
     bool quickMask() const { return m_quickMask; }
     void setQuickMask(bool on);
@@ -131,6 +144,7 @@ signals:
     void selectionChanged();
     void selectionPixelsChanged(const QRect& rect);
     void quickMaskChanged(bool on);
+    void guidesChanged();
     void sizeChanged();
     void historyChanged();
 
@@ -153,6 +167,7 @@ private:
     QImage m_lastSelection;
     bool m_quickMask = false;
     int m_historySource = 0;
+    std::vector<Guide> m_guides;
     std::vector<HistoryEntry> m_history;
     int m_historyIndex = -1;
 };

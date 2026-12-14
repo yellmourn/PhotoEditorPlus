@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "Preferences.h"
 
 #include "Compositor.h"
 #include "PsdFormat.h"
@@ -618,7 +619,7 @@ void Document::setCanvasSize(const QSize& size)
 
 int Document::historyLimit()
 {
-    return 50;
+    return std::clamp(Preferences::get().historyStates, 1, 1000);
 }
 
 static std::vector<int> pathOf(const Layer* layer)

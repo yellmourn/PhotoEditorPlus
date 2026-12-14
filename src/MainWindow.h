@@ -52,6 +52,7 @@ private:
     void editStroke();
     void defineBrush();
     void definePattern();
+    void showPreferences(int page);
     QAction* m_quickMaskAction = nullptr;
     double m_lastFeather = 5.0;
     int m_modifyValues[4] = {5, 2, 5, 5};

@@ -1,5 +1,10 @@
 #include "MainWindow.h"
 
+#include "dialogs/PreferencesDialog.h"
+#include "Preferences.h"
+#include <QPixmapCache>
+#include "Theme.h"
+
 #include "HomePage.h"
 #include "tools/TransformTool.h"
 #include "SelectOps.h"
@@ -12,6 +17,10 @@
 #include "tools/PaintTool.h"
 #include <algorithm>
 #include <QInputDialog>
+#include <QFormLayout>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QRadioButton>
 #include <QPainter>
 #include <QTimer>
 
@@ -64,7 +73,7 @@
 namespace {
 constexpr int kStateVersion = 3;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
-constexpr int kMaxRecentMenu = 10; // shown in File > Open Recent
+int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
 QString zoomText(double z)
 {
@@ -179,6 +188,14 @@ MainWindow::MainWindow(QWidget* parent)
     resetWorkspace();
     restoreSettings();
     rebuildRecentMenus();
+    connect(Preferences::instance(), &Preferences::changed, this, [this] {
+        Theme::apply(*qApp);
+        QPixmapCache::clear();
+        rebuildRecentMenus();
+        for (int i = 0; i < m_tabs->count(); ++i)
+            if (auto* v = qobject_cast<CanvasView*>(m_tabs->widget(i)))
+                v->viewport()->update();
+    });
     showHome(true);
     updateActions();
     updateWindowTitle();
@@ -434,6 +451,16 @@ void MainWindow::createMenus()
     docAction(edit->addAction("Define Brush Preset…", this, &MainWindow::defineBrush));
     docAction(edit->addAction("Define Pattern…", this, &MainWindow::definePattern));
     edit->addSeparator();
+    QMenu* prefs = edit->addMenu("Pre&ferences");
+    const QStringList pages = PreferencesDialog::pageNames();
+    for (int i = 0; i < pages.size(); ++i) {
+        QAction* a = prefs->addAction(pages[i] + "…", this, [this, i] { showPreferences(i); });
+        if (i == 0)
+            a->setShortcut(QKeySequence("Ctrl+K"));
+        if (i == 0)
+            prefs->addSeparator();
+    }
+    edit->addSeparator();
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
     QMenu* tr = edit->addMenu("Transfor&m");
     const char* trNames[] = {"Scale", "Rotate", "Skew", "Distort", "Perspective"};
@@ -608,6 +635,73 @@ void MainWindow::createMenus()
     docAction(view->addAction("&100%", QKeySequence("Ctrl+1"), this, [this] { if (auto* v = currentView()) v->actualPixels(); }));
     docAction(view->addAction("&200%", QKeySequence("Ctrl+2"), this, [this] { if (auto* v = currentView()) v->setZoomCentered(2.0); }));
     view->addSeparator();
+    // Rulers, extras (guides and grid) and snapping.
+    {
+        ViewOptions& vo = CanvasView::viewOptions();
+        QSettings st;
+        vo.rulers = st.value("view/rulers", false).toBool();
+        vo.snap = st.value("view/snap", true).toBool();
+        auto refreshViews = [this] {
+            for (int i = 0; i < m_tabs->count(); ++i)
+                static_cast<CanvasView*>(m_tabs->widget(i))->viewOptionsChanged();
+        };
+        auto toggle = [refreshViews](QMenu* m, const QString& text, const QKeySequence& ks, bool* flag, const QString& key) {
+            QAction* a = m->addAction(text);
+            a->setShortcut(ks);
+            a->setCheckable(true);
+            a->setChecked(*flag);
+            QObject::connect(a, &QAction::toggled, m, [flag, key, refreshViews](bool on) {
+                *flag = on;
+                if (!key.isEmpty())
+                    QSettings().setValue(key, on);
+                refreshViews();
+            });
+            return a;
+        };
+        toggle(view, "E&xtras", QKeySequence("Ctrl+H"), &vo.extras, {});
+        QMenu* show = view->addMenu("Show");
+        toggle(show, "&Grid", QKeySequence("Ctrl+'"), &vo.grid, {});
+        toggle(show, "G&uides", QKeySequence("Ctrl+;"), &vo.guides, {});
+        toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");
+        view->addSeparator();
+        toggle(view, "Sna&p", QKeySequence("Shift+Ctrl+;"), &vo.snap, "view/snap");
+        QMenu* snapTo = view->addMenu("Snap To");
+        toggle(snapTo, "Guides", {}, &vo.snapGuides, {});
+        toggle(snapTo, "Grid", {}, &vo.snapGrid, {});
+        toggle(snapTo, "Document Bounds", {}, &vo.snapBounds, {});
+        view->addSeparator();
+        toggle(view, "Lock Guides", QKeySequence("Alt+Ctrl+;"), &vo.lockGuides, {});
+        docAction(view->addAction("Clear Guides", this, [this] {
+            if (auto* v = currentView())
+                v->document()->setGuides({});
+        }));
+        docAction(view->addAction("New Guide…", this, [this] {
+            CanvasView* v = currentView();
+            if (!v)
+                return;
+            QDialog dlg(this);
+            dlg.setWindowTitle("New Guide");
+            auto* horiz = new QRadioButton("Horizontal", &dlg);
+            auto* vert = new QRadioButton("Vertical", &dlg);
+            vert->setChecked(true);
+            auto* pos = new QDoubleSpinBox(&dlg);
+            pos->setRange(-100000, 100000);
+            pos->setSuffix(" px");
+            auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+            connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            auto* lay = new QFormLayout(&dlg);
+            lay->addRow("Orientation:", horiz);
+            lay->addRow("", vert);
+            lay->addRow("Position:", pos);
+            lay->addRow(buttons);
+            if (dlg.exec() == QDialog::Accepted) {
+                CanvasView::viewOptions().guides = CanvasView::viewOptions().extras = true;
+                v->document()->addGuide(vert->isChecked(), pos->value());
+            }
+        }));
+        view->addSeparator();
+    }
     m_pixelGridAction = view->addAction("Pixel &Grid");
     m_pixelGridAction->setCheckable(true);
     m_pixelGridAction->setChecked(QSettings().value("view/pixelGrid", true).toBool());
@@ -1288,7 +1382,7 @@ void MainWindow::rebuildRecentMenus()
 {
     const QStringList recent = QSettings().value("recentFiles").toStringList();
     m_recentMenu->clear();
-    for (int i = 0; i < recent.size() && i < kMaxRecentMenu; ++i) {
+    for (int i = 0; i < recent.size() && i < maxRecentMenu(); ++i) {
         const QString path = recent[i];
         m_recentMenu->addAction(QFileInfo(path).fileName(), this, [this, path] { openFile(path); })->setToolTip(path);
     }
@@ -1542,4 +1636,10 @@ void MainWindow::selectAndMask()
     layer->visible = false;
     d->deselect();
     d->commit("Select and Mask");
+}
+
+void MainWindow::showPreferences(int page)
+{
+    PreferencesDialog dlg(this, page);
+    dlg.exec();
 }

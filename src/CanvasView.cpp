@@ -1,4 +1,5 @@
 #include "CanvasView.h"
+#include "Preferences.h"
 #include "Document.h"
 #include "ToolSettings.h"
 #include "tools/PaintTool.h"
@@ -38,20 +39,294 @@ const std::vector<double>& zoomSteps()
 
 QPixmap checkerTile()
 {
+    // Transparency grid from Preferences > Transparency.
+    const Prefs& pr = Preferences::get();
+    const QString key = QString("pep_checker_%1_%2").arg(pr.checkerSize).arg(pr.checkerColors);
     QPixmap tile;
-    if (!QPixmapCache::find("pep_checker", &tile)) {
-        tile = QPixmap(16, 16);
-        tile.fill(Qt::white);
-        QPainter p(&tile);
-        const QColor grey(0xcc, 0xcc, 0xcc);
-        p.fillRect(0, 0, 8, 8, grey);
-        p.fillRect(8, 8, 8, 8, grey);
-        p.end();
-        QPixmapCache::insert("pep_checker", tile);
+    if (!QPixmapCache::find(key, &tile)) {
+        static const int cells[] = {8, 4, 8, 16};
+        static const QColor light[] = {Qt::white, QColor(0x99, 0x99, 0x99), QColor(0x66, 0x66, 0x66)};
+        static const QColor dark[] = {QColor(0xcc, 0xcc, 0xcc), QColor(0x66, 0x66, 0x66), QColor(0x33, 0x33, 0x33)};
+        const int c = cells[std::clamp(pr.checkerSize, 0, 3)];
+        const int ci = std::clamp(pr.checkerColors, 0, 2);
+        tile = QPixmap(2 * c, 2 * c);
+        tile.fill(light[ci]);
+        if (pr.checkerSize != 0) {
+            QPainter p(&tile);
+            p.fillRect(0, 0, c, c, dark[ci]);
+            p.fillRect(c, c, c, c, dark[ci]);
+        }
+        QPixmapCache::insert(key, tile);
     }
     return tile;
 }
 } // namespace
+
+// ------------------------------------------------------------------ rulers
+
+constexpr int kRuler = 18;
+
+class Ruler : public QWidget
+{
+public:
+    Ruler(CanvasView* view, bool horizontal) : QWidget(view), m_view(view), m_horizontal(horizontal)
+    {
+        setMouseTracking(true);
+        setCursor(horizontal ? Qt::SplitVCursor : Qt::SplitHCursor);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), QColor(0x2e, 0x2e, 0x2e));
+        p.setPen(QColor(0x1a, 0x1a, 0x1a));
+        if (m_horizontal)
+            p.drawLine(0, height() - 1, width(), height() - 1);
+        else
+            p.drawLine(width() - 1, 0, width() - 1, height());
+        Document* d = m_view->document();
+        if (!d)
+            return;
+        const int unit = Preferences::get().rulerUnits;
+        const double upp = m_view->unitsPerPixel(unit);       // units per image pixel
+        const double zoom = m_view->zoom();
+        const double pxPerUnit = zoom / upp;                   // screen px per unit
+        // Pick a label step of 1, 2 or 5 x 10^n units that is at least 50 px apart.
+        double step = 1;
+        while (step * pxPerUnit < 50)
+            step *= (QString::number(step).startsWith('2') ? 2.5 : 2);
+        while (step * pxPerUnit > 140 && step > 1e-6)
+            step /= 2;
+        const QPointF o = m_view->imageOrigin();
+        const double originPx = m_horizontal ? o.x() : o.y();
+        const int length = m_horizontal ? width() : height();
+        const double firstUnit = std::floor((-originPx) / pxPerUnit / step) * step;
+        QFont f = font();
+        f.setPixelSize(9);
+        p.setFont(f);
+        p.setPen(QColor(0xa0, 0xa0, 0xa0));
+        for (double u = firstUnit; ; u += step / 10) {
+            const double pos = originPx + u * pxPerUnit;
+            if (pos > length)
+                break;
+            if (pos < 0)
+                continue;
+            const double k = std::round(u / step * 10);
+            const bool major = std::fmod(std::fabs(k), 10.0) < 0.5;
+            const bool half = std::fmod(std::fabs(k), 5.0) < 0.5;
+            const int tick = major ? kRuler - 2 : half ? 6 : 3;
+            if (m_horizontal) {
+                p.drawLine(QPointF(pos, kRuler - tick), QPointF(pos, kRuler - 1));
+                if (major)
+                    p.drawText(QPointF(pos + 2, 9), QString::number(std::round(u * 100) / 100));
+            } else {
+                p.drawLine(QPointF(kRuler - tick, pos), QPointF(kRuler - 1, pos));
+                if (major) {
+                    p.save();
+                    p.translate(9, pos + 2);
+                    p.rotate(90);
+                    p.drawText(QPointF(0, 0), QString::number(std::round(u * 100) / 100));
+                    p.restore();
+                }
+            }
+        }
+        // Cursor position marker.
+        const QPointF c = m_view->cursorViewPos();
+        if (c.x() >= 0) {
+            p.setPen(QColor(0xe0, 0xe0, 0xe0));
+            if (m_horizontal)
+                p.drawLine(QPointF(c.x(), 0), QPointF(c.x(), kRuler));
+            else
+                p.drawLine(QPointF(0, c.y()), QPointF(kRuler, c.y()));
+        }
+    }
+    // Drag out of a ruler to make a guide (from the top ruler: horizontal guide).
+    void mousePressEvent(QMouseEvent* e) override
+    {
+        if (e->button() == Qt::LeftButton)
+            m_dragging = true;
+    }
+    void mouseMoveEvent(QMouseEvent* e) override
+    {
+        if (m_dragging)
+            m_view->rulerDrag(!m_horizontal ^ bool(e->modifiers() & Qt::AltModifier), e->globalPosition().toPoint(), false);
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override
+    {
+        if (m_dragging)
+            m_view->rulerDrag(!m_horizontal ^ bool(e->modifiers() & Qt::AltModifier), e->globalPosition().toPoint(), true);
+        m_dragging = false;
+    }
+
+private:
+    CanvasView* m_view;
+    bool m_horizontal;
+    bool m_dragging = false;
+};
+
+ViewOptions& CanvasView::viewOptions()
+{
+    static ViewOptions opts;
+    return opts;
+}
+
+double CanvasView::unitsPerPixel(int unit) const
+{
+    const double dpi = m_doc ? std::max(1.0, m_doc->dpi()) : 72.0;
+    switch (unit) {
+    case 1: return 1.0 / dpi;           // inches
+    case 2: return 2.54 / dpi;          // cm
+    case 3: return 25.4 / dpi;          // mm
+    case 4: return 72.0 / dpi;          // points
+    case 5: return 6.0 / dpi;           // picas
+    case 6: return m_doc ? 100.0 / std::max(1, m_doc->width()) : 1.0; // percent
+    default: return 1.0;
+    }
+}
+
+void CanvasView::layoutRulers()
+{
+    const bool on = viewOptions().rulers;
+    setViewportMargins(on ? kRuler : 0, on ? kRuler : 0, 0, 0);
+    m_hRuler->setVisible(on);
+    m_vRuler->setVisible(on);
+    m_rulerCorner->setVisible(on);
+    if (!on)
+        return;
+    const QRect vp = viewport()->geometry();
+    m_hRuler->setGeometry(vp.left(), vp.top() - kRuler, vp.width(), kRuler);
+    m_vRuler->setGeometry(vp.left() - kRuler, vp.top(), kRuler, vp.height());
+    m_rulerCorner->setGeometry(vp.left() - kRuler, vp.top() - kRuler, kRuler, kRuler);
+}
+
+void CanvasView::viewOptionsChanged()
+{
+    layoutRulers();
+    viewport()->update();
+}
+
+QPointF CanvasView::snapPoint(const QPointF& ip) const
+{
+    const ViewOptions& o = viewOptions();
+    if (!o.snap || !m_doc)
+        return ip;
+    const double tol = 8.0 / m_zoom;
+    double bx = ip.x(), by = ip.y();
+    double dx = tol, dy = tol;
+    auto tryX = [&](double v) { if (std::fabs(ip.x() - v) < dx) { dx = std::fabs(ip.x() - v); bx = v; } };
+    auto tryY = [&](double v) { if (std::fabs(ip.y() - v) < dy) { dy = std::fabs(ip.y() - v); by = v; } };
+    if (o.extras && o.guides && o.snapGuides)
+        for (const Guide& g : m_doc->guides())
+            g.vertical ? tryX(g.pos) : tryY(g.pos);
+    if (o.extras && o.grid && o.snapGrid) {
+        const Prefs& pr = Preferences::get();
+        double every = pr.gridEvery / unitsPerPixel(pr.gridUnits == 4 ? 6 : pr.gridUnits);
+        const double sub = every / std::max(1, pr.gridSubdivisions);
+        if (sub > 0.5) {
+            tryX(std::round(ip.x() / sub) * sub);
+            tryY(std::round(ip.y() / sub) * sub);
+        }
+    }
+    if (o.snapBounds) {
+        tryX(0);
+        tryX(m_doc->width());
+        tryY(0);
+        tryY(m_doc->height());
+    }
+    return QPointF(bx, by);
+}
+
+int CanvasView::guideAt(const QPointF& viewPos) const
+{
+    const ViewOptions& o = viewOptions();
+    if (!m_doc || !o.extras || !o.guides)
+        return -1;
+    const QPointF org = origin();
+    const auto& gs = m_doc->guides();
+    for (int i = int(gs.size()) - 1; i >= 0; --i) {
+        const Guide& g = gs[size_t(i)];
+        const double v = g.vertical ? org.x() + g.pos * m_zoom : org.y() + g.pos * m_zoom;
+        if (std::fabs((g.vertical ? viewPos.x() : viewPos.y()) - v) <= 3.5)
+            return i;
+    }
+    return -1;
+}
+
+void CanvasView::rulerDrag(bool vertical, const QPoint& globalPos, bool finished)
+{
+    if (!m_doc)
+        return;
+    const QPointF vp = viewport()->mapFromGlobal(globalPos);
+    const QPointF ip = snapPoint(viewToImage(vp));
+    m_newGuide = !finished;
+    m_newGuideVertical = vertical;
+    m_newGuidePos = std::round(vertical ? ip.x() : ip.y());
+    if (finished && viewport()->rect().contains(vp.toPoint())) {
+        viewOptions().guides = true;
+        viewOptions().extras = true;
+        m_doc->addGuide(vertical, m_newGuidePos);
+    }
+    m_cursorView = vp;
+    viewport()->update();
+    if (m_hRuler) { m_hRuler->update(); m_vRuler->update(); }
+}
+
+void CanvasView::paintGridAndGuides(QPainter& p, const QRectF& target)
+{
+    const ViewOptions& o = viewOptions();
+    if (!o.extras || !m_doc)
+        return;
+    const QPointF org = origin();
+    const QRectF imgRect(org, scaledSize());
+    const Prefs& pr = Preferences::get();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    if (o.grid && !target.isEmpty()) {
+        const double every = pr.gridEvery / unitsPerPixel(pr.gridUnits == 4 ? 6 : pr.gridUnits);
+        const int subs = std::max(1, pr.gridSubdivisions);
+        const double sub = every / subs;
+        if (sub * m_zoom >= 4) {
+            QColor major = pr.gridColor, minor = pr.gridColor;
+            minor.setAlpha(90);
+            const Qt::PenStyle style = pr.gridStyle == 1 ? Qt::DashLine : pr.gridStyle == 2 ? Qt::DotLine : Qt::SolidLine;
+            const int x0 = int(std::floor((target.left() - org.x()) / m_zoom / sub));
+            const int x1 = int(std::ceil((target.right() - org.x()) / m_zoom / sub));
+            for (int i = std::max(0, x0); i <= x1; ++i) {
+                const double x = org.x() + i * sub * m_zoom;
+                if (x > imgRect.right())
+                    break;
+                p.setPen(QPen(i % subs ? minor : major, 0, style));
+                p.drawLine(QPointF(x, target.top()), QPointF(x, target.bottom()));
+            }
+            const int y0 = int(std::floor((target.top() - org.y()) / m_zoom / sub));
+            const int y1 = int(std::ceil((target.bottom() - org.y()) / m_zoom / sub));
+            for (int i = std::max(0, y0); i <= y1; ++i) {
+                const double y = org.y() + i * sub * m_zoom;
+                if (y > imgRect.bottom())
+                    break;
+                p.setPen(QPen(i % subs ? minor : major, 0, style));
+                p.drawLine(QPointF(target.left(), y), QPointF(target.right(), y));
+            }
+        }
+    }
+    QPen gp(pr.guideColor, 0, pr.guideStyle == 1 ? Qt::DashLine : Qt::SolidLine);
+    const QRectF vr = viewport()->rect();
+    auto drawGuide = [&](bool vertical, double pos) {
+        if (vertical) {
+            const double x = std::round(org.x() + pos * m_zoom) + 0.5;
+            p.drawLine(QPointF(x, vr.top()), QPointF(x, vr.bottom()));
+        } else {
+            const double y = std::round(org.y() + pos * m_zoom) + 0.5;
+            p.drawLine(QPointF(vr.left(), y), QPointF(vr.right(), y));
+        }
+    };
+    p.setPen(gp);
+    if (o.guides)
+        for (const Guide& g : m_doc->guides())
+            drawGuide(g.vertical, g.pos);
+    if (m_newGuide)
+        drawGuide(m_newGuideVertical, m_newGuidePos);
+}
 
 CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     : QAbstractScrollArea(parent)
@@ -66,6 +341,13 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     connect(doc, &Document::imageChanged, viewport(), qOverload<>(&QWidget::update));
     connect(doc, &Document::selectionChanged, this, &CanvasView::rebuildSelectionPath);
+    connect(doc, &Document::guidesChanged, viewport(), qOverload<>(&QWidget::update));
+    m_hRuler = new Ruler(this, true);
+    m_vRuler = new Ruler(this, false);
+    m_rulerCorner = new QWidget(this);
+    m_rulerCorner->setAutoFillBackground(true);
+    m_rulerCorner->setStyleSheet("background: #2e2e2e;");
+    layoutRulers();
     connect(doc, &Document::selectionPixelsChanged, this, [this](const QRect& r) {
         updateQuickMaskOverlay(r);
         viewport()->update();
@@ -161,6 +443,17 @@ ToolEvent CanvasView::makeEvent(const QPointF& viewPos, Qt::KeyboardModifiers mo
 {
     ToolEvent e;
     e.pos = viewToImage(viewPos);
+    switch (m_tool) {
+    case ToolId::RectMarquee:
+    case ToolId::Crop:
+    case ToolId::PolyLasso:
+    case ToolId::Gradient:
+    case ToolId::Transform:
+        e.pos = snapPoint(e.pos);
+        break;
+    default:
+        break;
+    }
     e.modifiers = mods;
     e.button = button;
     e.buttons = buttons;
@@ -440,6 +733,8 @@ void CanvasView::paintEvent(QPaintEvent* event)
         }
     }
 
+    paintGridAndGuides(p, target);
+
     if (!m_quickMaskOverlay.isNull() && !target.isEmpty()) {
         const QRectF src((target.topLeft() - o) / m_zoom, target.size() / m_zoom);
         p.drawImage(target, m_quickMaskOverlay, src);
@@ -493,6 +788,7 @@ void CanvasView::showEvent(QShowEvent* event)
 void CanvasView::resizeEvent(QResizeEvent* event)
 {
     QAbstractScrollArea::resizeEvent(event);
+    layoutRulers();
     updateScrollBars();
     emit viewChanged();
 }
@@ -500,12 +796,19 @@ void CanvasView::resizeEvent(QResizeEvent* event)
 void CanvasView::scrollContentsBy(int, int)
 {
     viewport()->update();
+    if (viewOptions().rulers) {
+        m_hRuler->update();
+        m_vRuler->update();
+    }
     emit viewChanged();
 }
 
 void CanvasView::wheelEvent(QWheelEvent* event)
 {
-    const bool zoomModifier = event->modifiers() & (Qt::ControlModifier | Qt::AltModifier);
+    const bool modifier = event->modifiers() & (Qt::ControlModifier | Qt::AltModifier);
+    // "Zoom with scroll wheel": the wheel zooms and Ctrl/Alt+wheel scrolls; otherwise the other way round.
+    const bool zoomModifier = Preferences::get().zoomWithWheel ? !modifier && !(event->modifiers() & Qt::ShiftModifier)
+                                                               : modifier;
     if (zoomModifier) {
         const double steps = event->angleDelta().y() / 120.0;
         if (steps != 0.0)
@@ -547,6 +850,15 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
     if (event->button() != Qt::LeftButton)
         return;
 
+    // Move tool (or Ctrl with any tool) drags guides.
+    if (!viewOptions().lockGuides && (m_tool == ToolId::Move || (event->modifiers() & Qt::ControlModifier))) {
+        const int g = guideAt(event->position());
+        if (g >= 0) {
+            m_dragGuide = g;
+            return;
+        }
+    }
+
     if (Tool* t = currentTool()) {
         if (!m_tabletDown)
             t->press(makeEvent(event->position(), event->modifiers(), event->button(), event->buttons(), 1.0));
@@ -572,6 +884,38 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
 {
     if (!m_doc)
         return;
+    m_cursorView = event->position();
+    if (viewOptions().rulers) {
+        m_hRuler->update();
+        m_vRuler->update();
+    }
+    if (m_dragGuide >= 0) {
+        auto gs = m_doc->guides();
+        if (m_dragGuide < int(gs.size())) {
+            Guide& g = gs[size_t(m_dragGuide)];
+            QPointF ip = viewToImage(event->position());
+            // Snap to the grid/edges, but not to the guide itself.
+            const double before = g.pos;
+            g.pos = -1e9;
+            m_doc->setGuides(gs);
+            ip = snapPoint(ip);
+            g.pos = std::round(g.vertical ? ip.x() : ip.y());
+            Q_UNUSED(before);
+            m_doc->setGuides(gs);
+            emit statusMessage(QString("%1: %2 px").arg(g.vertical ? "X" : "Y").arg(g.pos));
+        }
+        return;
+    }
+    if (!m_panning && currentTool() && !(currentTool()->isBusy())) {
+        const bool overGuide = !viewOptions().lockGuides
+            && (m_tool == ToolId::Move || (event->modifiers() & Qt::ControlModifier)) && guideAt(event->position()) >= 0;
+        if (overGuide) {
+            const Guide& g = m_doc->guides()[size_t(guideAt(event->position()))];
+            viewport()->setCursor(g.vertical ? Qt::SplitHCursor : Qt::SplitVCursor);
+        } else if (viewport()->cursor().shape() == Qt::SplitHCursor || viewport()->cursor().shape() == Qt::SplitVCursor) {
+            updateCursor();
+        }
+    }
     if (m_panning) {
         const QPoint pos = event->position().toPoint();
         const QPoint delta = pos - m_lastPanPos;
@@ -591,6 +935,18 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_dragGuide >= 0) {
+        // Dropping a guide outside the canvas area removes it.
+        if (!viewport()->rect().contains(event->position().toPoint())) {
+            auto gs = m_doc->guides();
+            if (m_dragGuide < int(gs.size()))
+                gs.erase(gs.begin() + m_dragGuide);
+            m_doc->setGuides(gs);
+        }
+        m_dragGuide = -1;
+        updateCursor();
+        return;
+    }
     const bool wasPanning = m_panning;
     m_panning = false;
     m_picking = false;
