@@ -1,6 +1,8 @@
 #include "MainWindow.h"
 
 #include "dialogs/PreferencesDialog.h"
+#include "dialogs/ShortcutsDialog.h"
+#include "Shortcuts.h"
 #include "Preferences.h"
 #include <QPixmapCache>
 #include "Theme.h"
@@ -188,6 +190,7 @@ MainWindow::MainWindow(QWidget* parent)
     resetWorkspace();
     restoreSettings();
     rebuildRecentMenus();
+    Shortcuts::registerMenus(menuBar());
     connect(Preferences::instance(), &Preferences::changed, this, [this] {
         Theme::apply(*qApp);
         QPixmapCache::clear();
@@ -451,6 +454,11 @@ void MainWindow::createMenus()
     docAction(edit->addAction("Define Brush Preset…", this, &MainWindow::defineBrush));
     docAction(edit->addAction("Define Pattern…", this, &MainWindow::definePattern));
     edit->addSeparator();
+    edit->addAction("Keyboard Shortcuts…", QKeySequence("Alt+Shift+Ctrl+K"), this, [this] {
+        ShortcutsDialog dlg(this);
+        if (dlg.exec() == QDialog::Accepted && dlg.toolsChanged())
+            m_toolBox->rebuildShortcuts();
+    });
     QMenu* prefs = edit->addMenu("Pre&ferences");
     const QStringList pages = PreferencesDialog::pageNames();
     for (int i = 0; i < pages.size(); ++i) {

@@ -1,4 +1,6 @@
 #include "ToolBox.h"
+
+#include "Shortcuts.h"
 #include "ColorSwatches.h"
 
 #include <QAction>
@@ -102,34 +104,7 @@ ToolBox::ToolBox(QWidget* parent)
         updateSlot(g);
     }
 
-    // Keyboard: letter = the group's current tool, Shift+letter = next tool of the group.
-    QStringList keys;
-    for (const auto& g : groups)
-        for (const auto& v : g.items)
-            if (!v.key.isEmpty() && v.implemented && !keys.contains(v.key))
-                keys << v.key;
-    for (const QString& k : keys) {
-        auto* plain = new QShortcut(QKeySequence(k), this);
-        plain->setContext(Qt::WindowShortcut);
-        connect(plain, &QShortcut::activated, this, [this, k] {
-            for (int g = 0; g < int(toolGroups().size()); ++g) {
-                const auto& items = toolGroups()[g].items;
-                if (items[m_chosen[g]].key == k) {
-                    selectEntry(g, m_chosen[g]);
-                    return;
-                }
-            }
-            for (int g = 0; g < int(toolGroups().size()); ++g)
-                for (int i = 0; i < int(toolGroups()[g].items.size()); ++i)
-                    if (toolGroups()[g].items[i].key == k && toolGroups()[g].items[i].implemented) {
-                        selectEntry(g, i);
-                        return;
-                    }
-        });
-        auto* shifted = new QShortcut(QKeySequence("Shift+" + k), this);
-        shifted->setContext(Qt::WindowShortcut);
-        connect(shifted, &QShortcut::activated, this, [this, k] { cycle(k); });
-    }
+    rebuildShortcuts();
 
     addSeparator();
     auto* holder = new QWidget(this);
@@ -159,7 +134,8 @@ void ToolBox::updateSlot(int g)
     const ToolVariant& v = toolGroups()[g].items[m_chosen[g]];
     ToolSlotButton* b = m_slots[g];
     b->setIcon(QIcon(v.iconPath));
-    QString tip = v.key.isEmpty() ? v.name : QString("%1 (%2)").arg(v.name, v.key);
+    const QString key = Shortcuts::toolKey(v);
+    QString tip = key.isEmpty() ? v.name : QString("%1 (%2)").arg(v.name, key);
     if (!v.implemented)
         tip += "\nComing in a later step";
     if (toolGroups()[g].items.size() > 1)
@@ -201,11 +177,11 @@ void ToolBox::cycle(const QString& key)
     const auto& groups = toolGroups();
     // Cycle within the group that owns this letter (the current one if it does).
     int g = -1;
-    if (groups[m_currentGroup].items[m_chosen[m_currentGroup]].key == key)
+    if (Shortcuts::toolKey(groups[m_currentGroup].items[m_chosen[m_currentGroup]]) == key)
         g = m_currentGroup;
     for (int i = 0; g < 0 && i < int(groups.size()); ++i)
         for (const auto& v : groups[i].items)
-            if (v.key == key)
+            if (Shortcuts::toolKey(v) == key)
                 g = i;
     if (g < 0)
         return;
@@ -215,7 +191,7 @@ void ToolBox::cycle(const QString& key)
     if (g == m_currentGroup) {
         for (int step = 1; step <= n; ++step) {
             const int j = (m_chosen[g] + step) % n;
-            if (items[j].key == key && items[j].implemented) {
+            if (Shortcuts::toolKey(items[j]) == key && items[j].implemented) {
                 i = j;
                 break;
             }
@@ -234,8 +210,8 @@ void ToolBox::showFlyout(int g)
         QString text = v.name;
         if (!v.implemented)
             text += "  (coming soon)";
-        if (!v.key.isEmpty())
-            text += "\t" + v.key;
+        if (!Shortcuts::toolKey(v).isEmpty())
+            text += "\t" + Shortcuts::toolKey(v);
         QAction* a = menu.addAction(QIcon(v.iconPath), text);
         a->setEnabled(v.implemented);
         a->setCheckable(true);
@@ -244,4 +220,44 @@ void ToolBox::showFlyout(int g)
     }
     ToolSlotButton* b = m_slots[g];
     menu.exec(b->mapToGlobal(QPoint(b->width(), 0)));
+}
+
+void ToolBox::rebuildShortcuts()
+{
+    // Keyboard: letter = the group's current tool, Shift+letter = next tool of the group.
+    qDeleteAll(m_shortcuts);
+    m_shortcuts.clear();
+    const auto& groups = toolGroups();
+    QStringList keys;
+    for (const auto& g : groups)
+        for (const auto& v : g.items)
+            if (!Shortcuts::toolKey(v).isEmpty() && v.implemented && !keys.contains(Shortcuts::toolKey(v)))
+                keys << Shortcuts::toolKey(v);
+    for (const QString& k : keys) {
+        auto* plain = new QShortcut(QKeySequence(k), this);
+        m_shortcuts.push_back(plain);
+        plain->setContext(Qt::WindowShortcut);
+        connect(plain, &QShortcut::activated, this, [this, k] {
+            for (int g = 0; g < int(toolGroups().size()); ++g) {
+                const auto& items = toolGroups()[g].items;
+                if (Shortcuts::toolKey(items[m_chosen[g]]) == k) {
+                    selectEntry(g, m_chosen[g]);
+                    return;
+                }
+            }
+            for (int g = 0; g < int(toolGroups().size()); ++g)
+                for (int i = 0; i < int(toolGroups()[g].items.size()); ++i)
+                    if (Shortcuts::toolKey(toolGroups()[g].items[i]) == k && toolGroups()[g].items[i].implemented) {
+                        selectEntry(g, i);
+                        return;
+                    }
+        });
+        auto* shifted = new QShortcut(QKeySequence("Shift+" + k), this);
+        m_shortcuts.push_back(shifted);
+        shifted->setContext(Qt::WindowShortcut);
+        connect(shifted, &QShortcut::activated, this, [this, k] { cycle(k); });
+    }
+
+    for (int g = 0; g < int(m_slots.size()); ++g)
+        updateSlot(g);
 }

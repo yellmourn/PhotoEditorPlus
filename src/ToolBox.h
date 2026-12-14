@@ -35,6 +35,8 @@ private:
 };
 
 // The vertical tool strip on the left side of the window.
+class QShortcut;
+
 class ToolBox : public QToolBar
 {
     Q_OBJECT
@@ -45,6 +47,7 @@ public:
     void selectTool(ToolId id);              // picks the group's entry for this tool
     void selectEntry(int group, int index);  // picks a specific tool of a group
     const ToolVariant& currentEntry() const;
+    void rebuildShortcuts();                 // after the tool letters change
     ColorSwatches* swatches() const { return m_swatches; }
 
 signals:
@@ -61,4 +64,5 @@ private:
     int m_currentGroup = 0;
     ToolId m_current = ToolId::Hand;
     ColorSwatches* m_swatches = nullptr;
+    std::vector<QShortcut*> m_shortcuts;
 };
