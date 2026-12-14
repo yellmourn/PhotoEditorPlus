@@ -3,16 +3,25 @@
 #include "Tools.h"
 
 #include <QAbstractScrollArea>
+#include <QPainterPath>
 #include <QPointer>
 
+#include <map>
+#include <memory>
+
 class Document;
+class Tool;
+struct ToolEvent;
+struct ToolSettings;
+class QTimer;
 
 // Shows one document on a grey pasteboard with zoom, scroll and pan.
 class CanvasView : public QAbstractScrollArea
 {
     Q_OBJECT
 public:
-    explicit CanvasView(Document* doc, QWidget* parent = nullptr);
+    CanvasView(Document* doc, ToolSettings* settings, QWidget* parent = nullptr);
+    ~CanvasView() override;
 
     Document* document() const { return m_doc; }
 
@@ -26,7 +35,8 @@ public:
     void actualPixels();
 
     void setTool(ToolId tool);
-    void setEyedropperRadius(int radius) { m_sampleRadius = radius; }
+    Tool* currentTool();
+    void finishTool(); // commit/cancel anything pending in the current tool
     void setPixelGridVisible(bool visible);
 
     // Area of the image (in image pixels) currently visible.
@@ -45,6 +55,8 @@ signals:
     void cursorMoved(const QPoint& imagePos, bool insideImage);
     void cursorLeft();
     void colorPicked(const QColor& color, bool foreground);
+    void statusMessage(const QString& message);
+    void toolSettingsChanged();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -59,6 +71,7 @@ protected:
     void keyReleaseEvent(QKeyEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
+    bool viewportEvent(QEvent* event) override;
 
 private:
     QPointF origin() const;
@@ -69,6 +82,10 @@ private:
     double fitZoom() const;
     bool initialFit();
     void pickColor(const QPointF& viewPos, bool foreground);
+    void rebuildSelectionPath();
+    ToolEvent makeEvent(const QPointF& viewPos, Qt::KeyboardModifiers mods, Qt::MouseButton button,
+                        Qt::MouseButtons buttons, qreal pressure) const;
+    bool isViewTool(ToolId id) const;
 
     QPointer<Document> m_doc;
     double m_zoom = 1.0;
@@ -81,4 +98,11 @@ private:
     bool m_picking = false;
     QPoint m_lastPanPos;
     bool m_hasBeenShown = false;
+    bool m_tabletDown = false;
+
+    ToolSettings* m_settings = nullptr;
+    std::map<int, std::unique_ptr<Tool>> m_tools;
+    QPainterPath m_selectionPath;  // image coordinates
+    QTimer* m_antsTimer = nullptr;
+    int m_antsOffset = 0;
 };

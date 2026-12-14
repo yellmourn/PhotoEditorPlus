@@ -81,6 +81,7 @@ public:
     QRect contentBounds() const; // union with children for groups
 
     LayerPtr clone() const;     // deep copy (new ids)
+    LayerPtr shallowClone() const; // same ids, pixel data shared until changed (for undo)
     int indexInParent() const;
     void addChild(const LayerPtr& child, int index = -1);
     LayerPtr takeChild(Layer* child);

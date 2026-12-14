@@ -1,0 +1,35 @@
+#pragma once
+
+#include "tools/Tool.h"
+
+#include <QPoint>
+#include <QRect>
+
+class MoveTool : public Tool
+{
+public:
+    using Tool::Tool;
+    void press(const ToolEvent& e) override;
+    void move(const ToolEvent& e) override;
+    void release(const ToolEvent& e) override;
+    bool key(QKeyEvent* e) override;
+    QCursor cursor() const override { return Qt::SizeAllCursor; }
+    bool isBusy() const override { return m_dragging; }
+
+private:
+    bool begin();
+    void applyDelta(const QPoint& delta);
+    void finish(const QString& name);
+
+    bool m_dragging = false;
+    QPointF m_start;
+    QPoint m_applied;            // delta currently applied
+    Layer* m_layer = nullptr;
+    // Moving selected pixels
+    bool m_floating = false;
+    QImage m_base;               // layer pixels with the selection cut out
+    QImage m_float;              // the selected pixels
+    QPoint m_floatOrigin;        // layer-local position of m_float
+    QImage m_selectionStart;
+    QRect m_lastDirty;
+};

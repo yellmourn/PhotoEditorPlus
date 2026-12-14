@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ToolSettings.h"
 #include "Tools.h"
 
 #include <QMainWindow>
@@ -54,7 +55,8 @@ private:
     bool closeTab(int index);
     bool closeAll();
     bool maybeSave(CanvasView* view);
-    void copyImage();
+    QPoint m_pasteOrigin;
+    QSize m_pasteSize;
     void pasteAsNewDocument();
 
     // state
@@ -64,6 +66,7 @@ private:
     void updateWindowTitle();
     void updateActions();
     void updateLayerActions();
+    void updateUndoActions();
     void addRecentFile(const QString& path);
     void rebuildRecentMenus();
     void onCursorMoved(const QPoint& pos, bool inside);
@@ -106,5 +109,9 @@ private:
 
     QList<QMetaObject::Connection> m_viewConnections;
     int m_untitledCounter = 0;
-    int m_eyedropperRadius = 0;
+    ToolSettings m_settings;
+    QList<QAction*> m_undoActions; // undo, redo
+    void editPaste();
+    void editFill();
+    template <typename Dialog> void runAdjustment();
 };

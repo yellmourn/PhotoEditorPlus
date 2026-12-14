@@ -71,15 +71,59 @@ public:
 
     // Re-render after layer pixels changed (rect in document coordinates).
     void refresh(const QRect& rect = QRect());
+    // Call after changing layers directly: re-renders, marks modified, records a history step.
+    void commit(const QString& historyName) { structureChanged(historyName); }
+
+    // ---- selection (Grayscale8 mask the size of the document; null = nothing selected)
+    const QImage& selection() const { return m_selection; }
+    bool hasSelection() const { return !m_selection.isNull(); }
+    QRect selectionBounds() const;
+    void setSelection(const QImage& mask, const QString& historyName = "Selection", bool record = true);
+    void selectAll();
+    void deselect();
+    void reselect();
+    void invertSelection();
+    uchar selectionAt(int x, int y) const
+    {
+        return m_selection.isNull() ? 255 : m_selection.constScanLine(y)[x];
+    }
+
+    // ---- canvas size changes (crop, resize); layers are adjusted by the caller
+    void setCanvasSize(const QSize& size);
+
+    // ---- history (undo / redo)
+    struct HistoryEntry {
+        QString name;
+        LayerPtr root;
+        std::vector<int> activePath;
+        QSize size;
+        QImage selection;
+        double dpi;
+    };
+    void resetHistory(const QString& firstStateName);
+    void pushHistory(const QString& name);   // record the current state as a new step
+    bool canUndo() const { return m_historyIndex > 0; }
+    bool canRedo() const { return m_historyIndex + 1 < int(m_history.size()); }
+    void undo();
+    void redo();
+    void jumpToHistory(int index);
+    int historyIndex() const { return m_historyIndex; }
+    const std::vector<HistoryEntry>& history() const { return m_history; }
+    static int historyLimit();
 
 signals:
     void modifiedChanged(bool modified);
     void imageChanged();
     void layersChanged();
     void activeLayerChanged(Layer* layer);
+    void selectionChanged();
+    void sizeChanged();
+    void historyChanged();
 
 private:
-    void structureChanged();
+    void structureChanged(const QString& historyName);
+    HistoryEntry captureState(const QString& name) const;
+    void restoreState(const HistoryEntry& e);
     Layer* findBelow(Layer* layer) const;
 
     QSize m_size;
@@ -91,4 +135,8 @@ private:
     QStringList m_loadWarnings;
     bool m_modified = false;
     double m_dpi = 72.0;
+    QImage m_selection;
+    QImage m_lastSelection;
+    std::vector<HistoryEntry> m_history;
+    int m_historyIndex = -1;
 };

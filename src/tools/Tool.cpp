@@ -1,0 +1,121 @@
+#include "tools/Tool.h"
+
+#include "CanvasView.h"
+#include "Document.h"
+#include "Layer.h"
+
+#include <QPainter>
+
+#include <algorithm>
+#include <cmath>
+
+Document* Tool::doc() const { return m_view->document(); }
+void Tool::updateView() const { m_view->viewport()->update(); }
+void Tool::status(const QString& message) const { emit m_view->statusMessage(message); }
+
+namespace ToolUtil {
+
+Layer* paintableLayer(CanvasView* view, Document* doc)
+{
+    Layer* l = doc ? doc->activeLayer() : nullptr;
+    if (!l) {
+        emit view->statusMessage("Select a layer first.");
+        return nullptr;
+    }
+    if (l->isGroup) {
+        emit view->statusMessage("This tool can't be used on a group. Select a pixel layer inside it.");
+        return nullptr;
+    }
+    if (!l->visible) {
+        emit view->statusMessage("The selected layer is hidden. Show it first to edit it.");
+        return nullptr;
+    }
+    return l;
+}
+
+void ensureCoversCanvas(Layer* layer, const QSize& canvas)
+{
+    const QRect docRect(QPoint(0, 0), canvas);
+    if (layer->bounds().contains(docRect) && !layer->image.isNull())
+        return;
+    const QRect target = layer->image.isNull() ? docRect : layer->bounds().united(docRect);
+    QImage img(target.size(), QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    if (!layer->image.isNull()) {
+        QPainter p(&img);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.drawImage(layer->offset - target.topLeft(), layer->image);
+    }
+    layer->image = img;
+    layer->offset = target.topLeft();
+}
+
+QImage combineSelection(const QImage& existing, const QImage& shape, SelectionMode mode)
+{
+    if (mode == SelectionMode::New || existing.isNull()) {
+        if (mode == SelectionMode::Subtract || mode == SelectionMode::Intersect)
+            return mode == SelectionMode::Intersect ? QImage() : existing;
+        return shape;
+    }
+    QImage out = existing.copy();
+    for (int y = 0; y < out.height(); ++y) {
+        uchar* o = out.scanLine(y);
+        const uchar* s = shape.constScanLine(y);
+        for (int x = 0; x < out.width(); ++x) {
+            switch (mode) {
+            case SelectionMode::Add: o[x] = std::max(o[x], s[x]); break;
+            case SelectionMode::Subtract: o[x] = uchar(o[x] * (255 - s[x]) / 255); break;
+            case SelectionMode::Intersect: o[x] = uchar(o[x] * s[x] / 255); break;
+            default: break;
+            }
+        }
+    }
+    return out;
+}
+
+static void boxBlurH(const QImage& src, QImage& dst, int r)
+{
+    const int w = src.width();
+    std::vector<int> acc(size_t(w) + 1);
+    for (int y = 0; y < src.height(); ++y) {
+        const uchar* s = src.constScanLine(y);
+        uchar* d = dst.scanLine(y);
+        acc[0] = 0;
+        for (int x = 0; x < w; ++x)
+            acc[size_t(x) + 1] = acc[size_t(x)] + s[x];
+        for (int x = 0; x < w; ++x) {
+            const int a = std::max(0, x - r), b = std::min(w - 1, x + r);
+            // Pixels outside the image count as unselected.
+            d[x] = uchar((acc[size_t(b) + 1] - acc[size_t(a)]) / (2 * r + 1));
+        }
+    }
+}
+
+QImage featherMask(const QImage& mask, int radius)
+{
+    if (radius <= 0 || mask.isNull())
+        return mask;
+    // Three box blurs approximate a Gaussian blur.
+    const int r = std::max(1, int(std::round(radius / 1.7)));
+    QImage a = mask.copy(), b(mask.size(), QImage::Format_Grayscale8);
+    for (int pass = 0; pass < 3; ++pass) {
+        boxBlurH(a, b, r);
+        QTransform t;
+        QImage bt = b.transformed(t.rotate(90));
+        QImage ct(bt.size(), QImage::Format_Grayscale8);
+        boxBlurH(bt, ct, r);
+        a = ct.transformed(QTransform().rotate(-90));
+    }
+    return a;
+}
+
+SelectionMode modeFromModifiers(Qt::KeyboardModifiers mods, SelectionMode fallback)
+{
+    const bool shift = mods & Qt::ShiftModifier, alt = mods & Qt::AltModifier;
+    if (shift && alt) return SelectionMode::Intersect;
+    if (shift) return SelectionMode::Add;
+    if (alt) return SelectionMode::Subtract;
+    return fallback;
+}
+
+} // namespace ToolUtil

@@ -112,6 +112,16 @@ LayerPtr Layer::clone() const
     return l;
 }
 
+LayerPtr Layer::shallowClone() const
+{
+    auto l = std::make_shared<Layer>(*this); // QImage copies share pixels until written
+    l->parent = nullptr;
+    l->children.clear();
+    for (const auto& c : children)
+        l->addChild(c->shallowClone());
+    return l;
+}
+
 int Layer::indexInParent() const
 {
     if (!parent)

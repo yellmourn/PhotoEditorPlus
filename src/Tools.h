@@ -33,15 +33,15 @@ struct ToolInfo {
 inline const std::vector<ToolInfo>& allTools()
 {
     static const std::vector<ToolInfo> tools = {
-        {ToolId::Move,        "Move Tool",                ":/icons/move.svg",       QKeySequence("V"), false, false},
-        {ToolId::RectMarquee, "Rectangular Marquee Tool", ":/icons/marquee.svg",    QKeySequence("M"), false, false},
-        {ToolId::Lasso,       "Lasso Tool",               ":/icons/lasso.svg",      QKeySequence("L"), false, false},
-        {ToolId::Crop,        "Crop Tool",                ":/icons/crop.svg",       QKeySequence("C"), false, false},
+        {ToolId::Move,        "Move Tool",                ":/icons/move.svg",       QKeySequence("V"), true, false},
+        {ToolId::RectMarquee, "Marquee Tool", ":/icons/marquee.svg",    QKeySequence("M"), true, false},
+        {ToolId::Lasso,       "Lasso Tool",               ":/icons/lasso.svg",      QKeySequence("L"), true, false},
+        {ToolId::Crop,        "Crop Tool",                ":/icons/crop.svg",       QKeySequence("C"), true, false},
         {ToolId::Eyedropper,  "Eyedropper Tool",          ":/icons/eyedropper.svg", QKeySequence("I"), true,  false},
-        {ToolId::Brush,       "Brush Tool",               ":/icons/brush.svg",      QKeySequence("B"), false, true},
-        {ToolId::Eraser,      "Eraser Tool",              ":/icons/eraser.svg",     QKeySequence("E"), false, false},
-        {ToolId::PaintBucket, "Paint Bucket Tool",        ":/icons/bucket.svg",     QKeySequence("K"), false, false},
-        {ToolId::Gradient,    "Gradient Tool",            ":/icons/gradient.svg",   QKeySequence("G"), false, false},
+        {ToolId::Brush,       "Brush Tool",               ":/icons/brush.svg",      QKeySequence("B"), true, true},
+        {ToolId::Eraser,      "Eraser Tool",              ":/icons/eraser.svg",     QKeySequence("E"), true, false},
+        {ToolId::PaintBucket, "Paint Bucket Tool",        ":/icons/bucket.svg",     QKeySequence("K"), true, false},
+        {ToolId::Gradient,    "Gradient Tool",            ":/icons/gradient.svg",   QKeySequence("G"), true, false},
         {ToolId::Type,        "Type Tool",                ":/icons/type.svg",       QKeySequence("T"), false, true},
         {ToolId::Hand,        "Hand Tool",                ":/icons/hand.svg",       QKeySequence("H"), true,  true},
         {ToolId::Zoom,        "Zoom Tool",                ":/icons/zoom.svg",       QKeySequence("Z"), true,  false},

@@ -11,6 +11,10 @@
 #include "panels/InfoPanel.h"
 #include "panels/LayersPanel.h"
 #include "panels/NavigatorPanel.h"
+#include "ImageOps.h"
+#include "dialogs/AdjustmentDialogs.h"
+#include "dialogs/SizeDialogs.h"
+#include "tools/CropTool.h"
 #include "Layer.h"
 
 #include <QAction>
@@ -86,17 +90,22 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_toolBox = new ToolBox(this);
     addToolBar(Qt::LeftToolBarArea, m_toolBox);
-    m_optionsBar = new OptionsBar(this);
+    m_optionsBar = new OptionsBar(&m_settings, this);
     addToolBar(Qt::TopToolBarArea, m_optionsBar);
 
     connect(m_toolBox, &ToolBox::toolChanged, this, &MainWindow::onToolChanged);
     connect(m_optionsBar, &OptionsBar::actualPixelsRequested, this, [this] { if (auto* v = currentView()) v->actualPixels(); });
     connect(m_optionsBar, &OptionsBar::fitScreenRequested, this, [this] { if (auto* v = currentView()) v->fitOnScreen(); });
     connect(m_optionsBar, &OptionsBar::fillScreenRequested, this, [this] { if (auto* v = currentView()) v->fillScreen(); });
-    connect(m_optionsBar, &OptionsBar::eyedropperRadiusChanged, this, [this](int r) {
-        m_eyedropperRadius = r;
-        for (int i = 0; i < m_tabs->count(); ++i)
-            static_cast<CanvasView*>(m_tabs->widget(i))->setEyedropperRadius(r);
+    connect(m_optionsBar, &OptionsBar::cropCommitRequested, this, [this] {
+        if (auto* v = currentView())
+            if (auto* crop = dynamic_cast<CropTool*>(v->currentTool()))
+                crop->commit();
+    });
+    connect(m_optionsBar, &OptionsBar::cropCancelRequested, this, [this] {
+        if (auto* v = currentView())
+            if (auto* crop = dynamic_cast<CropTool*>(v->currentTool()))
+                crop->cancel();
     });
 
     createDocks();
@@ -107,6 +116,8 @@ MainWindow::MainWindow(QWidget* parent)
 
     ColorSwatches* sw = m_toolBox->swatches();
     connect(sw, &ColorSwatches::foregroundChanged, m_colorPanel, &ColorPanel::setColor);
+    connect(sw, &ColorSwatches::foregroundChanged, this, [this](const QColor& c) { m_settings.foreground = c; });
+    connect(sw, &ColorSwatches::backgroundChanged, this, [this](const QColor& c) { m_settings.background = c; });
     connect(m_colorPanel, &ColorPanel::colorEdited, sw, &ColorSwatches::setForeground);
     auto* swapShortcut = new QShortcut(QKeySequence("X"), this);
     connect(swapShortcut, &QShortcut::activated, sw, &ColorSwatches::swap);
@@ -254,14 +265,67 @@ void MainWindow::createMenus()
 
     // Edit
     QMenu* edit = mb->addMenu("&Edit");
-    placeholder(edit, "Undo", "Step 3", QKeySequence::Undo);
-    placeholder(edit, "Redo", "Step 3", QKeySequence("Shift+Ctrl+Z"));
+    QAction* undo = docAction(edit->addAction("Undo", QKeySequence("Ctrl+Z"), this, [this] {
+        if (auto* v = currentView()) { v->finishTool(); v->document()->undo(); }
+    }));
+    QAction* redo = docAction(edit->addAction("Redo", this, [this] {
+        if (auto* v = currentView()) { v->finishTool(); v->document()->redo(); }
+    }));
+    redo->setShortcuts({QKeySequence("Shift+Ctrl+Z"), QKeySequence("Ctrl+Y")});
+    m_undoActions = {undo, redo};
     edit->addSeparator();
-    placeholder(edit, "Cut", "Step 3", QKeySequence::Cut);
-    docAction(edit->addAction("&Copy", QKeySequence::Copy, this, &MainWindow::copyImage));
-    edit->addAction("Paste as &New Document", QKeySequence("Ctrl+V"), this, &MainWindow::pasteAsNewDocument);
+    docAction(edit->addAction("Cu&t", QKeySequence::Cut, this, [this] {
+        auto* v = currentView();
+        if (!v) return;
+        QPoint at;
+        const QImage img = ImageOps::copySelection(v->document(), false, &at);
+        if (img.isNull()) return;
+        QApplication::clipboard()->setImage(img.convertToFormat(QImage::Format_ARGB32));
+        m_pasteOrigin = at;
+        m_pasteSize = img.size();
+        if (v->document()->hasSelection())
+            ImageOps::clearSelection(v->document(), m_settings.background);
+    }));
+    docAction(edit->addAction("&Copy", QKeySequence::Copy, this, [this] {
+        auto* v = currentView();
+        if (!v) return;
+        QPoint at;
+        const QImage img = ImageOps::copySelection(v->document(), false, &at);
+        if (img.isNull()) { statusBar()->showMessage("Select a pixel layer to copy from.", 3000); return; }
+        QApplication::clipboard()->setImage(img.convertToFormat(QImage::Format_ARGB32));
+        m_pasteOrigin = at;
+        m_pasteSize = img.size();
+    }));
+    docAction(edit->addAction("Copy Merged", QKeySequence("Shift+Ctrl+C"), this, [this] {
+        auto* v = currentView();
+        if (!v) return;
+        QPoint at;
+        const QImage img = ImageOps::copySelection(v->document(), true, &at);
+        QApplication::clipboard()->setImage(img.convertToFormat(QImage::Format_ARGB32));
+        m_pasteOrigin = at;
+        m_pasteSize = img.size();
+    }));
+    edit->addAction("&Paste", QKeySequence::Paste, this, &MainWindow::editPaste);
+    edit->addAction("Paste as &New Document", QKeySequence("Alt+Ctrl+V"), this, &MainWindow::pasteAsNewDocument);
     edit->addSeparator();
-    placeholder(edit, "Fill…", "Step 3", QKeySequence("Shift+F5"));
+    docAction(edit->addAction("&Fill…", QKeySequence("Shift+F5"), this, &MainWindow::editFill));
+    QAction* clear = docAction(edit->addAction("Clear", this, [this] {
+        if (auto* v = currentView()) {
+            if (!v->document()->hasSelection())
+                statusBar()->showMessage("Make a selection first, then press Delete to clear it.", 3000);
+            else
+                ImageOps::clearSelection(v->document(), m_settings.background);
+        }
+    }));
+    clear->setShortcuts({QKeySequence(Qt::Key_Delete), QKeySequence(Qt::Key_Backspace)});
+    docAction(edit->addAction("Fill with Foreground Color", QKeySequence("Alt+Backspace"), this, [this] {
+        if (auto* v = currentView())
+            ImageOps::fillSelection(v->document(), m_settings.foreground, 1.0, "Fill");
+    }));
+    docAction(edit->addAction("Fill with Background Color", QKeySequence("Ctrl+Backspace"), this, [this] {
+        if (auto* v = currentView())
+            ImageOps::fillSelection(v->document(), m_settings.background, 1.0, "Fill");
+    }));
     placeholder(edit, "Free Transform", "Step 4", QKeySequence("Ctrl+T"));
 
     // Image
@@ -277,15 +341,66 @@ void MainWindow::createMenus()
     bits->setEnabled(false);
     image->addSeparator();
     QMenu* adj = image->addMenu("Adjustments");
-    placeholder(adj, "Brightness/Contrast…", "Step 3");
-    placeholder(adj, "Levels…", "Step 3", QKeySequence("Ctrl+L"));
-    placeholder(adj, "Curves…", "Step 3", QKeySequence("Ctrl+M"));
-    placeholder(adj, "Hue/Saturation…", "Step 3", QKeySequence("Ctrl+U"));
+    docAction(adj->addAction("Brightness/Contrast…", this, [this] { runAdjustment<BrightnessContrastDialog>(); }));
+    adj->addSeparator();
+    docAction(adj->addAction("Levels…", QKeySequence("Ctrl+L"), this, [this] { runAdjustment<LevelsDialog>(); }));
+    docAction(adj->addAction("Curves…", QKeySequence("Ctrl+M"), this, [this] { runAdjustment<CurvesDialog>(); }));
+    adj->addSeparator();
+    docAction(adj->addAction("Hue/Saturation…", QKeySequence("Ctrl+U"), this, [this] { runAdjustment<HueSaturationDialog>(); }));
+    docAction(adj->addAction("Desaturate", QKeySequence("Shift+Ctrl+U"), this, [this] {
+        auto* v = currentView();
+        if (!v || !AdjustmentDialog::canAdjust(v->document(), this)) return;
+        Layer* l = v->document()->activeLayer();
+        l->image = ImageOps::applyDesaturate(l->image, l, v->document());
+        v->document()->commit("Desaturate");
+    }));
+    adj->addSeparator();
+    docAction(adj->addAction("Invert", QKeySequence("Ctrl+I"), this, [this] {
+        auto* v = currentView();
+        if (!v || !AdjustmentDialog::canAdjust(v->document(), this)) return;
+        Layer* l = v->document()->activeLayer();
+        ImageOps::Lut inv;
+        for (int i = 0; i < 256; ++i) inv[size_t(i)] = uchar(255 - i);
+        l->image = ImageOps::applyLuts(l->image, {inv, inv, inv}, l, v->document());
+        v->document()->commit("Invert");
+    }));
     image->addSeparator();
-    placeholder(image, "Image Size…", "Step 3", QKeySequence("Alt+Ctrl+I"));
-    placeholder(image, "Canvas Size…", "Step 3", QKeySequence("Alt+Ctrl+C"));
-    placeholder(image, "Image Rotation", "Step 3");
-    placeholder(image, "Crop", "Step 3");
+    docAction(image->addAction("Image Size…", QKeySequence("Alt+Ctrl+I"), this, [this] {
+        auto* v = currentView();
+        if (!v) return;
+        v->finishTool();
+        ImageSizeDialog dlg(v->document()->size(), this);
+        if (dlg.exec() == QDialog::Accepted && dlg.newSize() != v->document()->size()) {
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            ImageOps::resizeImage(v->document(), dlg.newSize(), dlg.smooth());
+            QApplication::restoreOverrideCursor();
+        }
+    }));
+    docAction(image->addAction("Canvas Size…", QKeySequence("Alt+Ctrl+C"), this, [this] {
+        auto* v = currentView();
+        if (!v) return;
+        v->finishTool();
+        CanvasSizeDialog dlg(v->document()->size(), this);
+        if (dlg.exec() == QDialog::Accepted && dlg.newSize() != v->document()->size())
+            ImageOps::resizeCanvas(v->document(), dlg.newSize(), dlg.anchor(), m_settings.background);
+    }));
+    QMenu* rotation = image->addMenu("Image Rotation");
+    docAction(rotation->addAction("180°", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), 180); } }));
+    docAction(rotation->addAction("90° Clockwise", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), 90); } }));
+    docAction(rotation->addAction("90° Counter Clockwise", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), -90); } }));
+    rotation->addSeparator();
+    docAction(rotation->addAction("Flip Canvas Horizontal", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::flipCanvas(v->document(), true); } }));
+    docAction(rotation->addAction("Flip Canvas Vertical", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::flipCanvas(v->document(), false); } }));
+    docAction(image->addAction("Crop", this, [this] {
+        auto* v = currentView();
+        if (!v) return;
+        if (!v->document()->hasSelection()) {
+            statusBar()->showMessage("Make a selection first, or use the Crop tool (C).", 3000);
+            return;
+        }
+        v->finishTool();
+        ImageOps::cropToSelection(v->document(), m_settings.background);
+    }));
 
     // Layer
     QMenu* layer = mb->addMenu("&Layer");
@@ -331,9 +446,10 @@ void MainWindow::createMenus()
 
     // Select
     QMenu* select = mb->addMenu("&Select");
-    placeholder(select, "All", "Step 3", QKeySequence::SelectAll);
-    placeholder(select, "Deselect", "Step 3", QKeySequence("Ctrl+D"));
-    placeholder(select, "Inverse", "Step 3", QKeySequence("Shift+Ctrl+I"));
+    docAction(select->addAction("All", QKeySequence::SelectAll, this, [this] { if (auto* v = currentView()) v->document()->selectAll(); }));
+    docAction(select->addAction("Deselect", QKeySequence("Ctrl+D"), this, [this] { if (auto* v = currentView()) v->document()->deselect(); }));
+    docAction(select->addAction("Reselect", QKeySequence("Shift+Ctrl+D"), this, [this] { if (auto* v = currentView()) v->document()->reselect(); }));
+    docAction(select->addAction("Inverse", QKeySequence("Shift+Ctrl+I"), this, [this] { if (auto* v = currentView()) v->document()->invertSelection(); }));
 
     // Filter
     QMenu* filter = mb->addMenu("Fil&ter");
@@ -478,10 +594,19 @@ bool MainWindow::openFile(const QString& path)
 
 void MainWindow::addDocument(Document* doc, bool isNew)
 {
-    auto* view = new CanvasView(doc, m_tabs);
+    auto* view = new CanvasView(doc, &m_settings, m_tabs);
     doc->setParent(view);
+    doc->resetHistory(isNew ? "New" : "Open");
     view->setTool(m_toolBox->currentTool());
-    view->setEyedropperRadius(m_eyedropperRadius);
+    connect(view, &CanvasView::statusMessage, this, [this](const QString& m) { statusBar()->showMessage(m, 4000); });
+    connect(view, &CanvasView::toolSettingsChanged, m_optionsBar, &OptionsBar::refresh);
+    connect(doc, &Document::historyChanged, this, [this] { updateUndoActions(); });
+    connect(doc, &Document::sizeChanged, this, [this, view] {
+        if (view == currentView()) {
+            m_statusSize->setText(QString("%1 x %2 px").arg(view->document()->width()).arg(view->document()->height()));
+            m_info->setDocumentInfo(view->document()->size(), view->document()->dpi());
+        }
+    });
     view->setPixelGridVisible(m_pixelGridAction->isChecked());
 
     connect(view, &CanvasView::zoomChanged, this, [this, view] {
@@ -509,7 +634,6 @@ void MainWindow::addDocument(Document* doc, bool isNew)
     m_tabs->setTabToolTip(index, doc->isUntitled() ? doc->displayName() : doc->filePath());
     m_tabs->setCurrentIndex(index);
     m_central->setCurrentWidget(m_tabs);
-    m_history->setDocumentName(doc->displayName(), isNew);
     updateTabTitle(view);
     view->setFocus();
 }
@@ -664,10 +788,52 @@ bool MainWindow::closeAll()
     return true;
 }
 
-void MainWindow::copyImage()
+void MainWindow::editPaste()
 {
-    if (auto* v = currentView())
-        QApplication::clipboard()->setImage(v->document()->image());
+    const QImage img = QApplication::clipboard()->image();
+    if (img.isNull()) {
+        statusBar()->showMessage("The clipboard doesn't contain an image.", 3000);
+        return;
+    }
+    CanvasView* v = currentView();
+    if (!v) {
+        pasteAsNewDocument();
+        return;
+    }
+    v->finishTool();
+    Document* d = v->document();
+    // Paste where it was copied from if that fits, otherwise centred in view.
+    QPoint at = m_pasteOrigin;
+    if (!QRect(at, img.size()).intersects(QRect(QPoint(0, 0), d->size())) || img.size() != m_pasteSize)
+        at = (v->visibleImageRect().center() - QPointF(img.width() / 2.0, img.height() / 2.0)).toPoint();
+    ImageOps::pasteAsLayer(d, img.convertToFormat(QImage::Format_ARGB32_Premultiplied), at);
+}
+
+void MainWindow::editFill()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    bool ok = false;
+    const QStringList items = {"Foreground Color", "Background Color", "Black", "50% Gray", "White"};
+    const QString choice = QInputDialog::getItem(this, "Fill", "Contents:", items, 0, false, &ok);
+    if (!ok)
+        return;
+    QColor c = choice == items[0] ? m_settings.foreground : choice == items[1] ? m_settings.background
+             : choice == items[2] ? QColor(Qt::black) : choice == items[3] ? QColor(128, 128, 128) : QColor(Qt::white);
+    if (!ImageOps::fillSelection(v->document(), c, 1.0, "Fill"))
+        statusBar()->showMessage("Select a pixel layer to fill.", 3000);
+}
+
+template <typename Dialog>
+void MainWindow::runAdjustment()
+{
+    CanvasView* v = currentView();
+    if (!v || !AdjustmentDialog::canAdjust(v->document(), this))
+        return;
+    v->finishTool();
+    Dialog dlg(v->document(), this);
+    dlg.exec();
 }
 
 void MainWindow::pasteAsNewDocument()
@@ -695,12 +861,12 @@ void MainWindow::currentTabChanged()
     m_navigator->setView(view);
     m_layers->setDocument(view ? view->document() : nullptr);
     if (view) {
-        m_history->setDocumentName(view->document()->displayName(), view->document()->isUntitled());
+        m_history->setDocument(view->document());
         m_info->setDocumentInfo(view->document()->size(), view->document()->dpi());
         m_statusZoom->setText(zoomText(view->zoom()));
         m_statusSize->setText(QString("%1 x %2 px").arg(view->document()->width()).arg(view->document()->height()));
     } else {
-        m_history->clear();
+        m_history->setDocument(nullptr);
         m_info->clearDocumentInfo();
         m_statusZoom->clear();
         m_statusSize->clear();
@@ -740,8 +906,23 @@ void MainWindow::updateActions()
     updateLayerActions();
 }
 
+void MainWindow::updateUndoActions()
+{
+    CanvasView* v = currentView();
+    if (m_undoActions.size() < 2)
+        return;
+    Document* d = v ? v->document() : nullptr;
+    QAction* undo = m_undoActions[0];
+    QAction* redo = m_undoActions[1];
+    undo->setEnabled(d && d->canUndo());
+    redo->setEnabled(d && d->canRedo());
+    undo->setText(d && d->canUndo() ? QString("Undo %1").arg(d->history()[size_t(d->historyIndex())].name) : "Undo");
+    redo->setText(d && d->canRedo() ? QString("Redo %1").arg(d->history()[size_t(d->historyIndex() + 1)].name) : "Redo");
+}
+
 void MainWindow::updateLayerActions()
 {
+    updateUndoActions();
     CanvasView* v = currentView();
     if (!v)
         return;
@@ -805,6 +986,7 @@ void MainWindow::onCursorMoved(const QPoint& pos, bool inside)
 void MainWindow::onToolChanged(ToolId id)
 {
     m_optionsBar->setTool(id);
+    m_optionsBar->refresh();
     for (int i = 0; i < m_tabs->count(); ++i)
         static_cast<CanvasView*>(m_tabs->widget(i))->setTool(id);
 }

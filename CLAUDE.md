@@ -12,3 +12,9 @@
   `PsdFormat` reads/writes PSD/PSB. Adjustment/fill layers and layer effects are parsed but not rendered yet.
 - Self-checks: configure with `-DPEP_BUILD_TOOLS=ON`, run `layerops` (layer ops + PSD round trip) and
   `psdtool <in> <out.png> [out.psd]`. Sample PSDs: psd-tools repo `tests/psd_files/` via raw.githubusercontent.com.
+- Undo: `Document` keeps up to 50 snapshots of the layer tree (`Layer::shallowClone`, pixel data shared
+  copy-on-write). Every change must end with `doc->commit(name)` (or a Document method that records history).
+  Undo rebuilds `Layer` objects, so never keep `Layer*` across an undo.
+- Tools live in `src/tools/` (one `Tool` subclass each, created by `CanvasView::currentTool`), settings in
+  `ToolSettings`, per-tool options UI in `OptionsBar`. Pixel/geometry ops in `ImageOps`, dialogs in `src/dialogs/`.
+- Don't use `QKeySequence::Undo` (on Windows it includes Alt+Backspace, which is Fill with Foreground).

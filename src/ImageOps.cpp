@@ -1,0 +1,565 @@
+#include "ImageOps.h"
+
+#include "Document.h"
+#include "Layer.h"
+#include "tools/Tool.h"
+
+#include <QPainter>
+#include <QTransform>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+
+namespace ImageOps {
+
+namespace {
+
+// Calls fn(layerPixelRow, selectionRowOrNull, layerX0, docX0, count) for each row of the layer that
+// overlaps the canvas.
+float selectionAt(const Document* doc, int dx, int dy)
+{
+    if (!doc->hasSelection())
+        return 1.f;
+    if (dx < 0 || dy < 0 || dx >= doc->width() || dy >= doc->height())
+        return 0.f;
+    return doc->selection().constScanLine(dy)[dx] / 255.f;
+}
+
+void forEachLayer(Layer* l, const std::function<void(Layer*)>& fn)
+{
+    for (auto& c : l->children) {
+        fn(c.get());
+        forEachLayer(c.get(), fn);
+    }
+}
+
+inline QRgb unpremul(QRgb p)
+{
+    const int a = qAlpha(p);
+    if (a == 0 || a == 255)
+        return p;
+    return qRgba(std::min(255, qRed(p) * 255 / a), std::min(255, qGreen(p) * 255 / a),
+                 std::min(255, qBlue(p) * 255 / a), a);
+}
+
+inline QRgb premul(int r, int g, int b, int a)
+{
+    return qRgba(r * a / 255, g * a / 255, b * a / 255, a);
+}
+
+// Applies a per-pixel function (on un-premultiplied colour) to the layer, limited to the selection.
+QImage mapPixels(const QImage& base, const Layer* layer, const Document* doc,
+                 const std::function<void(int& r, int& g, int& b)>& fn)
+{
+    QImage out = base.copy();
+    const QPoint off = layer->offset;
+    for (int y = 0; y < out.height(); ++y) {
+        QRgb* line = reinterpret_cast<QRgb*>(out.scanLine(y));
+        for (int x = 0; x < out.width(); ++x) {
+            const QRgb p = line[x];
+            const int a = qAlpha(p);
+            if (a == 0)
+                continue;
+            const float s = selectionAt(doc, x + off.x(), y + off.y());
+            if (s <= 0.f)
+                continue;
+            const QRgb u = unpremul(p);
+            int r = qRed(u), g = qGreen(u), b = qBlue(u);
+            fn(r, g, b);
+            if (s < 1.f) {
+                r = int(qRed(u) + (r - qRed(u)) * s + 0.5f);
+                g = int(qGreen(u) + (g - qGreen(u)) * s + 0.5f);
+                b = int(qBlue(u) + (b - qBlue(u)) * s + 0.5f);
+            }
+            line[x] = premul(r, g, b, a);
+        }
+    }
+    return out;
+}
+
+QImage transformMask(const QImage& m, const QTransform& t)
+{
+    return m.isNull() ? m : m.transformed(t, Qt::FastTransformation);
+}
+
+} // namespace
+
+// ------------------------------------------------------------------ painting helpers
+
+void fillLayer(Layer* layer, const QImage& docMask, const QColor& color, double opacity, Document* doc)
+{
+    const QPoint off = layer->offset;
+    const int cr = color.red(), cg = color.green(), cb = color.blue();
+    for (int dy = 0; dy < doc->height(); ++dy) {
+        const int ly = dy - off.y();
+        if (ly < 0 || ly >= layer->image.height())
+            continue;
+        const uchar* m = docMask.constScanLine(dy);
+        QRgb* o = reinterpret_cast<QRgb*>(layer->image.scanLine(ly));
+        for (int dx = 0; dx < doc->width(); ++dx) {
+            if (!m[dx])
+                continue;
+            const int lx = dx - off.x();
+            if (lx < 0 || lx >= layer->image.width())
+                continue;
+            const float a = float(m[dx] / 255.0 * opacity * selectionAt(doc, dx, dy));
+            if (a <= 0.f)
+                continue;
+            const QRgb p = o[lx];
+            const float k = 1.f - a;
+            o[lx] = qRgba(int(cr * a + qRed(p) * k + 0.5f), int(cg * a + qGreen(p) * k + 0.5f),
+                          int(cb * a + qBlue(p) * k + 0.5f), int(255 * a + qAlpha(p) * k + 0.5f));
+        }
+    }
+}
+
+void drawOverLayer(Layer* layer, const QImage& src, double opacity, Document* doc)
+{
+    const QPoint off = layer->offset;
+    for (int dy = 0; dy < doc->height(); ++dy) {
+        const int ly = dy - off.y();
+        if (ly < 0 || ly >= layer->image.height())
+            continue;
+        const QRgb* s = reinterpret_cast<const QRgb*>(src.constScanLine(dy));
+        QRgb* o = reinterpret_cast<QRgb*>(layer->image.scanLine(ly));
+        for (int dx = 0; dx < doc->width(); ++dx) {
+            const int lx = dx - off.x();
+            if (lx < 0 || lx >= layer->image.width())
+                continue;
+            const float f = float(opacity * selectionAt(doc, dx, dy));
+            if (f <= 0.f)
+                continue;
+            const QRgb q = s[dx];
+            const float sa = qAlpha(q) / 255.f * f;
+            const QRgb p = o[lx];
+            const float k = 1.f - sa;
+            o[lx] = qRgba(int(qRed(q) * f + qRed(p) * k + 0.5f), int(qGreen(q) * f + qGreen(p) * k + 0.5f),
+                          int(qBlue(q) * f + qBlue(p) * k + 0.5f), int(255 * sa + qAlpha(p) * k + 0.5f));
+        }
+    }
+}
+
+// ------------------------------------------------------------------ edit menu
+
+bool fillSelection(Document* doc, const QColor& color, double opacity, const QString& historyName)
+{
+    Layer* layer = doc->activeLayer();
+    if (!layer || layer->isGroup)
+        return false;
+    ToolUtil::ensureCoversCanvas(layer, doc->size());
+    QImage all(doc->size(), QImage::Format_Grayscale8);
+    all.fill(255);
+    fillLayer(layer, all, color, opacity, doc);
+    doc->commit(historyName);
+    return true;
+}
+
+bool clearSelection(Document* doc, const QColor& background)
+{
+    Layer* layer = doc->activeLayer();
+    if (!layer || layer->isGroup || !doc->hasSelection())
+        return false;
+    if (layer->isBackground)
+        return fillSelection(doc, background, 1.0, "Delete");
+    const QPoint off = layer->offset;
+    for (int y = 0; y < layer->image.height(); ++y) {
+        QRgb* o = reinterpret_cast<QRgb*>(layer->image.scanLine(y));
+        for (int x = 0; x < layer->image.width(); ++x) {
+            const float s = selectionAt(doc, x + off.x(), y + off.y());
+            if (s <= 0.f)
+                continue;
+            const float k = 1.f - s;
+            const QRgb p = o[x];
+            o[x] = qRgba(int(qRed(p) * k + 0.5f), int(qGreen(p) * k + 0.5f), int(qBlue(p) * k + 0.5f),
+                         int(qAlpha(p) * k + 0.5f));
+        }
+    }
+    doc->commit("Delete");
+    return true;
+}
+
+QImage copySelection(Document* doc, bool merged, QPoint* topLeft)
+{
+    const QRect bounds = doc->selectionBounds();
+    if (bounds.isEmpty())
+        return QImage();
+    QImage src;
+    if (merged) {
+        src = doc->image().copy(bounds);
+    } else {
+        Layer* layer = doc->activeLayer();
+        if (!layer || layer->isGroup)
+            return QImage();
+        src = QImage(bounds.size(), QImage::Format_ARGB32_Premultiplied);
+        src.fill(Qt::transparent);
+        QPainter p(&src);
+        p.drawImage(layer->offset - bounds.topLeft(), layer->image);
+    }
+    if (doc->hasSelection()) {
+        for (int y = 0; y < src.height(); ++y) {
+            QRgb* line = reinterpret_cast<QRgb*>(src.scanLine(y));
+            const uchar* s = doc->selection().constScanLine(y + bounds.top()) + bounds.left();
+            for (int x = 0; x < src.width(); ++x) {
+                const int a = s[x];
+                if (a == 255)
+                    continue;
+                const QRgb p = line[x];
+                line[x] = qRgba(qRed(p) * a / 255, qGreen(p) * a / 255, qBlue(p) * a / 255, qAlpha(p) * a / 255);
+            }
+        }
+    }
+    if (topLeft)
+        *topLeft = bounds.topLeft();
+    return src;
+}
+
+void pasteAsLayer(Document* doc, const QImage& image, const QPoint& topLeft)
+{
+    auto layer = Layer::createPixelLayer(doc->nextLayerName(), image, topLeft);
+    Layer* active = doc->activeLayer();
+    Layer* parent = active && active->parent ? active->parent : doc->root();
+    const int index = active && active->parent ? active->indexInParent() + 1 : int(parent->children.size());
+    parent->addChild(layer, index);
+    doc->setActiveLayer(layer.get());
+    doc->setSelection(QImage(), "Deselect", false);
+    doc->commit("Paste");
+}
+
+// ------------------------------------------------------------------ image menu
+
+void crop(Document* doc, const QRect& rect, bool deletePixels, const QColor& background, const QString& historyName)
+{
+    const QPoint shift = -rect.topLeft();
+    forEachLayer(doc->root(), [&](Layer* l) {
+        l->offset += shift;
+        l->mask.offset += shift;
+        const QRect canvas(QPoint(0, 0), rect.size());
+        if (!l->isGroup && !l->image.isNull()) {
+            if (l->isBackground) {
+                // Background always fills the canvas exactly; new areas get the background colour.
+                QImage img(rect.size(), QImage::Format_ARGB32_Premultiplied);
+                img.fill(background);
+                QPainter p(&img);
+                p.drawImage(l->offset, l->image);
+                p.end();
+                l->image = img;
+                l->offset = QPoint(0, 0);
+            } else if (deletePixels) {
+                const QRect keep = l->bounds().intersected(canvas);
+                if (keep.isEmpty()) {
+                    l->image = QImage(1, 1, QImage::Format_ARGB32_Premultiplied);
+                    l->image.fill(Qt::transparent);
+                    l->offset = QPoint(0, 0);
+                } else {
+                    l->image = l->image.copy(keep.translated(-l->offset));
+                    l->offset = keep.topLeft();
+                }
+            }
+        }
+        if (!l->mask.image.isNull() && deletePixels) {
+            const QRect keep = l->mask.bounds().intersected(canvas);
+            if (!keep.isEmpty()) {
+                l->mask.image = l->mask.image.copy(keep.translated(-l->mask.offset));
+                l->mask.offset = keep.topLeft();
+            }
+        }
+    });
+    doc->setCanvasSize(rect.size());
+    doc->commit(historyName);
+}
+
+void cropToSelection(Document* doc, const QColor& background)
+{
+    const QRect r = doc->selectionBounds();
+    if (!r.isEmpty())
+        crop(doc, r, true, background);
+}
+
+void resizeImage(Document* doc, const QSize& size, bool smooth)
+{
+    const double sx = double(size.width()) / doc->width();
+    const double sy = double(size.height()) / doc->height();
+    const auto mode = smooth ? Qt::SmoothTransformation : Qt::FastTransformation;
+    auto scaleRect = [&](const QRect& r) {
+        const int x0 = int(std::floor(r.left() * sx)), y0 = int(std::floor(r.top() * sy));
+        const int x1 = int(std::ceil((r.right() + 1) * sx)), y1 = int(std::ceil((r.bottom() + 1) * sy));
+        return QRect(QPoint(x0, y0), QSize(std::max(1, x1 - x0), std::max(1, y1 - y0)));
+    };
+    forEachLayer(doc->root(), [&](Layer* l) {
+        if (!l->isGroup && !l->image.isNull()) {
+            const QRect r = scaleRect(l->bounds());
+            l->image = l->image.scaled(r.size(), Qt::IgnoreAspectRatio, mode);
+            l->offset = r.topLeft();
+        }
+        if (!l->mask.image.isNull()) {
+            const QRect r = scaleRect(l->mask.bounds());
+            l->mask.image = l->mask.image.scaled(r.size(), Qt::IgnoreAspectRatio, mode);
+            l->mask.offset = r.topLeft();
+        }
+    });
+    doc->setCanvasSize(size);
+    doc->commit("Image Size");
+}
+
+void resizeCanvas(Document* doc, const QSize& size, const QPoint& anchor, const QColor& background)
+{
+    // anchor: -1/0/1 for left/centre/right and top/middle/bottom
+    const int dx = anchor.x() < 0 ? 0 : anchor.x() > 0 ? size.width() - doc->width() : (size.width() - doc->width()) / 2;
+    const int dy = anchor.y() < 0 ? 0 : anchor.y() > 0 ? size.height() - doc->height() : (size.height() - doc->height()) / 2;
+    crop(doc, QRect(QPoint(-dx, -dy), size), false, background, "Canvas Size");
+}
+
+void rotateCanvas(Document* doc, int degrees)
+{
+    const QSize old = doc->size();
+    const QSize newSize = (degrees == 180) ? old : old.transposed();
+    QTransform t;
+    t.rotate(degrees);
+    // Map a rectangle from old document space to new document space.
+    auto mapRect = [&](const QRect& r) {
+        QRect m = t.mapRect(QRectF(r)).toAlignedRect();
+        const QRect canvas = t.mapRect(QRectF(QPoint(0, 0), old)).toAlignedRect();
+        return m.translated(-canvas.topLeft());
+    };
+    forEachLayer(doc->root(), [&](Layer* l) {
+        if (!l->isGroup && !l->image.isNull()) {
+            const QRect r = mapRect(l->bounds());
+            l->image = l->image.transformed(t, Qt::FastTransformation);
+            l->offset = r.topLeft();
+        }
+        if (!l->mask.image.isNull()) {
+            const QRect r = mapRect(l->mask.bounds());
+            l->mask.image = transformMask(l->mask.image, t);
+            l->mask.offset = r.topLeft();
+        }
+    });
+    doc->setCanvasSize(newSize);
+    doc->commit(degrees == 180 ? "Rotate 180°" : degrees == 90 ? "Rotate 90° Clockwise" : "Rotate 90° Counter Clockwise");
+}
+
+void flipCanvas(Document* doc, bool horizontal)
+{
+    const int W = doc->width(), H = doc->height();
+    forEachLayer(doc->root(), [&](Layer* l) {
+        if (!l->isGroup && !l->image.isNull()) {
+            const QRect b = l->bounds();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+            l->image = l->image.flipped(horizontal ? Qt::Horizontal : Qt::Vertical);
+#else
+            l->image = l->image.mirrored(horizontal, !horizontal);
+#endif
+            l->offset = horizontal ? QPoint(W - b.right() - 1, b.top()) : QPoint(b.left(), H - b.bottom() - 1);
+        }
+        if (!l->mask.image.isNull()) {
+            const QRect b = l->mask.bounds();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+            l->mask.image = l->mask.image.flipped(horizontal ? Qt::Horizontal : Qt::Vertical);
+#else
+            l->mask.image = l->mask.image.mirrored(horizontal, !horizontal);
+#endif
+            l->mask.offset = horizontal ? QPoint(W - b.right() - 1, b.top()) : QPoint(b.left(), H - b.bottom() - 1);
+        }
+    });
+    doc->setSelection(QImage(), "Deselect", false);
+    doc->commit(horizontal ? "Flip Canvas Horizontal" : "Flip Canvas Vertical");
+}
+
+// ------------------------------------------------------------------ adjustments
+
+Lut identityLut()
+{
+    Lut l;
+    for (int i = 0; i < 256; ++i)
+        l[size_t(i)] = uchar(i);
+    return l;
+}
+
+QImage applyLuts(const QImage& base, const ChannelLuts& luts, const Layer* layer, const Document* doc)
+{
+    return mapPixels(base, layer, doc, [&](int& r, int& g, int& b) {
+        r = luts.r[size_t(r)];
+        g = luts.g[size_t(g)];
+        b = luts.b[size_t(b)];
+    });
+}
+
+namespace {
+void rgbToHsl(int r, int g, int b, double& h, double& s, double& l)
+{
+    const double rf = r / 255.0, gf = g / 255.0, bf = b / 255.0;
+    const double mx = std::max({rf, gf, bf}), mn = std::min({rf, gf, bf});
+    l = (mx + mn) / 2;
+    if (mx == mn) {
+        h = s = 0;
+        return;
+    }
+    const double d = mx - mn;
+    s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    if (mx == rf) h = (gf - bf) / d + (gf < bf ? 6 : 0);
+    else if (mx == gf) h = (bf - rf) / d + 2;
+    else h = (rf - gf) / d + 4;
+    h /= 6;
+}
+
+double hue2rgb(double p, double q, double t)
+{
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1.0 / 6) return p + (q - p) * 6 * t;
+    if (t < 0.5) return q;
+    if (t < 2.0 / 3) return p + (q - p) * (2.0 / 3 - t) * 6;
+    return p;
+}
+
+void hslToRgb(double h, double s, double l, int& r, int& g, int& b)
+{
+    if (s <= 0) {
+        r = g = b = int(std::lround(l * 255));
+        return;
+    }
+    const double q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const double p = 2 * l - q;
+    r = int(std::lround(hue2rgb(p, q, h + 1.0 / 3) * 255));
+    g = int(std::lround(hue2rgb(p, q, h) * 255));
+    b = int(std::lround(hue2rgb(p, q, h - 1.0 / 3) * 255));
+}
+} // namespace
+
+QImage applyHueSaturation(const QImage& base, int hue, int saturation, int lightness, bool colorize,
+                          const Layer* layer, const Document* doc)
+{
+    return mapPixels(base, layer, doc, [&](int& r, int& g, int& b) {
+        double h, s, l;
+        rgbToHsl(r, g, b, h, s, l);
+        if (colorize) {
+            h = ((hue < 0 ? hue + 360 : hue) % 360) / 360.0;
+            s = std::clamp(saturation, 0, 100) / 100.0;
+        } else {
+            h = std::fmod(h + hue / 360.0 + 1.0, 1.0);
+            const double sf = saturation / 100.0;
+            s = sf >= 0 ? s + (1 - s) * sf * s : s * (1 + sf); // stronger boost for already-coloured pixels
+            s = std::clamp(s, 0.0, 1.0);
+        }
+        const double lf = lightness / 100.0;
+        l = lf >= 0 ? l + (1 - l) * lf : l * (1 + lf);
+        hslToRgb(h, s, std::clamp(l, 0.0, 1.0), r, g, b);
+        r = std::clamp(r, 0, 255);
+        g = std::clamp(g, 0, 255);
+        b = std::clamp(b, 0, 255);
+    });
+}
+
+QImage applyDesaturate(const QImage& base, const Layer* layer, const Document* doc)
+{
+    return mapPixels(base, layer, doc, [](int& r, int& g, int& b) {
+        const int l = (std::max({r, g, b}) + std::min({r, g, b})) / 2;
+        r = g = b = l;
+    });
+}
+
+Lut levelsLut(int inBlack, int inWhite, double gamma, int outBlack, int outWhite)
+{
+    Lut l;
+    inWhite = std::max(inWhite, inBlack + 1);
+    for (int i = 0; i < 256; ++i) {
+        double v = std::clamp((i - inBlack) / double(inWhite - inBlack), 0.0, 1.0);
+        v = std::pow(v, 1.0 / std::max(0.01, gamma));
+        l[size_t(i)] = uchar(std::clamp(int(std::lround(outBlack + v * (outWhite - outBlack))), 0, 255));
+    }
+    return l;
+}
+
+Lut brightnessContrastLut(int brightness, int contrast)
+{
+    Lut l;
+    // Brightness shifts midtones more than shadows/highlights; contrast pivots around the middle.
+    const double c = contrast >= 0 ? 1.0 + contrast / 100.0 * 2.0 : 1.0 + contrast / 100.0;
+    for (int i = 0; i < 256; ++i) {
+        double v = i / 255.0;
+        if (brightness != 0) {
+            const double g = std::pow(2.0, -brightness / 100.0);
+            v = std::pow(v, g);
+        }
+        v = (v - 0.5) * c + 0.5;
+        l[size_t(i)] = uchar(std::clamp(int(std::lround(v * 255)), 0, 255));
+    }
+    return l;
+}
+
+Lut curveLut(const std::vector<QPointF>& pts)
+{
+    Lut l;
+    const size_t n = pts.size();
+    if (n < 2) {
+        return identityLut();
+    }
+    // Monotone cubic (Fritsch–Carlson) interpolation keeps the curve from overshooting.
+    std::vector<double> xs(n), ys(n), m(n), d(n - 1);
+    for (size_t i = 0; i < n; ++i) {
+        xs[i] = pts[i].x();
+        ys[i] = pts[i].y();
+    }
+    for (size_t i = 0; i + 1 < n; ++i)
+        d[i] = (ys[i + 1] - ys[i]) / std::max(1e-6, xs[i + 1] - xs[i]);
+    m[0] = d[0];
+    m[n - 1] = d[n - 2];
+    for (size_t i = 1; i + 1 < n; ++i)
+        m[i] = (d[i - 1] * d[i] <= 0) ? 0 : (d[i - 1] + d[i]) / 2;
+    for (size_t i = 0; i + 1 < n; ++i) {
+        if (d[i] == 0) {
+            m[i] = m[i + 1] = 0;
+            continue;
+        }
+        const double a = m[i] / d[i], b = m[i + 1] / d[i];
+        const double s = a * a + b * b;
+        if (s > 9) {
+            const double t = 3 / std::sqrt(s);
+            m[i] = t * a * d[i];
+            m[i + 1] = t * b * d[i];
+        }
+    }
+    for (int x = 0; x < 256; ++x) {
+        double y;
+        if (x <= xs[0]) {
+            y = ys[0];
+        } else if (x >= xs[n - 1]) {
+            y = ys[n - 1];
+        } else {
+            size_t i = 0;
+            while (i + 1 < n && xs[i + 1] < x)
+                ++i;
+            const double h = xs[i + 1] - xs[i];
+            const double t = (x - xs[i]) / h;
+            const double t2 = t * t, t3 = t2 * t;
+            y = (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1]
+                + (t3 - t2) * h * m[i + 1];
+        }
+        l[size_t(x)] = uchar(std::clamp(int(std::lround(y)), 0, 255));
+    }
+    return l;
+}
+
+std::array<int, 256> histogram(const QImage& image, int channel)
+{
+    std::array<int, 256> h{};
+    for (int y = 0; y < image.height(); ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb p = unpremul(line[x]);
+            if (qAlpha(p) == 0)
+                continue;
+            int v;
+            switch (channel) {
+            case 1: v = qRed(p); break;
+            case 2: v = qGreen(p); break;
+            case 3: v = qBlue(p); break;
+            default: v = (qRed(p) * 30 + qGreen(p) * 59 + qBlue(p) * 11) / 100; break;
+            }
+            ++h[size_t(v)];
+        }
+    }
+    return h;
+}
+
+} // namespace ImageOps

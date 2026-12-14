@@ -17,6 +17,15 @@ set(SOURCES
     src/Compositor.cpp
     src/PsdFormat.cpp
     src/Document.cpp
+    src/ImageOps.cpp
+    src/tools/Tool.cpp
+    src/tools/SelectionTools.cpp
+    src/tools/MoveTool.cpp
+    src/tools/CropTool.cpp
+    src/tools/BrushTool.cpp
+    src/tools/FillTools.cpp
+    src/dialogs/AdjustmentDialogs.cpp
+    src/dialogs/SizeDialogs.cpp
     src/CanvasView.cpp
     src/ToolBox.cpp
     src/OptionsBar.cpp
@@ -37,6 +46,16 @@ set(HEADERS
     src/Compositor.h
     src/PsdFormat.h
     src/Document.h
+    src/ToolSettings.h
+    src/ImageOps.h
+    src/tools/Tool.h
+    src/tools/SelectionTools.h
+    src/tools/MoveTool.h
+    src/tools/CropTool.h
+    src/tools/BrushTool.h
+    src/tools/FillTools.h
+    src/dialogs/AdjustmentDialogs.h
+    src/dialogs/SizeDialogs.h
     src/CanvasView.h
     src/ToolBox.h
     src/OptionsBar.h
@@ -68,10 +87,10 @@ endif()
 # Developer tool for checking .psd reading/writing (not shipped).
 option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
-    add_executable(psdtool tests/psdtool.cpp src/Layer.cpp src/Compositor.cpp src/PsdFormat.cpp src/Document.cpp src/Document.h)
+    add_executable(psdtool tests/psdtool.cpp src/Layer.cpp src/Compositor.cpp src/PsdFormat.cpp src/Document.cpp src/Document.h src/ImageOps.cpp src/tools/Tool.cpp src/CanvasView.cpp src/CanvasView.h src/tools/SelectionTools.cpp src/tools/MoveTool.cpp src/tools/CropTool.cpp src/tools/BrushTool.cpp src/tools/FillTools.cpp)
     target_include_directories(psdtool PRIVATE src)
     target_link_libraries(psdtool PRIVATE Qt6::Widgets Qt6::Concurrent)
-    add_executable(layerops tests/layerops.cpp src/Layer.cpp src/Compositor.cpp src/PsdFormat.cpp src/Document.cpp src/Document.h)
+    add_executable(layerops tests/layerops.cpp src/Layer.cpp src/Compositor.cpp src/PsdFormat.cpp src/Document.cpp src/Document.h src/ImageOps.cpp src/tools/Tool.cpp src/CanvasView.cpp src/CanvasView.h src/tools/SelectionTools.cpp src/tools/MoveTool.cpp src/tools/CropTool.cpp src/tools/BrushTool.cpp src/tools/FillTools.cpp)
     target_include_directories(layerops PRIVATE src)
     target_link_libraries(layerops PRIVATE Qt6::Widgets Qt6::Concurrent)
 endif()

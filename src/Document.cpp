@@ -10,6 +10,8 @@
 
 #include <functional>
 
+static std::vector<int> pathOf(const Layer* layer);
+
 Document::Document(const QSize& size, QObject* parent)
     : QObject(parent)
     , m_size(size)
@@ -186,10 +188,11 @@ void Document::refresh(const QRect& rect)
     emit imageChanged();
 }
 
-void Document::structureChanged()
+void Document::structureChanged(const QString& historyName)
 {
     refresh();
     setModified(true);
+    pushHistory(historyName);
     emit layersChanged();
 }
 
@@ -197,6 +200,9 @@ void Document::setActiveLayer(Layer* layer)
 {
     if (m_active == layer)
         return;
+    // Remember the selected layer in the current history step so undo returns to it.
+    if (m_historyIndex >= 0)
+        m_history[size_t(m_historyIndex)].activePath = pathOf(layer);
     m_active = layer;
     emit activeLayerChanged(layer);
 }
@@ -269,7 +275,7 @@ Layer* Document::addLayer(const QString& name)
     insertionPoint(m_root.get(), m_active, parent, index);
     parent->addChild(layer, index);
     m_active = layer.get();
-    structureChanged();
+    structureChanged("New Layer");
     emit activeLayerChanged(m_active);
     return layer.get();
 }
@@ -282,7 +288,7 @@ Layer* Document::addGroup(const QString& name)
     insertionPoint(m_root.get(), m_active, parent, index);
     parent->addChild(group, index);
     m_active = group.get();
-    structureChanged();
+    structureChanged("New Group");
     emit activeLayerChanged(m_active);
     return group.get();
 }
@@ -298,7 +304,7 @@ Layer* Document::groupLayers(Layer* layer)
     group->addChild(taken);
     parent->addChild(group, index);
     m_active = group.get();
-    structureChanged();
+    structureChanged("Group Layers");
     emit activeLayerChanged(m_active);
     return group.get();
 }
@@ -312,7 +318,7 @@ Layer* Document::duplicateLayer(Layer* layer)
     copy->isBackground = false;
     layer->parent->addChild(copy, layer->indexInParent() + 1);
     m_active = copy.get();
-    structureChanged();
+    structureChanged("Duplicate Layer");
     emit activeLayerChanged(m_active);
     return copy.get();
 }
@@ -339,7 +345,7 @@ void Document::deleteLayer(Layer* layer)
         m_active = parent == m_root.get() ? nullptr : parent;
     if (!m_active && !m_root->children.empty())
         m_active = m_root->children.back().get();
-    structureChanged();
+    structureChanged("Delete Layer");
     emit activeLayerChanged(m_active);
 }
 
@@ -358,7 +364,7 @@ bool Document::moveLayer(Layer* layer, Layer* newParent, int index)
     newParent->addChild(taken, index);
     if (layer->isBackground && (newParent != m_root.get() || index != 0))
         layer->isBackground = false; // a moved background becomes a normal layer
-    structureChanged();
+    structureChanged("Move Layer");
     return true;
 }
 
@@ -404,7 +410,7 @@ Layer* Document::mergeDown(Layer* layer)
     below->mask = LayerMask();
     layer->parent->takeChild(layer);
     m_active = below;
-    structureChanged();
+    structureChanged("Merge Down");
     emit activeLayerChanged(m_active);
     return below;
 }
@@ -424,7 +430,7 @@ void Document::mergeVisible()
     auto layer = Layer::createPixelLayer(nextLayerName("Merged"), merged);
     m_root->addChild(layer, 0);
     m_active = layer.get();
-    structureChanged();
+    structureChanged("Merge Visible");
     emit activeLayerChanged(m_active);
 }
 
@@ -440,7 +446,7 @@ void Document::flatten()
     bg->isBackground = true;
     m_root->addChild(bg);
     m_active = bg.get();
-    structureChanged();
+    structureChanged("Flatten Image");
     emit activeLayerChanged(m_active);
 }
 
@@ -449,7 +455,7 @@ void Document::setLayerVisible(Layer* layer, bool visible)
     if (!layer || layer->visible == visible)
         return;
     layer->visible = visible;
-    structureChanged();
+    structureChanged("Layer Visibility");
 }
 
 void Document::setLayerOpacity(Layer* layer, int opacity)
@@ -459,7 +465,7 @@ void Document::setLayerOpacity(Layer* layer, int opacity)
     layer->opacity = std::clamp(opacity, 0, 255);
     if (layer->isBackground && opacity < 255)
         layer->isBackground = false;
-    structureChanged();
+    structureChanged("Layer Opacity");
 }
 
 void Document::setLayerBlendMode(Layer* layer, BlendMode mode)
@@ -471,7 +477,7 @@ void Document::setLayerBlendMode(Layer* layer, BlendMode mode)
     layer->blend = mode;
     if (layer->isBackground && mode != BlendMode::Normal)
         layer->isBackground = false;
-    structureChanged();
+    structureChanged("Blend Mode");
 }
 
 void Document::setLayerName(Layer* layer, const QString& name)
@@ -482,6 +488,7 @@ void Document::setLayerName(Layer* layer, const QString& name)
     if (layer->isBackground && layer->name != "Background")
         layer->isBackground = false;
     setModified(true);
+    pushHistory("Rename Layer");
     emit layersChanged();
 }
 
@@ -490,5 +497,189 @@ void Document::setLayerClipped(Layer* layer, bool clipped)
     if (!layer || layer->clipped == clipped || layer->isBackground)
         return;
     layer->clipped = clipped;
-    structureChanged();
+    structureChanged("Clipping Mask");
+}
+
+// ------------------------------------------------------------------ selection
+
+QRect Document::selectionBounds() const
+{
+    if (m_selection.isNull())
+        return QRect(QPoint(0, 0), m_size);
+    int minX = m_size.width(), minY = m_size.height(), maxX = -1, maxY = -1;
+    for (int y = 0; y < m_selection.height(); ++y) {
+        const uchar* line = m_selection.constScanLine(y);
+        for (int x = 0; x < m_selection.width(); ++x) {
+            if (line[x]) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                maxY = y;
+            }
+        }
+    }
+    return maxX < 0 ? QRect() : QRect(QPoint(minX, minY), QPoint(maxX, maxY));
+}
+
+void Document::setSelection(const QImage& mask, const QString& historyName, bool record)
+{
+    QImage m = mask;
+    if (!m.isNull()) {
+        // An empty mask means nothing is selected.
+        bool any = false;
+        for (int y = 0; y < m.height() && !any; ++y) {
+            const uchar* line = m.constScanLine(y);
+            for (int x = 0; x < m.width(); ++x)
+                if (line[x]) { any = true; break; }
+        }
+        if (!any)
+            m = QImage();
+    }
+    if (!m_selection.isNull())
+        m_lastSelection = m_selection;
+    m_selection = m;
+    emit selectionChanged();
+    if (record)
+        pushHistory(m.isNull() ? QStringLiteral("Deselect") : historyName);
+}
+
+void Document::selectAll()
+{
+    QImage m(m_size, QImage::Format_Grayscale8);
+    m.fill(255);
+    setSelection(m, "Select All");
+}
+
+void Document::deselect()
+{
+    if (m_selection.isNull())
+        return;
+    setSelection(QImage(), "Deselect");
+}
+
+void Document::reselect()
+{
+    if (!m_lastSelection.isNull() && m_lastSelection.size() == m_size)
+        setSelection(m_lastSelection, "Reselect");
+}
+
+void Document::invertSelection()
+{
+    if (m_selection.isNull())
+        return;
+    QImage m = m_selection.copy();
+    m.invertPixels();
+    setSelection(m, "Select Inverse");
+}
+
+void Document::setCanvasSize(const QSize& size)
+{
+    m_size = size;
+    m_composite = QImage(size, QImage::Format_ARGB32_Premultiplied);
+    m_composite.fill(Qt::transparent);
+    if (!m_selection.isNull() && m_selection.size() != size)
+        m_selection = QImage();
+    m_lastSelection = QImage();
+    emit sizeChanged();
+    emit selectionChanged();
+}
+
+// ------------------------------------------------------------------ history
+
+int Document::historyLimit()
+{
+    return 50;
+}
+
+static std::vector<int> pathOf(const Layer* layer)
+{
+    std::vector<int> path;
+    for (const Layer* l = layer; l && l->parent; l = l->parent)
+        path.insert(path.begin(), l->indexInParent());
+    return path;
+}
+
+static Layer* layerAtPath(Layer* root, const std::vector<int>& path)
+{
+    Layer* l = root;
+    for (int i : path) {
+        if (!l || i < 0 || i >= int(l->children.size()))
+            return nullptr;
+        l = l->children[size_t(i)].get();
+    }
+    return l == root ? nullptr : l;
+}
+
+Document::HistoryEntry Document::captureState(const QString& name) const
+{
+    HistoryEntry e;
+    e.name = name;
+    e.root = m_root->shallowClone();
+    e.activePath = pathOf(m_active);
+    e.size = m_size;
+    e.selection = m_selection;
+    e.dpi = m_dpi;
+    return e;
+}
+
+void Document::restoreState(const HistoryEntry& e)
+{
+    const bool resized = e.size != m_size;
+    m_root = e.root->shallowClone();
+    m_active = layerAtPath(m_root.get(), e.activePath);
+    if (!m_active && !m_root->children.empty())
+        m_active = m_root->children.back().get();
+    m_dpi = e.dpi;
+    if (resized)
+        setCanvasSize(e.size);
+    m_selection = e.selection;
+    refresh();
+    setModified(true);
+    emit selectionChanged();
+    emit layersChanged();
+    emit activeLayerChanged(m_active);
+}
+
+void Document::resetHistory(const QString& firstStateName)
+{
+    m_history.clear();
+    m_history.push_back(captureState(firstStateName));
+    m_historyIndex = 0;
+    emit historyChanged();
+}
+
+void Document::pushHistory(const QString& name)
+{
+    if (m_historyIndex < 0) {
+        resetHistory(name);
+        return;
+    }
+    m_history.resize(size_t(m_historyIndex + 1)); // drop redo steps
+    m_history.push_back(captureState(name));
+    // Keep the first state (so the document can always be reverted) plus the most recent steps.
+    while (int(m_history.size()) > historyLimit() + 1)
+        m_history.erase(m_history.begin() + 1);
+    m_historyIndex = int(m_history.size()) - 1;
+    emit historyChanged();
+}
+
+void Document::undo()
+{
+    if (canUndo())
+        jumpToHistory(m_historyIndex - 1);
+}
+
+void Document::redo()
+{
+    if (canRedo())
+        jumpToHistory(m_historyIndex + 1);
+}
+
+void Document::jumpToHistory(int index)
+{
+    if (index < 0 || index >= int(m_history.size()) || index == m_historyIndex)
+        return;
+    m_historyIndex = index;
+    restoreState(m_history[size_t(index)]);
+    emit historyChanged();
 }

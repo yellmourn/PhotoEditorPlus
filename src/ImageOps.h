@@ -1,0 +1,55 @@
+#pragma once
+
+#include <QColor>
+#include <QImage>
+#include <QPoint>
+#include <QRect>
+#include <QString>
+
+#include <array>
+#include <functional>
+
+class Document;
+class Layer;
+
+// Image-wide and pixel operations used by menus and tools.
+namespace ImageOps {
+
+// ---- painting helpers (layer must cover the canvas)
+void fillLayer(Layer* layer, const QImage& docMask, const QColor& color, double opacity, Document* doc);
+void drawOverLayer(Layer* layer, const QImage& docImage, double opacity, Document* doc);
+
+// ---- edit menu
+bool fillSelection(Document* doc, const QColor& color, double opacity, const QString& historyName);
+bool clearSelection(Document* doc, const QColor& background);
+QImage copySelection(Document* doc, bool merged, QPoint* topLeft);
+void pasteAsLayer(Document* doc, const QImage& image, const QPoint& topLeft);
+
+// ---- image menu
+void crop(Document* doc, const QRect& rect, bool deletePixels, const QColor& background,
+          const QString& historyName = "Crop");
+void cropToSelection(Document* doc, const QColor& background);
+void resizeImage(Document* doc, const QSize& size, bool smooth);
+void resizeCanvas(Document* doc, const QSize& size, const QPoint& anchor, const QColor& background);
+void rotateCanvas(Document* doc, int degrees);   // 90, -90 or 180
+void flipCanvas(Document* doc, bool horizontal);
+
+// ---- adjustments (applied to a layer's pixels, limited to the selection)
+using Lut = std::array<uchar, 256>;
+struct ChannelLuts {
+    Lut r, g, b;
+};
+Lut identityLut();
+QImage applyLuts(const QImage& base, const ChannelLuts& luts, const Layer* layer, const Document* doc);
+QImage applyHueSaturation(const QImage& base, int hue, int saturation, int lightness, bool colorize,
+                          const Layer* layer, const Document* doc);
+QImage applyDesaturate(const QImage& base, const Layer* layer, const Document* doc);
+
+Lut levelsLut(int inBlack, int inWhite, double gamma, int outBlack, int outWhite);
+Lut brightnessContrastLut(int brightness, int contrast);
+Lut curveLut(const std::vector<QPointF>& points); // points in 0..255, sorted by x
+
+// Histogram of the layer's visible pixels (channel: 0 = luminosity, 1 = R, 2 = G, 3 = B).
+std::array<int, 256> histogram(const QImage& image, int channel);
+
+} // namespace ImageOps

@@ -1,0 +1,171 @@
+#include "tools/MoveTool.h"
+
+#include "CanvasView.h"
+#include "Document.h"
+#include "Layer.h"
+
+#include <QKeyEvent>
+#include <QPainter>
+
+#include <functional>
+
+namespace {
+void shiftLayer(Layer* l, const QPoint& d)
+{
+    l->offset += d;
+    l->mask.offset += d;
+    for (auto& c : l->children)
+        shiftLayer(c.get(), d);
+}
+
+QImage shiftedMask(const QImage& mask, const QPoint& d)
+{
+    QImage out(mask.size(), QImage::Format_Grayscale8);
+    out.fill(0);
+    QPainter p(&out);
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+    p.drawImage(d, mask);
+    p.end();
+    return out;
+}
+} // namespace
+
+bool MoveTool::begin()
+{
+    Document* d = doc();
+    m_layer = d->activeLayer();
+    if (!m_layer)
+        return false;
+    if (m_layer->isBackground && !d->hasSelection()) {
+        status("The Background layer is locked. Duplicate it (Ctrl+J) or rename it to move it.");
+        return false;
+    }
+    m_applied = QPoint();
+    m_floating = false;
+    m_lastDirty = m_layer->contentBounds();
+
+    if (d->hasSelection() && !m_layer->isGroup) {
+        // Lift the selected pixels so they can be moved on their own.
+        ToolUtil::ensureCoversCanvas(m_layer, d->size());
+        const QImage& sel = d->selection();
+        const QPoint off = m_layer->offset;
+        m_float = QImage(m_layer->image.size(), QImage::Format_ARGB32_Premultiplied);
+        m_float.fill(Qt::transparent);
+        m_base = m_layer->image.copy();
+        const QColor bg = m_settings->background;
+        for (int y = 0; y < sel.height(); ++y) {
+            const uchar* s = sel.constScanLine(y);
+            const int ly = y - off.y();
+            if (ly < 0 || ly >= m_base.height())
+                continue;
+            QRgb* b = reinterpret_cast<QRgb*>(m_base.scanLine(ly));
+            QRgb* f = reinterpret_cast<QRgb*>(m_float.scanLine(ly));
+            for (int x = 0; x < sel.width(); ++x) {
+                const int a = s[x];
+                if (!a)
+                    continue;
+                const int lx = x - off.x();
+                if (lx < 0 || lx >= m_base.width())
+                    continue;
+                const QRgb p = b[lx];
+                // Take `a` of the pixel into the floating piece, leave the rest behind.
+                f[lx] = qRgba(qRed(p) * a / 255, qGreen(p) * a / 255, qBlue(p) * a / 255, qAlpha(p) * a / 255);
+                if (m_layer->isBackground) {
+                    // Background has no transparency: fill the hole with the background colour.
+                    const int ia = 255 - a;
+                    b[lx] = qRgba((qRed(p) * ia + bg.red() * a) / 255, (qGreen(p) * ia + bg.green() * a) / 255,
+                                  (qBlue(p) * ia + bg.blue() * a) / 255, 255);
+                } else {
+                    const int ia = 255 - a;
+                    b[lx] = qRgba(qRed(p) * ia / 255, qGreen(p) * ia / 255, qBlue(p) * ia / 255, qAlpha(p) * ia / 255);
+                }
+            }
+        }
+        m_floatOrigin = QPoint(0, 0);
+        m_selectionStart = sel;
+        m_floating = true;
+    }
+    return true;
+}
+
+void MoveTool::applyDelta(const QPoint& delta)
+{
+    if (!m_layer || delta == m_applied)
+        return;
+    QRect dirty = m_lastDirty;
+    if (m_floating) {
+        QImage img = m_base.copy();
+        QPainter p(&img);
+        p.drawImage(m_floatOrigin + delta, m_float);
+        p.end();
+        m_layer->image = img;
+        dirty = QRect(QPoint(0, 0), doc()->size());
+    } else {
+        shiftLayer(m_layer, delta - m_applied);
+        const QRect now = m_layer->contentBounds();
+        dirty = dirty.united(now);
+        m_lastDirty = now;
+    }
+    m_applied = delta;
+    doc()->refresh(dirty);
+}
+
+void MoveTool::finish(const QString& name)
+{
+    if (!m_layer)
+        return;
+    if (m_floating && !m_applied.isNull()) {
+        // The selection moves with the pixels.
+        doc()->setSelection(shiftedMask(m_selectionStart, m_applied), name, false);
+        doc()->commit(name);
+    } else if (!m_applied.isNull()) {
+        doc()->commit(name);
+    }
+    m_layer = nullptr;
+    m_floating = false;
+    m_base = m_float = m_selectionStart = QImage();
+}
+
+void MoveTool::press(const ToolEvent& e)
+{
+    if (e.button != Qt::LeftButton || !begin())
+        return;
+    m_dragging = true;
+    m_start = e.pos;
+}
+
+void MoveTool::move(const ToolEvent& e)
+{
+    if (!m_dragging)
+        return;
+    QPointF d = e.pos - m_start;
+    if (e.modifiers & Qt::ShiftModifier) // constrain to horizontal / vertical
+        std::abs(d.x()) > std::abs(d.y()) ? d.setY(0) : d.setX(0);
+    applyDelta(QPoint(qRound(d.x()), qRound(d.y())));
+}
+
+void MoveTool::release(const ToolEvent&)
+{
+    if (!m_dragging)
+        return;
+    m_dragging = false;
+    finish("Move");
+}
+
+bool MoveTool::key(QKeyEvent* e)
+{
+    QPoint d;
+    const int step = (e->modifiers() & Qt::ShiftModifier) ? 10 : 1;
+    switch (e->key()) {
+    case Qt::Key_Left: d = QPoint(-step, 0); break;
+    case Qt::Key_Right: d = QPoint(step, 0); break;
+    case Qt::Key_Up: d = QPoint(0, -step); break;
+    case Qt::Key_Down: d = QPoint(0, step); break;
+    default: return false;
+    }
+    if (m_dragging || !begin())
+        return true;
+    applyDelta(d);
+    finish("Nudge");
+    return true;
+}

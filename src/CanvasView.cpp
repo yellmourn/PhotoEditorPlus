@@ -1,5 +1,12 @@
 #include "CanvasView.h"
 #include "Document.h"
+#include "ToolSettings.h"
+#include "tools/BrushTool.h"
+#include "tools/CropTool.h"
+#include "tools/FillTools.h"
+#include "tools/MoveTool.h"
+#include "tools/SelectionTools.h"
+#include "tools/Tool.h"
 
 #include <QApplication>
 #include <QKeyEvent>
@@ -7,6 +14,7 @@
 #include <QPainter>
 #include <QPixmapCache>
 #include <QScrollBar>
+#include <QTabletEvent>
 #include <QTimer>
 #include <QWheelEvent>
 #include <QtMath>
@@ -43,9 +51,10 @@ QPixmap checkerTile()
 }
 } // namespace
 
-CanvasView::CanvasView(Document* doc, QWidget* parent)
+CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     : QAbstractScrollArea(parent)
     , m_doc(doc)
+    , m_settings(settings)
 {
     setFrameShape(QFrame::NoFrame);
     viewport()->setMouseTracking(true);
@@ -54,7 +63,99 @@ CanvasView::CanvasView(Document* doc, QWidget* parent)
     setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     connect(doc, &Document::imageChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(doc, &Document::selectionChanged, this, &CanvasView::rebuildSelectionPath);
+    connect(doc, &Document::sizeChanged, this, [this] {
+        updateScrollBars();
+        viewport()->update();
+        emit viewChanged();
+    });
+    viewport()->setAttribute(Qt::WA_TabletTracking);
+    m_antsTimer = new QTimer(this);
+    m_antsTimer->setInterval(160);
+    connect(m_antsTimer, &QTimer::timeout, this, [this] {
+        m_antsOffset = (m_antsOffset + 1) % 8;
+        viewport()->update();
+    });
+    rebuildSelectionPath();
     updateCursor();
+}
+
+CanvasView::~CanvasView() = default;
+
+bool CanvasView::isViewTool(ToolId id) const
+{
+    return id == ToolId::Hand || id == ToolId::Zoom || id == ToolId::Eyedropper || id == ToolId::Type;
+}
+
+Tool* CanvasView::currentTool()
+{
+    if (isViewTool(m_tool))
+        return nullptr;
+    auto it = m_tools.find(int(m_tool));
+    if (it != m_tools.end())
+        return it->second.get();
+    std::unique_ptr<Tool> t;
+    switch (m_tool) {
+    case ToolId::Move: t = std::make_unique<MoveTool>(this, m_settings); break;
+    case ToolId::RectMarquee: t = std::make_unique<MarqueeTool>(this, m_settings); break;
+    case ToolId::Lasso: t = std::make_unique<LassoTool>(this, m_settings); break;
+    case ToolId::Crop: t = std::make_unique<CropTool>(this, m_settings); break;
+    case ToolId::Brush: t = std::make_unique<BrushTool>(this, m_settings, false); break;
+    case ToolId::Eraser: t = std::make_unique<BrushTool>(this, m_settings, true); break;
+    case ToolId::PaintBucket: t = std::make_unique<BucketTool>(this, m_settings); break;
+    case ToolId::Gradient: t = std::make_unique<GradientTool>(this, m_settings); break;
+    default: return nullptr;
+    }
+    Tool* raw = t.get();
+    m_tools[int(m_tool)] = std::move(t);
+    return raw;
+}
+
+void CanvasView::finishTool()
+{
+    for (auto& [id, t] : m_tools)
+        t->deactivate();
+    viewport()->update();
+}
+
+ToolEvent CanvasView::makeEvent(const QPointF& viewPos, Qt::KeyboardModifiers mods, Qt::MouseButton button,
+                                Qt::MouseButtons buttons, qreal pressure) const
+{
+    ToolEvent e;
+    e.pos = viewToImage(viewPos);
+    e.modifiers = mods;
+    e.button = button;
+    e.buttons = buttons;
+    e.pressure = pressure;
+    return e;
+}
+
+void CanvasView::rebuildSelectionPath()
+{
+    m_selectionPath = QPainterPath();
+    if (m_doc && m_doc->hasSelection()) {
+        // Outline of the pixels that are at least half selected.
+        const QImage& sel = m_doc->selection();
+        QRegion region;
+        for (int y = 0; y < sel.height(); ++y) {
+            const uchar* line = sel.constScanLine(y);
+            int x = 0;
+            const int w = sel.width();
+            while (x < w) {
+                while (x < w && line[x] < 128) ++x;
+                const int start = x;
+                while (x < w && line[x] >= 128) ++x;
+                if (x > start)
+                    region += QRect(start, y, x - start, 1);
+            }
+        }
+        m_selectionPath.addRegion(region);
+        m_selectionPath = m_selectionPath.simplified();
+        m_antsTimer->start();
+    } else {
+        m_antsTimer->stop();
+    }
+    viewport()->update();
 }
 
 QSizeF CanvasView::scaledSize() const
@@ -192,8 +293,13 @@ QRectF CanvasView::visibleImageRect() const
 
 void CanvasView::setTool(ToolId tool)
 {
+    if (tool == m_tool)
+        return;
+    if (Tool* t = currentTool())
+        t->deactivate();
     m_tool = tool;
     updateCursor();
+    viewport()->update();
 }
 
 void CanvasView::setPixelGridVisible(bool visible)
@@ -220,7 +326,10 @@ void CanvasView::updateCursor()
         viewport()->setCursor(Qt::CrossCursor);
         break;
     default:
-        viewport()->setCursor(Qt::ArrowCursor);
+        if (Tool* t = const_cast<CanvasView*>(this)->currentTool())
+            viewport()->setCursor(t->hidesCursor() ? QCursor(Qt::BlankCursor) : t->cursor());
+        else
+            viewport()->setCursor(Qt::ArrowCursor);
         break;
     }
 }
@@ -262,6 +371,29 @@ void CanvasView::paintEvent(QPaintEvent* event)
                 p.drawLine(QPointF(target.left(), vy), QPointF(target.right(), vy));
             }
         }
+    }
+
+    // Marching ants around the selection.
+    if (!m_selectionPath.isEmpty()) {
+        QTransform t;
+        t.translate(o.x(), o.y());
+        t.scale(m_zoom, m_zoom);
+        const QPainterPath vp = t.map(m_selectionPath);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(Qt::white, 1));
+        p.drawPath(vp);
+        QPen dash(Qt::black, 1, Qt::CustomDashLine);
+        dash.setDashPattern({4, 4});
+        dash.setDashOffset(m_antsOffset);
+        p.setPen(dash);
+        p.drawPath(vp);
+    }
+
+    if (Tool* tool = const_cast<CanvasView*>(this)->currentTool()) {
+        p.save();
+        tool->paintOverlay(p);
+        p.restore();
     }
 }
 
@@ -321,7 +453,7 @@ void CanvasView::wheelEvent(QWheelEvent* event)
 void CanvasView::pickColor(const QPointF& viewPos, bool foreground)
 {
     const QPointF ip = viewToImage(viewPos);
-    const QColor c = m_doc->sampleColor(int(std::floor(ip.x())), int(std::floor(ip.y())), m_sampleRadius);
+    const QColor c = m_doc->sampleColor(int(std::floor(ip.x())), int(std::floor(ip.y())), m_settings ? m_settings->sampleRadius : 0);
     if (c.isValid())
         emit colorPicked(c, foreground);
 }
@@ -342,6 +474,12 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
 
     if (event->button() != Qt::LeftButton)
         return;
+
+    if (Tool* t = currentTool()) {
+        if (!m_tabletDown)
+            t->press(makeEvent(event->position(), event->modifiers(), event->button(), event->buttons(), 1.0));
+        return;
+    }
 
     switch (m_tool) {
     case ToolId::Zoom: {
@@ -370,6 +508,8 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
         verticalScrollBar()->setValue(verticalScrollBar()->value() - delta.y());
     } else if (m_picking) {
         pickColor(event->position(), !(event->modifiers() & Qt::AltModifier));
+    } else if (Tool* t = currentTool(); t && !m_tabletDown) {
+        t->move(makeEvent(event->position(), event->modifiers(), Qt::NoButton, event->buttons(), 1.0));
     }
 
     const QPointF ip = viewToImage(event->position());
@@ -377,20 +517,59 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
     emit cursorMoved(px, QRect(0, 0, m_doc->width(), m_doc->height()).contains(px));
 }
 
-void CanvasView::mouseReleaseEvent(QMouseEvent*)
+void CanvasView::mouseReleaseEvent(QMouseEvent* event)
 {
+    const bool wasPanning = m_panning;
     m_panning = false;
     m_picking = false;
+    if (!wasPanning && !m_tabletDown)
+        if (Tool* t = currentTool())
+            t->release(makeEvent(event->position(), event->modifiers(), event->button(), event->buttons(), 1.0));
     updateCursor();
+}
+
+bool CanvasView::viewportEvent(QEvent* event)
+{
+    // Pen tablets: pass pressure to the tools.
+    if (event->type() == QEvent::TabletPress || event->type() == QEvent::TabletMove
+        || event->type() == QEvent::TabletRelease) {
+        auto* te = static_cast<QTabletEvent*>(event);
+        Tool* t = currentTool();
+        if (!t || m_spaceHeld || m_panning || effectiveTool() == ToolId::Hand) {
+            event->ignore(); // let Qt turn it into mouse events
+            return false;
+        }
+        const qreal pressure = std::clamp<qreal>(te->pressure(), 0.0, 1.0);
+        if (event->type() == QEvent::TabletPress && te->button() == Qt::LeftButton) {
+            setFocus();
+            m_tabletDown = true;
+            t->press(makeEvent(te->position(), te->modifiers(), Qt::LeftButton, te->buttons(), pressure));
+        } else if (event->type() == QEvent::TabletMove) {
+            t->move(makeEvent(te->position(), te->modifiers(), Qt::NoButton, te->buttons(), m_tabletDown ? pressure : 1.0));
+            const QPointF ip = viewToImage(te->position());
+            const QPoint px(int(std::floor(ip.x())), int(std::floor(ip.y())));
+            emit cursorMoved(px, QRect(0, 0, m_doc->width(), m_doc->height()).contains(px));
+        } else if (event->type() == QEvent::TabletRelease && m_tabletDown) {
+            m_tabletDown = false;
+            t->release(makeEvent(te->position(), te->modifiers(), Qt::LeftButton, te->buttons(), pressure));
+        }
+        event->accept();
+        return true;
+    }
+    return QAbstractScrollArea::viewportEvent(event);
 }
 
 void CanvasView::keyPressEvent(QKeyEvent* event)
 {
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+        if (Tool* t = currentTool(); t && t->isBusy())
+            return; // don't switch to panning in the middle of a stroke
         m_spaceHeld = true;
         updateCursor();
         return;
     }
+    if (Tool* t = currentTool(); t && t->key(event))
+        return;
     QAbstractScrollArea::keyPressEvent(event);
 }
 

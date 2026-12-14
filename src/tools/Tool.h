@@ -1,0 +1,67 @@
+#pragma once
+
+#include "ToolSettings.h"
+#include "Tools.h"
+
+#include <QCursor>
+#include <QImage>
+#include <QPointF>
+#include <QString>
+
+class CanvasView;
+class Document;
+class Layer;
+class QKeyEvent;
+class QPainter;
+
+struct ToolEvent {
+    QPointF pos;                   // image coordinates
+    Qt::KeyboardModifiers modifiers;
+    Qt::MouseButton button = Qt::NoButton;
+    Qt::MouseButtons buttons;
+    qreal pressure = 1.0;          // pen pressure, 1 for a mouse
+};
+
+// Base class for tools that work on the canvas.
+class Tool
+{
+public:
+    Tool(CanvasView* view, ToolSettings* settings) : m_view(view), m_settings(settings) {}
+    virtual ~Tool() = default;
+
+    virtual void press(const ToolEvent&) {}
+    virtual void move(const ToolEvent&) {}       // also called while hovering
+    virtual void release(const ToolEvent&) {}
+    virtual bool key(QKeyEvent*) { return false; }
+    virtual void paintOverlay(QPainter&) {}
+    virtual QCursor cursor() const { return Qt::ArrowCursor; }
+    virtual bool hidesCursor() const { return false; }
+    virtual void deactivate() {}                 // finish or cancel anything pending
+    virtual bool isBusy() const { return false; }
+
+protected:
+    Document* doc() const;
+    void updateView() const;
+    void status(const QString& message) const;
+
+    CanvasView* m_view;
+    ToolSettings* m_settings;
+};
+
+namespace ToolUtil {
+
+// The active layer if it can be painted on, otherwise nullptr (and a message is shown).
+Layer* paintableLayer(CanvasView* view, Document* doc);
+
+// Grows a layer so its pixels cover the whole canvas (needed before painting).
+void ensureCoversCanvas(Layer* layer, const QSize& canvas);
+
+// Combines a new selection shape with the existing one.
+QImage combineSelection(const QImage& existing, const QImage& shape, SelectionMode mode);
+
+// Softens a selection edge by `radius` pixels.
+QImage featherMask(const QImage& mask, int radius);
+
+SelectionMode modeFromModifiers(Qt::KeyboardModifiers mods, SelectionMode fallback);
+
+} // namespace ToolUtil

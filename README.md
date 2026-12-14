@@ -14,7 +14,7 @@ Requires Windows 10 (version 1809 or newer) or Windows 11, 64-bit.
 
 1. **Foundation** – main window layout, tools, panels, new/open/save PNG and JPEG, zoom and pan. *(done)*
 2. **Layers and PSD** – layers panel, blend modes, groups, clipping, masks, open and save `.psd` files. *(done)*
-3. **Core editing** – selections, move, crop, brush, eraser, fill, undo/history, adjustments.
+3. **Core editing** – selections, move, crop, brush, eraser, fill, gradient, undo/history, adjustments, image size. *(done)*
 4. **Feature growth** – masks, text, filters, transforms and more, one at a time.
 
 ## Building from source
