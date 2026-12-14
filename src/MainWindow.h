@@ -63,6 +63,7 @@ private:
     void updateTabTitle(CanvasView* view);
     void updateWindowTitle();
     void updateActions();
+    void updateLayerActions();
     void addRecentFile(const QString& path);
     void rebuildRecentMenus();
     void onCursorMoved(const QPoint& pos, bool inside);
@@ -92,6 +93,16 @@ private:
     QMenu* m_recentMenu = nullptr;
     QList<QAction*> m_docActions; // enabled only when a document is open
     QAction* m_pixelGridAction = nullptr;
+    struct {
+        QAction* newLayer = nullptr;
+        QAction* newGroup = nullptr;
+        QAction* duplicate = nullptr;
+        QAction* remove = nullptr;
+        QAction* group = nullptr;
+        QAction* clip = nullptr;
+        QAction* mergeDown = nullptr;
+        QAction* flatten = nullptr;
+    } m_layerActions;
 
     QList<QMetaObject::Connection> m_viewConnections;
     int m_untitledCounter = 0;

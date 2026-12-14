@@ -12,6 +12,12 @@
         <file>icons/type.svg</file>
         <file>icons/hand.svg</file>
         <file>icons/zoom.svg</file>
+        <file>icons/eye.svg</file>
+        <file>icons/folder.svg</file>
+        <file>icons/layer-new.svg</file>
+        <file>icons/trash.svg</file>
+        <file>icons/duplicate.svg</file>
+        <file>icons/lock.svg</file>
         <file>icons/app.png</file>
     </qresource>
 </RCC>

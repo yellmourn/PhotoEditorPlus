@@ -1,28 +1,53 @@
 #pragma once
 
+#include "Layer.h"
+
 #include <QPointer>
+#include <QTreeWidget>
 #include <QWidget>
 
 class Document;
-class QLabel;
 class QComboBox;
-class QListWidget;
+class QSpinBox;
+class QToolButton;
+class QAction;
 
-// Layers panel. In Step 1 every document has a single "Background" layer;
-// full layer editing arrives in Step 2.
+// Tree that turns drag-and-drop into layer moves on the document.
+class LayerTree : public QTreeWidget
+{
+    Q_OBJECT
+public:
+    explicit LayerTree(QWidget* parent = nullptr);
+    std::function<void(Layer* layer, Layer* newParent, int index)> onMove;
+
+protected:
+    void dropEvent(QDropEvent* event) override;
+};
+
 class LayersPanel : public QWidget
 {
     Q_OBJECT
 public:
     explicit LayersPanel(QWidget* parent = nullptr);
     void setDocument(Document* doc);
+    void setContextActions(const QList<QAction*>& actions) { m_contextActions = actions; }
 
 private:
     void rebuild();
+    void syncControls();
+    void addItems(Layer* group, QTreeWidgetItem* parentItem);
+    QIcon thumbnail(const Layer& layer) const;
+    Layer* layerFor(QTreeWidgetItem* item) const;
 
     QPointer<Document> m_doc;
     QComboBox* m_blend = nullptr;
-    QLabel* m_opacity = nullptr;
-    QListWidget* m_list = nullptr;
-    QMetaObject::Connection m_conn;
+    QSpinBox* m_opacity = nullptr;
+    LayerTree* m_tree = nullptr;
+    QToolButton* m_newLayer = nullptr;
+    QToolButton* m_newGroup = nullptr;
+    QToolButton* m_duplicate = nullptr;
+    QToolButton* m_delete = nullptr;
+    QList<QMetaObject::Connection> m_conns;
+    QList<QAction*> m_contextActions;
+    bool m_updating = false;
 };

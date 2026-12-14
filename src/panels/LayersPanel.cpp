@@ -2,73 +2,343 @@
 #include "Document.h"
 
 #include <QComboBox>
+#include <QDropEvent>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QIcon>
 #include <QLabel>
-#include <QListWidget>
+#include <QMenu>
 #include <QPainter>
+#include <QSpinBox>
+#include <QStandardItemModel>
+#include <QToolButton>
 #include <QVBoxLayout>
+
+namespace {
+constexpr int kThumb = 34;
+constexpr int kLayerRole = Qt::UserRole + 1;
+}
+
+LayerTree::LayerTree(QWidget* parent)
+    : QTreeWidget(parent)
+{
+    setDragDropMode(QAbstractItemView::InternalMove);
+    setDefaultDropAction(Qt::MoveAction);
+    setDropIndicatorShown(true);
+}
+
+void LayerTree::dropEvent(QDropEvent* event)
+{
+    QTreeWidgetItem* dragged = currentItem();
+    QTreeWidgetItem* target = itemAt(event->position().toPoint());
+    auto layerOf = [](QTreeWidgetItem* it) {
+        return it ? reinterpret_cast<Layer*>(it->data(1, kLayerRole).value<quintptr>()) : nullptr;
+    };
+    Layer* layer = layerOf(dragged);
+    Layer* t = layerOf(target);
+    event->setDropAction(Qt::IgnoreAction);
+    event->accept();
+    if (!layer || !onMove)
+        return;
+
+    if (!t) {
+        // Dropped on empty space below the list: move to the bottom of the stack.
+        Layer* root = layer;
+        while (root->parent)
+            root = root->parent;
+        onMove(layer, root, 0);
+        return;
+    }
+    switch (dropIndicatorPosition()) {
+    case QAbstractItemView::OnItem:
+        if (t->isGroup) {
+            onMove(layer, t, int(t->children.size())); // top of the group
+            return;
+        }
+        onMove(layer, t->parent, t->indexInParent() + 1);
+        return;
+    case QAbstractItemView::AboveItem:
+        onMove(layer, t->parent, t->indexInParent() + 1); // the list shows the top layer first
+        return;
+    case QAbstractItemView::BelowItem:
+        onMove(layer, t->parent, t->indexInParent());
+        return;
+    default:
+        return;
+    }
+}
 
 LayersPanel::LayersPanel(QWidget* parent)
     : QWidget(parent)
 {
     m_blend = new QComboBox(this);
-    m_blend->addItems({"Normal", "Dissolve", "Darken", "Multiply", "Color Burn", "Lighten", "Screen",
-                       "Color Dodge", "Overlay", "Soft Light", "Hard Light", "Difference", "Exclusion",
-                       "Hue", "Saturation", "Color", "Luminosity"});
-    m_blend->setEnabled(false);
-    m_blend->setToolTip("Blend modes arrive with layers in Step 2");
-    m_opacity = new QLabel("Opacity: 100%", this);
-    m_opacity->setEnabled(false);
+    m_blend->setFocusPolicy(Qt::NoFocus);
+    for (const auto& m : blendModes()) {
+        m_blend->addItem(m.name, int(m.mode));
+        if (m.separatorAfter)
+            m_blend->insertSeparator(m_blend->count());
+    }
+    m_opacity = new QSpinBox(this);
+    m_opacity->setRange(0, 100);
+    m_opacity->setSuffix("%");
+    m_opacity->setKeyboardTracking(false);
+    m_opacity->setFixedWidth(64);
 
     auto* top = new QHBoxLayout;
     top->addWidget(m_blend, 1);
+    top->addWidget(new QLabel("Opacity:", this));
     top->addWidget(m_opacity);
 
-    m_list = new QListWidget(this);
-    m_list->setIconSize(QSize(40, 40));
-    m_list->setSpacing(1);
-    m_list->setStyleSheet("QListWidget { background: #262626; border: none; }"
-                          "QListWidget::item { padding: 4px; }"
-                          "QListWidget::item:selected { background: #4a4a4a; color: white; }");
+    m_tree = new LayerTree(this);
+    m_tree->setColumnCount(2);
+    m_tree->setHeaderHidden(true);
+    m_tree->setRootIsDecorated(true);
+    m_tree->setIndentation(14);
+    m_tree->setIconSize(QSize(kThumb, kThumb));
+    m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_tree->header()->setSectionResizeMode(0, QHeaderView::Fixed);
+    m_tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_tree->header()->resizeSection(0, 30);
+    m_tree->header()->setStretchLastSection(true);
+    // The eye column comes first; the tree's expand arrows live in column 1.
+    m_tree->setTreePosition(1);
+    m_tree->setStyleSheet("QTreeWidget { background: #262626; border: none; }"
+                          "QTreeWidget::item { padding: 3px 2px; border-bottom: 1px solid #1e1e1e; }"
+                          "QTreeWidget::item:selected { background: #4a4a4a; color: white; }");
 
-    auto* note = new QLabel("Full layer support arrives in Step 2.", this);
-    note->setStyleSheet("color: #7c7c7c; padding: 2px;");
+    auto makeButton = [this](const QString& icon, const QString& tip) {
+        auto* b = new QToolButton(this);
+        b->setIcon(QIcon(icon));
+        b->setIconSize(QSize(18, 18));
+        b->setToolTip(tip);
+        b->setAutoRaise(true);
+        return b;
+    };
+    m_newGroup = makeButton(":/icons/folder.svg", "Create a new group");
+    m_newLayer = makeButton(":/icons/layer-new.svg", "Create a new layer");
+    m_duplicate = makeButton(":/icons/duplicate.svg", "Duplicate layer");
+    m_delete = makeButton(":/icons/trash.svg", "Delete layer");
+    auto* bottom = new QHBoxLayout;
+    bottom->addStretch();
+    bottom->addWidget(m_newGroup);
+    bottom->addWidget(m_newLayer);
+    bottom->addWidget(m_duplicate);
+    bottom->addWidget(m_delete);
 
     auto* lay = new QVBoxLayout(this);
-    lay->setContentsMargins(6, 6, 6, 6);
+    lay->setContentsMargins(6, 6, 6, 4);
+    lay->setSpacing(4);
     lay->addLayout(top);
-    lay->addWidget(m_list, 1);
-    lay->addWidget(note);
+    lay->addWidget(m_tree, 1);
+    lay->addLayout(bottom);
+
+    connect(m_newLayer, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->addLayer(); });
+    connect(m_newGroup, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->addGroup(); });
+    connect(m_duplicate, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->duplicateLayer(m_doc->activeLayer()); });
+    connect(m_delete, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->deleteLayer(m_doc->activeLayer()); });
+
+    connect(m_blend, &QComboBox::currentIndexChanged, this, [this] {
+        if (m_updating || !m_doc || !m_doc->activeLayer())
+            return;
+        m_doc->setLayerBlendMode(m_doc->activeLayer(), BlendMode(m_blend->currentData().toInt()));
+    });
+    connect(m_opacity, &QSpinBox::valueChanged, this, [this](int v) {
+        if (m_updating || !m_doc || !m_doc->activeLayer())
+            return;
+        m_doc->setLayerOpacity(m_doc->activeLayer(), qRound(v * 2.55));
+    });
+
+    connect(m_tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
+        if (m_updating || !m_doc)
+            return;
+        m_doc->setActiveLayer(layerFor(item));
+    });
+    connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
+        if (column == 0 && m_doc)
+            if (Layer* l = layerFor(item))
+                m_doc->setLayerVisible(l, !l->visible);
+    });
+    connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
+        if (column == 1) {
+            item->setFlags(item->flags() | Qt::ItemIsEditable);
+            m_tree->editItem(item, 1);
+        }
+    });
+    connect(m_tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
+        if (m_updating || column != 1 || !m_doc)
+            return;
+        if (Layer* l = layerFor(item)) {
+            const QString name = item->text(1);
+            // Defer: renaming rebuilds the tree, which can't happen inside this signal.
+            QMetaObject::invokeMethod(this, [this, l, name] { if (m_doc) m_doc->setLayerName(l, name); },
+                                      Qt::QueuedConnection);
+        }
+    });
+    connect(m_tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) {
+        if (!m_updating) if (Layer* l = layerFor(item)) l->expanded = true;
+    });
+    connect(m_tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* item) {
+        if (!m_updating) if (Layer* l = layerFor(item)) l->expanded = false;
+    });
+    connect(m_tree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        if (!m_doc || m_contextActions.isEmpty())
+            return;
+        if (QTreeWidgetItem* item = m_tree->itemAt(pos))
+            m_doc->setActiveLayer(layerFor(item));
+        QMenu menu(this);
+        for (QAction* a : m_contextActions)
+            a ? (void)menu.addAction(a) : (void)menu.addSeparator();
+        menu.exec(m_tree->viewport()->mapToGlobal(pos));
+    });
+    m_tree->onMove = [this](Layer* layer, Layer* parent, int index) {
+        if (m_doc)
+            QMetaObject::invokeMethod(this, [this, layer, parent, index] {
+                if (m_doc) m_doc->moveLayer(layer, parent, index);
+            }, Qt::QueuedConnection);
+    };
+
+    setDocument(nullptr);
 }
 
 void LayersPanel::setDocument(Document* doc)
 {
-    disconnect(m_conn);
+    for (const auto& c : m_conns)
+        disconnect(c);
+    m_conns.clear();
     m_doc = doc;
-    if (doc)
-        m_conn = connect(doc, &Document::imageChanged, this, &LayersPanel::rebuild);
+    if (doc) {
+        m_conns << connect(doc, &Document::layersChanged, this, &LayersPanel::rebuild);
+        m_conns << connect(doc, &Document::activeLayerChanged, this, [this] {
+            if (m_updating)
+                return;
+            m_updating = true;
+            for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
+                if (layerFor(*it) == m_doc->activeLayer())
+                    m_tree->setCurrentItem(*it);
+            m_updating = false;
+            syncControls();
+        });
+    }
     rebuild();
+}
+
+Layer* LayersPanel::layerFor(QTreeWidgetItem* item) const
+{
+    return item ? reinterpret_cast<Layer*>(item->data(1, kLayerRole).value<quintptr>()) : nullptr;
+}
+
+QIcon LayersPanel::thumbnail(const Layer& layer) const
+{
+    const qreal dpr = devicePixelRatioF();
+    QPixmap pm(QSize(kThumb, kThumb) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    if (layer.isGroup) {
+        QIcon(":/icons/folder.svg").paint(&p, QRect(5, 5, kThumb - 10, kThumb - 10));
+        return QIcon(pm);
+    }
+    // Box with the document's proportions.
+    const QSize docSize = m_doc->size();
+    const QSize box = docSize.scaled(kThumb - 4, kThumb - 4, Qt::KeepAspectRatio);
+    const QRect r((kThumb - box.width()) / 2, (kThumb - box.height()) / 2, box.width(), box.height());
+    for (int y = 0; y < r.height(); y += 4)
+        for (int x = 0; x < r.width(); x += 4)
+            p.fillRect(QRect(r.x() + x, r.y() + y, 4, 4).intersected(r),
+                       ((x + y) / 4) % 2 ? QColor(0xcc, 0xcc, 0xcc) : Qt::white);
+    const double s = double(box.width()) / docSize.width();
+    const QRectF target(r.x() + layer.offset.x() * s, r.y() + layer.offset.y() * s,
+                        layer.image.width() * s, layer.image.height() * s);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.setClipRect(r);
+    if (!layer.image.isNull())
+        p.drawImage(target, layer.image.scaled((target.size() * dpr).toSize().expandedTo(QSize(1, 1)),
+                                               Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    p.setClipping(false);
+    p.setPen(QColor(0x14, 0x14, 0x14));
+    p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
+    return QIcon(pm);
+}
+
+void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
+{
+    static const QIcon eye(":/icons/eye.svg");
+    // Top of the stack is shown first.
+    for (auto it = group->children.rbegin(); it != group->children.rend(); ++it) {
+        Layer* l = it->get();
+        auto* item = parentItem ? new QTreeWidgetItem(parentItem) : new QTreeWidgetItem(m_tree);
+        item->setData(1, kLayerRole, QVariant::fromValue(quintptr(l)));
+        item->setIcon(0, l->visible ? eye : QIcon());
+        item->setText(1, l->name);
+        item->setIcon(1, thumbnail(*l));
+        Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
+        if (l->isGroup)
+            flags |= Qt::ItemIsDropEnabled;
+        item->setFlags(flags);
+
+        QStringList tip;
+        if (l->isBackground)
+            tip << "Background layer";
+        if (l->clipped)
+            tip << "Clipped to the layer below";
+        if (!l->mask.isNull())
+            tip << "Has a layer mask";
+        if (l->blend != BlendMode::Normal && l->blend != BlendMode::PassThrough)
+            tip << QString("Blend mode: %1").arg(blendModeInfo(l->blend).name);
+        if (!l->unsupportedNote.isEmpty()) {
+            tip << QString("Not fully supported yet: %1").arg(l->unsupportedNote);
+            item->setForeground(1, QColor(0xe0, 0xb0, 0x50));
+        }
+        if (l->clipped)
+            item->setText(1, QString::fromUtf8("↳ ") + l->name);
+        if (l->isBackground) {
+            QFont f = item->font(1);
+            f.setItalic(true);
+            item->setFont(1, f);
+        }
+        item->setToolTip(1, tip.join("\n"));
+        item->setToolTip(0, "Show/hide layer");
+
+        if (l->isGroup) {
+            addItems(l, item);
+            item->setExpanded(l->expanded);
+        }
+        if (l == m_doc->activeLayer())
+            m_tree->setCurrentItem(item);
+    }
 }
 
 void LayersPanel::rebuild()
 {
-    m_list->clear();
-    if (!m_doc)
-        return;
-    // Thumbnail on a checkerboard so transparency is visible.
-    QImage thumb(40, 40, QImage::Format_ARGB32_Premultiplied);
-    thumb.fill(QColor(0x3a, 0x3a, 0x3a));
-    QPainter p(&thumb);
-    const QImage scaled = m_doc->image().scaled(38, 38, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    const QRect r((40 - scaled.width()) / 2, (40 - scaled.height()) / 2, scaled.width(), scaled.height());
-    for (int y = 0; y < r.height(); y += 4)
-        for (int x = 0; x < r.width(); x += 4)
-            p.fillRect(r.x() + x, r.y() + y, 4, 4, ((x + y) / 4) % 2 ? QColor(0xcc, 0xcc, 0xcc) : Qt::white);
-    p.drawImage(r.topLeft(), scaled);
-    p.end();
+    m_updating = true;
+    m_tree->clear();
+    if (m_doc)
+        addItems(m_doc->root(), nullptr);
+    m_updating = false;
+    syncControls();
+}
 
-    auto* item = new QListWidgetItem(QIcon(QPixmap::fromImage(thumb)), "Background", m_list);
-    item->setToolTip("Locked background layer");
-    m_list->setCurrentItem(item);
+void LayersPanel::syncControls()
+{
+    Layer* l = m_doc ? m_doc->activeLayer() : nullptr;
+    const bool has = l != nullptr;
+    m_blend->setEnabled(has && !l->isBackground);
+    m_opacity->setEnabled(has && !l->isBackground);
+    m_newLayer->setEnabled(m_doc != nullptr);
+    m_newGroup->setEnabled(m_doc != nullptr);
+    m_duplicate->setEnabled(has);
+    m_delete->setEnabled(has && m_doc->layerCount() > 1);
+    if (!has)
+        return;
+    m_updating = true;
+    // Pass Through only applies to groups.
+    auto* model = qobject_cast<QStandardItemModel*>(m_blend->model());
+    if (model)
+        if (QStandardItem* item = model->item(0))
+            item->setEnabled(l->isGroup);
+    m_blend->setCurrentIndex(m_blend->findData(int(l->blend)));
+    m_opacity->setValue(qRound(l->opacity / 2.55));
+    m_updating = false;
 }

@@ -12,8 +12,8 @@ Requires Windows 10 (version 1809 or newer) or Windows 11, 64-bit.
 
 ## Roadmap
 
-1. **Foundation** – main window layout, tools, panels, new/open/save PNG and JPEG, zoom and pan. *(current)*
-2. **Layers and PSD** – layers panel, blend modes, groups, open and save `.psd` files.
+1. **Foundation** – main window layout, tools, panels, new/open/save PNG and JPEG, zoom and pan. *(done)*
+2. **Layers and PSD** – layers panel, blend modes, groups, clipping, masks, open and save `.psd` files. *(done)*
 3. **Core editing** – selections, move, crop, brush, eraser, fill, undo/history, adjustments.
 4. **Feature growth** – masks, text, filters, transforms and more, one at a time.
 

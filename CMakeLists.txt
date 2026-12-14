@@ -8,11 +8,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Svg)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent)
 
 set(SOURCES
     src/main.cpp
     src/Theme.cpp
+    src/Layer.cpp
+    src/Compositor.cpp
+    src/PsdFormat.cpp
     src/Document.cpp
     src/CanvasView.cpp
     src/ToolBox.cpp
@@ -30,6 +33,9 @@ set(SOURCES
 set(HEADERS
     src/Theme.h
     src/Tools.h
+    src/Layer.h
+    src/Compositor.h
+    src/PsdFormat.h
     src/Document.h
     src/CanvasView.h
     src/ToolBox.h
@@ -51,10 +57,21 @@ endif()
 add_executable(PhotoEditorPlus WIN32 ${SOURCES} ${HEADERS} resources/resources.qrc ${PLATFORM_RESOURCES})
 target_include_directories(PhotoEditorPlus PRIVATE src)
 target_compile_definitions(PhotoEditorPlus PRIVATE APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(PhotoEditorPlus PRIVATE Qt6::Widgets Qt6::Svg)
+target_link_libraries(PhotoEditorPlus PRIVATE Qt6::Widgets Qt6::Svg Qt6::Concurrent)
 
 if(MSVC)
     target_compile_options(PhotoEditorPlus PRIVATE /W4 /permissive- /utf-8)
 else()
     target_compile_options(PhotoEditorPlus PRIVATE -Wall -Wextra)
+endif()
+
+# Developer tool for checking .psd reading/writing (not shipped).
+option(PEP_BUILD_TOOLS "Build developer tools" OFF)
+if(PEP_BUILD_TOOLS)
+    add_executable(psdtool tests/psdtool.cpp src/Layer.cpp src/Compositor.cpp src/PsdFormat.cpp src/Document.cpp src/Document.h)
+    target_include_directories(psdtool PRIVATE src)
+    target_link_libraries(psdtool PRIVATE Qt6::Widgets Qt6::Concurrent)
+    add_executable(layerops tests/layerops.cpp src/Layer.cpp src/Compositor.cpp src/PsdFormat.cpp src/Document.cpp src/Document.h)
+    target_include_directories(layerops PRIVATE src)
+    target_link_libraries(layerops PRIVATE Qt6::Widgets Qt6::Concurrent)
 endif()

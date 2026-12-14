@@ -1,0 +1,358 @@
+#include "Compositor.h"
+
+#include <QtConcurrent/QtConcurrentMap>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+// Layer compositing. Works tile by tile in floating point (non-premultiplied
+// colour + alpha) using the standard "source-over with blend function" model:
+//   ao = as + ab(1 - as)
+//   co = [(1-ab)·as·Cs + as·ab·B(Cb,Cs) + (1-as)·ab·Cb] / ao
+
+namespace {
+
+constexpr int kTile = 128;
+
+struct Px {
+    float r, g, b, a;
+};
+
+using Buffer = std::vector<Px>;
+
+inline float clamp01(float v) { return v < 0.f ? 0.f : (v > 1.f ? 1.f : v); }
+
+// ---- separable blend functions (per channel)
+inline float bColorBurn(float b, float s)
+{
+    if (b >= 1.f) return 1.f;
+    if (s <= 0.f) return 0.f;
+    return 1.f - std::min(1.f, (1.f - b) / s);
+}
+inline float bColorDodge(float b, float s)
+{
+    if (b <= 0.f) return 0.f;
+    if (s >= 1.f) return 1.f;
+    return std::min(1.f, b / (1.f - s));
+}
+inline float bHardLight(float b, float s)
+{
+    return s <= 0.5f ? b * 2.f * s : 1.f - (1.f - b) * (1.f - (2.f * s - 1.f));
+}
+inline float bSoftLight(float b, float s)
+{
+    if (s <= 0.5f)
+        return b - (1.f - 2.f * s) * b * (1.f - b);
+    return b + (2.f * s - 1.f) * (std::sqrt(b) - b);
+}
+
+inline float blendChannel(BlendMode m, float b, float s)
+{
+    switch (m) {
+    case BlendMode::Darken: return std::min(b, s);
+    case BlendMode::Multiply: return b * s;
+    case BlendMode::ColorBurn: return bColorBurn(b, s);
+    case BlendMode::LinearBurn: return std::max(0.f, b + s - 1.f);
+    case BlendMode::Lighten: return std::max(b, s);
+    case BlendMode::Screen: return b + s - b * s;
+    case BlendMode::ColorDodge: return bColorDodge(b, s);
+    case BlendMode::LinearDodge: return std::min(1.f, b + s);
+    case BlendMode::Overlay: return bHardLight(s, b);
+    case BlendMode::SoftLight: return bSoftLight(b, s);
+    case BlendMode::HardLight: return bHardLight(b, s);
+    case BlendMode::VividLight:
+        return s <= 0.5f ? bColorBurn(b, 2.f * s) : bColorDodge(b, 2.f * (s - 0.5f));
+    case BlendMode::LinearLight: return clamp01(b + 2.f * s - 1.f);
+    case BlendMode::PinLight: return s <= 0.5f ? std::min(b, 2.f * s) : std::max(b, 2.f * s - 1.f);
+    case BlendMode::HardMix: return (b + s) >= 1.f ? 1.f : 0.f;
+    case BlendMode::Difference: return std::fabs(b - s);
+    case BlendMode::Exclusion: return b + s - 2.f * b * s;
+    case BlendMode::Subtract: return std::max(0.f, b - s);
+    case BlendMode::Divide: return s <= 0.f ? (b <= 0.f ? 0.f : 1.f) : std::min(1.f, b / s);
+    default: return s;
+    }
+}
+
+// ---- non-separable helpers (W3C compositing spec)
+inline float lum(float r, float g, float b) { return 0.3f * r + 0.59f * g + 0.11f * b; }
+
+inline void clipColor(float& r, float& g, float& b)
+{
+    const float l = lum(r, g, b);
+    const float n = std::min({r, g, b});
+    const float x = std::max({r, g, b});
+    if (n < 0.f) {
+        const float d = l - n;
+        if (d > 1e-6f) { r = l + (r - l) * l / d; g = l + (g - l) * l / d; b = l + (b - l) * l / d; }
+    }
+    if (x > 1.f) {
+        const float d = x - l;
+        if (d > 1e-6f) { r = l + (r - l) * (1.f - l) / d; g = l + (g - l) * (1.f - l) / d; b = l + (b - l) * (1.f - l) / d; }
+    }
+}
+
+inline void setLum(float& r, float& g, float& b, float l)
+{
+    const float d = l - lum(r, g, b);
+    r += d; g += d; b += d;
+    clipColor(r, g, b);
+}
+
+inline float sat(float r, float g, float b) { return std::max({r, g, b}) - std::min({r, g, b}); }
+
+inline void setSat(float& r, float& g, float& b, float s)
+{
+    float* c[3] = {&r, &g, &b};
+    std::sort(c, c + 3, [](float* x, float* y) { return *x < *y; });
+    float& cmin = *c[0];
+    float& cmid = *c[1];
+    float& cmax = *c[2];
+    if (cmax > cmin) {
+        cmid = (cmid - cmin) * s / (cmax - cmin);
+        cmax = s;
+    } else {
+        cmid = cmax = 0.f;
+    }
+    cmin = 0.f;
+}
+
+inline void blendPixel(BlendMode m, const Px& bd, const Px& src, float& r, float& g, float& b)
+{
+    switch (m) {
+    case BlendMode::Hue: {
+        r = src.r; g = src.g; b = src.b;
+        setSat(r, g, b, sat(bd.r, bd.g, bd.b));
+        setLum(r, g, b, lum(bd.r, bd.g, bd.b));
+        return;
+    }
+    case BlendMode::Saturation: {
+        r = bd.r; g = bd.g; b = bd.b;
+        setSat(r, g, b, sat(src.r, src.g, src.b));
+        setLum(r, g, b, lum(bd.r, bd.g, bd.b));
+        return;
+    }
+    case BlendMode::Color:
+        r = src.r; g = src.g; b = src.b;
+        setLum(r, g, b, lum(bd.r, bd.g, bd.b));
+        return;
+    case BlendMode::Luminosity:
+        r = bd.r; g = bd.g; b = bd.b;
+        setLum(r, g, b, lum(src.r, src.g, src.b));
+        return;
+    case BlendMode::DarkerColor:
+        if (lum(src.r, src.g, src.b) < lum(bd.r, bd.g, bd.b)) { r = src.r; g = src.g; b = src.b; }
+        else { r = bd.r; g = bd.g; b = bd.b; }
+        return;
+    case BlendMode::LighterColor:
+        if (lum(src.r, src.g, src.b) > lum(bd.r, bd.g, bd.b)) { r = src.r; g = src.g; b = src.b; }
+        else { r = bd.r; g = bd.g; b = bd.b; }
+        return;
+    default:
+        r = blendChannel(m, bd.r, src.r);
+        g = blendChannel(m, bd.g, src.g);
+        b = blendChannel(m, bd.b, src.b);
+    }
+}
+
+// Stable per-pixel noise for Dissolve.
+inline float hashNoise(int x, int y)
+{
+    quint32 h = quint32(x) * 374761393u + quint32(y) * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= h >> 16;
+    return (h & 0xFFFFFF) / float(0x1000000);
+}
+
+// Composite `src` (already with its final alpha) onto `dst` using mode `m`.
+void blendBuffer(Buffer& dst, const Buffer& src, BlendMode m, const QRect& tile)
+{
+    const int w = tile.width();
+    for (size_t i = 0; i < dst.size(); ++i) {
+        Px s = src[i];
+        if (s.a <= 0.f)
+            continue;
+        Px& d = dst[i];
+        if (m == BlendMode::Dissolve) {
+            const int x = tile.left() + int(i) % w, y = tile.top() + int(i) / w;
+            if (hashNoise(x, y) >= s.a)
+                continue;
+            s.a = 1.f;
+        }
+        if (m == BlendMode::Normal || m == BlendMode::Dissolve || m == BlendMode::PassThrough || d.a <= 0.f) {
+            const float ao = s.a + d.a * (1.f - s.a);
+            const float kd = d.a * (1.f - s.a);
+            d.r = (s.r * s.a + d.r * kd) / ao;
+            d.g = (s.g * s.a + d.g * kd) / ao;
+            d.b = (s.b * s.a + d.b * kd) / ao;
+            d.a = ao;
+            continue;
+        }
+        float br, bg, bb;
+        blendPixel(m, d, s, br, bg, bb);
+        const float ao = s.a + d.a * (1.f - s.a);
+        const float k1 = (1.f - d.a) * s.a, k2 = s.a * d.a, k3 = (1.f - s.a) * d.a;
+        d.r = clamp01((k1 * s.r + k2 * br + k3 * d.r) / ao);
+        d.g = clamp01((k1 * s.g + k2 * bg + k3 * d.g) / ao);
+        d.b = clamp01((k1 * s.b + k2 * bb + k3 * d.b) / ao);
+        d.a = ao;
+    }
+}
+
+// Read a pixel layer into a tile buffer (non-premultiplied floats), alpha
+// already scaled by opacity, fill opacity and mask.
+void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOpacity)
+{
+    const int w = tile.width(), h = tile.height();
+    std::fill(out.begin(), out.end(), Px{0, 0, 0, 0});
+    const QRect area = layer.bounds().intersected(tile);
+    if (area.isEmpty())
+        return;
+    const float op = extraOpacity * (layer.opacity / 255.f) * (layer.fillOpacity / 255.f);
+    const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+    for (int y = area.top(); y <= area.bottom(); ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(layer.image.constScanLine(y - layer.offset.y()));
+        Px* o = &out[size_t(y - tile.top()) * w];
+        for (int x = area.left(); x <= area.right(); ++x) {
+            const QRgb p = line[x - layer.offset.x()];
+            const int a = qAlpha(p);
+            if (a == 0)
+                continue;
+            float alpha = a / 255.f * op;
+            if (useMask)
+                alpha *= layer.mask.valueAt(x, y) / 255.f;
+            const float inv = 1.f / a; // un-premultiply
+            Px& px = o[x - tile.left()];
+            px.r = std::min(1.f, qRed(p) * inv);
+            px.g = std::min(1.f, qGreen(p) * inv);
+            px.b = std::min(1.f, qBlue(p) * inv);
+            px.a = alpha;
+        }
+    }
+    Q_UNUSED(h);
+}
+
+void applyMaskAndOpacity(const Layer& layer, const QRect& tile, Buffer& buf)
+{
+    const float op = (layer.opacity / 255.f) * (layer.fillOpacity / 255.f);
+    const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+    const int w = tile.width();
+    for (size_t i = 0; i < buf.size(); ++i) {
+        if (buf[i].a <= 0.f)
+            continue;
+        float a = buf[i].a * op;
+        if (useMask)
+            a *= layer.mask.valueAt(tile.left() + int(i) % w, tile.top() + int(i) / w) / 255.f;
+        buf[i].a = a;
+    }
+}
+
+void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst);
+
+// Renders one layer (pixel layer or isolated group) into `out` with its final alpha.
+void renderLayerSource(const Layer& layer, const QRect& tile, Buffer& out)
+{
+    if (layer.isGroup) {
+        std::fill(out.begin(), out.end(), Px{0, 0, 0, 0});
+        compositeChildren(layer, tile, out);
+        applyMaskAndOpacity(layer, tile, out);
+    } else {
+        loadLayer(layer, tile, out, 1.f);
+    }
+}
+
+void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
+{
+    const size_t n = size_t(tile.width()) * tile.height();
+    Buffer src(n);
+    Buffer clipBase; // alpha of the current clipping base layer
+    bool baseVisible = false;
+
+    for (size_t i = 0; i < group.children.size(); ++i) {
+        const Layer& layer = *group.children[i];
+        const bool isClipped = layer.clipped && i > 0;
+
+        if (!isClipped) {
+            baseVisible = layer.visible;
+            clipBase.clear();
+        }
+        if (!layer.visible || (isClipped && !baseVisible))
+            continue;
+        if (!layer.isGroup && layer.image.isNull())
+            continue;
+        if (!layer.contentBounds().intersects(tile) && !isClipped) {
+            // Still need an empty base so clipped layers above are hidden.
+            continue;
+        }
+
+        const bool passThrough = layer.isGroup && layer.blend == BlendMode::PassThrough
+                                 && layer.opacity == 255 && layer.fillOpacity == 255 && layer.mask.isNull();
+        if (passThrough && !isClipped) {
+            // Children blend straight onto what's below.
+            compositeChildren(layer, tile, dst);
+            continue;
+        }
+
+        renderLayerSource(layer, tile, src);
+
+        if (isClipped) {
+            if (clipBase.empty())
+                continue; // base had no pixels in this tile
+            for (size_t k = 0; k < n; ++k)
+                src[k].a *= clipBase[k].a;
+        } else {
+            clipBase = src; // remember base shape for clipped layers
+            // Base alpha should be the layer's own shape, not the result.
+        }
+
+        blendBuffer(dst, src, layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend, tile);
+    }
+}
+
+void renderTile(const Layer& root, QImage& target, const QRect& tile)
+{
+    const size_t n = size_t(tile.width()) * tile.height();
+    Buffer buf(n, Px{0, 0, 0, 0});
+    compositeChildren(root, tile, buf);
+
+    for (int y = 0; y < tile.height(); ++y) {
+        QRgb* line = reinterpret_cast<QRgb*>(target.scanLine(tile.top() + y)) + tile.left();
+        const Px* p = &buf[size_t(y) * tile.width()];
+        for (int x = 0; x < tile.width(); ++x) {
+            const float a = clamp01(p[x].a);
+            const int ai = int(a * 255.f + 0.5f);
+            line[x] = qRgba(int(p[x].r * a * 255.f + 0.5f), int(p[x].g * a * 255.f + 0.5f),
+                            int(p[x].b * a * 255.f + 0.5f), ai);
+        }
+    }
+}
+
+} // namespace
+
+namespace Compositor {
+
+void render(const Layer& root, QImage& target, const QRect& rect)
+{
+    const QRect area = rect.intersected(target.rect());
+    if (area.isEmpty())
+        return;
+    std::vector<QRect> tiles;
+    const int x0 = (area.left() / kTile) * kTile;
+    const int y0 = (area.top() / kTile) * kTile;
+    for (int y = y0; y <= area.bottom(); y += kTile)
+        for (int x = x0; x <= area.right(); x += kTile)
+            tiles.push_back(QRect(x, y, kTile, kTile).intersected(area));
+    QtConcurrent::blockingMap(tiles, [&](const QRect& t) { renderTile(root, target, t); });
+}
+
+QImage render(const Layer& root, const QSize& size)
+{
+    QImage img(size, QImage::Format_ARGB32_Premultiplied);
+    if (img.isNull())
+        return img;
+    img.fill(Qt::transparent);
+    render(root, img, img.rect());
+    return img;
+}
+
+} // namespace Compositor

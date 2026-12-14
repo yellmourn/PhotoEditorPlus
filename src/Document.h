@@ -1,50 +1,94 @@
 #pragma once
 
+#include "Layer.h"
+
 #include <QImage>
 #include <QObject>
 #include <QString>
 
-// One open image. In Step 1 a document holds a single flattened image;
-// layers arrive in Step 2.
+// One open image: a tree of layers plus a cached composite of all of them.
 class Document : public QObject
 {
     Q_OBJECT
 public:
-    explicit Document(const QImage& image, QObject* parent = nullptr);
+    explicit Document(const QSize& size, QObject* parent = nullptr);
+    explicit Document(const QImage& image, QObject* parent = nullptr); // single Background layer
 
     static Document* createBlank(int width, int height, const QColor& fill, double dpi,
                                  const QString& name, QObject* parent = nullptr);
     static Document* load(const QString& path, QString* errorMessage, QObject* parent = nullptr);
 
-    bool save(const QString& path, int jpegQuality, QString* errorMessage);
+    // Saves layers for .psd, a flattened image for other formats.
+    bool save(const QString& path, int jpegQuality, QString* errorMessage, bool asCopy = false);
 
-    const QImage& image() const { return m_image; }
-    int width() const { return m_image.width(); }
-    int height() const { return m_image.height(); }
-    QSize size() const { return m_image.size(); }
+    // Composite of all visible layers.
+    const QImage& image() const { return m_composite; }
+    int width() const { return m_size.width(); }
+    int height() const { return m_size.height(); }
+    QSize size() const { return m_size; }
 
     QString filePath() const { return m_filePath; }
     QString displayName() const;
     void setUntitledName(const QString& name) { m_untitledName = name; }
     bool isUntitled() const { return m_filePath.isEmpty(); }
+    bool isPsd() const;
 
     bool isModified() const { return m_modified; }
     void setModified(bool modified);
 
     double dpi() const { return m_dpi; }
-    bool hasAlpha() const { return m_image.hasAlphaChannel(); }
+    void setDpi(double dpi) { m_dpi = dpi; }
+    bool hasAlpha() const;
+    QStringList& loadWarnings() { return m_loadWarnings; }
 
-    // Average colour of a square around (x, y); radius 0 is a single pixel.
     QColor sampleColor(int x, int y, int radius = 0) const;
+
+    // ---- layers
+    Layer* root() const { return m_root.get(); }
+    Layer* activeLayer() const { return m_active; }
+    void setActiveLayer(Layer* layer);
+    int layerCount() const;          // pixel layers + groups
+    LayerPtr sharedLayer(Layer* layer) const;
+    QString nextLayerName(const QString& base = "Layer") const;
+
+    Layer* addLayer(const QString& name = {});
+    Layer* addGroup(const QString& name = {});
+    Layer* groupLayers(Layer* layer);              // put the layer in a new group
+    Layer* duplicateLayer(Layer* layer);
+    void deleteLayer(Layer* layer);
+    bool moveLayer(Layer* layer, Layer* newParent, int index);
+    void raiseLayer(Layer* layer);
+    void lowerLayer(Layer* layer);
+    Layer* mergeDown(Layer* layer);
+    void mergeVisible();
+    void flatten();
+
+    void setLayerVisible(Layer* layer, bool visible);
+    void setLayerOpacity(Layer* layer, int opacity);
+    void setLayerBlendMode(Layer* layer, BlendMode mode);
+    void setLayerName(Layer* layer, const QString& name);
+    void setLayerClipped(Layer* layer, bool clipped);
+
+    // Re-render after layer pixels changed (rect in document coordinates).
+    void refresh(const QRect& rect = QRect());
 
 signals:
     void modifiedChanged(bool modified);
     void imageChanged();
+    void layersChanged();
+    void activeLayerChanged(Layer* layer);
 
 private:
-    QImage m_image;
+    void structureChanged();
+    Layer* findBelow(Layer* layer) const;
+
+    QSize m_size;
+    LayerPtr m_root;
+    Layer* m_active = nullptr;
+    QImage m_composite;
     QString m_filePath;
     QString m_untitledName;
+    QStringList m_loadWarnings;
     bool m_modified = false;
     double m_dpi = 72.0;
 };

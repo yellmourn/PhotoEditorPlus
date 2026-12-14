@@ -1,16 +1,37 @@
 #include "Document.h"
 
+#include "Compositor.h"
+#include "PsdFormat.h"
+
 #include <QFileInfo>
 #include <QImageReader>
 #include <QImageWriter>
 #include <QPainter>
 
-Document::Document(const QImage& image, QObject* parent)
+#include <functional>
+
+Document::Document(const QSize& size, QObject* parent)
     : QObject(parent)
-    , m_image(image.convertToFormat(QImage::Format_ARGB32_Premultiplied))
+    , m_size(size)
+    , m_root(Layer::createGroup("root"))
 {
+    m_root->blend = BlendMode::Normal;
+    m_composite = QImage(size, QImage::Format_ARGB32_Premultiplied);
+    m_composite.fill(Qt::transparent);
+}
+
+Document::Document(const QImage& image, QObject* parent)
+    : Document(image.size(), parent)
+{
+    auto bg = Layer::createPixelLayer("Background", image);
+    bg->isBackground = !image.hasAlphaChannel();
+    if (!bg->isBackground)
+        bg->name = "Layer 0";
+    m_root->addChild(bg);
+    m_active = bg.get();
     if (image.dotsPerMeterX() > 0)
         m_dpi = image.dotsPerMeterX() * 0.0254;
+    refresh();
 }
 
 Document* Document::createBlank(int width, int height, const QColor& fill, double dpi,
@@ -20,65 +41,77 @@ Document* Document::createBlank(int width, int height, const QColor& fill, doubl
     if (img.isNull())
         return nullptr;
     img.fill(fill);
-    const int dpm = qRound(dpi / 0.0254);
-    img.setDotsPerMeterX(dpm);
-    img.setDotsPerMeterY(dpm);
-    auto* doc = new Document(img, parent);
+    auto* doc = new Document(QSize(width, height), parent);
+    auto layer = Layer::createPixelLayer(fill.alpha() == 255 ? "Background" : "Layer 1", img);
+    layer->isBackground = fill.alpha() == 255;
+    doc->m_root->addChild(layer);
+    doc->m_active = layer.get();
     doc->m_dpi = dpi;
     doc->m_untitledName = name;
+    doc->refresh();
     return doc;
 }
 
 Document* Document::load(const QString& path, QString* errorMessage, QObject* parent)
 {
-    QImageReader reader(path);
-    reader.setAutoTransform(true); // respect camera EXIF orientation
-    reader.setAllocationLimit(4096); // MB; allow very large photos
-    const QImage img = reader.read();
-    if (img.isNull()) {
-        if (errorMessage)
-            *errorMessage = reader.errorString();
-        return nullptr;
+    Document* doc = nullptr;
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == "psd" || suffix == "psb") {
+        doc = Psd::read(path, errorMessage, parent);
+    } else {
+        QImageReader reader(path);
+        reader.setAutoTransform(true); // respect camera EXIF orientation
+        const QImage img = reader.read();
+        if (img.isNull()) {
+            if (errorMessage)
+                *errorMessage = reader.errorString();
+            return nullptr;
+        }
+        doc = new Document(img, parent);
     }
-    auto* doc = new Document(img, parent);
-    doc->m_filePath = QFileInfo(path).absoluteFilePath();
+    if (doc)
+        doc->m_filePath = QFileInfo(path).absoluteFilePath();
     return doc;
 }
 
-bool Document::save(const QString& path, int jpegQuality, QString* errorMessage)
+bool Document::save(const QString& path, int jpegQuality, QString* errorMessage, bool asCopy)
 {
     const QString suffix = QFileInfo(path).suffix().toLower();
-    QImageWriter writer(path);
-    QImage out = m_image;
+    bool ok = false;
 
-    if (suffix == "jpg" || suffix == "jpeg") {
-        // JPEG has no transparency: flatten onto white like other editors do.
-        QImage flat(m_image.size(), QImage::Format_RGB32);
-        flat.fill(Qt::white);
-        QPainter p(&flat);
-        p.drawImage(0, 0, m_image);
-        p.end();
-        out = flat;
-        writer.setQuality(jpegQuality);
-        writer.setOptimizedWrite(true);
-        writer.setProgressiveScanWrite(true);
-    } else if (suffix == "png") {
-        out = m_image.convertToFormat(QImage::Format_ARGB32);
-        writer.setCompression(6);
-    }
-
-    const int dpm = qRound(m_dpi / 0.0254);
-    out.setDotsPerMeterX(dpm);
-    out.setDotsPerMeterY(dpm);
-
-    if (!writer.write(out)) {
-        if (errorMessage)
+    if (suffix == "psd") {
+        ok = Psd::write(*this, path, errorMessage);
+    } else {
+        QImageWriter writer(path);
+        QImage out;
+        if (suffix == "jpg" || suffix == "jpeg") {
+            // JPEG has no transparency: flatten onto white like other editors do.
+            out = QImage(m_size, QImage::Format_RGB32);
+            out.fill(Qt::white);
+            QPainter p(&out);
+            p.drawImage(0, 0, m_composite);
+            p.end();
+            writer.setQuality(jpegQuality);
+            writer.setOptimizedWrite(true);
+            writer.setProgressiveScanWrite(true);
+        } else {
+            out = m_composite.convertToFormat(hasAlpha() ? QImage::Format_ARGB32 : QImage::Format_RGB32);
+            if (suffix == "png")
+                writer.setCompression(6);
+        }
+        const int dpm = qRound(m_dpi / 0.0254);
+        out.setDotsPerMeterX(dpm);
+        out.setDotsPerMeterY(dpm);
+        ok = writer.write(out);
+        if (!ok && errorMessage)
             *errorMessage = writer.errorString();
-        return false;
     }
-    m_filePath = QFileInfo(path).absoluteFilePath();
-    setModified(false);
-    return true;
+
+    if (ok && !asCopy) {
+        m_filePath = QFileInfo(path).absoluteFilePath();
+        setModified(false);
+    }
+    return ok;
 }
 
 QString Document::displayName() const
@@ -86,6 +119,12 @@ QString Document::displayName() const
     if (m_filePath.isEmpty())
         return m_untitledName.isEmpty() ? QStringLiteral("Untitled") : m_untitledName;
     return QFileInfo(m_filePath).fileName();
+}
+
+bool Document::isPsd() const
+{
+    const QString s = QFileInfo(m_filePath).suffix().toLower();
+    return s == "psd" || s == "psb";
 }
 
 void Document::setModified(bool modified)
@@ -96,16 +135,34 @@ void Document::setModified(bool modified)
     emit modifiedChanged(modified);
 }
 
+bool Document::hasAlpha() const
+{
+    // Opaque if there is an opaque background layer at the bottom.
+    if (!m_root->children.empty()) {
+        const Layer* bottom = m_root->children.front().get();
+        if (bottom->visible && bottom->isBackground && bottom->opacity == 255)
+            return false;
+    }
+    const int w = m_composite.width(), h = m_composite.height();
+    for (int y = 0; y < h; ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(m_composite.constScanLine(y));
+        for (int x = 0; x < w; ++x)
+            if (qAlpha(line[x]) != 255)
+                return true;
+    }
+    return false;
+}
+
 QColor Document::sampleColor(int x, int y, int radius) const
 {
-    if (!m_image.rect().contains(x, y))
+    if (!m_composite.rect().contains(x, y))
         return QColor();
     qint64 r = 0, g = 0, b = 0, a = 0, n = 0;
     for (int yy = y - radius; yy <= y + radius; ++yy) {
         for (int xx = x - radius; xx <= x + radius; ++xx) {
-            if (!m_image.rect().contains(xx, yy))
+            if (!m_composite.rect().contains(xx, yy))
                 continue;
-            const QColor c = m_image.pixelColor(xx, yy); // un-premultiplied
+            const QColor c = m_composite.pixelColor(xx, yy);
             r += c.red(); g += c.green(); b += c.blue(); a += c.alpha();
             ++n;
         }
@@ -113,4 +170,325 @@ QColor Document::sampleColor(int x, int y, int radius) const
     if (n == 0)
         return QColor();
     return QColor(int(r / n), int(g / n), int(b / n), int(a / n));
+}
+
+// ------------------------------------------------------------------ layers
+
+void Document::refresh(const QRect& rect)
+{
+    const QRect r = rect.isNull() ? m_composite.rect() : rect.intersected(m_composite.rect());
+    if (r.isEmpty())
+        return;
+    // Clear the area first, then render the layers into it.
+    for (int y = r.top(); y <= r.bottom(); ++y)
+        std::fill_n(reinterpret_cast<QRgb*>(m_composite.scanLine(y)) + r.left(), r.width(), QRgb(0));
+    Compositor::render(*m_root, m_composite, r);
+    emit imageChanged();
+}
+
+void Document::structureChanged()
+{
+    refresh();
+    setModified(true);
+    emit layersChanged();
+}
+
+void Document::setActiveLayer(Layer* layer)
+{
+    if (m_active == layer)
+        return;
+    m_active = layer;
+    emit activeLayerChanged(layer);
+}
+
+int Document::layerCount() const
+{
+    int n = 0;
+    std::function<void(const Layer*)> count = [&](const Layer* l) {
+        for (const auto& c : l->children) {
+            ++n;
+            count(c.get());
+        }
+    };
+    count(m_root.get());
+    return n;
+}
+
+LayerPtr Document::sharedLayer(Layer* layer) const
+{
+    if (!layer || !layer->parent)
+        return nullptr;
+    const int i = layer->indexInParent();
+    return i >= 0 ? layer->parent->children[size_t(i)] : nullptr;
+}
+
+QString Document::nextLayerName(const QString& base) const
+{
+    int highest = 0;
+    std::function<void(const Layer*)> scan = [&](const Layer* l) {
+        for (const auto& c : l->children) {
+            if (c->name.startsWith(base + " ")) {
+                bool ok = false;
+                const int n = c->name.mid(base.size() + 1).toInt(&ok);
+                if (ok)
+                    highest = std::max(highest, n);
+            }
+            scan(c.get());
+        }
+    };
+    scan(m_root.get());
+    return QString("%1 %2").arg(base).arg(highest + 1);
+}
+
+// Where new layers go: just above the active layer, in the same group.
+static void insertionPoint(Layer* root, Layer* active, Layer*& parent, int& index)
+{
+    if (active && active->isGroup && active->expanded) {
+        parent = active;
+        index = int(active->children.size());
+        return;
+    }
+    if (active && active->parent) {
+        parent = active->parent;
+        index = active->indexInParent() + 1;
+        return;
+    }
+    parent = root;
+    index = int(root->children.size());
+}
+
+Layer* Document::addLayer(const QString& name)
+{
+    QImage img(m_size, QImage::Format_ARGB32_Premultiplied);
+    if (img.isNull())
+        return nullptr;
+    img.fill(Qt::transparent);
+    auto layer = Layer::createPixelLayer(name.isEmpty() ? nextLayerName() : name, img);
+    Layer* parent;
+    int index;
+    insertionPoint(m_root.get(), m_active, parent, index);
+    parent->addChild(layer, index);
+    m_active = layer.get();
+    structureChanged();
+    emit activeLayerChanged(m_active);
+    return layer.get();
+}
+
+Layer* Document::addGroup(const QString& name)
+{
+    auto group = Layer::createGroup(name.isEmpty() ? nextLayerName("Group") : name);
+    Layer* parent;
+    int index;
+    insertionPoint(m_root.get(), m_active, parent, index);
+    parent->addChild(group, index);
+    m_active = group.get();
+    structureChanged();
+    emit activeLayerChanged(m_active);
+    return group.get();
+}
+
+Layer* Document::groupLayers(Layer* layer)
+{
+    if (!layer || !layer->parent || layer->isBackground)
+        return nullptr;
+    Layer* parent = layer->parent;
+    const int index = layer->indexInParent();
+    LayerPtr taken = parent->takeChild(layer);
+    auto group = Layer::createGroup(nextLayerName("Group"));
+    group->addChild(taken);
+    parent->addChild(group, index);
+    m_active = group.get();
+    structureChanged();
+    emit activeLayerChanged(m_active);
+    return group.get();
+}
+
+Layer* Document::duplicateLayer(Layer* layer)
+{
+    if (!layer || !layer->parent)
+        return nullptr;
+    LayerPtr copy = layer->clone();
+    copy->name = layer->name + " copy";
+    copy->isBackground = false;
+    layer->parent->addChild(copy, layer->indexInParent() + 1);
+    m_active = copy.get();
+    structureChanged();
+    emit activeLayerChanged(m_active);
+    return copy.get();
+}
+
+Layer* Document::findBelow(Layer* layer) const
+{
+    if (!layer || !layer->parent)
+        return nullptr;
+    const int i = layer->indexInParent();
+    return i > 0 ? layer->parent->children[size_t(i - 1)].get() : nullptr;
+}
+
+void Document::deleteLayer(Layer* layer)
+{
+    if (!layer || !layer->parent || layerCount() <= 1)
+        return;
+    Layer* parent = layer->parent;
+    const int index = layer->indexInParent();
+    parent->takeChild(layer);
+    // Pick a sensible new active layer.
+    if (!parent->children.empty())
+        m_active = parent->children[size_t(std::max(0, std::min(index, int(parent->children.size())) - 1))].get();
+    else
+        m_active = parent == m_root.get() ? nullptr : parent;
+    if (!m_active && !m_root->children.empty())
+        m_active = m_root->children.back().get();
+    structureChanged();
+    emit activeLayerChanged(m_active);
+}
+
+bool Document::moveLayer(Layer* layer, Layer* newParent, int index)
+{
+    if (!layer || !layer->parent || !newParent || layer == newParent || layer->isAncestorOf(newParent))
+        return false;
+    if (!newParent->isGroup)
+        return false;
+    Layer* oldParent = layer->parent;
+    const int oldIndex = layer->indexInParent();
+    LayerPtr taken = oldParent->takeChild(layer);
+    if (oldParent == newParent && oldIndex < index)
+        --index;
+    index = std::clamp(index, 0, int(newParent->children.size()));
+    newParent->addChild(taken, index);
+    if (layer->isBackground && (newParent != m_root.get() || index != 0))
+        layer->isBackground = false; // a moved background becomes a normal layer
+    structureChanged();
+    return true;
+}
+
+void Document::raiseLayer(Layer* layer)
+{
+    if (!layer || !layer->parent)
+        return;
+    const int i = layer->indexInParent();
+    if (i < int(layer->parent->children.size()) - 1)
+        moveLayer(layer, layer->parent, i + 2);
+}
+
+void Document::lowerLayer(Layer* layer)
+{
+    if (!layer || !layer->parent)
+        return;
+    const int i = layer->indexInParent();
+    if (i > 0)
+        moveLayer(layer, layer->parent, i - 1);
+}
+
+Layer* Document::mergeDown(Layer* layer)
+{
+    Layer* below = findBelow(layer);
+    if (!layer || !below || below->isGroup)
+        return nullptr;
+    // Render the two layers together, baking the lower layer's opacity and mask
+    // into its pixels. The lower layer keeps its blend mode.
+    auto temp = Layer::createGroup("temp");
+    temp->blend = BlendMode::Normal;
+    LayerPtr belowCopy = below->clone();
+    belowCopy->visible = true;
+    belowCopy->blend = BlendMode::Normal;
+    belowCopy->clipped = false;
+    temp->addChild(belowCopy);
+    LayerPtr upper = layer->clone();
+    upper->visible = true;
+    temp->addChild(upper);
+    below->image = Compositor::render(*temp, m_size);
+    below->offset = QPoint(0, 0);
+    below->opacity = 255;
+    below->fillOpacity = 255;
+    below->mask = LayerMask();
+    layer->parent->takeChild(layer);
+    m_active = below;
+    structureChanged();
+    emit activeLayerChanged(m_active);
+    return below;
+}
+
+void Document::mergeVisible()
+{
+    QImage merged = m_composite.copy();
+    // Remove every visible layer, insert the merged result at the bottom.
+    std::function<void(Layer*)> strip = [&](Layer* g) {
+        for (int i = int(g->children.size()) - 1; i >= 0; --i) {
+            Layer* c = g->children[size_t(i)].get();
+            if (c->visible)
+                g->takeChild(c);
+        }
+    };
+    strip(m_root.get());
+    auto layer = Layer::createPixelLayer(nextLayerName("Merged"), merged);
+    m_root->addChild(layer, 0);
+    m_active = layer.get();
+    structureChanged();
+    emit activeLayerChanged(m_active);
+}
+
+void Document::flatten()
+{
+    QImage flat(m_size, QImage::Format_ARGB32_Premultiplied);
+    flat.fill(Qt::white);
+    QPainter p(&flat);
+    p.drawImage(0, 0, m_composite);
+    p.end();
+    m_root->children.clear();
+    auto bg = Layer::createPixelLayer("Background", flat);
+    bg->isBackground = true;
+    m_root->addChild(bg);
+    m_active = bg.get();
+    structureChanged();
+    emit activeLayerChanged(m_active);
+}
+
+void Document::setLayerVisible(Layer* layer, bool visible)
+{
+    if (!layer || layer->visible == visible)
+        return;
+    layer->visible = visible;
+    structureChanged();
+}
+
+void Document::setLayerOpacity(Layer* layer, int opacity)
+{
+    if (!layer || layer->opacity == opacity)
+        return;
+    layer->opacity = std::clamp(opacity, 0, 255);
+    if (layer->isBackground && opacity < 255)
+        layer->isBackground = false;
+    structureChanged();
+}
+
+void Document::setLayerBlendMode(Layer* layer, BlendMode mode)
+{
+    if (!layer || layer->blend == mode)
+        return;
+    if (mode == BlendMode::PassThrough && !layer->isGroup)
+        return;
+    layer->blend = mode;
+    if (layer->isBackground && mode != BlendMode::Normal)
+        layer->isBackground = false;
+    structureChanged();
+}
+
+void Document::setLayerName(Layer* layer, const QString& name)
+{
+    if (!layer || layer->name == name || name.trimmed().isEmpty())
+        return;
+    layer->name = name.trimmed();
+    if (layer->isBackground && layer->name != "Background")
+        layer->isBackground = false;
+    setModified(true);
+    emit layersChanged();
+}
+
+void Document::setLayerClipped(Layer* layer, bool clipped)
+{
+    if (!layer || layer->clipped == clipped || layer->isBackground)
+        return;
+    layer->clipped = clipped;
+    structureChanged();
 }

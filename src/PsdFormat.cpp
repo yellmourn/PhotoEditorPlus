@@ -1,0 +1,1092 @@
+#include "PsdFormat.h"
+
+#include "Compositor.h"
+#include "Document.h"
+#include "Layer.h"
+
+#include <QFile>
+#include <QSaveFile>
+#include <QtEndian>
+
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
+
+// Format reference: Adobe Photoshop File Formats Specification.
+// Supports PSD and PSB; RGB, Grayscale, CMYK, Indexed, Bitmap and Duotone
+// colour modes; 1, 8, 16 and 32 bits per channel; raw, RLE and ZIP data;
+// layer groups, masks, clipping, opacity, fill opacity and blend modes.
+
+namespace {
+
+struct ParseError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// ----------------------------------------------------------------- reading helpers
+class Reader
+{
+public:
+    Reader(const uchar* data, qint64 size) : m_data(data), m_size(size) {}
+
+    qint64 pos() const { return m_pos; }
+    qint64 size() const { return m_size; }
+    void seek(qint64 p)
+    {
+        if (p < 0 || p > m_size)
+            throw ParseError("The file is truncated or damaged.");
+        m_pos = p;
+    }
+    void skip(qint64 n) { seek(m_pos + n); }
+    bool atEnd() const { return m_pos >= m_size; }
+    const uchar* ptr(qint64 n)
+    {
+        if (n < 0 || m_pos + n > m_size)
+            throw ParseError("The file is truncated or damaged.");
+        const uchar* p = m_data + m_pos;
+        m_pos += n;
+        return p;
+    }
+    quint8 u8() { return *ptr(1); }
+    quint16 u16() { return qFromBigEndian<quint16>(ptr(2)); }
+    qint16 i16() { return qFromBigEndian<qint16>(ptr(2)); }
+    quint32 u32() { return qFromBigEndian<quint32>(ptr(4)); }
+    qint32 i32() { return qFromBigEndian<qint32>(ptr(4)); }
+    quint64 u64() { return qFromBigEndian<quint64>(ptr(8)); }
+    QByteArray bytes(qint64 n) { return QByteArray(reinterpret_cast<const char*>(ptr(n)), int(n)); }
+    bool peekSignature() const
+    {
+        if (m_pos + 4 > m_size)
+            return false;
+        return std::memcmp(m_data + m_pos, "8BIM", 4) == 0 || std::memcmp(m_data + m_pos, "8B64", 4) == 0;
+    }
+
+private:
+    const uchar* m_data;
+    qint64 m_size;
+    qint64 m_pos = 0;
+};
+
+struct Header {
+    int version = 1;
+    int channels = 0;
+    int width = 0, height = 0;
+    int depth = 8;
+    int mode = 3;
+};
+
+enum ColorMode { Bitmap = 0, Grayscale = 1, Indexed = 2, RGB = 3, CMYK = 4, Multichannel = 7, Duotone = 8, Lab = 9 };
+
+bool isBigKey(const QByteArray& key)
+{
+    static const char* keys[] = {"LMsk", "Lr16", "Lr32", "Layr", "Mt16", "Mt32", "Mtrn", "Alph",
+                                 "FMsk", "lnk2", "FEid", "FXid", "PxSD", "cinf"};
+    for (const char* k : keys)
+        if (key == k)
+            return true;
+    return false;
+}
+
+// PackBits decompression of one row.
+void unpackBits(const uchar* src, qint64 srcLen, uchar* dst, qint64 dstLen)
+{
+    qint64 i = 0, o = 0;
+    while (i < srcLen && o < dstLen) {
+        const int n = qint8(src[i++]);
+        if (n >= 0) {
+            const qint64 count = std::min<qint64>(n + 1, std::min(dstLen - o, srcLen - i));
+            std::memcpy(dst + o, src + i, size_t(count));
+            i += n + 1;
+            o += count;
+        } else if (n != -128) {
+            if (i >= srcLen)
+                break;
+            const qint64 count = std::min<qint64>(1 - n, dstLen - o);
+            std::memset(dst + o, src[i++], size_t(count));
+            o += count;
+        }
+    }
+}
+
+QByteArray inflate(const uchar* src, qint64 len, qint64 expected)
+{
+    // qUncompress expects a 4-byte big-endian length before a zlib stream.
+    QByteArray in;
+    in.resize(int(len + 4));
+    qToBigEndian<quint32>(quint32(expected), reinterpret_cast<uchar*>(in.data()));
+    std::memcpy(in.data() + 4, src, size_t(len));
+    return qUncompress(in);
+}
+
+// Decodes one channel plane into 8-bit samples (rows*cols bytes).
+// Returns false if the data is unusable.
+bool decodePlane(Reader& r, int compression, int cols, int rows, int depth, int version,
+                 qint64 dataEnd, std::vector<uchar>& out, const quint32* rowCounts = nullptr)
+{
+    const qint64 bytesPerRow = depth == 1 ? (cols + 7) / 8 : qint64(cols) * (depth / 8);
+    const qint64 rawSize = bytesPerRow * rows;
+    std::vector<uchar> raw(size_t(rawSize), 0);
+
+    if (compression == 0) {
+        const qint64 n = std::min(rawSize, dataEnd - r.pos());
+        if (n > 0)
+            std::memcpy(raw.data(), r.ptr(n), size_t(n));
+    } else if (compression == 1) {
+        std::vector<quint32> counts;
+        if (!rowCounts) {
+            counts.resize(size_t(rows));
+            for (int y = 0; y < rows; ++y)
+                counts[size_t(y)] = version == 2 ? r.u32() : r.u16();
+            rowCounts = counts.data();
+        }
+        for (int y = 0; y < rows; ++y) {
+            const qint64 n = rowCounts[y];
+            const uchar* src = r.ptr(n);
+            unpackBits(src, n, raw.data() + y * bytesPerRow, bytesPerRow);
+        }
+    } else if (compression == 2 || compression == 3) {
+        const qint64 n = dataEnd - r.pos();
+        if (n <= 0)
+            return false;
+        QByteArray d = inflate(r.ptr(n), n, rawSize);
+        if (d.size() < rawSize)
+            return false;
+        std::memcpy(raw.data(), d.constData(), size_t(rawSize));
+        if (compression == 3) {
+            // Undo the delta "prediction" filter.
+            for (int y = 0; y < rows; ++y) {
+                uchar* row = raw.data() + y * bytesPerRow;
+                if (depth == 8) {
+                    for (qint64 x = 1; x < bytesPerRow; ++x)
+                        row[x] = uchar(row[x] + row[x - 1]);
+                } else if (depth == 16) {
+                    quint16 prev = 0;
+                    for (int x = 0; x < cols; ++x) {
+                        quint16 v = qFromBigEndian<quint16>(row + x * 2);
+                        v = quint16(v + prev);
+                        qToBigEndian<quint16>(v, row + x * 2);
+                        prev = v;
+                    }
+                } else if (depth == 32) {
+                    for (qint64 x = 1; x < bytesPerRow; ++x)
+                        row[x] = uchar(row[x] + row[x - 1]);
+                    // Bytes are stored planar (all byte 0s, then byte 1s, ...).
+                    std::vector<uchar> tmp(row, row + bytesPerRow);
+                    for (int x = 0; x < cols; ++x)
+                        for (int b = 0; b < 4; ++b)
+                            row[x * 4 + b] = tmp[size_t(b * cols + x)];
+                }
+            }
+        }
+    } else {
+        return false;
+    }
+
+    // Convert to 8-bit.
+    out.assign(size_t(qint64(cols) * rows), 0);
+    for (int y = 0; y < rows; ++y) {
+        const uchar* row = raw.data() + y * bytesPerRow;
+        uchar* o = out.data() + qint64(y) * cols;
+        switch (depth) {
+        case 1:
+            for (int x = 0; x < cols; ++x)
+                o[x] = (row[x / 8] & (0x80 >> (x % 8))) ? 0 : 255; // 1 = black
+            break;
+        case 8:
+            std::memcpy(o, row, size_t(cols));
+            break;
+        case 16:
+            for (int x = 0; x < cols; ++x)
+                o[x] = uchar((qFromBigEndian<quint16>(row + x * 2) * 255 + 32767) / 65535);
+            break;
+        case 32:
+            for (int x = 0; x < cols; ++x) {
+                const quint32 bits = qFromBigEndian<quint32>(row + x * 4);
+                float f;
+                std::memcpy(&f, &bits, 4);
+                f = std::clamp(f, 0.f, 1.f);
+                o[x] = uchar(std::lround(std::pow(f, 1.f / 2.2f) * 255.f)); // linear to display
+            }
+            break;
+        }
+    }
+    return true;
+}
+
+struct ChannelInfo {
+    int id;
+    qint64 length;
+};
+
+struct LayerRecord {
+    QRect rect;
+    std::vector<ChannelInfo> channels;
+    QByteArray blendKey = "norm";
+    int opacity = 255;
+    bool clipped = false;
+    int flags = 0;
+    QString name;
+    int sectionType = 0;    // 1/2 group start (open/closed), 3 group end marker
+    QByteArray sectionBlend;
+    int fillOpacity = 255;
+    QRect maskRect;
+    int maskDefault = 0;
+    int maskFlags = 0;
+    QStringList unsupported;
+    std::vector<std::vector<uchar>> planes; // decoded, same order as channels
+};
+
+struct Context {
+    Header h;
+    std::vector<QRgb> palette; // indexed mode
+    QStringList warnings;
+};
+
+QRgb pixelFromChannels(const Context& ctx, const uchar* c0, const uchar* c1, const uchar* c2,
+                       const uchar* c3, size_t i)
+{
+    switch (ctx.h.mode) {
+    case Grayscale:
+    case Duotone:
+    case Bitmap:
+    case Multichannel: {
+        const int g = c0 ? c0[i] : 0;
+        return qRgb(g, g, g);
+    }
+    case Indexed: {
+        const int idx = c0 ? c0[i] : 0;
+        return idx < int(ctx.palette.size()) ? ctx.palette[size_t(idx)] : qRgb(0, 0, 0);
+    }
+    case CMYK: {
+        // Stored inverted: 255 means no ink.
+        const int c = c0 ? c0[i] : 255, m = c1 ? c1[i] : 255, y = c2 ? c2[i] : 255, k = c3 ? c3[i] : 255;
+        return qRgb(c * k / 255, m * k / 255, y * k / 255);
+    }
+    default:
+        return qRgb(c0 ? c0[i] : 0, c1 ? c1[i] : 0, c2 ? c2[i] : 0);
+    }
+}
+
+int colorChannelCount(int mode)
+{
+    switch (mode) {
+    case RGB: case Lab: return 3;
+    case CMYK: return 4;
+    default: return 1;
+    }
+}
+
+void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord>& layers, bool& mergedAlpha)
+{
+    const bool psb = ctx.h.version == 2;
+    int count = r.i16();
+    mergedAlpha = count < 0;
+    count = std::abs(count);
+    layers.resize(size_t(count));
+
+    for (auto& L : layers) {
+        const int top = r.i32(), left = r.i32(), bottom = r.i32(), right = r.i32();
+        L.rect = QRect(QPoint(left, top), QPoint(right - 1, bottom - 1));
+        if (right <= left || bottom <= top)
+            L.rect = QRect();
+        const int nch = r.u16();
+        for (int c = 0; c < nch; ++c) {
+            ChannelInfo ci;
+            ci.id = r.i16();
+            ci.length = psb ? qint64(r.u64()) : qint64(r.u32());
+            L.channels.push_back(ci);
+        }
+        r.skip(4); // "8BIM"
+        L.blendKey = r.bytes(4);
+        L.opacity = r.u8();
+        L.clipped = r.u8() != 0;
+        L.flags = r.u8();
+        r.skip(1);
+        const qint64 extraLen = r.u32();
+        const qint64 extraEnd = r.pos() + extraLen;
+
+        // Layer mask
+        const qint64 maskLen = r.u32();
+        const qint64 maskEnd = r.pos() + maskLen;
+        if (maskLen >= 18) {
+            const int mt = r.i32(), ml = r.i32(), mb = r.i32(), mr = r.i32();
+            L.maskRect = (mr > ml && mb > mt) ? QRect(QPoint(ml, mt), QPoint(mr - 1, mb - 1)) : QRect();
+            L.maskDefault = r.u8();
+            L.maskFlags = r.u8();
+        }
+        r.seek(maskEnd);
+        // Blending ranges
+        const qint64 rangesLen = r.u32();
+        r.skip(rangesLen);
+        // Name (Pascal string padded to 4)
+        const int nameLen = r.u8();
+        L.name = QString::fromLatin1(r.bytes(nameLen));
+        const int padded = ((nameLen + 1 + 3) / 4) * 4;
+        r.skip(padded - nameLen - 1);
+
+        // Additional layer information
+        while (r.pos() + 12 <= extraEnd) {
+            if (!r.peekSignature()) {
+                r.skip(1); // tolerate odd padding
+                continue;
+            }
+            r.skip(4);
+            const QByteArray key = r.bytes(4);
+            const qint64 len = (psb && isBigKey(key)) ? qint64(r.u64()) : qint64(r.u32());
+            const qint64 blockEnd = r.pos() + len;
+            if (blockEnd > extraEnd)
+                break;
+            if (key == "luni" && len >= 4) {
+                const quint32 n = r.u32();
+                QString s;
+                for (quint32 i = 0; i < n && r.pos() + 2 <= blockEnd; ++i)
+                    s.append(QChar(r.u16()));
+                if (!s.isEmpty() && s.back() == QChar(0))
+                    s.chop(1);
+                L.name = s;
+            } else if ((key == "lsct" || key == "lsdk") && len >= 4) {
+                L.sectionType = int(r.u32());
+                if (len >= 12) {
+                    r.skip(4);
+                    L.sectionBlend = r.bytes(4);
+                }
+            } else if (key == "iOpa" && len >= 1) {
+                L.fillOpacity = r.u8();
+            } else if (key == "TySh" || key == "tySh") {
+                L.unsupported << "text";
+            } else if (key == "SoLd" || key == "PlLd" || key == "SoLE") {
+                L.unsupported << "smart object";
+            } else if (key == "lfx2" || key == "lrFX" || key == "lmfx") {
+                L.unsupported << "layer effects";
+            } else if (key == "levl" || key == "curv" || key == "brit" || key == "hue2" || key == "hue "
+                       || key == "blnc" || key == "selc" || key == "mixr" || key == "grdm" || key == "phfl"
+                       || key == "expA" || key == "vibA" || key == "thrs" || key == "nvrt" || key == "post"
+                       || key == "clrL" || key == "blwh" || key == "CgEd") {
+                L.unsupported << "adjustment";
+            } else if (key == "SoCo" || key == "GdFl" || key == "PtFl") {
+                L.unsupported << "fill";
+            } else if (key == "vmsk" || key == "vsms" || key == "vscg") {
+                L.unsupported << "vector";
+            }
+            r.seek(blockEnd);
+        }
+        r.seek(extraEnd);
+    }
+
+    // Channel image data
+    for (auto& L : layers) {
+        for (const ChannelInfo& ci : L.channels) {
+            const qint64 start = r.pos();
+            const qint64 chanEnd = start + ci.length;
+            if (chanEnd > end)
+                throw ParseError("Layer data is truncated.");
+            std::vector<uchar> plane;
+            QRect area = L.rect;
+            if (ci.id == -2)
+                area = L.maskRect;
+            if (ci.length >= 2 && area.isValid() && ci.id >= -2) {
+                const int compression = r.u16();
+                if (!decodePlane(r, compression, area.width(), area.height(), ctx.h.depth, ctx.h.version,
+                                 chanEnd, plane))
+                    ctx.warnings << QString("Some pixel data in layer \"%1\" could not be read.").arg(L.name);
+            }
+            L.planes.push_back(std::move(plane));
+            r.seek(chanEnd);
+        }
+    }
+}
+
+const std::vector<uchar>* findPlane(const LayerRecord& L, int id)
+{
+    for (size_t i = 0; i < L.channels.size(); ++i)
+        if (L.channels[i].id == id && !L.planes[i].empty())
+            return &L.planes[i];
+    return nullptr;
+}
+
+LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
+{
+    auto layer = std::make_shared<Layer>();
+    layer->name = L.name;
+    layer->opacity = L.opacity;
+    layer->fillOpacity = L.fillOpacity;
+    layer->clipped = L.clipped;
+    layer->visible = !(L.flags & 0x02);
+    bool known = true;
+    layer->blend = blendModeFromPsdKey(L.blendKey, &known);
+
+    if (L.rect.isValid()) {
+        const int w = L.rect.width(), h = L.rect.height();
+        QImage img(w, h, QImage::Format_ARGB32);
+        if (!img.isNull()) {
+            const auto* p0 = findPlane(L, 0);
+            const auto* p1 = findPlane(L, 1);
+            const auto* p2 = findPlane(L, 2);
+            const auto* p3 = findPlane(L, 3);
+            const auto* pa = findPlane(L, -1);
+            for (int y = 0; y < h; ++y) {
+                QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+                for (int x = 0; x < w; ++x) {
+                    const size_t i = size_t(y) * w + x;
+                    const QRgb c = pixelFromChannels(ctx, p0 ? p0->data() : nullptr, p1 ? p1->data() : nullptr,
+                                                     p2 ? p2->data() : nullptr, p3 ? p3->data() : nullptr, i);
+                    line[x] = qRgba(qRed(c), qGreen(c), qBlue(c), pa ? (*pa)[i] : 255);
+                }
+            }
+            layer->image = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            layer->offset = L.rect.topLeft();
+        }
+    }
+
+    // Layer mask
+    if (const auto* pm = findPlane(L, -2); pm && L.maskRect.isValid()) {
+        QImage m(L.maskRect.width(), L.maskRect.height(), QImage::Format_Grayscale8);
+        for (int y = 0; y < m.height(); ++y)
+            std::memcpy(m.scanLine(y), pm->data() + size_t(y) * m.width(), size_t(m.width()));
+        layer->mask.image = m;
+        layer->mask.offset = L.maskRect.topLeft();
+        layer->mask.defaultColor = uchar(L.maskDefault);
+        layer->mask.enabled = !(L.maskFlags & 0x02);
+    } else if (L.maskDefault != 0 && L.maskDefault != 255) {
+        layer->mask.defaultColor = 255;
+    }
+
+    // Describe what we can't do with this layer yet, in plain words.
+    const bool hasPixels = !layer->image.isNull();
+    QStringList notes;
+    if (L.unsupported.contains("adjustment"))
+        notes << "adjustment layer (not shown yet)";
+    else if (L.unsupported.contains("fill") && !hasPixels)
+        notes << "fill layer (not shown yet)";
+    if (L.unsupported.contains("layer effects"))
+        notes << "layer effects (not shown yet)";
+    if (L.unsupported.contains("text"))
+        notes << "text (kept as pixels)";
+    if (L.unsupported.contains("smart object"))
+        notes << "smart object (kept as pixels)";
+    if ((L.unsupported.contains("vector") || L.unsupported.contains("fill")) && hasPixels
+        && !L.unsupported.contains("text"))
+        notes << "shape or fill (kept as pixels)";
+    if (!known)
+        notes << "unknown blend mode";
+    layer->unsupportedNote = notes.join(", ");
+    return layer;
+}
+
+QImage readMerged(Reader& r, Context& ctx)
+{
+    const Header& h = ctx.h;
+    const int compression = r.u16();
+    const int nColor = colorChannelCount(h.mode);
+    const int nUsed = std::min(h.channels, nColor + 1);
+    std::vector<std::vector<uchar>> planes(static_cast<size_t>(nUsed));
+
+    std::vector<quint32> counts;
+    if (compression == 1) {
+        counts.resize(size_t(h.channels) * h.height);
+        for (auto& c : counts)
+            c = h.version == 2 ? r.u32() : r.u16();
+    }
+    for (int c = 0; c < nUsed; ++c) {
+        if (!decodePlane(r, compression, h.width, h.height, h.depth, h.version, r.size(), planes[size_t(c)],
+                         compression == 1 ? counts.data() + size_t(c) * h.height : nullptr))
+            throw ParseError("The flattened image data could not be read.");
+        if (compression >= 2)
+            break; // ZIP merged data isn't used by Photoshop; stop here
+    }
+
+    QImage img(h.width, h.height, QImage::Format_ARGB32);
+    if (img.isNull())
+        throw ParseError("There isn't enough memory to open an image this large.");
+    const bool hasAlpha = nUsed > nColor && !planes[size_t(nColor)].empty();
+    auto plane = [&](int i) -> const uchar* {
+        return i < nUsed && !planes[size_t(i)].empty() ? planes[size_t(i)].data() : nullptr;
+    };
+    for (int y = 0; y < h.height; ++y) {
+        QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < h.width; ++x) {
+            const size_t i = size_t(y) * h.width + x;
+            QRgb c = pixelFromChannels(ctx, plane(0), plane(1), plane(2), plane(3), i);
+            int a = hasAlpha ? planes[size_t(nColor)][i] : 255;
+            if (hasAlpha && a > 0 && a < 255) {
+                // Merged colours are matted against white; undo that.
+                auto unmatte = [a](int v) { return std::clamp((v - (255 - a)) * 255 / a, 0, 255); };
+                c = qRgb(unmatte(qRed(c)), unmatte(qGreen(c)), unmatte(qBlue(c)));
+            }
+            line[x] = qRgba(qRed(c), qGreen(c), qBlue(c), a);
+        }
+    }
+    return img;
+}
+
+// ----------------------------------------------------------------- writing helpers
+class Writer
+{
+public:
+    QByteArray data;
+    void u8(int v) { data.append(char(v)); }
+    void u16(int v) { uchar b[2]; qToBigEndian<quint16>(quint16(v), b); data.append(reinterpret_cast<char*>(b), 2); }
+    void i16(int v) { u16(quint16(qint16(v))); }
+    void u32(quint32 v) { uchar b[4]; qToBigEndian<quint32>(v, b); data.append(reinterpret_cast<char*>(b), 4); }
+    void i32(qint32 v) { u32(quint32(v)); }
+    void raw(const char* s, int n) { data.append(s, n); }
+    void raw(const QByteArray& b) { data.append(b); }
+    void zeros(int n) { data.append(QByteArray(n, '\0')); }
+    int pos() const { return int(data.size()); }
+    void patch32(int at, quint32 v) { qToBigEndian<quint32>(v, reinterpret_cast<uchar*>(data.data() + at)); }
+    void padTo(int multiple, int from = 0)
+    {
+        while ((pos() - from) % multiple)
+            u8(0);
+    }
+};
+
+void packBits(const uchar* src, int len, QByteArray& out)
+{
+    int i = 0;
+    while (i < len) {
+        // Look for a run of identical bytes.
+        int run = 1;
+        while (i + run < len && run < 128 && src[i + run] == src[i])
+            ++run;
+        if (run >= 3) {
+            out.append(char(1 - run));
+            out.append(char(src[i]));
+            i += run;
+            continue;
+        }
+        // Literal sequence until the next run of 3+.
+        int start = i, n = 0;
+        while (i < len && n < 128) {
+            if (i + 2 < len && src[i] == src[i + 1] && src[i] == src[i + 2])
+                break;
+            ++i;
+            ++n;
+        }
+        out.append(char(n - 1));
+        out.append(reinterpret_cast<const char*>(src + start), n);
+    }
+}
+
+// Encodes a w*h plane with RLE. rowCounts receives the byte count of each row.
+QByteArray rlePlane(const std::vector<uchar>& plane, int w, int h, std::vector<quint16>& rowCounts)
+{
+    QByteArray out;
+    rowCounts.resize(size_t(h));
+    for (int y = 0; y < h; ++y) {
+        const int before = int(out.size());
+        packBits(plane.data() + size_t(y) * w, w, out);
+        rowCounts[size_t(y)] = quint16(out.size() - before);
+    }
+    return out;
+}
+
+QByteArray encodeLayerChannel(const std::vector<uchar>& plane, int w, int h)
+{
+    Writer cw;
+    cw.u16(1); // RLE
+    if (w > 0 && h > 0) {
+        std::vector<quint16> counts;
+        const QByteArray body = rlePlane(plane, w, h, counts);
+        for (quint16 c : counts)
+            cw.u16(c);
+        cw.raw(body);
+    }
+    return cw.data;
+}
+
+QRect opaqueBounds(const QImage& img)
+{
+    int minX = img.width(), minY = img.height(), maxX = -1, maxY = -1;
+    for (int y = 0; y < img.height(); ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
+            if (qAlpha(line[x])) {
+                minX = std::min(minX, x);
+                maxX = std::max(maxX, x);
+                minY = std::min(minY, y);
+                maxY = std::max(maxY, y);
+            }
+        }
+    }
+    if (maxX < 0)
+        return QRect();
+    return QRect(QPoint(minX, minY), QPoint(maxX, maxY));
+}
+
+struct OutLayer {
+    QRect rect;
+    std::vector<std::pair<int, QByteArray>> channels; // id, encoded data
+    QByteArray blendKey;
+    int opacity = 255;
+    int fillOpacity = 255;
+    bool clipped = false;
+    bool hidden = false;
+    QString name;
+    int sectionType = 0;
+    QByteArray sectionBlend;
+    bool isBackground = false;
+    QRect maskRect;
+    int maskDefault = 255;
+    bool maskDisabled = false;
+};
+
+void collectLayers(const Layer& group, std::vector<OutLayer>& out)
+{
+    for (const auto& child : group.children) {
+        const Layer& l = *child;
+        if (l.isGroup) {
+            OutLayer end;
+            end.name = "</Layer group>";
+            end.sectionType = 3;
+            end.blendKey = "norm";
+            for (int id : {-1, 0, 1, 2})
+                end.channels.push_back({id, encodeLayerChannel({}, 0, 0)});
+            out.push_back(end);
+            collectLayers(l, out);
+        }
+
+        OutLayer o;
+        o.name = l.name;
+        o.opacity = l.opacity;
+        o.fillOpacity = l.fillOpacity;
+        o.clipped = l.clipped;
+        o.hidden = !l.visible;
+        o.isBackground = l.isBackground;
+        o.blendKey = QByteArray(blendModeInfo(l.isGroup ? BlendMode::Normal : l.blend).psdKey, 4);
+        if (l.isGroup) {
+            o.sectionType = l.expanded ? 1 : 2;
+            o.sectionBlend = QByteArray(blendModeInfo(l.blend).psdKey, 4);
+            if (l.blend == BlendMode::PassThrough)
+                o.blendKey = "pass";
+            else
+                o.blendKey = o.sectionBlend;
+            for (int id : {-1, 0, 1, 2})
+                o.channels.push_back({id, encodeLayerChannel({}, 0, 0)});
+        } else {
+            const QImage img = l.image.convertToFormat(QImage::Format_ARGB32);
+            QRect local = opaqueBounds(img);
+            if (l.isBackground)
+                local = img.rect();
+            o.rect = local.isValid() ? local.translated(l.offset) : QRect();
+            const int w = local.width(), h = local.height();
+            std::vector<uchar> pa, pr, pg, pb;
+            if (local.isValid()) {
+                const size_t n = size_t(w) * h;
+                pa.resize(n); pr.resize(n); pg.resize(n); pb.resize(n);
+                for (int y = 0; y < h; ++y) {
+                    const QRgb* line = reinterpret_cast<const QRgb*>(img.constScanLine(local.top() + y)) + local.left();
+                    for (int x = 0; x < w; ++x) {
+                        const size_t i = size_t(y) * w + x;
+                        pa[i] = uchar(qAlpha(line[x]));
+                        pr[i] = uchar(qRed(line[x]));
+                        pg[i] = uchar(qGreen(line[x]));
+                        pb[i] = uchar(qBlue(line[x]));
+                    }
+                }
+            }
+            if (!l.isBackground)
+                o.channels.push_back({-1, encodeLayerChannel(pa, w, h)});
+            o.channels.push_back({0, encodeLayerChannel(pr, w, h)});
+            o.channels.push_back({1, encodeLayerChannel(pg, w, h)});
+            o.channels.push_back({2, encodeLayerChannel(pb, w, h)});
+        }
+
+        if (!l.mask.image.isNull()) {
+            o.maskRect = l.mask.bounds();
+            o.maskDefault = l.mask.defaultColor;
+            o.maskDisabled = !l.mask.enabled;
+            std::vector<uchar> pm(size_t(l.mask.image.width()) * l.mask.image.height());
+            for (int y = 0; y < l.mask.image.height(); ++y)
+                std::memcpy(pm.data() + size_t(y) * l.mask.image.width(), l.mask.image.constScanLine(y),
+                            size_t(l.mask.image.width()));
+            o.channels.push_back({-2, encodeLayerChannel(pm, l.mask.image.width(), l.mask.image.height())});
+        }
+        out.push_back(std::move(o));
+    }
+}
+
+void writeTaggedBlock(Writer& w, const char* key, const QByteArray& payload)
+{
+    w.raw("8BIM", 4);
+    w.raw(key, 4);
+    QByteArray p = payload;
+    while (p.size() % 4)
+        p.append('\0');
+    w.u32(quint32(p.size()));
+    w.raw(p);
+}
+
+} // namespace
+
+namespace Psd {
+
+Document* read(const QString& path, QString* errorMessage, QObject* parent)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (errorMessage)
+            *errorMessage = file.errorString();
+        return nullptr;
+    }
+    const qint64 fileSize = file.size();
+    const uchar* mapped = file.map(0, fileSize);
+    QByteArray buffer;
+    if (!mapped) {
+        buffer = file.readAll();
+        mapped = reinterpret_cast<const uchar*>(buffer.constData());
+    }
+
+    try {
+        Reader r(mapped, fileSize);
+        Context ctx;
+        Header& h = ctx.h;
+        if (r.bytes(4) != "8BPS")
+            throw ParseError("This is not a Photoshop file.");
+        h.version = r.u16();
+        if (h.version != 1 && h.version != 2)
+            throw ParseError("Unknown Photoshop file version.");
+        r.skip(6);
+        h.channels = r.u16();
+        h.height = int(r.u32());
+        h.width = int(r.u32());
+        h.depth = r.u16();
+        h.mode = r.u16();
+        if (h.width <= 0 || h.height <= 0 || h.width > 300000 || h.height > 300000)
+            throw ParseError("The image size in this file is invalid.");
+        if (h.depth != 1 && h.depth != 8 && h.depth != 16 && h.depth != 32)
+            throw ParseError(QString("%1-bit images are not supported.").arg(h.depth).toStdString());
+        if (h.mode == Lab)
+            throw ParseError("Lab colour mode files are not supported yet.");
+        if (h.depth != 8)
+            ctx.warnings << QString("This file is %1 bits per channel. It was converted to 8 bits.").arg(h.depth);
+        if (h.mode == CMYK)
+            ctx.warnings << "This file is in CMYK mode. It was converted to RGB.";
+
+        // Colour mode data (palette for indexed images)
+        const quint32 cmLen = r.u32();
+        const qint64 cmEnd = r.pos() + cmLen;
+        if (h.mode == Indexed && cmLen >= 768) {
+            const uchar* p = r.ptr(768);
+            for (int i = 0; i < 256; ++i)
+                ctx.palette.push_back(qRgb(p[i], p[256 + i], p[512 + i]));
+        }
+        r.seek(cmEnd);
+
+        // Image resources (we only need the resolution)
+        double dpi = 72.0;
+        const quint32 resLen = r.u32();
+        const qint64 resEnd = r.pos() + resLen;
+        while (r.pos() + 12 <= resEnd) {
+            if (r.bytes(4) != "8BIM")
+                break;
+            const int id = r.u16();
+            const int nameLen = r.u8();
+            r.skip(nameLen + ((nameLen + 1) % 2));
+            const quint32 size = r.u32();
+            const qint64 dataEnd = r.pos() + size;
+            if (id == 0x03ED && size >= 16) {
+                const quint32 hRes = r.u32();
+                dpi = hRes / 65536.0;
+                if (dpi < 1)
+                    dpi = 72.0;
+            }
+            r.seek(dataEnd + (size % 2));
+        }
+        r.seek(resEnd);
+
+        // Layer and mask information
+        const qint64 lmLen = h.version == 2 ? qint64(r.u64()) : qint64(r.u32());
+        const qint64 lmEnd = r.pos() + lmLen;
+        std::vector<LayerRecord> records;
+        bool mergedAlpha = false;
+        if (lmLen > 0) {
+            const qint64 liLen = h.version == 2 ? qint64(r.u64()) : qint64(r.u32());
+            const qint64 liEnd = r.pos() + liLen;
+            if (liLen > 0)
+                parseLayerInfo(r, ctx, liEnd, records, mergedAlpha);
+            r.seek(liEnd);
+            if (r.pos() + 4 <= lmEnd) {
+                const quint32 gmLen = r.u32(); // global mask info
+                r.skip(gmLen);
+            }
+            // 16/32-bit documents keep their layers in a tagged block here.
+            while (records.empty() && r.pos() + 12 <= lmEnd) {
+                if (!r.peekSignature()) {
+                    r.skip(1);
+                    continue;
+                }
+                r.skip(4);
+                const QByteArray key = r.bytes(4);
+                const qint64 len = (h.version == 2 && isBigKey(key)) ? qint64(r.u64()) : qint64(r.u32());
+                const qint64 blockEnd = r.pos() + len;
+                if (blockEnd > lmEnd)
+                    break;
+                if (key == "Lr16" || key == "Lr32" || key == "Layr")
+                    parseLayerInfo(r, ctx, blockEnd, records, mergedAlpha);
+                r.seek(blockEnd);
+            }
+        }
+        r.seek(lmEnd);
+
+        auto* doc = new Document(QSize(h.width, h.height), parent);
+        doc->setDpi(dpi);
+
+        if (records.empty()) {
+            // No layers: use the flattened image.
+            QImage merged = readMerged(r, ctx);
+            auto bg = Layer::createPixelLayer("Background", merged);
+            bg->isBackground = !merged.hasAlphaChannel() || h.channels <= colorChannelCount(h.mode);
+            doc->root()->addChild(bg);
+            doc->setActiveLayer(bg.get());
+        } else {
+            // Build the tree. Records go bottom to top; groups start with an
+            // end-marker record and finish with the group's own record.
+            Layer* current = doc->root();
+            QStringList unsupported;
+            for (size_t i = 0; i < records.size(); ++i) {
+                const LayerRecord& L = records[i];
+                if (L.sectionType == 3) {
+                    auto group = Layer::createGroup("Group");
+                    current->addChild(group);
+                    current = group.get();
+                } else if (L.sectionType == 1 || L.sectionType == 2) {
+                    Layer* g = current;
+                    if (g == doc->root()) {
+                        // Unbalanced file: make a group anyway.
+                        auto group = Layer::createGroup(L.name);
+                        current->addChild(group);
+                        g = group.get();
+                    }
+                    g->name = L.name;
+                    g->expanded = L.sectionType == 1;
+                    g->visible = !(L.flags & 0x02);
+                    g->opacity = L.opacity;
+                    g->fillOpacity = L.fillOpacity;
+                    g->clipped = L.clipped;
+                    g->blend = blendModeFromPsdKey(L.sectionBlend.isEmpty() ? L.blendKey : L.sectionBlend);
+                    if (L.blendKey == "pass")
+                        g->blend = BlendMode::PassThrough;
+                    if (const auto* pm = findPlane(L, -2); pm && L.maskRect.isValid()) {
+                        QImage m(L.maskRect.width(), L.maskRect.height(), QImage::Format_Grayscale8);
+                        for (int y = 0; y < m.height(); ++y)
+                            std::memcpy(m.scanLine(y), pm->data() + size_t(y) * m.width(), size_t(m.width()));
+                        g->mask.image = m;
+                        g->mask.offset = L.maskRect.topLeft();
+                        g->mask.defaultColor = uchar(L.maskDefault);
+                        g->mask.enabled = !(L.maskFlags & 0x02);
+                    }
+                    current = g->parent ? g->parent : doc->root();
+                } else {
+                    LayerPtr layer = buildPixelLayer(ctx, L);
+                    if (!layer->unsupportedNote.isEmpty())
+                        unsupported << layer->unsupportedNote;
+                    current->addChild(layer);
+                }
+            }
+            // A bottom layer without its own transparency is the Background.
+            if (!doc->root()->children.empty()) {
+                Layer* bottom = doc->root()->children.front().get();
+                const LayerRecord* rec = nullptr;
+                for (const auto& L : records)
+                    if (L.sectionType == 0) { rec = &L; break; }
+                if (!bottom->isGroup && rec && !findPlane(*rec, -1) && bottom->name == "Background")
+                    bottom->isBackground = true;
+                doc->setActiveLayer(doc->root()->children.back().get());
+            }
+            unsupported.removeDuplicates();
+            const bool hidden = unsupported.join(" ").contains("not shown");
+            const bool flattened = unsupported.join(" ").contains("kept as pixels");
+            if (hidden)
+                ctx.warnings << "Some layers use adjustment layers, fill layers or layer effects, which aren't "
+                                "displayed yet, so the image may look different from the original. They are "
+                                "marked in orange in the Layers panel.";
+            if (flattened)
+                ctx.warnings << "Text, shape and smart object layers open as ordinary pixel layers. They look "
+                                "right, but can't be edited as text or shapes yet.";
+            if (hidden || flattened)
+                ctx.warnings << "Saving over this file will keep its layers but not those special features. "
+                                "Use File › Save As to keep the original untouched.";
+        }
+
+        doc->refresh();
+        doc->loadWarnings() = ctx.warnings;
+        return doc;
+    } catch (const std::exception& e) {
+        if (errorMessage)
+            *errorMessage = QString::fromUtf8(e.what());
+        return nullptr;
+    }
+}
+
+bool write(const Document& doc, const QString& path, QString* errorMessage)
+{
+    if (doc.width() > 30000 || doc.height() > 30000) {
+        if (errorMessage)
+            *errorMessage = "Images larger than 30,000 pixels on a side can't be saved as .psd.";
+        return false;
+    }
+
+    const QImage composite = doc.image().convertToFormat(QImage::Format_ARGB32);
+    const bool alpha = doc.hasAlpha();
+    const int nChannels = alpha ? 4 : 3;
+
+    Writer w;
+    // Header
+    w.raw("8BPS", 4);
+    w.u16(1);
+    w.zeros(6);
+    w.u16(nChannels);
+    w.u32(quint32(doc.height()));
+    w.u32(quint32(doc.width()));
+    w.u16(8);
+    w.u16(RGB);
+
+    // Colour mode data
+    w.u32(0);
+
+    // Image resources: resolution
+    {
+        Writer res;
+        res.raw("8BIM", 4);
+        res.u16(0x03ED);
+        res.u16(0); // empty name, padded
+        res.u32(16);
+        const quint32 fixedDpi = quint32(std::lround(doc.dpi() * 65536.0));
+        res.u32(fixedDpi); res.u16(1); res.u16(1);
+        res.u32(fixedDpi); res.u16(1); res.u16(1);
+        w.u32(quint32(res.data.size()));
+        w.raw(res.data);
+    }
+
+    // Layer and mask information
+    std::vector<OutLayer> layers;
+    collectLayers(*doc.root(), layers);
+
+    const int lmLenAt = w.pos();
+    w.u32(0);
+    const int liLenAt = w.pos();
+    w.u32(0);
+    const int liStart = w.pos();
+    w.i16(alpha ? -int(layers.size()) : int(layers.size()));
+
+    for (const OutLayer& L : layers) {
+        const QRect r = L.rect;
+        w.i32(r.isValid() ? r.top() : 0);
+        w.i32(r.isValid() ? r.left() : 0);
+        w.i32(r.isValid() ? r.bottom() + 1 : 0);
+        w.i32(r.isValid() ? r.right() + 1 : 0);
+        w.u16(int(L.channels.size()));
+        for (const auto& [id, data] : L.channels) {
+            w.i16(id);
+            w.u32(quint32(data.size()));
+        }
+        w.raw("8BIM", 4);
+        w.raw(L.blendKey.leftJustified(4, ' ', true));
+        w.u8(L.opacity);
+        w.u8(L.clipped ? 1 : 0);
+        int flags = L.hidden ? 0x02 : 0;
+        if (L.sectionType != 0)
+            flags |= 0x18; // pixel data irrelevant
+        w.u8(flags);
+        w.u8(0);
+
+        Writer extra;
+        if (L.maskRect.isValid()) {
+            extra.u32(20);
+            extra.i32(L.maskRect.top());
+            extra.i32(L.maskRect.left());
+            extra.i32(L.maskRect.bottom() + 1);
+            extra.i32(L.maskRect.right() + 1);
+            extra.u8(L.maskDefault);
+            extra.u8(L.maskDisabled ? 0x02 : 0);
+            extra.zeros(2);
+        } else {
+            extra.u32(0);
+        }
+        // Blending ranges: "blend if" fully open for grey + 4 channels.
+        extra.u32(40);
+        for (int i = 0; i < 5; ++i) {
+            extra.u32(0x0000FFFF);
+            extra.u32(0x0000FFFF);
+        }
+        QByteArray latin = L.name.toLatin1().left(255);
+        const int nameStart = extra.pos();
+        extra.u8(int(latin.size()));
+        extra.raw(latin);
+        extra.padTo(4, nameStart);
+
+        // Unicode name
+        {
+            Writer u;
+            u.u32(quint32(L.name.size()));
+            for (QChar c : L.name)
+                u.u16(c.unicode());
+            writeTaggedBlock(extra, "luni", u.data);
+        }
+        if (L.sectionType != 0) {
+            Writer s;
+            s.u32(quint32(L.sectionType));
+            if (L.sectionType != 3) {
+                s.raw("8BIM", 4);
+                s.raw(L.sectionBlend.isEmpty() ? QByteArray("pass") : L.sectionBlend);
+            }
+            writeTaggedBlock(extra, "lsct", s.data);
+        }
+        if (L.fillOpacity != 255) {
+            Writer f;
+            f.u8(L.fillOpacity);
+            writeTaggedBlock(extra, "iOpa", f.data);
+        }
+        w.u32(quint32(extra.data.size()));
+        w.raw(extra.data);
+    }
+    for (const OutLayer& L : layers)
+        for (const auto& ch : L.channels)
+            w.raw(ch.second);
+    w.padTo(2, liStart);
+    w.patch32(liLenAt, quint32(w.pos() - liStart));
+    w.u32(0); // global mask info
+    w.patch32(lmLenAt, quint32(w.pos() - lmLenAt - 4));
+
+    // Flattened image (colours matted against white where transparent)
+    {
+        const int width = composite.width(), height = composite.height();
+        std::vector<std::vector<uchar>> planes(size_t(nChannels), std::vector<uchar>(size_t(width) * height));
+        for (int y = 0; y < height; ++y) {
+            const QRgb* line = reinterpret_cast<const QRgb*>(composite.constScanLine(y));
+            for (int x = 0; x < width; ++x) {
+                const size_t i = size_t(y) * width + x;
+                const QRgb p = line[x];
+                const int a = qAlpha(p);
+                auto matte = [a](int v) { return uchar((v * a + 255 * (255 - a) + 127) / 255); };
+                planes[0][i] = matte(qRed(p));
+                planes[1][i] = matte(qGreen(p));
+                planes[2][i] = matte(qBlue(p));
+                if (nChannels == 4)
+                    planes[3][i] = uchar(a);
+            }
+        }
+        w.u16(1); // RLE
+        std::vector<QByteArray> bodies;
+        std::vector<std::vector<quint16>> counts(static_cast<size_t>(nChannels));
+        for (int c = 0; c < nChannels; ++c)
+            bodies.push_back(rlePlane(planes[size_t(c)], width, height, counts[size_t(c)]));
+        for (int c = 0; c < nChannels; ++c)
+            for (quint16 n : counts[size_t(c)])
+                w.u16(n);
+        for (const QByteArray& b : bodies)
+            w.raw(b);
+    }
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(w.data) != w.data.size() || !file.commit()) {
+        if (errorMessage)
+            *errorMessage = file.errorString();
+        return false;
+    }
+    return true;
+}
+
+} // namespace Psd

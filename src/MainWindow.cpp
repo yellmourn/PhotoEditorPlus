@@ -11,6 +11,7 @@
 #include "panels/InfoPanel.h"
 #include "panels/LayersPanel.h"
 #include "panels/NavigatorPanel.h"
+#include "Layer.h"
 
 #include <QAction>
 #include <QApplication>
@@ -25,6 +26,7 @@
 #include <QImageWriter>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -54,7 +56,8 @@ QString openFilter()
     QStringList patterns;
     for (const QByteArray& f : QImageReader::supportedImageFormats())
         patterns << "*." + QString::fromLatin1(f);
-    return QString("All Supported Images (%1);;PNG (*.png);;JPEG (*.jpg *.jpeg);;All Files (*)")
+    patterns << "*.psd" << "*.psb";
+    return QString("All Supported Images (%1);;Photoshop (*.psd *.psb);;PNG (*.png);;JPEG (*.jpg *.jpeg);;All Files (*)")
         .arg(patterns.join(' '));
 }
 } // namespace
@@ -99,6 +102,8 @@ MainWindow::MainWindow(QWidget* parent)
     createDocks();
     createMenus();
     createStatusBar();
+    m_layers->setContextActions({m_layerActions.duplicate, m_layerActions.remove, nullptr, m_layerActions.group,
+                                 m_layerActions.clip, nullptr, m_layerActions.mergeDown, m_layerActions.flatten});
 
     ColorSwatches* sw = m_toolBox->swatches();
     connect(sw, &ColorSwatches::foregroundChanged, m_colorPanel, &ColorPanel::setColor);
@@ -284,12 +289,45 @@ void MainWindow::createMenus()
 
     // Layer
     QMenu* layer = mb->addMenu("&Layer");
-    placeholder(layer, "New Layer…", "Step 2", QKeySequence("Shift+Ctrl+N"));
-    placeholder(layer, "Duplicate Layer…", "Step 2");
-    placeholder(layer, "Delete Layer", "Step 2");
+    auto layerAction = [&](QMenu* m, const QString& text, const QKeySequence& ks, auto fn) {
+        QAction* a = m->addAction(text, this, [this, fn] {
+            if (CanvasView* v = currentView())
+                fn(v->document());
+        });
+        a->setShortcut(ks);
+        return docAction(a);
+    };
+    QMenu* newMenu = layer->addMenu("New");
+    m_layerActions.newLayer = layerAction(newMenu, "Layer", QKeySequence("Shift+Ctrl+N"), [](Document* d) { d->addLayer(); });
+    m_layerActions.newGroup = layerAction(newMenu, "Group", QKeySequence(), [](Document* d) { d->addGroup(); });
+    m_layerActions.duplicate = layerAction(layer, "Duplicate Layer", QKeySequence("Ctrl+J"),
+                                           [](Document* d) { d->duplicateLayer(d->activeLayer()); });
+    m_layerActions.remove = layerAction(layer, "Delete Layer", QKeySequence(),
+                                        [](Document* d) { d->deleteLayer(d->activeLayer()); });
+    layerAction(layer, "Rename Layer…", QKeySequence(), [this](Document* d) {
+        Layer* l = d->activeLayer();
+        if (!l)
+            return;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, "Rename Layer", "Name:", QLineEdit::Normal, l->name, &ok);
+        if (ok)
+            d->setLayerName(l, name);
+    });
     layer->addSeparator();
-    placeholder(layer, "Merge Down", "Step 2", QKeySequence("Ctrl+E"));
-    placeholder(layer, "Flatten Image", "Step 2");
+    m_layerActions.group = layerAction(layer, "Group Layers", QKeySequence("Ctrl+G"),
+                                       [](Document* d) { d->groupLayers(d->activeLayer()); });
+    m_layerActions.clip = layerAction(layer, "Create/Release Clipping Mask", QKeySequence("Alt+Ctrl+G"), [](Document* d) {
+        if (Layer* l = d->activeLayer())
+            d->setLayerClipped(l, !l->clipped);
+    });
+    QMenu* arrange = layer->addMenu("Arrange");
+    layerAction(arrange, "Bring Forward", QKeySequence("Ctrl+]"), [](Document* d) { d->raiseLayer(d->activeLayer()); });
+    layerAction(arrange, "Send Backward", QKeySequence("Ctrl+["), [](Document* d) { d->lowerLayer(d->activeLayer()); });
+    layer->addSeparator();
+    m_layerActions.mergeDown = layerAction(layer, "Merge Down", QKeySequence("Ctrl+E"),
+                                           [](Document* d) { d->mergeDown(d->activeLayer()); });
+    layerAction(layer, "Merge Visible", QKeySequence("Shift+Ctrl+E"), [](Document* d) { d->mergeVisible(); });
+    m_layerActions.flatten = layerAction(layer, "Flatten Image", QKeySequence(), [](Document* d) { d->flatten(); });
 
     // Select
     QMenu* select = mb->addMenu("&Select");
@@ -421,12 +459,6 @@ bool MainWindow::openFile(const QString& path)
         }
     }
 
-    if (QFileInfo(path).suffix().compare("psd", Qt::CaseInsensitive) == 0
-        || QFileInfo(path).suffix().compare("psb", Qt::CaseInsensitive) == 0) {
-        QMessageBox::information(this, "Open", "Opening .psd files is being added in Step 2 of the build plan.");
-        return false;
-    }
-
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
     Document* doc = Document::load(path, &error, this);
@@ -438,6 +470,9 @@ bool MainWindow::openFile(const QString& path)
     }
     addDocument(doc, false);
     addRecentFile(abs);
+    if (!doc->loadWarnings().isEmpty())
+        QMessageBox::information(this, "Open", QString("\"%1\" opened with some notes:\n\n• %2")
+                                     .arg(doc->displayName(), doc->loadWarnings().join("\n• ")));
     return true;
 }
 
@@ -467,6 +502,8 @@ void MainWindow::addDocument(Document* doc, bool isNew)
         fg ? m_toolBox->swatches()->setForeground(opaque) : m_toolBox->swatches()->setBackground(opaque);
     });
     connect(doc, &Document::modifiedChanged, this, [this, view] { updateTabTitle(view); updateWindowTitle(); });
+    connect(doc, &Document::activeLayerChanged, this, [this, view] { updateTabTitle(view); updateLayerActions(); });
+    connect(doc, &Document::layersChanged, this, [this, view] { updateTabTitle(view); updateLayerActions(); });
 
     const int index = m_tabs->addTab(view, doc->displayName());
     m_tabs->setTabToolTip(index, doc->isUntitled() ? doc->displayName() : doc->filePath());
@@ -485,16 +522,22 @@ bool MainWindow::saveDocument(CanvasView* view)
     if (doc->isUntitled())
         return saveDocumentAs(view, false);
     const QString suffix = QFileInfo(doc->filePath()).suffix().toLower();
-    if (!QImageWriter::supportedImageFormats().contains(suffix.toLatin1()))
+    const bool writable = suffix == "psd" || QImageWriter::supportedImageFormats().contains(suffix.toLatin1());
+    // Saving layers over a flat file would lose them: ask where to save instead.
+    if (!writable || (suffix != "psd" && doc->layerCount() > 1))
         return saveDocumentAs(view, false);
     int quality = 92;
     if (suffix == "jpg" || suffix == "jpeg")
         quality = QSettings().value("jpegQuality", 92).toInt();
+    QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
-    if (!doc->save(doc->filePath(), quality, &error)) {
+    const bool ok = doc->save(doc->filePath(), quality, &error);
+    QApplication::restoreOverrideCursor();
+    if (!ok) {
         QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
         return false;
     }
+    statusBar()->showMessage(QString("Saved %1").arg(doc->displayName()), 3000);
     updateTabTitle(view);
     return true;
 }
@@ -511,31 +554,50 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
         : doc->filePath();
     base = QFileInfo(base).path() + "/" + QFileInfo(base).completeBaseName();
 
+    const QString psdFilter = "Photoshop (*.psd)";
     const QString pngFilter = "PNG (*.png)";
     const QString jpgFilter = "JPEG (*.jpg *.jpeg)";
     const QString bmpFilter = "BMP (*.bmp)";
     const QString tifFilter = "TIFF (*.tif *.tiff)";
-    QStringList filters = {pngFilter, jpgFilter, bmpFilter};
+    const QString webpFilter = "WebP (*.webp)";
+    QStringList filters = {psdFilter, pngFilter, jpgFilter, bmpFilter};
     if (QImageWriter::supportedImageFormats().contains("tiff"))
         filters << tifFilter;
-    QString selected = doc->hasAlpha() ? pngFilter : s.value("lastSaveFilter", pngFilter).toString();
+    if (QImageWriter::supportedImageFormats().contains("webp"))
+        filters << webpFilter;
+    auto extFor = [&](const QString& f) {
+        return f == psdFilter ? ".psd" : f == jpgFilter ? ".jpg" : f == bmpFilter ? ".bmp"
+             : f == tifFilter ? ".tif" : f == webpFilter ? ".webp" : ".png";
+    };
+
+    QString selected;
+    if (asCopy)
+        selected = s.value("lastExportFilter", pngFilter).toString();
+    else if (doc->layerCount() > 1 || doc->isPsd())
+        selected = psdFilter;
+    else
+        selected = doc->hasAlpha() ? pngFilter : s.value("lastSaveFilter", pngFilter).toString();
     if (!filters.contains(selected))
         selected = pngFilter;
-    const QString defaultExt = selected == jpgFilter ? ".jpg" : selected == bmpFilter ? ".bmp"
-                             : selected == tifFilter ? ".tif" : ".png";
 
-    QString path = QFileDialog::getSaveFileName(this, asCopy ? "Export As" : "Save As", base + defaultExt,
+    QString path = QFileDialog::getSaveFileName(this, asCopy ? "Export As" : "Save As", base + extFor(selected),
                                                 filters.join(";;"), &selected);
     if (path.isEmpty())
         return false;
-    if (QFileInfo(path).suffix().isEmpty()) {
-        path += selected == jpgFilter ? ".jpg" : selected == bmpFilter ? ".bmp"
-              : selected == tifFilter ? ".tif" : ".png";
-    }
+    if (QFileInfo(path).suffix().isEmpty())
+        path += extFor(selected);
     s.setValue("lastSaveDir", QFileInfo(path).absolutePath());
-    s.setValue("lastSaveFilter", selected);
+    s.setValue(asCopy ? "lastExportFilter" : "lastSaveFilter", selected);
 
     const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix != "psd" && doc->layerCount() > 1 && !asCopy) {
+        const auto answer = QMessageBox::question(this, "Save As",
+            "This format can't store layers, so the saved file will be flattened into one image.\n\n"
+            "Your layers stay intact here, but to keep them in a file, save as Photoshop (.psd).\n\nContinue?",
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+        if (answer != QMessageBox::Yes)
+            return false;
+    }
     int quality = s.value("jpegQuality", 92).toInt();
     if (suffix == "jpg" || suffix == "jpeg") {
         bool ok = false;
@@ -548,15 +610,10 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
         s.setValue("jpegQuality", quality);
     }
 
+    QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
-    bool ok;
-    if (asCopy) {
-        // Write a copy without changing the open document's file name.
-        Document copy(doc->image());
-        ok = copy.save(path, quality, &error);
-    } else {
-        ok = doc->save(path, quality, &error);
-    }
+    const bool ok = doc->save(path, quality, &error, asCopy);
+    QApplication::restoreOverrideCursor();
     if (!ok) {
         QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
         return false;
@@ -567,6 +624,7 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
         updateTabTitle(view);
         updateWindowTitle();
     }
+    statusBar()->showMessage(QString("Saved %1").arg(QFileInfo(path).fileName()), 3000);
     addRecentFile(QFileInfo(path).absoluteFilePath());
     return true;
 }
@@ -658,8 +716,9 @@ void MainWindow::updateTabTitle(CanvasView* view)
     if (i < 0)
         return;
     Document* d = view->document();
-    m_tabs->setTabText(i, QString("%1 @ %2 (RGB/8)%3").arg(d->displayName(), zoomText(view->zoom()),
-                                                           d->isModified() ? "*" : ""));
+    const QString layerName = d->activeLayer() ? d->activeLayer()->name + ", " : QString();
+    m_tabs->setTabText(i, QString("%1 @ %2 (%3RGB/8)%4").arg(d->displayName(), zoomText(view->zoom()), layerName,
+                                                             d->isModified() ? "*" : ""));
 }
 
 void MainWindow::updateWindowTitle()
@@ -678,6 +737,23 @@ void MainWindow::updateActions()
     const bool hasDoc = currentView() != nullptr;
     for (QAction* a : m_docActions)
         a->setEnabled(hasDoc);
+    updateLayerActions();
+}
+
+void MainWindow::updateLayerActions()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    const bool hasLayer = l != nullptr;
+    const bool hasBelow = hasLayer && l->indexInParent() > 0 && !l->parent->children[size_t(l->indexInParent() - 1)]->isGroup;
+    m_layerActions.duplicate->setEnabled(hasLayer);
+    m_layerActions.remove->setEnabled(hasLayer && d->layerCount() > 1);
+    m_layerActions.group->setEnabled(hasLayer && !l->isBackground);
+    m_layerActions.clip->setEnabled(hasLayer && !l->isBackground && l->indexInParent() > 0);
+    m_layerActions.mergeDown->setEnabled(hasBelow);
 }
 
 void MainWindow::addRecentFile(const QString& path)
