@@ -836,20 +836,26 @@ void CanvasView::scrollContentsBy(int, int)
 
 void CanvasView::wheelEvent(QWheelEvent* event)
 {
-    const bool modifier = event->modifiers() & (Qt::ControlModifier | Qt::AltModifier);
-    // "Zoom with scroll wheel": the wheel zooms and Ctrl/Alt+wheel scrolls; otherwise the other way round.
-    const bool zoomModifier = Preferences::get().zoomWithWheel ? !modifier && !(event->modifiers() & Qt::ShiftModifier)
-                                                               : modifier;
-    if (zoomModifier) {
-        const double steps = event->angleDelta().y() / 120.0;
+    const Qt::KeyboardModifiers mods = event->modifiers();
+    const bool alt = mods & Qt::AltModifier;
+    // Qt turns Alt+wheel into a sideways wheel, so read whichever axis moved.
+    const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->angleDelta().x();
+    // Alt+wheel zooms. With "Zoom with scroll wheel" the plain wheel zooms and Alt+wheel scrolls instead.
+    const bool zoom = Preferences::get().zoomWithWheel ? !alt && !(mods & (Qt::ShiftModifier | Qt::ControlModifier)) : alt;
+    if (zoom) {
+        const double steps = delta / 120.0;
         if (steps != 0.0)
             setZoom(m_zoom * std::pow(1.2, steps), event->position());
         event->accept();
         return;
     }
-    if (event->modifiers() & Qt::ShiftModifier) {
-        const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y() : event->angleDelta().x();
+    if (mods & (Qt::ShiftModifier | Qt::ControlModifier)) { // Ctrl or Shift + wheel: scroll sideways
         horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta);
+        event->accept();
+        return;
+    }
+    if (alt) { // Alt+wheel when the plain wheel zooms: scroll up/down
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - delta);
         event->accept();
         return;
     }
