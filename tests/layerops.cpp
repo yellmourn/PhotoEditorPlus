@@ -27,6 +27,7 @@ int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
+    CanvasView::viewOptions().smartGuides = false; // exact positions in these checks
     QTemporaryDir tmp;
 
     Document* doc = Document::createBlank(64, 48, Qt::white, 72, "t");

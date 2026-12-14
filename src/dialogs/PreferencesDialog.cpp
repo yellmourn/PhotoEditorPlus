@@ -93,6 +93,7 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     addSpin(f, "Gridline Every:", &Prefs::gridEvery, 1, 10000);
     addCombo(f, "Grid Units:", {"Pixels", "Inches", "Centimeters", "Millimeters", "Percent"}, &Prefs::gridUnits);
     addSpin(f, "Subdivisions:", &Prefs::gridSubdivisions, 1, 100);
+    addColor(f, "Smart Guides Color:", &Prefs::smartGuideColor);
 
     f = addPage("Plug-ins");
     {

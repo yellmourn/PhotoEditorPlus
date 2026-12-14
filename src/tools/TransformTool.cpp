@@ -420,9 +420,10 @@ void TransformTool::press(const ToolEvent& e)
         m_drag = Reference;
     else if (m_handle >= 0)
         m_drag = Handle;
-    else if (m_quad.containsPoint(e.pos, Qt::OddEvenFill))
+    else if (m_quad.containsPoint(e.pos, Qt::OddEvenFill)) {
         m_drag = Inside;
-    else
+        m_guides.collect(doc(), m_selectionOnly ? nullptr : m_layer);
+    } else
         m_drag = (m_mode == Mode::Free || m_mode == Mode::Rotate) ? Rotate : None;
 }
 
@@ -468,6 +469,11 @@ void TransformTool::move(const ToolEvent& e)
         QPointF d = delta;
         if (shift)
             std::abs(d.x()) > std::abs(d.y()) ? d.setY(0) : d.setX(0);
+        d += m_guides.snapRect(m_quadStart.boundingRect().translated(d), 6 / m_view->zoom());
+        if (shift && std::abs(delta.x()) > std::abs(delta.y()))
+            d.setY(0);
+        else if (shift)
+            d.setX(0);
         m_quad = m_quadStart.translated(d);
         m_ref = m_refStart + d;
         break;
@@ -573,6 +579,7 @@ void TransformTool::release(const ToolEvent&)
 {
     if (m_drag != None) {
         m_drag = None;
+        m_guides.clear();
         render(false);
     }
 }
@@ -612,6 +619,7 @@ void TransformTool::paintOverlay(QPainter& p)
 {
     if (!m_active)
         return;
+    m_guides.draw(p, m_view);
     p.setRenderHint(QPainter::Antialiasing, true);
     QPolygonF v;
     for (const QPointF& q : m_quad)

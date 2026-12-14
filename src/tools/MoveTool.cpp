@@ -107,6 +107,8 @@ void MoveTool::applyDelta(const QPoint& delta)
         m_lastDirty = now;
     }
     m_applied = delta;
+    if (m_floating)
+        m_view->setSelectionDisplayOffset(delta); // ants follow the piece while dragging
     doc()->refresh(dirty);
 }
 
@@ -114,6 +116,7 @@ void MoveTool::finish(const QString& name)
 {
     if (!m_layer)
         return;
+    m_view->setSelectionDisplayOffset(QPoint());
     if (m_floating && !m_applied.isNull()) {
         // The selection moves with the pixels.
         doc()->setSelection(shiftedMask(m_selectionStart, m_applied), name, false);
@@ -132,6 +135,20 @@ void MoveTool::press(const ToolEvent& e)
         return;
     m_dragging = true;
     m_start = e.pos;
+    // What moves: the selected pixels, or the layer's visible content.
+    QRect r;
+    if (m_floating)
+        r = doc()->selectionBounds();
+    else if (m_layer->isGroup) {
+        std::function<void(const Layer*)> walk = [&](const Layer* g) {
+            for (const auto& c : g->children)
+                c->isGroup ? walk(c.get()) : void(r |= SmartGuides::contentRect(c.get()));
+        };
+        walk(m_layer);
+    } else
+        r = SmartGuides::contentRect(m_layer);
+    m_startRect = QRectF(r.left(), r.top(), r.width(), r.height());
+    m_guides.collect(doc(), m_layer);
 }
 
 void MoveTool::move(const ToolEvent& e)
@@ -141,7 +158,27 @@ void MoveTool::move(const ToolEvent& e)
     QPointF d = e.pos - m_start;
     if (e.modifiers & Qt::ShiftModifier) // constrain to horizontal / vertical
         std::abs(d.x()) > std::abs(d.y()) ? d.setY(0) : d.setX(0);
+    if (!m_startRect.isEmpty()) {
+        const QPointF dr(qRound(d.x()), qRound(d.y()));
+        QPointF adj = m_guides.snapRect(m_startRect.translated(dr), 6 / m_view->zoom());
+        if (e.modifiers & Qt::ShiftModifier)
+            std::abs(d.x()) > std::abs(d.y()) ? adj.setY(0) : adj.setX(0);
+        d = dr + QPointF(qRound(adj.x()), qRound(adj.y()));
+        if (!adj.isNull())
+            m_guides.snapRect(m_startRect.translated(d), 0.6); // lines for the final position
+    }
     applyDelta(QPoint(qRound(d.x()), qRound(d.y())));
+    updateView();
+}
+
+void MoveTool::paintOverlay(QPainter& p)
+{
+    if (!m_dragging)
+        return;
+    m_guides.draw(p, m_view);
+    if (!m_applied.isNull() || !m_guides.lines().empty())
+        ToolUtil::drawReadout(p, m_view->cursorViewPos(),
+                              {QString("ΔX: %1 px").arg(m_applied.x()), QString("ΔY: %1 px").arg(m_applied.y())});
 }
 
 void MoveTool::release(const ToolEvent&)
@@ -149,6 +186,8 @@ void MoveTool::release(const ToolEvent&)
     if (!m_dragging)
         return;
     m_dragging = false;
+    m_guides.clear();
+    updateView();
     finish("Move");
 }
 

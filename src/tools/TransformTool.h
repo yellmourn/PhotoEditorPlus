@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tools/Tool.h"
+#include "SmartGuides.h"
 
 #include <QPolygonF>
 #include <QRect>
@@ -39,6 +40,7 @@ public:
 
 private:
     enum Drag { None, Inside, Handle, Rotate, Reference };
+    SmartGuides m_guides;
     int hitHandle(const QPointF& viewPos) const;  // 0..7 or -1
     void render(bool smooth);
     QPointF center() const;

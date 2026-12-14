@@ -53,6 +53,7 @@ struct Prefs {
     int gridEvery = 100;            // in grid units
     int gridUnits = 0;              // 0 px, 1 in, 2 cm, 3 mm, 4 percent
     int gridSubdivisions = 4;
+    QColor smartGuideColor = QColor(255, 0, 255);
     // Plug-ins
     QString pluginFolder;
     // Type

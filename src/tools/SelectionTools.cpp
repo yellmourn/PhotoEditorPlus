@@ -51,7 +51,8 @@ void MarqueeTool::press(const ToolEvent& e)
     if (e.button != Qt::LeftButton)
         return;
     m_dragging = true;
-    m_start = m_end = e.pos;
+    m_guides.collect(doc(), nullptr);
+    m_start = m_end = m_guides.snapPoint(e.pos, 6 / m_view->zoom());
     m_mods = e.modifiers;
     m_startedWithShift = e.modifiers & Qt::ShiftModifier;
     m_mode = ToolUtil::modeFromModifiers(e.modifiers, m_settings->selectionMode);
@@ -72,16 +73,18 @@ QRectF MarqueeTool::currentRect() const
         d = QPointF(d.x() < 0 ? -s : s, d.y() < 0 ? -s : s);
     }
     // Alt (pressed after starting) draws from the centre.
+    // The selection never goes past the canvas edges, even when dragging outside it.
+    const QRectF canvas(0, 0, doc()->width(), doc()->height());
     if ((m_mods & Qt::AltModifier) && m_mode != SelectionMode::Subtract)
-        return QRectF(a - d, a + d).normalized();
-    return QRectF(a, a + d).normalized();
+        return QRectF(a - d, a + d).normalized().intersected(canvas);
+    return QRectF(a, a + d).normalized().intersected(canvas);
 }
 
 void MarqueeTool::move(const ToolEvent& e)
 {
     if (!m_dragging)
         return;
-    m_end = e.pos;
+    m_end = m_guides.snapPoint(e.pos, 6 / m_view->zoom());
     m_mods = e.modifiers;
     updateView();
 }
@@ -91,7 +94,8 @@ void MarqueeTool::release(const ToolEvent& e)
     if (!m_dragging)
         return;
     m_dragging = false;
-    m_end = e.pos;
+    m_end = m_guides.snapPoint(e.pos, 6 / m_view->zoom());
+    m_guides.clear();
     QRectF r = currentRect();
     // Snap to whole pixels like other editors.
     r = QRectF(QPointF(std::round(r.left()), std::round(r.top())), QPointF(std::round(r.right()), std::round(r.bottom())));
@@ -119,8 +123,11 @@ void MarqueeTool::paintOverlay(QPainter& p)
     const QRectF vr(m_view->imageToView(r.topLeft()), m_view->imageToView(r.bottomRight()));
     QPainterPath path;
     m_settings->marqueeShape == MarqueeShape::Ellipse ? path.addEllipse(vr) : path.addRect(vr);
+    m_guides.draw(p, m_view);
     drawAnts(p, path);
-    emit m_view->statusMessage(QString("W: %1 px  H: %2 px").arg(qRound(r.width())).arg(qRound(r.height())));
+    const QString w = QString("W: %1 px").arg(qRound(r.width())), h = QString("H: %1 px").arg(qRound(r.height()));
+    ToolUtil::drawReadout(p, m_view->cursorViewPos(), {w, h});
+    emit m_view->statusMessage(w + "  " + h);
 }
 
 // ------------------------------------------------------------------ lasso

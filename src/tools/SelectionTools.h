@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tools/Tool.h"
+#include "SmartGuides.h"
 
 #include <QPolygonF>
 
@@ -17,6 +18,7 @@ public:
 
 private:
     QRectF currentRect() const;
+    SmartGuides m_guides;
     bool m_dragging = false;
     bool m_startedWithShift = false;
     QPointF m_start, m_end;

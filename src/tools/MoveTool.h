@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tools/Tool.h"
+#include "SmartGuides.h"
 
 #include <QPoint>
 #include <QRect>
@@ -15,6 +16,7 @@ public:
     bool key(QKeyEvent* e) override;
     QCursor cursor() const override { return Qt::SizeAllCursor; }
     bool isBusy() const override { return m_dragging; }
+    void paintOverlay(QPainter& p) override;
 
 private:
     bool begin();
@@ -22,6 +24,8 @@ private:
     void finish(const QString& name);
 
     bool m_dragging = false;
+    SmartGuides m_guides;
+    QRectF m_startRect;          // what is being moved, for the smart guides
     QPointF m_start;
     QPoint m_applied;            // delta currently applied
     Layer* m_layer = nullptr;

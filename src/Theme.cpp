@@ -4,6 +4,7 @@
 
 #include <QApplication>
 #include <QFont>
+#include <QToolTip>
 #include <QPalette>
 #include <QRegularExpression>
 #include <QStyleFactory>
@@ -86,6 +87,7 @@ void apply(QApplication& app)
     p.setColor(QPalette::Disabled, QPalette::ButtonText, disabledText);
     p.setColor(QPalette::Disabled, QPalette::WindowText, disabledText);
     app.setPalette(p);
+    QToolTip::setPalette(p);
 
     app.setStyleSheet(shadeSheet(R"(
         QMainWindow::separator { background: #1e1e1e; width: 3px; height: 3px; }
@@ -124,7 +126,7 @@ void apply(QApplication& app)
         QPushButton:hover { background: #4e4e4e; }
         QPushButton:pressed { background: #383838; }
         QPushButton:default { border: 1px solid #2d7de0; }
-        QToolTip { border: 1px solid #1a1a1a; padding: 3px; }
+        QToolTip { color: #ececec; background-color: #1e1e1e; border: 1px solid #5a5a5a; padding: 3px; }
         QScrollBar:vertical { background: #2a2a2a; width: 12px; }
         QScrollBar:horizontal { background: #2a2a2a; height: 12px; }
         QScrollBar::handle { background: #505050; border-radius: 4px; margin: 2px; min-height: 24px; min-width: 24px; }

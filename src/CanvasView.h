@@ -26,6 +26,7 @@ struct ViewOptions {
     bool snapGrid = true;
     bool snapBounds = true;
     bool lockGuides = false;
+    bool smartGuides = true;
 };
 
 // Shows one document on a grey pasteboard with zoom, scroll and pan.
@@ -33,6 +34,8 @@ class CanvasView : public QAbstractScrollArea
 {
     Q_OBJECT
 public:
+    // Draws the marching ants shifted while pixels are being dragged (Move tool).
+    void setSelectionDisplayOffset(const QPoint& o) { m_selectionShift = o; viewport()->update(); }
     CanvasView(Document* doc, ToolSettings* settings, QWidget* parent = nullptr);
     ~CanvasView() override;
 
@@ -136,6 +139,7 @@ private:
     ToolSettings* m_settings = nullptr;
     std::map<int, std::unique_ptr<Tool>> m_tools;
     QPainterPath m_selectionPath;
+    QPoint m_selectionShift;
     QImage m_quickMaskOverlay;  // image coordinates
     QTimer* m_antsTimer = nullptr;
     int m_antsOffset = 0;

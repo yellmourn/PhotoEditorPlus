@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "dialogs/PreferencesDialog.h"
+#include "dialogs/GuideLayoutDialog.h"
 #include "panels/TypePanels.h"
 #include <QKeyEvent>
 #include "tools/TextTool.h"
@@ -716,6 +717,8 @@ void MainWindow::createMenus()
         QMenu* show = view->addMenu("Show");
         toggle(show, "&Grid", QKeySequence("Ctrl+'"), &vo.grid, {});
         toggle(show, "G&uides", QKeySequence("Ctrl+;"), &vo.guides, {});
+        vo.smartGuides = st.value("view/smartGuides", true).toBool();
+        toggle(show, "S&mart Guides", {}, &vo.smartGuides, "view/smartGuides");
         toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");
         view->addSeparator();
         toggle(view, "Sna&p", QKeySequence("Shift+Ctrl+;"), &vo.snap, "view/snap");
@@ -728,6 +731,12 @@ void MainWindow::createMenus()
         docAction(view->addAction("Clear Guides", this, [this] {
             if (auto* v = currentView())
                 v->document()->setGuides({});
+        }));
+        docAction(view->addAction("New Guide Layout…", this, [this] {
+            if (auto* v = currentView()) {
+                CanvasView::viewOptions().guides = CanvasView::viewOptions().extras = true;
+                GuideLayoutDialog::run(v->document(), this);
+            }
         }));
         docAction(view->addAction("New Guide…", this, [this] {
             CanvasView* v = currentView();

@@ -775,6 +775,7 @@ void CanvasView::paintEvent(QPaintEvent* event)
         QTransform t;
         t.translate(o.x(), o.y());
         t.scale(m_zoom, m_zoom);
+        t.translate(m_selectionShift.x(), m_selectionShift.y());
         const QPainterPath vp = t.map(m_selectionPath);
         p.setRenderHint(QPainter::Antialiasing, false);
         p.setBrush(Qt::NoBrush);
