@@ -1026,6 +1026,8 @@ bool CanvasView::viewportEvent(QEvent* event)
 
 void CanvasView::keyPressEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_Alt)
+        viewport()->update(); // tools draw Alt-specific cursors (clone source target)
     if (Tool* t = currentTool(); t && t->capturesKeyboard()) {
         t->key(event);
         return;
@@ -1044,6 +1046,8 @@ void CanvasView::keyPressEvent(QKeyEvent* event)
 
 void CanvasView::keyReleaseEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_Alt)
+        viewport()->update();
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         m_spaceHeld = false;
         updateCursor();

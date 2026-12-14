@@ -1,5 +1,8 @@
 #include "tools/PaintTool.h"
 
+#include <QGuiApplication>
+#include <QMessageBox>
+
 #include "CanvasView.h"
 #include "Document.h"
 #include "Layer.h"
@@ -165,6 +168,10 @@ void PaintTool::beginStroke(const ToolEvent& e)
     Document* d = doc();
     if ((m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) && !m_cloneSourceSet) {
         status("Alt-click to choose where to copy from first.");
+        const QString what = m_kind == ToolId::CloneStamp ? "the clone stamp" : "the healing brush";
+        QMessageBox::critical(m_view, "PhotoEditorPlus",
+                              QString("Could not use %1 because the area to clone has not been defined "
+                                      "(Alt-click to define a source point).").arg(what));
         return;
     }
     Layer* layer = nullptr;
@@ -987,6 +994,21 @@ void PaintTool::paintOverlay(QPainter& p)
     const double r = params().size / 2.0 * m_view->zoom();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setBrush(Qt::NoBrush);
+    // Holding Alt: a targeting circle (brush size) with a crosshair for picking the source.
+    if ((m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) && !m_painting &&
+        (QGuiApplication::queryKeyboardModifiers() & Qt::AltModifier)) {
+        const double rr = std::max(6.0, r);
+        const double arm = rr + 6;
+        for (int pass = 0; pass < 2; ++pass) {
+            p.setPen(QPen(pass ? QColor(255, 255, 255, 220) : QColor(0, 0, 0, 200), pass ? 1 : 3));
+            p.drawEllipse(c, rr, rr);
+            p.drawLine(c + QPointF(-arm, 0), c + QPointF(-3, 0));
+            p.drawLine(c + QPointF(3, 0), c + QPointF(arm, 0));
+            p.drawLine(c + QPointF(0, -arm), c + QPointF(0, -3));
+            p.drawLine(c + QPointF(0, 3), c + QPointF(0, arm));
+        }
+        return;
+    }
     // Clone source crosshair follows the brush while painting.
     if ((m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) && m_cloneSourceSet) {
         QPointF src = m_cloneSource;
