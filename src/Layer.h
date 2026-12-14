@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QColor>
+#include <QGradientStops>
 #include <QImage>
 #include <QPoint>
 #include <QRect>
@@ -38,6 +40,8 @@ struct LayerMask {
 
     bool isNull() const { return image.isNull() && defaultColor == 255; }
     QRect bounds() const { return QRect(offset, image.size()); }
+    // Makes the mask image cover `rect` (document coordinates), keeping its values.
+    void ensureCovers(const QRect& rect);
     uchar valueAt(int x, int y) const
     {
         const int lx = x - offset.x(), ly = y - offset.y();
@@ -48,7 +52,26 @@ struct LayerMask {
 };
 
 struct TextData;
+struct AdjustmentData;
+struct LayerStyle;
+struct SmartObjectData;
+namespace Adjustments { class Processor; }
 class Layer;
+
+// Fill layer contents (Layer > New Fill Layer): fills the whole canvas, shaped by the mask.
+struct FillData {
+    enum Type { Solid, Gradient, Pattern } type = Solid;
+    QColor color = Qt::black;
+    QGradientStops stops = {{0.0, Qt::black}, {1.0, Qt::white}};
+    int gradientStyle = 0;      // 0 linear, 1 radial, 2 angle, 3 reflected, 4 diamond
+    double angle = 90;          // degrees
+    double scale = 100;         // percent
+    bool reverse = false;
+    QImage pattern;             // tile (ARGB32 premultiplied)
+    QString patternName;
+    // Colour at a document position (not premultiplied).
+    QRgb colorAt(double x, double y, const QSize& docSize) const;
+};
 using LayerPtr = std::shared_ptr<Layer>;
 
 class Layer
@@ -75,6 +98,17 @@ public:
     LayerMask mask;
     QString unsupportedNote;    // e.g. "Adjustment layer" for content we can't edit yet
     std::shared_ptr<const TextData> text; // type layer contents (pixels are the rendered text); null otherwise
+    std::shared_ptr<const AdjustmentData> adjustment; // adjustment layer settings; null otherwise
+    std::shared_ptr<const FillData> fill;             // fill layer contents; null otherwise
+    std::shared_ptr<const LayerStyle> style;          // layer effects (drop shadow, stroke, ...); null = none
+    std::shared_ptr<const SmartObjectData> smart;     // smart object source; null otherwise
+    // Prepared adjustment (built by the compositor before drawing; not part of the document).
+    mutable std::shared_ptr<const Adjustments::Processor> adjProc;
+    mutable const AdjustmentData* adjProcFor = nullptr;
+
+    bool isAdjustment() const { return bool(adjustment); }
+    bool isFill() const { return bool(fill); }
+    bool isSpecial() const { return adjustment || fill; } // no pixels of its own
 
     Layer* parent = nullptr;
     std::vector<LayerPtr> children; // index 0 is the bottom-most

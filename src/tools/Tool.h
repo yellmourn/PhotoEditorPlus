@@ -65,4 +65,10 @@ QImage featherMask(const QImage& mask, int radius);
 
 SelectionMode modeFromModifiers(Qt::KeyboardModifiers mods, SelectionMode fallback);
 
+// The layer whose mask the tools edit right now (nullptr: tools edit pixels).
+Layer* maskTarget(Document* doc);
+// The mask as a document-sized grey image (white shows), and back.
+QImage maskToGray(Layer* layer, const QSize& docSize);
+void grayToMask(Layer* layer, const QImage& gray, const QRect& rect);
+
 } // namespace ToolUtil

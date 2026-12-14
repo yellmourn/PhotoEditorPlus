@@ -1,0 +1,91 @@
+#pragma once
+
+#include <QColor>
+#include <QImage>
+#include <QJsonObject>
+#include <QString>
+
+#include <array>
+#include <memory>
+#include <vector>
+
+class Document;
+class Layer;
+
+// Colour adjustments shared by Image > Adjustments (changes pixels) and adjustment
+// layers (live, re-applied every time the image is drawn).
+enum class AdjKind {
+    BrightnessContrast,
+    Levels,
+    Curves,
+    Exposure,
+    Vibrance,
+    HueSaturation,
+    ColorBalance,
+    BlackWhite,
+    PhotoFilter,
+    ChannelMixer,
+    Invert,
+    Posterize,
+    Threshold,
+    GradientMap,
+    SelectiveColor,
+    // Below: Image > Adjustments only (they look at neighbouring pixels or the whole image).
+    ShadowsHighlights,
+    Desaturate,
+    Equalize,
+    ReplaceColor,
+    Count
+};
+
+struct AdjustmentData {
+    AdjKind kind = AdjKind::Levels;
+    QJsonObject params;
+};
+using AdjustmentPtr = std::shared_ptr<const AdjustmentData>;
+
+namespace Adjustments {
+
+QString name(AdjKind k);                // "Brightness/Contrast"
+QString psdKey(AdjKind k);              // e.g. "brit"; empty when there is none
+bool canBeLayer(AdjKind k);             // available as an adjustment layer
+bool hasDialog(AdjKind k);              // needs settings (Invert / Desaturate / Equalize don't)
+QJsonObject defaults(AdjKind k);
+QString shortcut(AdjKind k);            // menu shortcut, e.g. "Ctrl+L"
+
+// Per-pixel processor built once from the settings (thread safe to use).
+class Processor
+{
+public:
+    explicit Processor(const AdjustmentData& d);
+    // Colours are 0..1, not premultiplied.
+    void apply(float& r, float& g, float& b) const;
+    bool perPixel() const { return m_perPixel; }
+
+private:
+    AdjKind m_kind;
+    QJsonObject m_p;
+    bool m_perPixel = true;
+    std::vector<float> m_lut[3]; // 1024-entry curves for LUT kinds
+    bool m_useLut = false;
+    // cached numbers
+    double m_a[48] = {};
+    QColor m_c1, m_c2;
+    std::vector<QRgb> m_gradient; // 256 entries
+};
+
+// Applies to a layer's pixels (limited to the selection). `docImage` gives whole-image
+// statistics for Equalize; pass the layer image when unsure.
+QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, const Document* doc);
+
+// Thumbnail-free icon used in the Layers panel for adjustment layers.
+QImage layerIcon(AdjKind k, int size);
+
+// PSD adjustment layer blocks.
+bool fromPsd(const QByteArray& key, const QByteArray& data, AdjustmentData& out);
+QByteArray toPsd(const AdjustmentData& d, QByteArray* key); // empty when the kind has no native block
+
+QJsonObject toJson(const AdjustmentData& d);
+AdjustmentData fromJson(const QJsonObject& o);
+
+} // namespace Adjustments

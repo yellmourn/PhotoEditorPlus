@@ -1,4 +1,7 @@
 #include "PsdFormat.h"
+#include "Adjustments.h"
+#include "LayerStyle.h"
+#include "PsdDescriptor.h"
 
 #include "TextEngine.h"
 #include "tools/TextTool.h"
@@ -241,6 +244,10 @@ struct LayerRecord {
     QStringList unsupported;
     QByteArray typeData;    // Photoshop type layer block (TySh)
     QByteArray ownTypeData; // our own type layer data (pepT, JSON)
+    QByteArray adjKey, adjData;   // adjustment layer block
+    QByteArray fillKey, fillData; // fill layer block (SoCo / GdFl / PtFl)
+    QByteArray lfx2;              // layer effects
+    QByteArray ownLayerJson;      // our own block (pepL): adjustment, fill, style
     std::vector<std::vector<uchar>> planes; // decoded, same order as channels
 };
 
@@ -370,14 +377,27 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
                 L.unsupported << "text";
             } else if (key == "SoLd" || key == "PlLd" || key == "SoLE") {
                 L.unsupported << "smart object";
-            } else if (key == "lfx2" || key == "lrFX" || key == "lmfx") {
+            } else if (key == "pepL") {
+                L.ownLayerJson = r.bytes(int(len));
+            } else if (key == "lfx2") {
+                L.lfx2 = r.bytes(int(len));
                 L.unsupported << "layer effects";
+            } else if (key == "lrFX" || key == "lmfx") {
+                if (L.lfx2.isEmpty())
+                    L.unsupported << "layer effects";
             } else if (key == "levl" || key == "curv" || key == "brit" || key == "hue2" || key == "hue "
                        || key == "blnc" || key == "selc" || key == "mixr" || key == "grdm" || key == "phfl"
                        || key == "expA" || key == "vibA" || key == "thrs" || key == "nvrt" || key == "post"
                        || key == "clrL" || key == "blwh" || key == "CgEd") {
+                // CgEd (newer brightness/contrast) wins over the older brit block.
+                if (L.adjKey.isEmpty() || L.adjKey == "brit") {
+                    L.adjKey = key;
+                    L.adjData = r.bytes(int(len));
+                }
                 L.unsupported << "adjustment";
             } else if (key == "SoCo" || key == "GdFl" || key == "PtFl") {
+                L.fillKey = key;
+                L.fillData = r.bytes(int(len));
                 L.unsupported << "fill";
             } else if (key == "vmsk" || key == "vsms" || key == "vscg") {
                 L.unsupported << "vector";
@@ -416,6 +436,89 @@ const std::vector<uchar>* findPlane(const LayerRecord& L, int id)
         if (L.channels[i].id == id && !L.planes[i].empty())
             return &L.planes[i];
     return nullptr;
+}
+
+// Adjustment, fill and effects blocks: our own JSON first, then Photoshop's own blocks.
+// Returns notes for what couldn't be read.
+QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
+{
+    QStringList left = L.unsupported;
+    const QJsonObject own = QJsonDocument::fromJson(L.ownLayerJson).object();
+    if (own.contains("adjustment")) {
+        layer->adjustment = std::make_shared<AdjustmentData>(Adjustments::fromJson(own.value("adjustment").toObject()));
+    } else if (!L.adjKey.isEmpty()) {
+        AdjustmentData a;
+        if (Adjustments::fromPsd(L.adjKey, L.adjData, a))
+            layer->adjustment = std::make_shared<AdjustmentData>(a);
+    }
+    if (layer->adjustment) {
+        left.removeAll("adjustment");
+        layer->image = QImage();
+    }
+    FillData fill;
+    bool haveFill = false;
+    if (own.contains("fill")) {
+        const QJsonObject fo = own.value("fill").toObject();
+        LayerStyle tmp;
+        QJsonObject wrap{{"colorOverlay", QJsonObject{{"fill", fo}}}};
+        fill = LayerStyle::fromJson(wrap).colorOverlay.fill;
+        haveFill = true;
+    } else if (L.fillKey == "SoCo" || L.fillKey == "GdFl") {
+        PsdDescReader dr{L.fillData, 4};
+        const QVariantMap m = dr.descriptor();
+        if (L.fillKey == "SoCo") {
+            const QVariantMap c = m.value("Clr ").toMap();
+            if (c.contains("Rd  ")) {
+                fill.type = FillData::Solid;
+                fill.color = QColor(int(c.value("Rd  ").toDouble()), int(c.value("Grn ").toDouble()),
+                                    int(c.value("Bl  ").toDouble()));
+                haveFill = true;
+            }
+        } else {
+            QByteArray lfx;
+            // Reuse the effects reader for the gradient description.
+            LayerStyle st;
+            PsdDescWriter dummy;
+            Q_UNUSED(dummy);
+            const QVariantMap grad = m.value("Grad").toMap();
+            const QVariantList clrs = grad.value("Clrs").toList();
+            if (!clrs.isEmpty()) {
+                fill.type = FillData::Gradient;
+                fill.stops.clear();
+                for (const QVariant& cv : clrs) {
+                    const QVariantMap cm = cv.toMap();
+                    const QVariantMap c = cm.value("Clr ").toMap();
+                    fill.stops.append({std::clamp(cm.value("Lctn").toDouble() / 4096.0, 0.0, 1.0),
+                                       QColor(int(c.value("Rd  ").toDouble()), int(c.value("Grn ").toDouble()),
+                                              int(c.value("Bl  ").toDouble()))});
+                }
+                std::sort(fill.stops.begin(), fill.stops.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                fill.angle = m.value("Angl", 90).toDouble();
+                const QString t = m.value("Type").toString();
+                fill.gradientStyle = t == "Rdl " ? 1 : t == "Angl" ? 2 : t == "Rflc" ? 3 : t == "Dmnd" ? 4 : 0;
+                fill.reverse = m.value("Rvrs").toBool();
+                fill.scale = m.value("Scl ", 100).toDouble();
+                haveFill = true;
+            }
+        }
+    }
+    if (haveFill) {
+        layer->fill = std::make_shared<FillData>(fill);
+        layer->image = QImage();
+        left.removeAll("fill");
+        left.removeAll("vector"); // the vector mask shape stays in the pixel mask we read
+    }
+    if (own.contains("style")) {
+        layer->style = std::make_shared<LayerStyle>(LayerStyle::fromJson(own.value("style").toObject()));
+        left.removeAll("layer effects");
+    } else if (!L.lfx2.isEmpty()) {
+        LayerStyle st;
+        if (LayerStyles::fromPsd(L.lfx2, st)) {
+            layer->style = std::make_shared<LayerStyle>(st);
+            left.removeAll("layer effects");
+        }
+    }
+    return left;
 }
 
 LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
@@ -466,13 +569,14 @@ LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
     }
 
     // Describe what we can't do with this layer yet, in plain words.
+    const QStringList left = applySpecialBlocks(layer.get(), L);
     const bool hasPixels = !layer->image.isNull();
     QStringList notes;
-    if (L.unsupported.contains("adjustment"))
+    if (left.contains("adjustment"))
         notes << "adjustment layer (not shown yet)";
-    else if (L.unsupported.contains("fill") && !hasPixels)
+    else if (left.contains("fill") && !hasPixels)
         notes << "fill layer (not shown yet)";
-    if (L.unsupported.contains("layer effects"))
+    if (left.contains("layer effects"))
         notes << "layer effects (not shown yet)";
     // Type layers: our own saved text, or Photoshop's text read into an editable type layer.
     if (!L.ownTypeData.isEmpty()) {
@@ -493,7 +597,7 @@ LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
         notes << "text (kept as pixels)";
     if (L.unsupported.contains("smart object"))
         notes << "smart object (kept as pixels)";
-    if ((L.unsupported.contains("vector") || L.unsupported.contains("fill")) && hasPixels
+    if ((left.contains("vector") || left.contains("fill")) && hasPixels
         && !L.unsupported.contains("text") && !layer->text)
         notes << "shape or fill (kept as pixels)";
     if (!known)
@@ -659,6 +763,10 @@ struct OutLayer {
     int maskDefault = 255;
     bool maskDisabled = false;
     QByteArray typeJson; // pepT block for type layers
+    QByteArray adjKey, adjData;
+    QByteArray fillKey, fillData;
+    QByteArray lfx2;
+    QByteArray ownJson;  // pepL block
 };
 
 void collectLayers(const Layer& group, std::vector<OutLayer>& out)
@@ -684,7 +792,72 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
         o.hidden = !l.visible;
         o.isBackground = l.isBackground;
         o.blendKey = QByteArray(blendModeInfo(l.isGroup ? BlendMode::Normal : l.blend).psdKey, 4);
-        if (l.isGroup) {
+        {
+            QJsonObject own;
+            if (l.adjustment) {
+                own["adjustment"] = Adjustments::toJson(*l.adjustment);
+                o.adjData = Adjustments::toPsd(*l.adjustment, &o.adjKey);
+            }
+            if (l.fill) {
+                LayerStyle tmp;
+                tmp.colorOverlay.fill = *l.fill;
+                own["fill"] = tmp.toJson().value("colorOverlay").toObject().value("fill");
+                PsdDescWriter dw;
+                dw.u32(16);
+                if (l.fill->type == FillData::Gradient) {
+                    o.fillKey = "GdFl";
+                    dw.begin("null", 5);
+                    dw.unitF("Angl", "#Ang", l.fill->angle);
+                    static const char* types[5] = {"Lnr ", "Rdl ", "Angl", "Rflc", "Dmnd"};
+                    dw.enumv("Type", "GrdT", types[std::clamp(l.fill->gradientStyle, 0, 4)]);
+                    dw.boolean("Rvrs", l.fill->reverse);
+                    dw.unitF("Scl ", "#Prc", l.fill->scale);
+                    dw.object("Grad", "Grdn", 5);
+                    dw.text("Nm  ", "Custom");
+                    dw.enumv("GrdF", "GrdF", "CstS");
+                    dw.doub("Intr", 4096);
+                    dw.list("Clrs", int(l.fill->stops.size()));
+                    for (const auto& st : l.fill->stops) {
+                        dw.d.append("Objc");
+                        dw.begin("Clrt", 4);
+                        dw.rgb("Clr ", st.second.red(), st.second.green(), st.second.blue());
+                        dw.enumv("Type", "Clry", "UsrS");
+                        dw.lng("Lctn", int(std::lround(st.first * 4096)));
+                        dw.lng("Mdpn", 50);
+                    }
+                    dw.list("Trns", int(l.fill->stops.size()));
+                    for (const auto& st : l.fill->stops) {
+                        dw.d.append("Objc");
+                        dw.begin("TrnS", 3);
+                        dw.unitF("Opct", "#Prc", st.second.alphaF() * 100);
+                        dw.lng("Lctn", int(std::lround(st.first * 4096)));
+                        dw.lng("Mdpn", 50);
+                    }
+                } else {
+                    o.fillKey = "SoCo";
+                    dw.begin("null", 1);
+                    const QColor c = l.fill->color;
+                    dw.rgb("Clr ", c.red(), c.green(), c.blue());
+                }
+                o.fillData = dw.d;
+            }
+            if (l.style) {
+                own["style"] = l.style->toJson();
+                o.lfx2 = LayerStyles::toPsd(*l.style);
+            }
+            if (!own.isEmpty())
+                o.ownJson = QJsonDocument(own).toJson(QJsonDocument::Compact);
+        }
+        if (l.isGroup || l.isSpecial()) {
+            if (!l.isGroup) {
+                o.rect = QRect();
+                for (int id : {-1, 0, 1, 2})
+                    o.channels.push_back({id, encodeLayerChannel({}, 0, 0)});
+            }
+        }
+        if (l.isSpecial()) {
+            // adjustment / fill layers have no pixels of their own
+        } else if (l.isGroup) {
             o.sectionType = l.expanded ? 1 : 2;
             o.sectionBlend = QByteArray(blendModeInfo(l.blend).psdKey, 4);
             if (l.blend == BlendMode::PassThrough)
@@ -904,6 +1077,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                     g->blend = blendModeFromPsdKey(L.sectionBlend.isEmpty() ? L.blendKey : L.sectionBlend);
                     if (L.blendKey == "pass")
                         g->blend = BlendMode::PassThrough;
+                    applySpecialBlocks(g, L);
                     if (const auto* pm = findPlane(L, -2); pm && L.maskRect.isValid()) {
                         QImage m(L.maskRect.width(), L.maskRect.height(), QImage::Format_Grayscale8);
                         for (int y = 0; y < m.height(); ++y)
@@ -1143,6 +1317,18 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             while (payload.size() % 4)
                 payload.append(' ');
             writeTaggedBlock(extra, "pepT", payload);
+        }
+        if (!L.adjKey.isEmpty())
+            writeTaggedBlock(extra, L.adjKey.constData(), L.adjData);
+        if (!L.fillKey.isEmpty())
+            writeTaggedBlock(extra, L.fillKey.constData(), L.fillData);
+        if (!L.lfx2.isEmpty())
+            writeTaggedBlock(extra, "lfx2", L.lfx2);
+        if (!L.ownJson.isEmpty()) {
+            QByteArray payload = L.ownJson;
+            while (payload.size() % 4)
+                payload.append(' ');
+            writeTaggedBlock(extra, "pepL", payload);
         }
         w.u32(quint32(extra.data.size()));
         w.raw(extra.data);

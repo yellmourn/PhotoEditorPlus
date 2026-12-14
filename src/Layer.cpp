@@ -1,5 +1,9 @@
 #include "Layer.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
 #include <atomic>
 
 namespace {
@@ -160,4 +164,82 @@ bool Layer::isAncestorOf(const Layer* other) const
         if (p == this)
             return true;
     return false;
+}
+
+QRgb FillData::colorAt(double x, double y, const QSize& docSize) const
+{
+    if (type == Solid)
+        return color.rgb();
+    if (type == Pattern) {
+        if (pattern.isNull())
+            return color.rgb();
+        const double sc = std::max(1.0, scale) / 100.0;
+        int px = int(std::floor(x / sc)) % pattern.width();
+        int py = int(std::floor(y / sc)) % pattern.height();
+        if (px < 0) px += pattern.width();
+        if (py < 0) py += pattern.height();
+        const QRgb p = reinterpret_cast<const QRgb*>(pattern.constScanLine(py))[px];
+        const int a = qAlpha(p);
+        if (!a)
+            return qRgba(0, 0, 0, 0);
+        return qRgba(qRed(p) * 255 / a, qGreen(p) * 255 / a, qBlue(p) * 255 / a, a);
+    }
+    // Gradient across the canvas, centred, at `angle`, sized by `scale`.
+    const double cx = docSize.width() / 2.0, cy = docSize.height() / 2.0;
+    const double rad = angle * 3.14159265358979323846 / 180.0;
+    const double dx = std::cos(rad), dy = -std::sin(rad);
+    const double half = (std::fabs(dx) * docSize.width() + std::fabs(dy) * docSize.height()) / 2.0 * std::max(1.0, scale) / 100.0;
+    const double rx = x - cx, ry = y - cy;
+    double t = 0;
+    switch (gradientStyle) {
+    case 1: // radial
+        t = std::sqrt(rx * rx + ry * ry) / std::max(1.0, half);
+        break;
+    case 2: { // angle
+        double a = std::atan2(-ry, rx) - rad;
+        a = std::fmod(a + 4 * 3.14159265358979323846, 2 * 3.14159265358979323846);
+        t = a / (2 * 3.14159265358979323846);
+        break;
+    }
+    case 3: // reflected
+        t = std::fabs(rx * dx + ry * dy) / std::max(1.0, half);
+        break;
+    case 4: // diamond
+        t = (std::fabs(rx * dx + ry * dy) + std::fabs(-rx * dy + ry * dx)) / std::max(1.0, half);
+        break;
+    default:
+        t = ((rx * dx + ry * dy) / std::max(1.0, half) + 1.0) / 2.0;
+    }
+    t = std::clamp(t, 0.0, 1.0);
+    if (reverse)
+        t = 1.0 - t;
+    if (stops.isEmpty())
+        return color.rgb();
+    if (t <= stops.first().first)
+        return stops.first().second.rgba();
+    for (int i = 1; i < stops.size(); ++i) {
+        if (t <= stops[i].first) {
+            const double span = std::max(1e-6, stops[i].first - stops[i - 1].first);
+            const double k = (t - stops[i - 1].first) / span;
+            const QColor& a = stops[i - 1].second;
+            const QColor& b = stops[i].second;
+            return qRgba(int(a.red() + (b.red() - a.red()) * k), int(a.green() + (b.green() - a.green()) * k),
+                         int(a.blue() + (b.blue() - a.blue()) * k), int(a.alpha() + (b.alpha() - a.alpha()) * k));
+        }
+    }
+    return stops.last().second.rgba();
+}
+
+void LayerMask::ensureCovers(const QRect& rect)
+{
+    if (!image.isNull() && bounds().contains(rect))
+        return;
+    const QRect target = image.isNull() ? rect : bounds().united(rect);
+    QImage img(target.size(), QImage::Format_Grayscale8);
+    img.fill(defaultColor);
+    for (int y = 0; y < image.height(); ++y)
+        std::memcpy(img.scanLine(y + offset.y() - target.top()) + (offset.x() - target.left()), image.constScanLine(y),
+                    size_t(image.width()));
+    image = img;
+    offset = target.topLeft();
 }

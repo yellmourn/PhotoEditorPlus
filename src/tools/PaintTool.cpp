@@ -175,7 +175,17 @@ void PaintTool::beginStroke(const ToolEvent& e)
         return;
     }
     Layer* layer = nullptr;
-    if (d->quickMask()) {
+    m_maskTarget = ToolUtil::maskTarget(d);
+    if (m_maskTarget) {
+        if (!m_maskTarget->visible) {
+            status("The selected layer is hidden. Show it first to edit it.");
+            return;
+        }
+        // Paint the layer mask as a grey image.
+        m_quickMaskLayer = std::make_shared<Layer>();
+        m_quickMaskLayer->image = ToolUtil::maskToGray(m_maskTarget, d->size());
+        layer = m_quickMaskLayer.get();
+    } else if (d->quickMask()) {
         // Paint the selection as a grey image.
         m_quickMaskLayer = std::make_shared<Layer>();
         const QImage& sel = d->editableSelection();
@@ -217,9 +227,9 @@ void PaintTool::beginStroke(const ToolEvent& e)
     m_smudgeBuf.clear();
     m_reservoir = 1.f;
 
-    const bool erasesToBg = m_kind == ToolId::Eraser && (layer->isBackground || d->quickMask());
+    const bool erasesToBg = m_kind == ToolId::Eraser && (layer->isBackground || m_quickMaskLayer);
     m_color = erasesToBg ? m_settings->background : m_settings->foreground;
-    if (d->quickMask()) {
+    if (m_quickMaskLayer) {
         const int g = qGray(m_color.rgb());
         m_color = QColor(g, g, g);
     }
@@ -876,6 +886,11 @@ void PaintTool::composite(QRect layerRect)
 void PaintTool::updateQuickMask(const QRect& layerRect)
 {
     Document* d = doc();
+    if (m_maskTarget) {
+        ToolUtil::grayToMask(m_maskTarget, m_layer->image, layerRect);
+        d->refresh(layerRect);
+        return;
+    }
     QImage& sel = d->editableSelection();
     const QRect r = layerRect & sel.rect();
     for (int y = r.top(); y <= r.bottom(); ++y) {
@@ -946,6 +961,13 @@ void PaintTool::endStroke()
     if (m_quickMaskLayer) {
         m_quickMaskLayer.reset();
         m_layer = nullptr;
+        Layer* target = m_maskTarget;
+        m_maskTarget = nullptr;
+        if (target) {
+            if (!m_strokeBounds.isEmpty())
+                d->commit(historyName(m_kind));
+            return;
+        }
         if (!m_strokeBounds.isEmpty())
             d->setSelection(d->selection(), "Quick Mask " + historyName(m_kind));
         return;

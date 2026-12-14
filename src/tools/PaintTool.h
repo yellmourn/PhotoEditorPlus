@@ -51,6 +51,7 @@ private:
     ToolId m_kind;
     bool m_painting = false;
     Layer* m_layer = nullptr;
+    Layer* m_maskTarget = nullptr;             // layer whose mask is painted (or nullptr)
     std::shared_ptr<Layer> m_quickMaskLayer;   // Quick Mask: paints the selection instead
     QImage m_base;                  // layer pixels before the stroke
     std::vector<float> m_mask;      // stroke coverage per layer pixel

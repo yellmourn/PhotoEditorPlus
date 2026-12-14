@@ -101,6 +101,13 @@ public:
     void addGuide(bool vertical, double pos) { m_guides.push_back({vertical, pos}); emit guidesChanged(); }
     void setGuides(const std::vector<Guide>& g) { m_guides = g; emit guidesChanged(); }
 
+    // Layer mask editing: painting tools change the active layer's mask instead of its pixels.
+    bool maskEditing() const;
+    void setMaskEditing(bool on);
+    // Show only the active layer's mask in black and white (Alt-click the mask thumbnail).
+    bool maskView() const { return m_maskView; }
+    void setMaskView(bool on);
+
     // Quick Mask: the selection is shown as a red overlay and painted with the brush.
     bool quickMask() const { return m_quickMask; }
     void setQuickMask(bool on);
@@ -149,6 +156,7 @@ signals:
     void selectionChanged();
     void selectionPixelsChanged(const QRect& rect);
     void quickMaskChanged(bool on);
+    void maskEditingChanged(bool on);
     void guidesChanged();
     void sizeChanged();
     void historyChanged();
@@ -171,6 +179,8 @@ private:
     QImage m_selection;
     QImage m_lastSelection;
     bool m_quickMask = false;
+    bool m_maskEditing = false;
+    bool m_maskView = false;
     int m_historySource = 0;
     std::vector<Guide> m_guides;
     std::vector<HistoryEntry> m_history;

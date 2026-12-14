@@ -86,7 +86,7 @@ void GradientTool::press(const ToolEvent& e)
 {
     if (e.button != Qt::LeftButton)
         return;
-    if (!ToolUtil::paintableLayer(m_view, doc()))
+    if (!ToolUtil::maskTarget(doc()) && !ToolUtil::paintableLayer(m_view, doc()))
         return;
     m_dragging = true;
     m_start = m_end = e.pos;
@@ -115,12 +115,25 @@ void GradientTool::release(const ToolEvent&)
     if (QLineF(m_start, m_end).length() < 1)
         return;
     Document* d = doc();
-    Layer* layer = ToolUtil::paintableLayer(m_view, d);
-    if (!layer)
-        return;
-    ToolUtil::ensureCoversCanvas(layer, d->size());
+    Layer* maskLayer = ToolUtil::maskTarget(d);
+    std::shared_ptr<Layer> proxy;
+    Layer* layer = nullptr;
+    if (maskLayer) {
+        proxy = std::make_shared<Layer>();
+        proxy->image = ToolUtil::maskToGray(maskLayer, d->size());
+        layer = proxy.get();
+    } else {
+        layer = ToolUtil::paintableLayer(m_view, d);
+        if (!layer)
+            return;
+        ToolUtil::ensureCoversCanvas(layer, d->size());
+    }
 
     QColor a = m_settings->foreground, b = m_settings->background;
+    if (maskLayer) {
+        a = QColor(qGray(a.rgb()), qGray(a.rgb()), qGray(a.rgb()));
+        b = QColor(qGray(b.rgb()), qGray(b.rgb()), qGray(b.rgb()));
+    }
     if (m_settings->gradientReverse)
         std::swap(a, b);
     QImage grad(d->size(), QImage::Format_ARGB32_Premultiplied);
@@ -139,6 +152,8 @@ void GradientTool::release(const ToolEvent&)
     }
     p.end();
     ImageOps::drawOverLayer(layer, grad, m_settings->gradientOpacity / 100.0, d);
+    if (maskLayer)
+        ToolUtil::grayToMask(maskLayer, proxy->image, proxy->image.rect());
     d->commit("Gradient");
 }
 

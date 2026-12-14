@@ -27,6 +27,15 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
         emit view->statusMessage("This tool can't be used on a group. Select a pixel layer inside it.");
         return nullptr;
     }
+    if (l->isSpecial() && !doc->maskEditing()) {
+        emit view->statusMessage("Adjustment and fill layers have no pixels. Paint on their mask instead.");
+        return nullptr;
+    }
+    if (l->smart) {
+        emit view->statusMessage("This is a smart object. Rasterize it (Layer › Rasterize › Smart Object) to paint on it, "
+                                 "or paint on its mask.");
+        return nullptr;
+    }
     if (!l->visible) {
         emit view->statusMessage("The selected layer is hidden. Show it first to edit it.");
         return nullptr;
@@ -43,6 +52,40 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
         return nullptr;
     }
     return l;
+}
+
+Layer* maskTarget(Document* doc)
+{
+    if (!doc || !doc->maskEditing() || doc->quickMask())
+        return nullptr;
+    return doc->activeLayer();
+}
+
+QImage maskToGray(Layer* layer, const QSize& docSize)
+{
+    layer->mask.ensureCovers(QRect(QPoint(0, 0), docSize));
+    QImage img(docSize, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
+            const int v = layer->mask.valueAt(x, y);
+            o[x] = qRgb(v, v, v);
+        }
+    }
+    return img;
+}
+
+void grayToMask(Layer* layer, const QImage& gray, const QRect& rect)
+{
+    const QRect r = rect & gray.rect();
+    LayerMask& m = layer->mask;
+    m.ensureCovers(r);
+    for (int y = r.top(); y <= r.bottom(); ++y) {
+        const QRgb* s = reinterpret_cast<const QRgb*>(gray.constScanLine(y));
+        uchar* o = m.image.scanLine(y - m.offset.y());
+        for (int x = r.left(); x <= r.right(); ++x)
+            o[x - m.offset.x()] = uchar(qRed(s[x]));
+    }
 }
 
 void ensureCoversCanvas(Layer* layer, const QSize& canvas)

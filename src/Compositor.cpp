@@ -1,5 +1,7 @@
 #include "Compositor.h"
 #include "Preferences.h"
+#include "Adjustments.h"
+#include "LayerStyle.h"
 
 #include <QtConcurrent/QtConcurrentMap>
 
@@ -13,6 +15,8 @@
 //   co = [(1-ab)·as·Cs + as·ab·B(Cb,Cs) + (1-as)·ab·Cb] / ao
 
 namespace {
+
+QSize s_docSize; // size of the document being rendered (fill layers span it)
 
 
 struct Px {
@@ -201,14 +205,30 @@ void blendBuffer(Buffer& dst, const Buffer& src, BlendMode m, const QRect& tile)
 
 // Read a pixel layer into a tile buffer (non-premultiplied floats), alpha
 // already scaled by opacity, fill opacity and mask.
-void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOpacity)
+void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOpacity, bool useOpacity = true)
 {
     const int w = tile.width(), h = tile.height();
     std::fill(out.begin(), out.end(), Px{0, 0, 0, 0});
+    if (layer.fill) {
+        // Fill layers cover the whole canvas; the mask gives them their shape.
+        const float op = extraOpacity * (useOpacity ? layer.opacity / 255.f : 1.f) * (layer.fillOpacity / 255.f);
+        const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+        const FillData& f = *layer.fill;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int dx = tile.left() + x, dy = tile.top() + y;
+                const QRgb c = f.colorAt(dx + 0.5, dy + 0.5, s_docSize);
+                float a = qAlpha(c) / 255.f * op;
+                if (useMask)
+                    a *= layer.mask.valueAt(dx, dy) / 255.f;
+                out[size_t(y) * w + x] = Px{qRed(c) / 255.f, qGreen(c) / 255.f, qBlue(c) / 255.f, a};
+            }
+        return;
+    }
     const QRect area = layer.bounds().intersected(tile);
     if (area.isEmpty())
         return;
-    const float op = extraOpacity * (layer.opacity / 255.f) * (layer.fillOpacity / 255.f);
+    const float op = extraOpacity * (useOpacity ? layer.opacity / 255.f : 1.f) * (layer.fillOpacity / 255.f);
     const bool useMask = layer.mask.enabled && !layer.mask.isNull();
     for (int y = area.top(); y <= area.bottom(); ++y) {
         const QRgb* line = reinterpret_cast<const QRgb*>(layer.image.constScanLine(y - layer.offset.y()));
@@ -232,9 +252,9 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
     Q_UNUSED(h);
 }
 
-void applyMaskAndOpacity(const Layer& layer, const QRect& tile, Buffer& buf)
+void applyMaskAndOpacity(const Layer& layer, const QRect& tile, Buffer& buf, bool useOpacity = true)
 {
-    const float op = (layer.opacity / 255.f) * (layer.fillOpacity / 255.f);
+    const float op = (useOpacity ? layer.opacity / 255.f : 1.f) * (layer.fillOpacity / 255.f);
     const bool useMask = layer.mask.enabled && !layer.mask.isNull();
     const int w = tile.width();
     for (size_t i = 0; i < buf.size(); ++i) {
@@ -249,15 +269,82 @@ void applyMaskAndOpacity(const Layer& layer, const QRect& tile, Buffer& buf)
 
 void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst);
 
+// Adjustment layer: changes the colours of everything below it (inside its group).
+void applyAdjustmentLayer(const Layer& layer, const QRect& tile, Buffer& dst, const Buffer* clip)
+{
+    const Adjustments::Processor* proc = layer.adjProc.get();
+    if (!proc)
+        return;
+    const float op = (layer.opacity / 255.f) * (layer.fillOpacity / 255.f);
+    const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+    const BlendMode mode = layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend;
+    const int w = tile.width();
+    for (size_t i = 0; i < dst.size(); ++i) {
+        Px& d = dst[i];
+        if (d.a <= 0.f)
+            continue;
+        float k = op;
+        if (useMask)
+            k *= layer.mask.valueAt(tile.left() + int(i) % w, tile.top() + int(i) / w) / 255.f;
+        if (clip)
+            k *= (*clip)[i].a;
+        if (k <= 0.f)
+            continue;
+        Px adj = d;
+        proc->apply(adj.r, adj.g, adj.b);
+        float r = adj.r, g = adj.g, b = adj.b;
+        if (mode != BlendMode::Normal)
+            blendPixel(mode, d, adj, r, g, b);
+        d.r += (clamp01(r) - d.r) * k;
+        d.g += (clamp01(g) - d.g) * k;
+        d.b += (clamp01(b) - d.b) * k;
+    }
+}
+
+// Before drawing: build adjustment processors and layer-effect images (not thread safe, so
+// done once up front).
+void prepare(const Layer& layer)
+{
+    if (layer.adjustment && layer.adjProcFor != layer.adjustment.get()) {
+        layer.adjProc = std::make_shared<const Adjustments::Processor>(*layer.adjustment);
+        layer.adjProcFor = layer.adjustment.get();
+    }
+    if (layer.style && layer.visible)
+        LayerStyles::prepare(layer, s_docSize);
+    for (const auto& c : layer.children)
+        prepare(*c);
+}
+
 // Renders one layer (pixel layer or isolated group) into `out` with its final alpha.
-void renderLayerSource(const Layer& layer, const QRect& tile, Buffer& out)
+void renderLayerSource(const Layer& layer, const QRect& tile, Buffer& out, bool useOpacity = true)
 {
     if (layer.isGroup) {
         std::fill(out.begin(), out.end(), Px{0, 0, 0, 0});
         compositeChildren(layer, tile, out);
-        applyMaskAndOpacity(layer, tile, out);
+        applyMaskAndOpacity(layer, tile, out, useOpacity);
     } else {
-        loadLayer(layer, tile, out, 1.f);
+        loadLayer(layer, tile, out, 1.f, useOpacity);
+    }
+}
+
+// Reads a premultiplied image placed at `offset` into a tile buffer.
+void loadImage(const QImage& img, const QPoint& offset, const QRect& tile, Buffer& out, float opacity)
+{
+    std::fill(out.begin(), out.end(), Px{0, 0, 0, 0});
+    const QRect area = QRect(offset, img.size()).intersected(tile);
+    const int w = tile.width();
+    for (int y = area.top(); y <= area.bottom(); ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(img.constScanLine(y - offset.y()));
+        Px* o = &out[size_t(y - tile.top()) * w];
+        for (int x = area.left(); x <= area.right(); ++x) {
+            const QRgb p = line[x - offset.x()];
+            const int a = qAlpha(p);
+            if (!a)
+                continue;
+            const float inv = 1.f / a;
+            o[x - tile.left()] = Px{std::min(1.f, qRed(p) * inv), std::min(1.f, qGreen(p) * inv),
+                                    std::min(1.f, qBlue(p) * inv), a / 255.f * opacity};
+        }
     }
 }
 
@@ -278,9 +365,21 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         }
         if (!layer.visible || (isClipped && !baseVisible))
             continue;
-        if (!layer.isGroup && layer.image.isNull())
+        if (layer.adjustment) {
+            applyAdjustmentLayer(layer, tile, dst, isClipped ? &clipBase : nullptr);
+            if (!isClipped) {
+                // Clipped layers above an adjustment layer use its mask as their shape.
+                clipBase.assign(n, Px{0, 0, 0, 1.f});
+                if (layer.mask.enabled && !layer.mask.isNull())
+                    for (size_t k = 0; k < n; ++k)
+                        clipBase[k].a = layer.mask.valueAt(tile.left() + int(k) % tile.width(),
+                                                           tile.top() + int(k) / tile.width()) / 255.f;
+            }
             continue;
-        if (!layer.contentBounds().intersects(tile) && !isClipped) {
+        }
+        if (!layer.isGroup && !layer.fill && layer.image.isNull())
+            continue;
+        if (!layer.fill && !layer.style && !layer.contentBounds().intersects(tile) && !isClipped) {
             // Still need an empty base so clipped layers above are hidden.
             continue;
         }
@@ -293,16 +392,46 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
             continue;
         }
 
-        renderLayerSource(layer, tile, src);
-
-        if (isClipped) {
-            if (clipBase.empty())
-                continue; // base had no pixels in this tile
+        const auto fx = layer.style ? LayerStyles::rendered(layer) : nullptr;
+        const bool styled = fx && !fx->effects.empty() && fx->bounds.intersects(tile);
+        if (isClipped && clipBase.empty())
+            continue; // base had no pixels in this tile
+        if (styled) {
+            // Effects behind the layer (drop shadow, outer glow) blend straight onto what's below.
+            Buffer fxBuf(n);
+            const float op = layer.opacity / 255.f;
+            for (const auto& e : fx->effects) {
+                if (!e.behind)
+                    continue;
+                loadImage(e.image, e.offset, tile, fxBuf, op);
+                if (isClipped)
+                    for (size_t k = 0; k < n; ++k)
+                        fxBuf[k].a *= clipBase[k].a;
+                blendBuffer(dst, fxBuf, e.blend, tile);
+            }
+            // The layer with fill opacity only, then the effects that sit on it.
+            renderLayerSource(layer, tile, src, false);
+            if (!isClipped)
+                clipBase = src;
+            for (const auto& e : fx->effects) {
+                if (e.behind)
+                    continue;
+                loadImage(e.image, e.offset, tile, fxBuf, 1.f);
+                blendBuffer(src, fxBuf, e.blend, tile);
+            }
             for (size_t k = 0; k < n; ++k)
-                src[k].a *= clipBase[k].a;
+                src[k].a *= op;
+            if (isClipped)
+                for (size_t k = 0; k < n; ++k)
+                    src[k].a *= clipBase[k].a;
         } else {
-            clipBase = src; // remember base shape for clipped layers
-            // Base alpha should be the layer's own shape, not the result.
+            renderLayerSource(layer, tile, src);
+            if (isClipped) {
+                for (size_t k = 0; k < n; ++k)
+                    src[k].a *= clipBase[k].a;
+            } else {
+                clipBase = src; // remember base shape for clipped layers
+            }
         }
 
         blendBuffer(dst, src, layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend, tile);
@@ -336,6 +465,8 @@ void render(const Layer& root, QImage& target, const QRect& rect)
     const QRect area = rect.intersected(target.rect());
     if (area.isEmpty())
         return;
+    s_docSize = target.size();
+    prepare(root);
     // Tile size follows Preferences > Performance > Cache Tile Size.
     const int kb = Preferences::get().cacheTileKB;
     const int kTile = kb <= 256 ? 128 : 256;

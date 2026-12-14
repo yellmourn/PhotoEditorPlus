@@ -170,9 +170,20 @@ bool fillSelection(Document* doc, const QColor& color, double opacity, const QSt
     Layer* layer = doc->activeLayer();
     if (!layer || layer->isGroup)
         return false;
-    ToolUtil::ensureCoversCanvas(layer, doc->size());
     QImage all(doc->size(), QImage::Format_Grayscale8);
     all.fill(255);
+    if (Layer* m = ToolUtil::maskTarget(doc)) {
+        Layer proxy;
+        proxy.image = ToolUtil::maskToGray(m, doc->size());
+        const int g = qGray(color.rgb());
+        fillLayer(&proxy, all, QColor(g, g, g), opacity, doc);
+        ToolUtil::grayToMask(m, proxy.image, proxy.image.rect());
+        doc->commit(historyName);
+        return true;
+    }
+    if (layer->isSpecial() || layer->smart)
+        return false;
+    ToolUtil::ensureCoversCanvas(layer, doc->size());
     fillLayer(layer, all, color, opacity, doc);
     doc->commit(historyName);
     return true;

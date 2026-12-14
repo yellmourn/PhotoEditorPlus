@@ -187,6 +187,16 @@ void Document::refresh(const QRect& rect)
     for (int y = r.top(); y <= r.bottom(); ++y)
         std::fill_n(reinterpret_cast<QRgb*>(m_composite.scanLine(y)) + r.left(), r.width(), QRgb(0));
     Compositor::render(*m_root, m_composite, r);
+    if (m_maskView && m_active && !m_active->mask.isNull()) {
+        // Show the mask itself in black and white.
+        for (int y = r.top(); y <= r.bottom(); ++y) {
+            QRgb* line = reinterpret_cast<QRgb*>(m_composite.scanLine(y));
+            for (int x = r.left(); x <= r.right(); ++x) {
+                const int v = m_active->mask.valueAt(x, y);
+                line[x] = qRgb(v, v, v);
+            }
+        }
+    }
     emit imageChanged();
 }
 
@@ -206,7 +216,38 @@ void Document::setActiveLayer(Layer* layer)
     if (m_historyIndex >= 0)
         m_history[size_t(m_historyIndex)].activePath = pathOf(layer);
     m_active = layer;
+    // Adjustment and fill layers are edited through their masks; other layers start on pixels.
+    const bool wantMask = layer && layer->isSpecial();
+    if (m_maskEditing != wantMask) {
+        m_maskEditing = wantMask;
+        emit maskEditingChanged(m_maskEditing);
+    }
+    if (m_maskView) {
+        m_maskView = false;
+        refresh();
+    }
     emit activeLayerChanged(layer);
+}
+
+bool Document::maskEditing() const
+{
+    return m_maskEditing && m_active && !m_active->isGroup && (m_active->isSpecial() || !m_active->mask.isNull());
+}
+
+void Document::setMaskEditing(bool on)
+{
+    if (m_maskEditing == on)
+        return;
+    m_maskEditing = on;
+    emit maskEditingChanged(on);
+}
+
+void Document::setMaskView(bool on)
+{
+    if (m_maskView == on)
+        return;
+    m_maskView = on;
+    refresh();
 }
 
 int Document::layerCount() const
