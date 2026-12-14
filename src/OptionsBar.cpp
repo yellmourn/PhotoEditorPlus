@@ -68,7 +68,12 @@ static QWidget* intControl(QWidget* parent, const QString& label, int min, int m
     auto* w = new QWidget(parent);
     auto* lay = rowLayout(w);
     lay->setSpacing(4);
-    lay->addWidget(new QLabel(label, w));
+    lay->setContentsMargins(0, 0, 10, 0);
+    // Keep the label, box and slider snug together; never let them spread out.
+    w->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    auto* lbl = new QLabel(label, w);
+    lbl->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    lay->addWidget(lbl);
     auto* spin = new QSpinBox(w);
     spin->setRange(min, max);
     spin->setSuffix(suffix);
@@ -107,6 +112,7 @@ static QCheckBox* boolControl(QWidget* parent, const QString& label, bool* value
                               std::vector<std::function<void()>>& refreshers)
 {
     auto* c = new QCheckBox(label, parent);
+    c->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     c->setFocusPolicy(Qt::NoFocus);
     c->setChecked(*value);
     QObject::connect(c, &QCheckBox::toggled, parent, [value](bool on) { *value = on; });
