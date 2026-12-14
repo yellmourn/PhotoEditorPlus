@@ -1,0 +1,176 @@
+#include "dialogs/FilterDialog.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QRandomGenerator>
+#include <QSlider>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <cmath>
+
+namespace {
+constexpr int kSliderSteps = 1000;
+
+// Sliders for wide ranges (like 0.1 to 250 px) use a curve so small values are easy to pick.
+bool curved(const Filters::Param& p) { return p.min >= 0 && p.max - p.min > 150; }
+int toSlider(const Filters::Param& p, double v)
+{
+    double t = (v - p.min) / (p.max - p.min);
+    t = std::clamp(t, 0.0, 1.0);
+    if (curved(p))
+        t = std::sqrt(t);
+    return int(std::lround(t * kSliderSteps));
+}
+double fromSlider(const Filters::Param& p, int s)
+{
+    double t = s / double(kSliderSteps);
+    if (curved(p))
+        t = t * t;
+    return p.min + t * (p.max - p.min);
+}
+} // namespace
+
+FilterDialog::FilterDialog(const Filters::Def& def, const QJsonObject& start, QWidget* parent)
+    : QDialog(parent)
+    , m_def(def)
+{
+    setWindowTitle(QString(def.name).remove("…"));
+    m_params = Filters::defaults(def);
+    for (auto it = start.begin(); it != start.end(); ++it)
+        if (!it.key().startsWith('_'))
+            m_params[it.key()] = it.value();
+
+    m_timer = new QTimer(this);
+    m_timer->setSingleShot(true);
+    m_timer->setInterval(120);
+    connect(m_timer, &QTimer::timeout, this, &FilterDialog::changed);
+
+    auto* grid = new QGridLayout;
+    grid->setColumnStretch(1, 1);
+    grid->setHorizontalSpacing(10);
+    int row = 0;
+    for (const Filters::Param& p : def.params)
+        buildRow(grid, row++, p);
+    if (def.params.empty())
+        grid->addWidget(new QLabel("This filter has no settings.", this), 0, 0, 1, 3);
+    if (def.usesColors)
+        grid->addWidget(new QLabel("<small>Uses the foreground and background colors.</small>", this), row++, 0, 1, 3);
+
+    m_preview = new QCheckBox("Preview", this);
+    m_preview->setChecked(true);
+    connect(m_preview, &QCheckBox::toggled, this, [this] { m_timer->start(); });
+    auto* reset = new QPushButton("Reset", this);
+    connect(reset, &QPushButton::clicked, this, [this] {
+        m_params = Filters::defaults(m_def);
+        for (auto& r : m_resetters)
+            r();
+        m_timer->start();
+    });
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    auto* bottom = new QHBoxLayout;
+    bottom->addWidget(m_preview);
+    bottom->addWidget(reset);
+    bottom->addStretch();
+    bottom->addWidget(buttons);
+
+    auto* lay = new QVBoxLayout(this);
+    lay->addLayout(grid);
+    lay->addSpacing(8);
+    lay->addLayout(bottom);
+    setMinimumWidth(420);
+}
+
+bool FilterDialog::previewOn() const { return m_preview->isChecked(); }
+
+void FilterDialog::set(const QString& key, const QJsonValue& v)
+{
+    if (m_params.value(key) == v)
+        return;
+    m_params[key] = v;
+    m_timer->start();
+}
+
+void FilterDialog::buildRow(QGridLayout* grid, int row, const Filters::Param& p)
+{
+    const QString key = p.key;
+    switch (p.type) {
+    case Filters::Param::Choice: {
+        grid->addWidget(new QLabel(p.label + ":", this), row, 0);
+        auto* combo = new QComboBox(this);
+        combo->addItems(p.choices);
+        combo->setCurrentIndex(int(m_params.value(key).toDouble()));
+        connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, key](int i) { set(key, i); });
+        m_resetters.push_back([this, combo, key] {
+            const QSignalBlocker b(combo);
+            combo->setCurrentIndex(int(m_params.value(key).toDouble()));
+        });
+        grid->addWidget(combo, row, 1, 1, 2);
+        break;
+    }
+    case Filters::Param::Bool: {
+        auto* box = new QCheckBox(p.label, this);
+        box->setChecked(m_params.value(key).toBool());
+        connect(box, &QCheckBox::toggled, this, [this, key](bool on) { set(key, on); });
+        m_resetters.push_back([this, box, key] {
+            const QSignalBlocker b(box);
+            box->setChecked(m_params.value(key).toBool());
+        });
+        grid->addWidget(box, row, 1, 1, 2);
+        break;
+    }
+    case Filters::Param::Seed: {
+        auto* btn = new QPushButton(p.label, this);
+        btn->setToolTip("Try a different random pattern");
+        connect(btn, &QPushButton::clicked, this, [this, key] {
+            set(key, double(QRandomGenerator::global()->bounded(1, 1000000000)));
+        });
+        grid->addWidget(btn, row, 1, Qt::AlignLeft);
+        break;
+    }
+    default: {
+        grid->addWidget(new QLabel(p.label + ":", this), row, 0);
+        auto* slider = new QSlider(Qt::Horizontal, this);
+        slider->setRange(0, kSliderSteps);
+        auto* spin = new QDoubleSpinBox(this);
+        spin->setDecimals(p.decimals);
+        spin->setRange(p.min, p.max);
+        spin->setSuffix(p.suffix);
+        spin->setSingleStep(p.decimals ? 0.1 : 1);
+        spin->setKeyboardTracking(false);
+        spin->setMinimumWidth(110);
+        auto sync = [this, slider, spin, p, key] {
+            const QSignalBlocker a(slider), b(spin);
+            const double v = m_params.value(key).toDouble(p.def);
+            spin->setValue(v);
+            slider->setValue(toSlider(p, v));
+        };
+        sync();
+        m_resetters.push_back(sync);
+        connect(slider, &QSlider::valueChanged, this, [this, spin, p, key](int s) {
+            double v = fromSlider(p, s);
+            const double f = std::pow(10.0, p.decimals);
+            v = std::round(v * f) / f;
+            const QSignalBlocker b(spin);
+            spin->setValue(v);
+            set(key, v);
+        });
+        connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, slider, p, key](double v) {
+            const QSignalBlocker b(slider);
+            slider->setValue(toSlider(p, v));
+            set(key, v);
+        });
+        grid->addWidget(slider, row, 1);
+        grid->addWidget(spin, row, 2);
+        break;
+    }
+    }
+}

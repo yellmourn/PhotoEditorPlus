@@ -1,9 +1,10 @@
 // Developer check tool: loads an image or .psd, prints its layers, and writes
+// the composite as PNG (and optionally re-saves as .psd).
+//   psdtool <input> <composite.png> [resaved.psd]
+#include "Filters.h"
 #include "Adjustments.h"
 #include "LayerStyle.h"
 #include "VectorPath.h"
-// the composite as PNG (and optionally re-saves as .psd).
-//   psdtool <input> <composite.png> [resaved.psd]
 #include "TextEngine.h"
 #include "tools/TextTool.h"
 #include "Document.h"
@@ -18,6 +19,7 @@
 int main(int argc, char* argv[])
 {
     QGuiApplication app(argc, argv);
+    Filters::installSmartFilterRunner();
     QTextStream out(stdout);
     if (argc < 3) {
         out << "usage: psdtool <input> <composite.png> [resaved.psd]\n";

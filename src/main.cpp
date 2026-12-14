@@ -1,3 +1,4 @@
+#include "Filters.h"
 #include "MainWindow.h"
 #include "Theme.h"
 
@@ -16,6 +17,7 @@ int main(int argc, char* argv[])
     QImageReader::setAllocationLimit(4096); // allow very large photos (MB)
 
     Theme::apply(app);
+    Filters::installSmartFilterRunner();
 
     MainWindow window;
     window.show();

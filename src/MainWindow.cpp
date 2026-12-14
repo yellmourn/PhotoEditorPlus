@@ -700,9 +700,7 @@ void MainWindow::createMenus()
 
     // Filter
     QMenu* filter = mb->addMenu("Fil&ter");
-    placeholder(filter, "Blur", "Step 4");
-    placeholder(filter, "Sharpen", "Step 4");
-    placeholder(filter, "Noise", "Step 4");
+    createFilterMenu(filter);
 
     // View
     QMenu* view = mb->addMenu("&View");

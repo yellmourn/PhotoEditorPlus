@@ -1,0 +1,486 @@
+// Filter menu: running filters on pixel layers, layer masks and smart objects (smart filters).
+#include "MainWindow.h"
+#include "CanvasView.h"
+#include "Document.h"
+#include "Filters.h"
+#include "ImageOps.h"
+#include "Layer.h"
+#include "SmartObject.h"
+#include "dialogs/FilterDialog.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPushButton>
+#include <QSettings>
+#include <QJsonDocument>
+#include <QSpinBox>
+#include <QLabel>
+#include <QStatusBar>
+#include <QVBoxLayout>
+
+namespace {
+
+// Runs a filter over `area` (document coordinates) of an image that sits at `origin`, and blends
+// the result in through the selection (soft edges are respected).
+QImage filterArea(const QImage& img, const QPoint& origin, const QRect& area, const Filters::Def& def,
+                  const QJsonObject& params, Filters::Context ctx, const Document* doc)
+{
+    QImage out = img.copy();
+    if (area.isEmpty())
+        return out;
+    QImage work = img.copy(area.translated(-origin));
+    ctx.offset = area.topLeft();
+    Filters::run(def.id, work, params, ctx);
+    const bool sel = doc->hasSelection();
+    const QRect docRect(QPoint(), doc->size());
+    for (int y = 0; y < work.height(); ++y) {
+        const int dy = y + area.top();
+        QRgb* o = reinterpret_cast<QRgb*>(out.scanLine(dy - origin.y())) + (area.left() - origin.x());
+        const QRgb* w = reinterpret_cast<const QRgb*>(work.constScanLine(y));
+        for (int x = 0; x < work.width(); ++x) {
+            const int dx = x + area.left();
+            int m = 255;
+            if (sel)
+                m = docRect.contains(dx, dy) ? doc->selectionAt(dx, dy) : 0;
+            if (m == 255)
+                o[x] = w[x];
+            else if (m > 0) {
+                const int im = 255 - m;
+                o[x] = qRgba((qRed(w[x]) * m + qRed(o[x]) * im) / 255, (qGreen(w[x]) * m + qGreen(o[x]) * im) / 255,
+                             (qBlue(w[x]) * m + qBlue(o[x]) * im) / 255, (qAlpha(w[x]) * m + qAlpha(o[x]) * im) / 255);
+            }
+        }
+    }
+    return out;
+}
+
+// The part of the document a filter works on: the whole canvas (so render filters fill it and
+// blurs spread) cut down to the selection, with a margin for filters that look at neighbours.
+QRect filterRect(const Document* d, const QRect& layerBounds, const Filters::Def& def)
+{
+    QRect area = layerBounds.united(QRect(QPoint(), d->size()));
+    if (d->hasSelection()) {
+        const int m = def.menu == "Distort" ? 0 : 48;
+        area &= d->selectionBounds().adjusted(-m, -m, m, m);
+        area &= QRect(QPoint(), d->size()).adjusted(-m, -m, m, m);
+    }
+    return area;
+}
+
+// Live state for one filter run (preview and final).
+struct FilterJob {
+    Document* doc = nullptr;
+    Layer* layer = nullptr;
+    enum { Pixels, Mask, Smart } kind = Pixels;
+    QImage baseImage;
+    QPoint baseOffset;
+    LayerMask baseMask;
+    std::shared_ptr<const SmartObjectData> baseSmart;
+    Filters::Context ctx;
+
+    void restore()
+    {
+        if (kind == Pixels) {
+            layer->image = baseImage;
+            layer->offset = baseOffset;
+        } else if (kind == Mask) {
+            layer->mask = baseMask;
+        } else {
+            SmartObjects::apply(layer, std::make_shared<SmartObjectData>(*baseSmart), doc->size());
+        }
+    }
+
+    // Applies the filter to the layer; returns the area that changed.
+    QRect apply(const Filters::Def& def, const QJsonObject& params)
+    {
+        const QRect before = kind == Mask ? baseMask.bounds() : layer->bounds();
+        if (kind == Smart) {
+            auto nd = std::make_shared<SmartObjectData>(*baseSmart);
+            nd->filters.append(Filters::smartEntry(def, params, ctx));
+            nd->filtersEnabled = true;
+            SmartObjects::apply(layer, nd, doc->size());
+            return before.united(layer->bounds());
+        }
+        if (kind == Mask) {
+            const QRect area = filterRect(doc, baseMask.bounds(), def);
+            LayerMask m = baseMask;
+            m.ensureCovers(area);
+            // Grey mask -> opaque grey colour image -> filter -> back to grey.
+            QImage rgb(m.image.size(), QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < rgb.height(); ++y) {
+                const uchar* s = m.image.constScanLine(y);
+                QRgb* o = reinterpret_cast<QRgb*>(rgb.scanLine(y));
+                for (int x = 0; x < rgb.width(); ++x)
+                    o[x] = qRgb(s[x], s[x], s[x]);
+            }
+            const QImage res = filterArea(rgb, m.offset, area, def, params, ctx, doc);
+            for (int y = 0; y < res.height(); ++y) {
+                uchar* o = m.image.scanLine(y);
+                const QRgb* s = reinterpret_cast<const QRgb*>(res.constScanLine(y));
+                for (int x = 0; x < res.width(); ++x)
+                    o[x] = uchar(qGray(s[x]));
+            }
+            layer->mask = m;
+            return area.united(before);
+        }
+        const QRect area = filterRect(doc, QRect(baseOffset, baseImage.size()), def);
+        const QRect full = QRect(baseOffset, baseImage.size()).united(area);
+        QImage img = baseImage;
+        if (full != QRect(baseOffset, baseImage.size())) {
+            img = QImage(full.size(), QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::transparent);
+            if (!baseImage.isNull()) {
+                QPainter p(&img);
+                p.setCompositionMode(QPainter::CompositionMode_Source);
+                p.drawImage(baseOffset - full.topLeft(), baseImage);
+            }
+        }
+        layer->image = filterArea(img, full.topLeft(), area, def, params, ctx, doc);
+        layer->offset = full.topLeft();
+        return full.united(before);
+    }
+};
+
+} // namespace
+
+void MainWindow::createFilterMenu(QMenu* filter)
+{
+    m_lastFilterAction = filter->addAction("Last Filter", QKeySequence("Alt+Ctrl+F"), this, [this] {
+        if (!m_lastFilterId.isEmpty())
+            runFilter(m_lastFilterId, false, m_lastFilterParams);
+    });
+    m_lastFilterAction->setEnabled(false);
+    m_docActions << m_lastFilterAction;
+    filter->addSeparator();
+    m_docActions << filter->addAction("Convert for Smart Filters", this, [this] {
+        CanvasView* v = currentView();
+        if (!v || !v->document()->activeLayer())
+            return;
+        if (v->document()->activeLayer()->smart) {
+            statusBar()->showMessage("This layer is already a smart object: filters you run on it stay editable.", 5000);
+            return;
+        }
+        smartObjectAction(0);
+    });
+    QMenu* smart = filter->addMenu("Smart Filters");
+    m_docActions << smart->addAction("Edit Smart Filters…", this, [this] { manageSmartFilters(); });
+    m_docActions << smart->addAction("Disable / Enable Smart Filters", this, [this] { smartFilterQuick(0); });
+    m_docActions << smart->addAction("Clear Smart Filters", this, [this] { smartFilterQuick(1); });
+    filter->addSeparator();
+    for (const QString& menu : Filters::menus()) {
+        QMenu* sub = filter->addMenu(menu);
+        for (const Filters::Def& d : Filters::all()) {
+            if (d.menu != menu)
+                continue;
+            const QString id = d.id;
+            QAction* a = sub->addAction(d.name, this, [this, id] { runFilter(id, true); });
+            m_docActions << a;
+        }
+    }
+}
+
+void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject& given)
+{
+    CanvasView* v = currentView();
+    const Filters::Def* def = Filters::find(id);
+    if (!v || !def)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    if (!l || l->isGroup || l->isSpecial()) {
+        QMessageBox::information(this, "Filter", "Select a pixel layer, a layer mask or a smart object to filter.");
+        return;
+    }
+    if (d->editingAlpha() >= 0) {
+        QMessageBox::information(this, "Filter", "Filters can't run on an alpha channel yet. Click the RGB channel, "
+                                                 "or load the channel as a selection and filter a layer.");
+        return;
+    }
+
+    FilterJob job;
+    job.doc = d;
+    job.ctx.docSize = d->size();
+    job.ctx.foreground = m_settings.foreground;
+    job.ctx.background = m_settings.background;
+    const bool onMask = d->maskEditing() && !l->mask.isNull();
+    if (!onMask && (l->text || l->shape) && !l->smart) {
+        QMessageBox box(QMessageBox::Question, "Filter",
+                        QString("This %1 layer must be rasterized or converted to a smart object before the filter "
+                                "can run. A smart object keeps it editable and the filter can be changed later.")
+                            .arg(l->text ? "type" : "shape"),
+                        QMessageBox::Cancel, this);
+        QPushButton* smartBtn = box.addButton("Convert to Smart Object", QMessageBox::AcceptRole);
+        QPushButton* rasterBtn = box.addButton("Rasterize", QMessageBox::AcceptRole);
+        box.setDefaultButton(smartBtn);
+        box.exec();
+        if (box.clickedButton() == smartBtn)
+            smartObjectAction(0);
+        else if (box.clickedButton() == rasterBtn)
+            rasterizeLayer(3);
+        else
+            return;
+        l = d->activeLayer();
+        if (!l || l->text || l->shape)
+            return;
+    }
+    job.layer = l;
+    if (onMask) {
+        job.kind = FilterJob::Mask;
+        job.baseMask = l->mask;
+    } else if (l->smart) {
+        job.kind = FilterJob::Smart;
+        job.baseSmart = l->smart;
+    } else {
+        job.kind = FilterJob::Pixels;
+        job.baseImage = l->image;
+        job.baseOffset = l->offset;
+    }
+
+    QSettings s;
+    const QString key = "filters/" + id;
+    QJsonObject params = given;
+    if (params.isEmpty())
+        params = QJsonDocument::fromJson(s.value(key).toByteArray()).object();
+
+    const QString historyName = QString(def->name).remove("…");
+    if (showDialog && !def->params.empty()) {
+        FilterDialog dlg(*def, params, this);
+        QRect shown;
+        auto preview = [&] {
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            job.restore();
+            QRect r = shown;
+            if (dlg.previewOn())
+                r = r.united(job.apply(*def, dlg.params()));
+            shown = r;
+            d->refresh(r.isEmpty() ? QRect(QPoint(), d->size()) : r);
+            QApplication::restoreOverrideCursor();
+        };
+        connect(&dlg, &FilterDialog::changed, this, preview);
+        preview();
+        const int res = dlg.exec();
+        job.restore();
+        if (res != QDialog::Accepted) {
+            d->refresh(shown.isEmpty() ? QRect(QPoint(), d->size()) : shown);
+            return;
+        }
+        params = dlg.params();
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    job.apply(*def, params);
+    QApplication::restoreOverrideCursor();
+    d->commit(job.kind == FilterJob::Smart ? "Smart Filter: " + historyName : historyName);
+    s.setValue(key, QJsonDocument(params).toJson(QJsonDocument::Compact));
+    m_lastFilterId = id;
+    m_lastFilterParams = params;
+    m_lastFilterAction->setText("Last Filter (" + historyName + ")");
+    m_lastFilterAction->setEnabled(true);
+}
+
+void MainWindow::smartFilterQuick(int what)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    if (!l || !l->smart || l->smart->filters.isEmpty()) {
+        statusBar()->showMessage("The selected layer has no smart filters.", 4000);
+        return;
+    }
+    auto nd = std::make_shared<SmartObjectData>(*l->smart);
+    if (what == 0)
+        nd->filtersEnabled = !nd->filtersEnabled;
+    else {
+        nd->filters = QJsonArray();
+        nd->filterMask = QImage();
+    }
+    SmartObjects::apply(l, nd, d->size());
+    d->commit(what == 0 ? (nd->filtersEnabled ? "Enable Smart Filters" : "Disable Smart Filters") : "Clear Smart Filters");
+}
+
+void MainWindow::manageSmartFilters()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    if (!l || !l->smart) {
+        QMessageBox::information(this, "Smart Filters",
+                                 "Select a smart object. Use Filter › Convert for Smart Filters to turn a layer into one; "
+                                 "filters you then run on it stay editable here.");
+        return;
+    }
+    const auto original = l->smart;
+    auto work = std::make_shared<SmartObjectData>(*original);
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Smart Filters – " + l->name);
+    auto* all = new QCheckBox("Smart filters on", &dlg);
+    all->setChecked(work->filtersEnabled);
+    auto* list = new QListWidget(&dlg);
+    list->setMinimumSize(320, 200);
+    auto* opacity = new QSpinBox(&dlg);
+    opacity->setRange(0, 100);
+    opacity->setSuffix(" %");
+    auto* edit = new QPushButton("Edit Settings…", &dlg);
+    auto* up = new QPushButton("Move Up", &dlg);
+    auto* down = new QPushButton("Move Down", &dlg);
+    auto* del = new QPushButton("Delete", &dlg);
+    auto* note = new QLabel("<small>Filters run from the bottom of the list to the top, like the Layers panel. "
+                            "Untick a filter to hide it.</small>", &dlg);
+    note->setWordWrap(true);
+
+    // The list shows the last filter at the top.
+    auto rowToIndex = [&work](int row) { return int(work->filters.size()) - 1 - row; };
+    auto rebuild = [&](int selectRow) {
+        const QSignalBlocker b(list);
+        list->clear();
+        for (int i = int(work->filters.size()) - 1; i >= 0; --i) {
+            const QJsonObject f = work->filters.at(i).toObject();
+            auto* it = new QListWidgetItem(f.value("name").toString(), list);
+            it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+            it->setCheckState(f.value("enabled").toBool(true) ? Qt::Checked : Qt::Unchecked);
+        }
+        if (list->count())
+            list->setCurrentRow(std::clamp(selectRow, 0, list->count() - 1));
+    };
+    auto refreshLayer = [&] {
+        const QRect before = l->bounds();
+        SmartObjects::apply(l, std::make_shared<SmartObjectData>(*work), d->size());
+        d->refresh(before.united(l->bounds()).united(QRect(QPoint(), d->size())));
+    };
+    auto syncButtons = [&] {
+        const int row = list->currentRow();
+        const bool has = row >= 0;
+        edit->setEnabled(has);
+        del->setEnabled(has);
+        opacity->setEnabled(has);
+        up->setEnabled(has && row > 0);
+        down->setEnabled(has && row < list->count() - 1);
+        if (has) {
+            const QSignalBlocker b(opacity);
+            opacity->setValue(int(work->filters.at(rowToIndex(row)).toObject().value("opacity").toDouble(100)));
+        }
+    };
+    auto changeFilter = [&](int row, const std::function<void(QJsonObject&)>& fn) {
+        const int i = rowToIndex(row);
+        QJsonObject f = work->filters.at(i).toObject();
+        fn(f);
+        work->filters[i] = f;
+    };
+    rebuild(0);
+    syncButtons();
+
+    connect(list, &QListWidget::currentRowChanged, &dlg, [&] { syncButtons(); });
+    connect(list, &QListWidget::itemChanged, &dlg, [&](QListWidgetItem* it) {
+        const bool on = it->checkState() == Qt::Checked;
+        changeFilter(list->row(it), [on](QJsonObject& f) { f["enabled"] = on; });
+        refreshLayer();
+    });
+    connect(all, &QCheckBox::toggled, &dlg, [&](bool on) {
+        work->filtersEnabled = on;
+        refreshLayer();
+    });
+    connect(opacity, qOverload<int>(&QSpinBox::valueChanged), &dlg, [&](int val) {
+        if (list->currentRow() < 0)
+            return;
+        changeFilter(list->currentRow(), [val](QJsonObject& f) { f["opacity"] = val; });
+        refreshLayer();
+    });
+    auto move = [&](int dir) {
+        const int row = list->currentRow();
+        const int i = rowToIndex(row), j = i - dir; // up in the list = later in the run order
+        if (row < 0 || j < 0 || j >= work->filters.size())
+            return;
+        const QJsonValue a = work->filters.at(i);
+        work->filters[i] = work->filters.at(j);
+        work->filters[j] = a;
+        rebuild(row + dir);
+        syncButtons();
+        refreshLayer();
+    };
+    connect(up, &QPushButton::clicked, &dlg, [&] { move(-1); });
+    connect(down, &QPushButton::clicked, &dlg, [&] { move(1); });
+    connect(del, &QPushButton::clicked, &dlg, [&] {
+        const int row = list->currentRow();
+        if (row < 0)
+            return;
+        work->filters.removeAt(rowToIndex(row));
+        rebuild(row);
+        syncButtons();
+        refreshLayer();
+    });
+    auto editRow = [&] {
+        const int row = list->currentRow();
+        if (row < 0)
+            return;
+        const int i = rowToIndex(row);
+        const QJsonObject f = work->filters.at(i).toObject();
+        const Filters::Def* def = Filters::find(f.value("id").toString());
+        if (!def) {
+            QMessageBox::information(&dlg, "Smart Filters", "This filter isn't available in PhotoEditorPlus, so its settings "
+                                                            "can't be edited. It is kept in the file.");
+            return;
+        }
+        if (def->params.empty())
+            return;
+        const QJsonObject oldParams = f.value("params").toObject();
+        FilterDialog fd(*def, oldParams, &dlg);
+        auto setParams = [&](const QJsonObject& p) {
+            QJsonObject merged = p;
+            for (auto it = oldParams.begin(); it != oldParams.end(); ++it)
+                if (it.key().startsWith('_'))
+                    merged[it.key()] = it.value();
+            changeFilter(row, [&merged](QJsonObject& ff) { ff["params"] = merged; });
+            refreshLayer();
+        };
+        connect(&fd, &FilterDialog::changed, &dlg, [&] { setParams(fd.previewOn() ? fd.params() : oldParams); });
+        if (fd.exec() == QDialog::Accepted)
+            setParams(fd.params());
+        else
+            setParams(oldParams);
+    };
+    connect(edit, &QPushButton::clicked, &dlg, editRow);
+    connect(list, &QListWidget::itemDoubleClicked, &dlg, [&] { editRow(); });
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto* side = new QVBoxLayout;
+    side->addWidget(edit);
+    side->addWidget(up);
+    side->addWidget(down);
+    side->addWidget(del);
+    side->addSpacing(8);
+    side->addWidget(new QLabel("Opacity:", &dlg));
+    side->addWidget(opacity);
+    side->addStretch();
+    auto* mid = new QHBoxLayout;
+    mid->addWidget(list, 1);
+    mid->addLayout(side);
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->addWidget(all);
+    lay->addLayout(mid);
+    lay->addWidget(note);
+    lay->addWidget(buttons);
+
+    if (dlg.exec() == QDialog::Accepted) {
+        SmartObjects::apply(l, work, d->size());
+        d->commit("Edit Smart Filters");
+    } else {
+        SmartObjects::apply(l, std::make_shared<SmartObjectData>(*original), d->size());
+        d->refresh(QRect(QPoint(), d->size()).united(l->bounds()));
+    }
+}

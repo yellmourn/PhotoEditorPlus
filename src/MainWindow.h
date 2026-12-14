@@ -217,4 +217,12 @@ private:
     void editSmartContents();
     void smartContentsSaved(Document* doc);
     void smartObjectAction(int what); // 0 convert, 1 via copy, 2 replace, 3 export, 4 reset transform
+    // Filters (MainWindowFilters.cpp)
+    void createFilterMenu(QMenu* filter);
+    void runFilter(const QString& id, bool showDialog, const QJsonObject& params = {});
+    void manageSmartFilters();
+    void smartFilterQuick(int what); // 0 toggle all, 1 clear
+    QAction* m_lastFilterAction = nullptr;
+    QString m_lastFilterId;
+    QJsonObject m_lastFilterParams;
 };

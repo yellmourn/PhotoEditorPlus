@@ -1,7 +1,9 @@
 // Developer self-check for layer operations and .psd round trips.
+#include "Filters.h"
 #include "tools/TextTool.h"
 #include <QKeyEvent>
 #include <QDir>
+#include <QElapsedTimer>
 #include "Document.h"
 #include "Layer.h"
 
@@ -37,6 +39,7 @@ int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
+    Filters::installSmartFilterRunner();
     CanvasView::viewOptions().smartGuides = false; // exact positions in these checks
     QTemporaryDir tmp;
 
@@ -934,6 +937,88 @@ int main(int argc, char* argv[])
         Layer* bg = d->root()->children.front().get();
         const QImage out = Adjustments::apply(bg->image, hdr, bg, d);
         CHECK(out.size() == bg->image.size());
+        delete d;
+    }
+
+    // Filters: every filter runs and changes a test pattern; smart filters stay editable and save.
+    {
+        QImage img(64, 48, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 48; ++y)
+            for (int x = 0; x < 64; ++x)
+                img.setPixel(x, y, qRgb((x * 4) & 255, (y * 5) & 255, ((x / 8 + y / 8) % 2) ? 230 : 20));
+        Filters::Context c{QSize(64, 48), QPoint(), Qt::black, Qt::white};
+        QStringList unchanged;
+        QElapsedTimer t;
+        for (const Filters::Def& def : Filters::all()) {
+            QImage w = img.copy();
+            t.start();
+            Filters::run(def.id, w, def.id == "offset" ? QJsonObject{{"h", 5}} : QJsonObject{}, c);
+            if (t.elapsed() > 2000)
+                QTextStream(stdout) << "slow filter " << def.id << " " << t.elapsed() << " ms\n";
+            CHECK(w.size() == img.size());
+            if (w == img)
+                unchanged << def.id;
+        }
+        if (qEnvironmentVariableIsSet("PEP_FILTER_SHEET")) {
+            // Writes every filter's result on the given image to /tmp/fs/<id>.png (visual check).
+            QDir().mkpath("/tmp/fs");
+            const QImage in = QImage(qEnvironmentVariable("PEP_FILTER_SHEET")).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            for (const Filters::Def& def : Filters::all()) {
+                QImage w = in.copy();
+                Filters::run(def.id, w, {}, Filters::Context{in.size(), {}, QColor(30, 30, 30), Qt::white});
+                w.save("/tmp/fs/" + def.id + ".png");
+            }
+        }
+        if (qEnvironmentVariableIsSet("PEP_BENCH")) {
+            QImage big(3000, 2000, QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < big.height(); ++y)
+                for (int x = 0; x < big.width(); ++x)
+                    big.setPixel(x, y, qRgb((x * 7) & 255, (y * 3) & 255, (x ^ y) & 255));
+            for (const Filters::Def& def : Filters::all()) {
+                QImage w = big.copy();
+                t.start();
+                Filters::run(def.id, w, {}, Filters::Context{big.size(), {}, Qt::black, Qt::white});
+                QTextStream(stdout) << def.id << " " << t.elapsed() << " ms\n";
+            }
+        }
+        if (!unchanged.isEmpty())
+            QTextStream(stdout) << "filters with no change: " << unchanged.join(", ") << "\n";
+        CHECK(unchanged.isEmpty());
+        // Gaussian blur keeps a flat colour flat and averages a hard edge.
+        QImage flat(20, 20, QImage::Format_ARGB32_Premultiplied);
+        flat.fill(qRgb(100, 150, 200));
+        Filters::gaussianBlur(flat, 3);
+        CHECK(flat.pixel(10, 10) == qRgb(100, 150, 200));
+        // Normal map of a flat image points straight up (128,128,255).
+        QImage nm = flat.copy();
+        Filters::run("normalMap", nm, {}, c);
+        CHECK(std::abs(qRed(nm.pixel(5, 5)) - 128) <= 1 && qBlue(nm.pixel(5, 5)) == 255);
+
+        Document* d = Document::createBlank(60, 40, Qt::white, 72, "sf");
+        Layer* l = d->addLayer();
+        { QPainter p(&l->image); p.fillRect(20, 10, 20, 20, Qt::black); }
+        QString why;
+        CHECK(SmartObjects::convert(d, l, &why));
+        d->commit("Convert");
+        l = d->activeLayer();
+        auto nd = std::make_shared<SmartObjectData>(*l->smart);
+        nd->filters.append(Filters::smartEntry(*Filters::find("gaussianBlur"), QJsonObject{{"radius", 4}}, Filters::Context{d->size(), {}, Qt::black, Qt::white}));
+        SmartObjects::apply(l, nd, d->size());
+        d->commit("Blur");
+        d->refresh();
+        const int edge = qRed(d->image().pixel(20, 20));
+        CHECK(edge > 40 && edge < 220); // soft edge
+        const QString path = tmp.filePath("sf.psd");
+        CHECK(d->save(path, 90, &why));
+        Document* d2 = Document::load(path, &why);
+        CHECK(d2);
+        if (d2) {
+            Layer* s2 = nullptr;
+            ImageOps::forEachLayer(d2->root(), [&](Layer* x) { if (x->smart) s2 = x; });
+            CHECK(s2 && s2->smart->filters.size() == 1);
+            CHECK(std::abs(qRed(d2->image().pixel(20, 20)) - edge) <= 2);
+            delete d2;
+        }
         delete d;
     }
 
