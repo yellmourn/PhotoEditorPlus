@@ -219,7 +219,7 @@ QWidget* OptionsBar::buildSelectionPage(bool marquee)
         lay->addWidget(new QLabel("Shape:", w));
         auto* shape = new QComboBox(w);
         shape->setFocusPolicy(Qt::NoFocus);
-        shape->addItems({"Rectangle", "Ellipse"});
+        shape->addItems({"Rectangle", "Ellipse", "Single Row", "Single Column"});
         shape->setCurrentIndex(int(m_settings->marqueeShape));
         connect(shape, &QComboBox::currentIndexChanged, this,
                 [this](int i) { m_settings->marqueeShape = MarqueeShape(i); });
@@ -329,6 +329,12 @@ void OptionsBar::setTool(ToolId id)
     m_toolIcon->setPixmap(QIcon(info.iconPath).pixmap(QSize(22, 22), devicePixelRatioF()));
     m_toolIcon->setToolTip(info.name);
     m_stack->setCurrentWidget(page(id));
+}
+
+void OptionsBar::setToolIcon(const QString& iconPath, const QString& name)
+{
+    m_toolIcon->setPixmap(QIcon(iconPath).pixmap(QSize(22, 22), devicePixelRatioF()));
+    m_toolIcon->setToolTip(name);
 }
 
 void OptionsBar::refresh()

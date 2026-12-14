@@ -17,6 +17,7 @@ class OptionsBar : public QToolBar
 public:
     OptionsBar(ToolSettings* settings, QWidget* parent = nullptr);
     void setTool(ToolId id);
+    void setToolIcon(const QString& iconPath, const QString& name);
     void refresh(); // re-read the settings (e.g. after [ or ] changed the brush size)
 
 signals:

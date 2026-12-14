@@ -98,6 +98,10 @@ MainWindow::MainWindow(QWidget* parent)
     addToolBar(Qt::TopToolBarArea, m_optionsBar);
 
     connect(m_toolBox, &ToolBox::toolChanged, this, &MainWindow::onToolChanged);
+    connect(m_toolBox, &ToolBox::variantChosen, this, [this](ToolId id, int variant) {
+        if (id == ToolId::RectMarquee)
+            m_settings.marqueeShape = MarqueeShape(variant);
+    });
     connect(m_optionsBar, &OptionsBar::homeRequested, this, [this] {
         // Toggle between the home screen and the open documents.
         showHome(m_central->currentWidget() == m_tabs);
@@ -1029,6 +1033,9 @@ void MainWindow::onCursorMoved(const QPoint& pos, bool inside)
 void MainWindow::onToolChanged(ToolId id)
 {
     m_optionsBar->setTool(id);
+    const ToolVariant& v = m_toolBox->currentEntry();
+    if (v.id == id)
+        m_optionsBar->setToolIcon(v.iconPath, v.name);
     m_optionsBar->refresh();
     for (int i = 0; i < m_tabs->count(); ++i)
         static_cast<CanvasView*>(m_tabs->widget(i))->setTool(id);

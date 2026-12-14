@@ -24,6 +24,24 @@
         <file>icons/save-preset.svg</file>
         <file>icons/portrait.svg</file>
         <file>icons/landscape.svg</file>
+        <file>icons/color-replace.svg</file>
+        <file>icons/color-sampler.svg</file>
+        <file>icons/crop-perspective.svg</file>
+        <file>icons/eraser-bg.svg</file>
+        <file>icons/eraser-magic.svg</file>
+        <file>icons/lasso-magnetic.svg</file>
+        <file>icons/lasso-polygon.svg</file>
+        <file>icons/marquee-col.svg</file>
+        <file>icons/marquee-ellipse.svg</file>
+        <file>icons/marquee-row.svg</file>
+        <file>icons/mixer-brush.svg</file>
+        <file>icons/note.svg</file>
+        <file>icons/pencil.svg</file>
+        <file>icons/rotate-view.svg</file>
+        <file>icons/ruler.svg</file>
+        <file>icons/slice.svg</file>
+        <file>icons/type-vertical.svg</file>
+        <file>icons/slider-handle.svg</file>
         <file>icons/app.png</file>
     </qresource>
 </RCC>

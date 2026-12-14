@@ -54,6 +54,11 @@ void MarqueeTool::press(const ToolEvent& e)
 
 QRectF MarqueeTool::currentRect() const
 {
+    // Single row / column: a 1-pixel line across the whole image.
+    if (m_settings->marqueeShape == MarqueeShape::SingleRow)
+        return QRectF(0, std::floor(m_end.y()), doc()->width(), 1);
+    if (m_settings->marqueeShape == MarqueeShape::SingleColumn)
+        return QRectF(std::floor(m_end.x()), 0, 1, doc()->height());
     QPointF a = m_start, b = m_end;
     QPointF d = b - a;
     // Shift (pressed after starting) makes a square / circle.
@@ -95,8 +100,9 @@ void MarqueeTool::release(const ToolEvent& e)
     QPainterPath path;
     const bool ellipse = m_settings->marqueeShape == MarqueeShape::Ellipse;
     ellipse ? path.addEllipse(r) : path.addRect(r);
+    const char* names[] = {"Rectangular Marquee", "Elliptical Marquee", "Single Row Marquee", "Single Column Marquee"};
     applySelection(doc(), shapeMask(doc()->size(), path, ellipse && m_settings->antiAlias), m_mode,
-                   m_settings->feather, ellipse ? "Elliptical Marquee" : "Rectangular Marquee");
+                   m_settings->feather, names[int(m_settings->marqueeShape)]);
     updateView();
 }
 

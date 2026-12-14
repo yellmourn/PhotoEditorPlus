@@ -64,11 +64,17 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
 
         m_popup = new QFrame(this, Qt::Popup);
         m_popup->setFrameShape(QFrame::StyledPanel);
-        m_popup->setStyleSheet("QFrame { background: #2b2b2b; border: 1px solid #555; }");
+        m_popup->setObjectName("scrubPopup");
+        m_popup->setStyleSheet("#scrubPopup { background: #323232; border: 1px solid #1a1a1a; }");
         auto* pl = new QVBoxLayout(m_popup);
-        pl->setContentsMargins(10, 8, 10, 8);
+        pl->setContentsMargins(8, 5, 8, 5);
         m_slider = new QSlider(Qt::Horizontal, m_popup);
-        m_slider->setFixedWidth(150);
+        m_slider->setFixedSize(110, 16);
+        // Thin line with a small triangle marker, like the familiar editor's pop-up sliders.
+        m_slider->setStyleSheet("QSlider::groove:horizontal { height: 1px; background: #8a8a8a; margin: 0 4px; }"
+                                "QSlider::handle:horizontal { image: url(:/icons/slider-handle.svg); width: 10px; height: 8px;"
+                                " margin: 0px -5px -8px -5px; background: transparent; border: none; }"
+                                "QSlider::sub-page:horizontal, QSlider::add-page:horizontal { background: transparent; }");
         m_slider->setRange(min, max);
         pl->addWidget(m_slider);
         connect(m_slider, &QSlider::valueChanged, this, [this](int v) { applyValue(v, false); });

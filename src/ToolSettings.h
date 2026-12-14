@@ -11,7 +11,7 @@ struct BrushParams {
 };
 
 enum class SelectionMode { New, Add, Subtract, Intersect };
-enum class MarqueeShape { Rectangle, Ellipse };
+enum class MarqueeShape { Rectangle, Ellipse, SingleRow, SingleColumn };
 enum class GradientShape { Linear, Radial };
 
 struct ToolSettings {
