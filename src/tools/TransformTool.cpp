@@ -4,6 +4,7 @@
 #include "CanvasView.h"
 #include "Document.h"
 #include "Layer.h"
+#include "SmartObject.h"
 
 #include <QKeyEvent>
 #include <QPainter>
@@ -124,6 +125,24 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
         m_nameBefore = l->name;
         const QRect layerRect(l->offset, l->image.size());
 
+        if (l->smart && !l->smart->source.isNull()) {
+            // Smart objects transform their original contents, so nothing is lost.
+            m_selectionBefore = QImage();
+            m_src = l->smart->source;
+            m_srcRect = QRectF(QPointF(0, 0), QSizeF(m_src.size()));
+            m_quad = l->smart->currentQuad(*l);
+            m_quadInitial = m_quad;
+            m_ref = (m_quad[0] + m_quad[1] + m_quad[2] + m_quad[3]) / 4.0;
+            m_lastDirty = QRect(l->offset, l->image.size());
+            m_active = true;
+            m_drag = None;
+            updateView();
+            emit m_view->transformChanged();
+            status("Transforming a smart object: its original pixels are kept, so you can scale it back up later. "
+                   "Enter applies, Esc cancels.");
+            return true;
+        }
+
         if (d->hasSelection()) {
             // Lift the selected pixels, leaving the rest of the layer behind.
             const QRect b = d->selectionBounds().intersected(layerRect);
@@ -175,6 +194,7 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
     }
 
     m_quad = QPolygonF({m_srcRect.topLeft(), m_srcRect.topRight(), m_srcRect.bottomRight(), m_srcRect.bottomLeft()});
+    m_quadInitial = m_quad;
     m_ref = m_srcRect.center();
     m_lastDirty = m_layer ? QRect(m_layer->offset, m_layer->image.size()) : QRect();
     m_active = true;
@@ -238,8 +258,7 @@ void TransformTool::commit()
     if (!m_active)
         return;
     Document* d = doc();
-    const bool changed = m_quad != QPolygonF({m_srcRect.topLeft(), m_srcRect.topRight(), m_srcRect.bottomRight(),
-                                              m_srcRect.bottomLeft()});
+    const bool changed = m_quad != m_quadInitial;
     if (!changed) {
         cancel();
         return;
@@ -278,6 +297,13 @@ void TransformTool::commit()
     if (m_selectionOnly) {
         m_active = false;
         d->setSelection(newSelection, "Transform Selection");
+    } else if (m_layer && m_layer->smart) {
+        m_active = false;
+        auto data = std::make_shared<SmartObjectData>(*m_layer->smart);
+        data->quad = m_quad;
+        SmartObjects::apply(m_layer, data, d->size());
+        d->refresh(m_lastDirty.united(m_layer->bounds()).intersected(QRect(QPoint(0, 0), d->size())));
+        d->commit("Free Transform");
     } else {
         render(true);
         if (!newSelection.isNull())

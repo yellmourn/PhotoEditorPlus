@@ -1,4 +1,8 @@
 #include "PsdFormat.h"
+#include "SmartObject.h"
+#include <QHash>
+#include <QFileInfo>
+#include <QDir>
 #include "Adjustments.h"
 #include "LayerStyle.h"
 #include "PsdDescriptor.h"
@@ -248,6 +252,7 @@ struct LayerRecord {
     QByteArray fillKey, fillData; // fill layer block (SoCo / GdFl / PtFl)
     QByteArray lfx2;              // layer effects
     QByteArray ownLayerJson;      // our own block (pepL): adjustment, fill, style
+    QByteArray soLd, plLd;        // smart object placement
     std::vector<std::vector<uchar>> planes; // decoded, same order as channels
 };
 
@@ -377,6 +382,10 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
                 L.unsupported << "text";
             } else if (key == "SoLd" || key == "PlLd" || key == "SoLE") {
                 L.unsupported << "smart object";
+                if (key == "PlLd")
+                    L.plLd = r.bytes(int(len));
+                else
+                    L.soLd = r.bytes(int(len));
             } else if (key == "pepL") {
                 L.ownLayerJson = r.bytes(int(len));
             } else if (key == "lfx2") {
@@ -436,6 +445,106 @@ const std::vector<uchar>* findPlane(const LayerRecord& L, int id)
         if (L.channels[i].id == id && !L.planes[i].empty())
             return &L.planes[i];
     return nullptr;
+}
+
+// Embedded smart object files of the file being read (global lnk2/lnkD/lnk3 blocks), by unique id.
+struct LinkedFile {
+    QByteArray data;
+    QString name;
+};
+thread_local QHash<QString, LinkedFile> t_linked;
+thread_local QString t_psdFolder; // linked (not embedded) files are looked for next to the PSD
+
+void parseLinkedBlock(const QByteArray& block)
+{
+    PsdDescReader r{block, 0};
+    while (r.pos + 8 <= block.size()) {
+        const quint64 hi = r.u32(), lo = r.u32();
+        const qint64 len = qint64((hi << 32) | lo);
+        const int start = r.pos;
+        if (len <= 0 || start + len > block.size())
+            break;
+        const QByteArray kind = r.bytes(4);
+        const quint32 version = r.u32();
+        const int idLen = [&r] { const QByteArray b1 = r.bytes(1); return b1.isEmpty() ? 0 : int(uchar(b1[0])); }();
+        const QString uid = QString::fromLatin1(r.bytes(idLen));
+        const QString name = r.unicode();
+        r.bytes(8); // file type, creator
+        const quint64 sh = r.u32(), sl = r.u32();
+        const qint64 size = qint64((sh << 32) | sl);
+        const QByteArray hasDesc = r.bytes(1);
+        if (!hasDesc.isEmpty() && hasDesc[0]) {
+            r.u32();
+            r.descriptor();
+        }
+        QByteArray data;
+        if (kind == "liFD") {
+            data = r.bytes(int(std::min<qint64>(size, block.size() - r.pos)));
+        } else if (kind == "liFE" && r.ok) {
+            r.u32();
+            r.descriptor();
+            if (version > 3)
+                r.bytes(4 + 4 + 8);
+            r.bytes(8);
+            if (version > 2)
+                data = r.bytes(int(std::min<qint64>(size, block.size() - r.pos)));
+        }
+        if (!uid.isEmpty() && (!data.isEmpty() || kind == "liFE"))
+            t_linked.insert(uid, {data, name});
+        r.ok = true;
+        r.pos = int(start + len);
+        while (r.pos % 4)
+            ++r.pos;
+    }
+}
+
+// Smart object placement from Photoshop's SoLd / PlLd blocks.
+bool smartFromPsd(const LayerRecord& L, Layer* layer)
+{
+    QString uid;
+    QVariantList trnf;
+    if (!L.soLd.isEmpty()) {
+        PsdDescReader r{L.soLd, 0};
+        r.bytes(4);
+        r.u32();
+        r.u32();
+        const QVariantMap m = r.descriptor();
+        uid = m.value("Idnt").toString();
+        trnf = m.value("Trnf").toList();
+    }
+    if ((uid.isEmpty() || trnf.size() != 8) && !L.plLd.isEmpty()) {
+        PsdDescReader r{L.plLd, 0};
+        r.bytes(4);
+        r.u32();
+        const int n = [&r] { const QByteArray b1 = r.bytes(1); return b1.isEmpty() ? 0 : int(uchar(b1[0])); }();
+        uid = QString::fromLatin1(r.bytes(n));
+        r.bytes(16);
+        trnf.clear();
+        for (int i = 0; i < 8; ++i)
+            trnf << r.f64();
+    }
+    if (uid.isEmpty() || trnf.size() != 8 || !t_linked.contains(uid))
+        return false;
+    LinkedFile f = t_linked[uid];
+    if (f.data.isEmpty()) {
+        // A linked file: use it if it sits next to the PSD. Its contents get embedded.
+        QFile lf(QDir(t_psdFolder).filePath(f.name));
+        if (!lf.open(QIODevice::ReadOnly))
+            return false;
+        f.data = lf.readAll();
+    }
+    auto d = std::make_shared<SmartObjectData>();
+    d->uid = uid;
+    d->fileName = f.name;
+    d->contents = f.data;
+    d->source = SmartObjects::decode(f.data, f.name);
+    if (d->source.isNull())
+        return false;
+    for (int i = 0; i < 4; ++i)
+        d->quad << QPointF(trnf[i * 2].toDouble(), trnf[i * 2 + 1].toDouble());
+    d->renderedOffset = layer->offset;
+    layer->smart = d;
+    return true;
 }
 
 // Adjustment, fill and effects blocks: our own JSON first, then Photoshop's own blocks.
@@ -507,6 +616,14 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         layer->image = QImage();
         left.removeAll("fill");
         left.removeAll("vector"); // the vector mask shape stays in the pixel mask we read
+    }
+    if (own.contains("smart")) {
+        if (auto sd = SmartObjects::fromJson(own.value("smart").toObject())) {
+            layer->smart = sd;
+            left.removeAll("smart object");
+        }
+    } else if ((!L.soLd.isEmpty() || !L.plLd.isEmpty()) && smartFromPsd(L, layer)) {
+        left.removeAll("smart object");
     }
     if (own.contains("style")) {
         layer->style = std::make_shared<LayerStyle>(LayerStyle::fromJson(own.value("style").toObject()));
@@ -595,7 +712,7 @@ LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
     }
     if (L.unsupported.contains("text") && !layer->text)
         notes << "text (kept as pixels)";
-    if (L.unsupported.contains("smart object"))
+    if (left.contains("smart object"))
         notes << "smart object (kept as pixels)";
     if ((left.contains("vector") || left.contains("fill")) && hasPixels
         && !L.unsupported.contains("text") && !layer->text)
@@ -841,6 +958,8 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 }
                 o.fillData = dw.d;
             }
+            if (l.smart)
+                own["smart"] = SmartObjects::toJson(*l.smart);
             if (l.style) {
                 own["style"] = l.style->toJson();
                 o.lfx2 = LayerStyles::toPsd(*l.style);
@@ -932,6 +1051,21 @@ namespace Psd {
 
 Document* read(const QString& path, QString* errorMessage, QObject* parent)
 {
+    // Smart object contents can be PSD files themselves: keep the outer file's table.
+    struct LinkedScope {
+        QHash<QString, LinkedFile> saved;
+        QString savedFolder;
+        LinkedScope(const QString& folder) : saved(t_linked), savedFolder(t_psdFolder)
+        {
+            t_linked.clear();
+            t_psdFolder = folder;
+        }
+        ~LinkedScope()
+        {
+            t_linked = saved;
+            t_psdFolder = savedFolder;
+        }
+    } linkedScope(QFileInfo(path).absolutePath());
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         if (errorMessage)
@@ -1021,7 +1155,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 r.skip(gmLen);
             }
             // 16/32-bit documents keep their layers in a tagged block here.
-            while (records.empty() && r.pos() + 12 <= lmEnd) {
+            while (r.pos() + 12 <= lmEnd) {
                 if (!r.peekSignature()) {
                     r.skip(1);
                     continue;
@@ -1032,8 +1166,10 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 const qint64 blockEnd = r.pos() + len;
                 if (blockEnd > lmEnd)
                     break;
-                if (key == "Lr16" || key == "Lr32" || key == "Layr")
+                if ((key == "Lr16" || key == "Lr32" || key == "Layr") && records.empty())
                     parseLayerInfo(r, ctx, blockEnd, records, mergedAlpha);
+                else if (key == "lnk2" || key == "lnkD" || key == "lnk3" || key == "lnkE")
+                    parseLinkedBlock(r.bytes(int(len)));
                 r.seek(blockEnd);
             }
         }
@@ -1113,7 +1249,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                                 "displayed yet, so the image may look different from the original. They are "
                                 "marked in orange in the Layers panel.";
             if (flattened)
-                ctx.warnings << "Text, shape and smart object layers open as ordinary pixel layers. They look "
+                ctx.warnings << "Some shape layers, and smart objects whose linked file couldn't be found, open as ordinary pixel layers. They look "
                                 "right, but can't be edited as text or shapes yet.";
             if (hidden || flattened)
                 ctx.warnings << "Saving over this file will keep its layers but not those special features. "

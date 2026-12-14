@@ -15,6 +15,9 @@ class Layer;
 // Image-wide and pixel operations used by menus and tools.
 namespace ImageOps {
 
+// Calls fn for every layer under l (depth first, bottom to top).
+void forEachLayer(Layer* l, const std::function<void(Layer*)>& fn);
+
 // ---- painting helpers (layer must cover the canvas)
 void fillLayer(Layer* layer, const QImage& docMask, const QColor& color, double opacity, Document* doc);
 void drawOverLayer(Layer* layer, const QImage& docImage, double opacity, Document* doc);

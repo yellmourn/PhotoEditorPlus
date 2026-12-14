@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "LayerAlign.h"
 
 #include "dialogs/PreferencesDialog.h"
 #include "dialogs/GuideLayoutDialog.h"
@@ -131,6 +132,7 @@ MainWindow::MainWindow(QWidget* parent)
         if (id == ToolId::Type)
             m_settings.typeVariant = variant;
     });
+    connect(m_optionsBar, &OptionsBar::alignRequested, this, [this](int what) { alignLayers(what); });
     connect(m_optionsBar, &OptionsBar::homeRequested, this, [this] {
         // Toggle between the home screen and the open documents.
         showHome(m_central->currentWidget() == m_tabs);
@@ -424,6 +426,8 @@ void MainWindow::createMenus()
     file->addAction("&Open…", QKeySequence::Open, this, &MainWindow::openDialog);
     m_recentMenu = file->addMenu("Open &Recent");
     file->addSeparator();
+    docAction(file->addAction("Place Em&bedded…", this, [this] { placeEmbedded(); }));
+    file->addSeparator();
     docAction(file->addAction("&Close", QKeySequence("Ctrl+W"), this, [this] { closeTab(m_tabs->currentIndex()); }));
     docAction(file->addAction("Close A&ll", QKeySequence("Alt+Ctrl+W"), this, [this] { closeAll(); }));
     file->addSeparator();
@@ -597,7 +601,7 @@ void MainWindow::createMenus()
     m_layerActions.duplicate = layerAction(layer, "Duplicate Layer", QKeySequence("Ctrl+J"),
                                            [](Document* d) { d->duplicateLayer(d->activeLayer()); });
     m_layerActions.remove = layerAction(layer, "Delete Layer", QKeySequence(),
-                                        [](Document* d) { d->deleteLayer(d->activeLayer()); });
+                                        [](Document* d) { d->deleteSelectedLayers(); });
     layerAction(layer, "Rename Layer…", QKeySequence(), [this](Document* d) {
         Layer* l = d->activeLayer();
         if (!l)
@@ -609,17 +613,40 @@ void MainWindow::createMenus()
     });
     layer->addSeparator();
     m_layerActions.group = layerAction(layer, "Group Layers", QKeySequence("Ctrl+G"),
-                                       [](Document* d) { d->groupLayers(d->activeLayer()); });
+                                       [](Document* d) { d->groupSelectedLayers(); });
     m_layerActions.clip = layerAction(layer, "Create/Release Clipping Mask", QKeySequence("Alt+Ctrl+G"), [](Document* d) {
         if (Layer* l = d->activeLayer())
             d->setLayerClipped(l, !l->clipped);
     });
     QMenu* arrange = layer->addMenu("Arrange");
+    {
+        QMenu* align = layer->addMenu("Align");
+        QMenu* dist = layer->addMenu("Distribute");
+        const char* an[6] = {"Left Edges", "Horizontal Centers", "Right Edges", "Top Edges", "Vertical Centers", "Bottom Edges"};
+        const LayerAlign::Edge ae[6] = {LayerAlign::Edge::Left, LayerAlign::Edge::HCenter, LayerAlign::Edge::Right,
+                                        LayerAlign::Edge::Top, LayerAlign::Edge::VCenter, LayerAlign::Edge::Bottom};
+        for (int i = 0; i < 6; ++i) {
+            const LayerAlign::Edge e = ae[i];
+            docAction(align->addAction(an[i], this, [this, e] { alignLayers(int(e)); }));
+            if (i == 2)
+                align->addSeparator();
+        }
+        const char* dn[8] = {"Left Edges", "Horizontal Centers", "Right Edges", "Top Edges", "Vertical Centers",
+                             "Bottom Edges", "Horizontally (equal spacing)", "Vertically (equal spacing)"};
+        for (int i = 0; i < 8; ++i) {
+            docAction(dist->addAction(dn[i], this, [this, i] { alignLayers(6 + i); }));
+            if (i == 2 || i == 5)
+                dist->addSeparator();
+        }
+    }
     layerAction(arrange, "Bring Forward", QKeySequence("Ctrl+]"), [](Document* d) { d->raiseLayer(d->activeLayer()); });
     layerAction(arrange, "Send Backward", QKeySequence("Ctrl+["), [](Document* d) { d->lowerLayer(d->activeLayer()); });
     layer->addSeparator();
     m_layerActions.mergeDown = layerAction(layer, "Merge Down", QKeySequence("Ctrl+E"),
-                                           [](Document* d) { d->mergeDown(d->activeLayer()); });
+                                           [](Document* d) {
+        // Several selected layers: Merge Layers; otherwise Merge Down.
+        d->selectedLayers().size() > 1 ? (void)d->mergeSelectedLayers() : (void)d->mergeDown(d->activeLayer());
+    });
     layerAction(layer, "Merge Visible", QKeySequence("Shift+Ctrl+E"), [](Document* d) { d->mergeVisible(); });
     m_layerActions.flatten = layerAction(layer, "Flatten Image", QKeySequence(), [](Document* d) { d->flatten(); });
     layer->addSeparator();
@@ -979,6 +1006,7 @@ bool MainWindow::saveDocument(CanvasView* view)
     }
     statusBar()->showMessage(QString("Saved %1").arg(doc->displayName()), 3000);
     updateTabTitle(view);
+    smartContentsSaved(doc);
     return true;
 }
 

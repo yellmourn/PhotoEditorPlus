@@ -10,6 +10,10 @@
 #include "ToolSettings.h"
 #include "tools/TransformTool.h"
 #include "SelectOps.h"
+#include "SmartObject.h"
+#include "LayerAlign.h"
+#include "SmartGuides.h"
+#include <algorithm>
 #include "tools/Tool.h"
 
 #include <QApplication>
@@ -577,6 +581,89 @@ int main(int argc, char* argv[])
         CHECK(td.paragraphCount() == 2 && td.paras.size() == 2);
         td.remove(1, 3);
         CHECK(td.text == "ad" && td.paras.size() == 1);
+        delete d;
+    }
+
+    // Smart objects: scaling down and back up keeps the original pixels.
+    {
+        Document* d = Document::createBlank(100, 80, Qt::white, 72, "so");
+        Layer* l = d->addLayer();
+        {
+            QPainter p(&l->image);
+            for (int i = 0; i < 40; ++i)
+                p.fillRect(20 + i, 20, 1, 40, (i % 2) ? Qt::black : Qt::red);
+        }
+        d->refresh();
+        const QImage before = d->image().copy();
+        QString why;
+        CHECK(SmartObjects::convert(d, l, &why));
+        d->commit("Convert");
+        l = d->activeLayer();
+        CHECK(l && l->smart && l->smart->contents.startsWith("8BPS"));
+        CHECK(d->image() == before);
+        auto shrink = [&](double f) {
+            auto nd = std::make_shared<SmartObjectData>(*l->smart);
+            const QPolygonF q = l->smart->currentQuad(*l);
+            const QPointF c = (q[0] + q[1] + q[2] + q[3]) / 4.0;
+            for (QPointF& p : nd->quad)
+                p = c + (p - c) * f;
+            SmartObjects::apply(l, nd, d->size());
+            d->refresh();
+        };
+        shrink(0.1);
+        shrink(10.0);
+        int diff = 0;
+        for (int y = 0; y < 80; ++y)
+            for (int x = 0; x < 100; ++x)
+                diff = std::max(diff, std::abs(qRed(d->image().pixel(x, y)) - qRed(before.pixel(x, y))));
+        CHECK(diff <= 2);
+        // Moving with the Move tool (offset change) moves the object.
+        l->offset += QPoint(5, 0);
+        SmartObjects::refresh(l, d->size());
+        d->refresh();
+        CHECK(qRed(d->image().pixel(25, 40)) == 255 && qGreen(d->image().pixel(25, 40)) == 0);
+        // Save and load keeps it a smart object.
+        const QString path = tmp.filePath("so.psd");
+        CHECK(d->save(path, 90, &why));
+        Document* d2 = Document::load(path, &why);
+        CHECK(d2 && d2->activeLayer());
+        bool found = false;
+        ImageOps::forEachLayer(d2->root(), [&](Layer* x) { if (x->smart) found = true; });
+        CHECK(found);
+        delete d2;
+        delete d;
+    }
+
+    // Several selected layers: align, distribute, group, merge.
+    {
+        Document* d = Document::createBlank(200, 100, Qt::white, 72, "al");
+        std::vector<Layer*> ls;
+        for (int i = 0; i < 3; ++i) {
+            Layer* l = d->addLayer();
+            QPainter p(&l->image);
+            p.fillRect(10 + i * 30 + i * i * 10, 10 + i * 20, 10, 10, Qt::black);
+            ls.push_back(l);
+        }
+        d->refresh();
+        d->setActiveLayer(ls[2]);
+        d->setSelectedLayers(ls);
+        CHECK(d->selectedLayers().size() == 3);
+        CHECK(LayerAlign::align(d, LayerAlign::Edge::Top));
+        for (Layer* l : d->selectedLayers())
+            CHECK(SmartGuides::contentRect(l).top() == 10);
+        CHECK(LayerAlign::distribute(d, LayerAlign::Spread::Lefts));
+        std::vector<int> lefts;
+        for (Layer* l : d->selectedLayers())
+            lefts.push_back(SmartGuides::contentRect(l).left());
+        std::sort(lefts.begin(), lefts.end());
+        CHECK(lefts.size() == 3 && std::abs((lefts[1] - lefts[0]) - (lefts[2] - lefts[1])) <= 1);
+        Layer* g = d->groupSelectedLayers();
+        CHECK(g && g->isGroup && g->children.size() == 3);
+        d->undo();
+        CHECK(d->layerCount() == 4);
+        // Changing the active layer some other way drops the extra selection.
+        d->setActiveLayer(d->root()->children.front().get());
+        CHECK(d->selectedLayers().size() == 1);
         delete d;
     }
 

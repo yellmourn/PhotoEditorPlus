@@ -127,5 +127,7 @@ struct ToolSettings {
     bool patternAligned = true;
 
     bool cropDeletePixels = true;
+    bool moveAutoSelect = false;   // Move tool: click picks the layer under the cursor (Ctrl flips it)
+    bool moveShowTransform = false;
     int sampleRadius = 0;
 };

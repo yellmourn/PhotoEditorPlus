@@ -5,6 +5,7 @@
 
 #include <QPoint>
 #include <QRect>
+#include <vector>
 
 class MoveTool : public Tool
 {
@@ -29,6 +30,7 @@ private:
     QPointF m_start;
     QPoint m_applied;            // delta currently applied
     Layer* m_layer = nullptr;
+    std::vector<Layer*> m_others; // other selected layers moving along
     // Moving selected pixels
     bool m_floating = false;
     QImage m_base;               // layer pixels with the selection cut out

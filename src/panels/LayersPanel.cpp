@@ -8,6 +8,7 @@
 #include <QGuiApplication>
 #include <QApplication>
 #include <functional>
+#include <algorithm>
 
 #include <QComboBox>
 #include <QDropEvent>
@@ -230,7 +231,7 @@ LayersPanel::LayersPanel(QWidget* parent)
     m_tree->setIndentation(14);
     m_tree->setIconSize(QSize(kThumb, kThumb));
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection); // Ctrl/Shift-click selects several
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Fixed);
     m_tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
@@ -346,6 +347,21 @@ LayersPanel::LayersPanel(QWidget* parent)
         if (m_updating || !m_doc)
             return;
         m_doc->setActiveLayer(layerFor(item));
+    });
+    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, [this] {
+        if (m_updating || !m_doc)
+            return;
+        std::vector<Layer*> sel;
+        for (QTreeWidgetItem* it : m_tree->selectedItems())
+            if (Layer* l = layerFor(it))
+                sel.push_back(l);
+        // Clicking away from the active layer (Ctrl-click to unselect it) makes another selected one active.
+        if (!sel.empty() && std::find(sel.begin(), sel.end(), m_doc->activeLayer()) == sel.end()) {
+            m_updating = true;
+            m_doc->setActiveLayer(sel.back());
+            m_updating = false;
+        }
+        m_doc->setSelectedLayers(sel);
     });
     connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
         if (!m_doc)
@@ -489,7 +505,7 @@ void LayersPanel::setDocument(Document* doc)
                 return;
             m_updating = true;
             for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
-                if (layerFor(*it) == m_doc->activeLayer())
+                if (layerFor(*it) == m_doc->activeLayer() && m_tree->currentItem() != *it)
                     m_tree->setCurrentItem(*it);
             m_updating = false;
             m_lastActive = m_doc->activeLayer();
@@ -565,6 +581,23 @@ QPixmap LayersPanel::thumbnail(const Layer& layer) const
     p.setClipping(false);
     p.setPen(QColor(0x14, 0x14, 0x14));
     p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
+    if (layer.smart) {
+        // Smart object badge: a small page with a folded corner, bottom right.
+        const QRectF b(kThumb - 12, kThumb - 12, 10, 10);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(0x20, 0x20, 0x20), 1));
+        p.setBrush(QColor(0xf0, 0xf0, 0xf0));
+        p.drawRect(b);
+        QPainterPath page;
+        page.moveTo(b.left() + 2.5, b.top() + 2);
+        page.lineTo(b.left() + 6, b.top() + 2);
+        page.lineTo(b.left() + 7.5, b.top() + 3.5);
+        page.lineTo(b.left() + 7.5, b.bottom() - 2);
+        page.lineTo(b.left() + 2.5, b.bottom() - 2);
+        page.closeSubpath();
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(page);
+    }
     return pm;
 }
 
@@ -708,6 +741,10 @@ void LayersPanel::rebuild()
     m_tree->clear();
     if (m_doc)
         addItems(m_doc->root(), nullptr);
+    if (m_doc)
+        for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
+            if (m_doc->isLayerSelected(layerFor(*it)))
+                (*it)->setSelected(true);
     m_updating = false;
     Layer* active = m_doc ? m_doc->activeLayer() : nullptr;
     m_tree->doItemsLayout(); // make sure the scroll range is up to date

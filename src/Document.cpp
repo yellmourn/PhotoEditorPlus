@@ -485,6 +485,12 @@ Layer* Document::mergeDown(Layer* layer)
     below->opacity = 255;
     below->fillOpacity = 255;
     below->mask = LayerMask();
+    // The result is plain pixels: effects, type, smart object and fill content are baked in.
+    below->text.reset();
+    below->smart.reset();
+    below->style.reset();
+    below->adjustment.reset();
+    below->fill.reset();
     layer->parent->takeChild(layer);
     m_active = below;
     structureChanged("Merge Down");
@@ -819,4 +825,130 @@ void Document::jumpToHistory(int index)
     m_historyIndex = index;
     restoreState(m_history[size_t(index)]);
     emit historyChanged();
+}
+
+// ------------------------------------------------------------------ multiple selected layers
+
+std::vector<Layer*> Document::selectedLayers() const
+{
+    std::vector<Layer*> out;
+    const bool extrasValid = m_active && m_extraFor == m_active->id();
+    std::function<void(Layer*)> walk = [&](Layer* g) {
+        for (const auto& c : g->children) {
+            if (c.get() == m_active
+                || (extrasValid && std::find(m_extraSelected.begin(), m_extraSelected.end(), c->id()) != m_extraSelected.end()))
+                out.push_back(c.get());
+            walk(c.get());
+        }
+    };
+    walk(m_root.get());
+    return out;
+}
+
+void Document::setSelectedLayers(const std::vector<Layer*>& layers)
+{
+    m_extraSelected.clear();
+    for (Layer* l : layers)
+        if (l && l != m_active)
+            m_extraSelected.push_back(l->id());
+    m_extraFor = m_active ? m_active->id() : 0;
+    emit layerSelectionChanged();
+}
+
+bool Document::isLayerSelected(const Layer* layer) const
+{
+    if (!layer)
+        return false;
+    if (layer == m_active)
+        return true;
+    return m_active && m_extraFor == m_active->id()
+           && std::find(m_extraSelected.begin(), m_extraSelected.end(), layer->id()) != m_extraSelected.end();
+}
+
+namespace {
+// Drops layers whose parent group is also in the list.
+std::vector<Layer*> topLevelOnly(const std::vector<Layer*>& in)
+{
+    std::vector<Layer*> out;
+    for (Layer* l : in) {
+        bool inside = false;
+        for (Layer* o : in)
+            if (o != l && o->isAncestorOf(l))
+                inside = true;
+        if (!inside)
+            out.push_back(l);
+    }
+    return out;
+}
+} // namespace
+
+void Document::deleteSelectedLayers()
+{
+    std::vector<Layer*> sel = topLevelOnly(selectedLayers());
+    if (sel.size() <= 1) {
+        deleteLayer(m_active);
+        return;
+    }
+    if (int(sel.size()) >= layerCount())
+        sel.pop_back(); // keep one layer
+    Layer* parent = sel.front()->parent;
+    const int index = sel.front()->indexInParent();
+    for (Layer* l : sel)
+        l->parent->takeChild(l);
+    m_active = nullptr;
+    if (parent && !parent->children.empty())
+        m_active = parent->children[size_t(std::clamp(index - 1, 0, int(parent->children.size()) - 1))].get();
+    if (!m_active && !m_root->children.empty())
+        m_active = m_root->children.back().get();
+    m_extraSelected.clear();
+    structureChanged("Delete Layers");
+    emit activeLayerChanged(m_active);
+}
+
+Layer* Document::groupSelectedLayers()
+{
+    std::vector<Layer*> sel = topLevelOnly(selectedLayers());
+    sel.erase(std::remove_if(sel.begin(), sel.end(), [](Layer* l) { return l->isBackground; }), sel.end());
+    if (sel.size() <= 1)
+        return groupLayers(sel.empty() ? m_active : sel.front());
+    // The group goes where the top-most selected layer was.
+    Layer* top = sel.back();
+    Layer* parent = top->parent;
+    auto group = Layer::createGroup(nextLayerName("Group"));
+    parent->addChild(group, top->indexInParent() + 1);
+    for (Layer* l : sel) {
+        LayerPtr taken = l->parent->takeChild(l);
+        group->addChild(taken);
+    }
+    m_active = group.get();
+    m_extraSelected.clear();
+    structureChanged("Group Layers");
+    emit activeLayerChanged(m_active);
+    return group.get();
+}
+
+Layer* Document::mergeSelectedLayers()
+{
+    std::vector<Layer*> sel = topLevelOnly(selectedLayers());
+    if (sel.size() <= 1)
+        return mergeDown(m_active);
+    auto temp = Layer::createGroup("temp");
+    temp->blend = BlendMode::Normal;
+    for (Layer* l : sel) {
+        LayerPtr c = l->clone();
+        c->visible = l->visible;
+        temp->addChild(c);
+    }
+    QImage merged = Compositor::render(*temp, m_size);
+    Layer* top = sel.back();
+    Layer* parent = top->parent;
+    auto layer = Layer::createPixelLayer(top->name, merged);
+    parent->addChild(layer, top->indexInParent() + 1);
+    for (Layer* l : sel)
+        l->parent->takeChild(l);
+    m_active = layer.get();
+    m_extraSelected.clear();
+    structureChanged("Merge Layers");
+    emit activeLayerChanged(m_active);
+    return layer.get();
 }

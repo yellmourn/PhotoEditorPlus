@@ -1,3 +1,13 @@
+#include "LayerAlign.h"
+#include <QSettings>
+#include <QFileInfo>
+#include <QFile>
+#include <QDir>
+#include <QUuid>
+#include <QFileDialog>
+#include "ImageOps.h"
+#include "tools/TransformTool.h"
+#include "SmartObject.h"
 // Layer features of the main window: adjustments, adjustment and fill layers, layer
 // styles, masks, rasterizing, and the Properties panel.
 #include "MainWindow.h"
@@ -54,6 +64,7 @@ void MainWindow::createLayerDocks(const std::function<QDockWidget*(const QString
         if (v)
             addLayerMask(v->document()->hasSelection() ? 2 : 0);
     });
+    connect(m_properties, &PropertiesPanel::smartObjectEditRequested, this, [this] { editSmartContents(); });
     connect(m_layers, &LayersPanel::propertiesRequested, this, [this] {
         m_propertiesDock->show();
         m_propertiesDock->raise();
@@ -410,9 +421,217 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     }));
     layer->insertMenu(before, mask);
 
+    // Smart Objects
+    auto* smart = new QMenu("Smart Objects", layer);
+    doc(smart->addAction("Convert to Smart Object", this, [this] { smartObjectAction(0); }));
+    smart->addSeparator();
+    doc(smart->addAction("New Smart Object via Copy", this, [this] { smartObjectAction(1); }));
+    doc(smart->addAction("Edit Contents", this, [this] { editSmartContents(); }));
+    doc(smart->addAction("Replace Contents…", this, [this] { smartObjectAction(2); }));
+    doc(smart->addAction("Export Contents…", this, [this] { smartObjectAction(3); }));
+    doc(smart->addAction("Reset Transform", this, [this] { smartObjectAction(4); }));
+    smart->addSeparator();
+    doc(smart->addAction("Rasterize", this, [this] { rasterizeLayer(2); }));
+    layer->insertMenu(rasterize->menuAction(), smart);
+
     rasterize->addAction("Fill Content", this, [this] { rasterizeLayer(0); });
     rasterize->addAction("Layer Style", this, [this] { rasterizeLayer(1); });
     rasterize->addAction("Smart Object", this, [this] { rasterizeLayer(2); });
     rasterize->addSeparator();
     rasterize->addAction("Layer", this, [this] { rasterizeLayer(3); });
+}
+
+// ------------------------------------------------------------------ smart objects
+
+void MainWindow::placeEmbedded()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    QSettings st;
+    const QString path = QFileDialog::getOpenFileName(this, "Place Embedded", st.value("lastDir").toString(),
+        "Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp);;All files (*)");
+    if (path.isEmpty())
+        return;
+    v->finishTool();
+    QString why;
+    if (!SmartObjects::placeFile(v->document(), path, &why)) {
+        QMessageBox::warning(this, "Place Embedded", "Could not place the file.\n\n" + why);
+        return;
+    }
+    // Like the familiar editor, a placed file starts in Free Transform.
+    startTransform(0, false);
+}
+
+void MainWindow::smartObjectAction(int what)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    if (!l)
+        return;
+    QString why;
+    switch (what) {
+    case 0:
+        if (!SmartObjects::convert(d, l, &why)) {
+            statusBar()->showMessage(why, 5000);
+            return;
+        }
+        d->commit("Convert to Smart Object");
+        break;
+    case 1: {
+        if (!l->smart) {
+            statusBar()->showMessage("Select a smart object first.", 4000);
+            return;
+        }
+        LayerPtr copy = l->clone();
+        auto data = std::make_shared<SmartObjectData>(*l->smart);
+        data->uid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        copy->smart = data;
+        copy->name = l->name + " copy";
+        d->insertLayer(copy);
+        d->commit("New Smart Object via Copy");
+        break;
+    }
+    case 2: {
+        if (!l->smart) {
+            statusBar()->showMessage("Select a smart object first.", 4000);
+            return;
+        }
+        QSettings st;
+        const QString path = QFileDialog::getOpenFileName(this, "Replace Contents", st.value("lastDir").toString(),
+            "Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp);;All files (*)");
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly))
+            return;
+        const QString uid = l->smart->uid;
+        auto base = SmartObjects::withContents(*l->smart, f.readAll(), QFileInfo(path).fileName(), false);
+        if (!base) {
+            QMessageBox::warning(this, "Replace Contents", "That file could not be read as an image.");
+            return;
+        }
+        ImageOps::forEachLayer(d->root(), [&](Layer* o) {
+            if (o->smart && o->smart->uid == uid) {
+                auto nd = SmartObjects::withContents(*o->smart, base->contents, base->fileName, false);
+                if (nd) {
+                    nd->quad = o == l ? base->quad : nd->quad;
+                    SmartObjects::apply(o, nd, d->size());
+                }
+            }
+        });
+        d->commit("Replace Contents");
+        break;
+    }
+    case 3: {
+        if (!l->smart) {
+            statusBar()->showMessage("Select a smart object first.", 4000);
+            return;
+        }
+        QString name = l->smart->fileName;
+        if (l->smart->contents.startsWith("8BPS"))
+            name = QFileInfo(name).completeBaseName() + ".psd";
+        const QString path = QFileDialog::getSaveFileName(this, "Export Contents",
+            QDir(QSettings().value("lastSaveDir").toString()).filePath(name));
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(l->smart->contents) < 0)
+            QMessageBox::warning(this, "Export Contents", "Could not write the file.\n\n" + f.errorString());
+        return;
+    }
+    case 4: {
+        if (!l->smart)
+            return;
+        auto nd = std::make_shared<SmartObjectData>(*l->smart);
+        const QPolygonF q = l->smart->currentQuad(*l);
+        const QPointF c = (q[0] + q[1] + q[2] + q[3]) / 4.0;
+        const QSizeF s = nd->source.size();
+        const QPointF tl = c - QPointF(s.width() / 2, s.height() / 2);
+        nd->quad = QPolygonF({tl, tl + QPointF(s.width(), 0), tl + QPointF(s.width(), s.height()), tl + QPointF(0, s.height())});
+        SmartObjects::apply(l, nd, d->size());
+        d->commit("Reset Transform");
+        break;
+    }
+    }
+}
+
+void MainWindow::editSmartContents()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    if (!l || !l->smart) {
+        statusBar()->showMessage("Select a smart object layer to edit its contents.", 4000);
+        return;
+    }
+    const QString path = SmartObjects::writeContentsFile(*l->smart);
+    if (path.isEmpty()) {
+        QMessageBox::warning(this, "Edit Contents", "Could not open the contents.");
+        return;
+    }
+    m_smartLinks.insert(QFileInfo(path).absoluteFilePath(), {d, l->smart->uid});
+    if (openFile(path))
+        statusBar()->showMessage("Edit the contents, then Save (Ctrl+S) to update the smart object.", 8000);
+}
+
+void MainWindow::smartContentsSaved(Document* saved)
+{
+    const QString key = QFileInfo(saved->filePath()).absoluteFilePath();
+    auto it = m_smartLinks.find(key);
+    if (it == m_smartLinks.end())
+        return;
+    Document* parent = it->parent;
+    if (!parent) {
+        m_smartLinks.erase(it);
+        return;
+    }
+    QFile f(key);
+    if (!f.open(QIODevice::ReadOnly))
+        return;
+    const QByteArray bytes = f.readAll();
+    const QString uid = it->uid;
+    bool any = false;
+    ImageOps::forEachLayer(parent->root(), [&](Layer* o) {
+        if (o->smart && o->smart->uid == uid) {
+            auto nd = SmartObjects::withContents(*o->smart, bytes, QString(), false);
+            if (nd) {
+                nd->quad = SmartObjects::withContents(*o->smart, bytes, QString(), false)->quad;
+                // Moves since the last render are kept.
+                const QPoint delta = o->offset - o->smart->renderedOffset;
+                nd->quad.translate(delta);
+                SmartObjects::apply(o, nd, parent->size());
+                any = true;
+            }
+        }
+    });
+    if (any) {
+        parent->refresh(QRect(QPoint(0, 0), parent->size()));
+        parent->commit("Edit Contents");
+        statusBar()->showMessage("The smart object was updated.", 4000);
+    }
+}
+
+void MainWindow::alignLayers(int what)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    bool ok;
+    if (what < 6)
+        ok = LayerAlign::align(d, LayerAlign::Edge(what));
+    else
+        ok = LayerAlign::distribute(d, LayerAlign::Spread(what - 6));
+    if (!ok)
+        statusBar()->showMessage(what < 6 ? "Nothing to align: select layers in the Layers panel (Ctrl-click for several), "
+                                            "or make a selection to align one layer to it."
+                                          : "Select three or more layers (Ctrl-click in the Layers panel) to distribute them.", 6000);
 }

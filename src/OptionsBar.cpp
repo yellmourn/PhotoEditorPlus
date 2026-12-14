@@ -7,6 +7,7 @@
 #include "ToolSettings.h"
 
 #include <QTimer>
+#include <QPainter>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -436,8 +437,79 @@ QWidget* OptionsBar::buildMovePage()
 {
     auto* w = new QWidget(this);
     auto* lay = rowLayout(w);
-    lay->addWidget(hintLabel("Drag to move the selected layer, or the selected pixels if there is a selection. "
-                             "Arrow keys nudge by 1 px (Shift: 10 px).", w));
+    lay->addWidget(boolControl(w, "Auto-Select", &m_settings->moveAutoSelect, m_refreshers));
+    w->findChildren<QCheckBox*>().last()->setToolTip("Click picks the top layer under the cursor. "
+                                                     "Hold Ctrl to do this just once when Auto-Select is off.");
+    auto sep = [w, lay] {
+        auto* f = new QFrame(w);
+        f->setFrameShape(QFrame::VLine);
+        f->setStyleSheet("color: #555;");
+        lay->addWidget(f);
+    };
+    sep();
+    // Align / distribute buttons with small drawn icons.
+    auto icon = [](int what) {
+        QPixmap pm(20, 20);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        const QColor c(0xd8, 0xd8, 0xd8);
+        p.setPen(QPen(c, 1));
+        const bool vertical = (what % 6) < 3 ? false : true; // edges along x (left..right) or y
+        const int k = what % 3;
+        if (what < 6) {
+            // Two bars lined up against a line.
+            if (!vertical) {
+                const int x = k == 0 ? 3 : k == 1 ? 10 : 17;
+                p.drawLine(x, 2, x, 18);
+                p.fillRect(k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, 4, c);
+                p.fillRect(k == 0 ? 4 : k == 1 ? 7 : 11, 12, 6, 4, c);
+            } else {
+                const int y = k == 0 ? 3 : k == 1 ? 10 : 17;
+                p.drawLine(2, y, 18, y);
+                p.fillRect(4, k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, c);
+                p.fillRect(12, k == 0 ? 4 : k == 1 ? 7 : 11, 4, 6, c);
+            }
+        } else if (what < 12) {
+            // Three evenly spaced bars with marker lines.
+            for (int i = 0; i < 3; ++i) {
+                const int o = 2 + i * 7;
+                if (!vertical) {
+                    p.fillRect(o, 5 + (i % 2) * 2, 3, 8, c);
+                    p.drawLine(o + (k == 0 ? 0 : k == 1 ? 1 : 2), 2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18);
+                } else {
+                    p.fillRect(5 + (i % 2) * 2, o, 8, 3, c);
+                    p.drawLine(2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18, o + (k == 0 ? 0 : k == 1 ? 1 : 2));
+                }
+            }
+        } else {
+            const bool h = what == 12;
+            for (int i = 0; i < 3; ++i) {
+                const int o = 2 + i * 7;
+                h ? p.fillRect(o, 5, 3, 10, c) : p.fillRect(5, o, 10, 3, c);
+            }
+            p.setPen(QPen(QColor(0x5a, 0x9a, 0xe0), 1));
+            h ? p.drawLine(5, 10, 16, 10) : p.drawLine(10, 5, 10, 16);
+        }
+        return QIcon(pm);
+    };
+    const char* tips[14] = {"Align left edges", "Align horizontal centers", "Align right edges", "Align top edges",
+                            "Align vertical centers", "Align bottom edges", "Distribute left edges",
+                            "Distribute horizontal centers", "Distribute right edges", "Distribute top edges",
+                            "Distribute vertical centers", "Distribute bottom edges", "Distribute horizontal spacing",
+                            "Distribute vertical spacing"};
+    for (int i = 0; i < 14; ++i) {
+        auto* b = new QToolButton(w);
+        b->setIcon(icon(i));
+        b->setIconSize(QSize(20, 20));
+        b->setAutoRaise(true);
+        b->setToolTip(QString(tips[i]) + (i < 6 ? " (to the selection, or the canvas for a single layer)" : " (3 or more layers)"));
+        connect(b, &QToolButton::clicked, this, [this, i] { emit alignRequested(i); });
+        lay->addWidget(b);
+        if (i == 5 || i == 11)
+            sep();
+    }
+    sep();
+    lay->addWidget(hintLabel("Arrow keys nudge (Shift: 10 px). Ctrl/Shift-click layers in the Layers panel to move several.", w));
     lay->addStretch();
     return w;
 }

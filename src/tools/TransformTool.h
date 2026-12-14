@@ -59,6 +59,7 @@ private:
     QImage m_src;           // pixels being transformed
     QRectF m_srcRect;       // where m_src sat (doc coords)
     QImage m_selectionBefore;
+    QPolygonF m_quadInitial; // corners when the transform started
     QPolygonF m_quad;       // current corners (TL, TR, BR, BL) in doc coords
     QPointF m_ref;          // reference point
     // drag state

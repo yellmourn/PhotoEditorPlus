@@ -25,6 +25,7 @@ public:
 
 signals:
     void homeRequested();
+    void alignRequested(int what); // 0-5 align, 6-13 distribute (see LayerAlign)
     void actualPixelsRequested();
     void fitScreenRequested();
     void fillScreenRequested();

@@ -64,6 +64,15 @@ public:
     // Puts a ready-made layer above the active one without a history step (the caller commits).
     Layer* insertLayer(const LayerPtr& layer);
     Layer* findLayer(quint64 id) const;
+    // Several selected layers (Ctrl/Shift-click in the Layers panel). The active layer is always one of
+    // them. The list goes bottom to top. Changing the active layer some other way drops the others.
+    std::vector<Layer*> selectedLayers() const;
+    void setSelectedLayers(const std::vector<Layer*>& layers);
+    bool isLayerSelected(const Layer* layer) const;
+    // Operations on all selected layers.
+    void deleteSelectedLayers();
+    Layer* groupSelectedLayers();
+    Layer* mergeSelectedLayers();
     // Throws away changes made since the last history step.
     void revertToCurrentState();
     Layer* groupLayers(Layer* layer);              // put the layer in a new group
@@ -153,6 +162,7 @@ signals:
     void imageChanged();
     void layersChanged();
     void activeLayerChanged(Layer* layer);
+    void layerSelectionChanged();
     void selectionChanged();
     void selectionPixelsChanged(const QRect& rect);
     void quickMaskChanged(bool on);
@@ -162,6 +172,8 @@ signals:
     void historyChanged();
 
 private:
+    std::vector<quint64> m_extraSelected;
+    quint64 m_extraFor = 0;
     void structureChanged(const QString& historyName);
     HistoryEntry captureState(const QString& name) const;
     void restoreState(const HistoryEntry& e);

@@ -55,7 +55,7 @@ int main(int argc, char* argv[])
                 << " vis=" << l->visible << " op=" << l->opacity << " fill=" << l->fillOpacity
                 << " blend=" << blendModeInfo(l->blend).name << " clip=" << l->clipped
                 << " rect=" << l->bounds().x() << "," << l->bounds().y() << "," << l->bounds().width() << "x"
-                << l->bounds().height() << (l->mask.isNull() ? "" : " mask") << (l->isBackground ? " BG" : "") << (l->adjustment ? " ADJ" : "") << (l->fill ? " FILL" : "") << (l->style ? (" FX[" + l->style->activeNames().join(",") + "]") : QString())
+                << l->bounds().height() << (l->mask.isNull() ? "" : " mask") << (l->isBackground ? " BG" : "") << (l->adjustment ? " ADJ" : "") << (l->fill ? " FILL" : "") << (l->smart ? " SMART" : "") << (l->style ? (" FX[" + l->style->activeNames().join(",") + "]") : QString())
                 << (l->unsupportedNote.isEmpty() ? "" : " UNSUPPORTED(" + l->unsupportedNote + ")") << "\n";
             if (l->text) {
                 const CharStyle cs = l->text->styleAt(1);

@@ -1,4 +1,5 @@
 #include "ImageOps.h"
+#include "SmartObject.h"
 
 #include "Document.h"
 #include "Layer.h"
@@ -26,13 +27,6 @@ float selectionAt(const Document* doc, int dx, int dy)
     return doc->selection().constScanLine(dy)[dx] / 255.f;
 }
 
-void forEachLayer(Layer* l, const std::function<void(Layer*)>& fn)
-{
-    for (auto& c : l->children) {
-        fn(c.get());
-        forEachLayer(c.get(), fn);
-    }
-}
 
 inline QRgb unpremul(QRgb p)
 {
@@ -84,6 +78,14 @@ QImage transformMask(const QImage& m, const QTransform& t)
 }
 
 } // namespace
+
+void forEachLayer(Layer* l, const std::function<void(Layer*)>& fn)
+{
+    for (auto& c : l->children) {
+        fn(c.get());
+        forEachLayer(c.get(), fn);
+    }
+}
 
 // ------------------------------------------------------------------ painting helpers
 
@@ -262,9 +264,34 @@ void pasteAsLayer(Document* doc, const QImage& image, const QPoint& topLeft)
 
 // ------------------------------------------------------------------ image menu
 
+// Smart objects are redrawn from their contents after a canvas change, so they stay sharp.
+struct SmartRemap {
+    std::vector<std::pair<Layer*, QPolygonF>> items;
+    SmartRemap(Document* doc, const std::function<QPointF(const QPointF&)>& map)
+    {
+        forEachLayer(doc->root(), [&](Layer* l) {
+            if (!l->smart)
+                return;
+            QPolygonF q = l->smart->currentQuad(*l);
+            for (QPointF& p : q)
+                p = map(p);
+            items.push_back({l, q});
+        });
+    }
+    void apply(Document* doc)
+    {
+        for (auto& [l, q] : items) {
+            auto d = std::make_shared<SmartObjectData>(*l->smart);
+            d->quad = q;
+            SmartObjects::apply(l, d, doc->size());
+        }
+    }
+};
+
 void crop(Document* doc, const QRect& rect, bool deletePixels, const QColor& background, const QString& historyName)
 {
     const QPoint shift = -rect.topLeft();
+    SmartRemap smart(doc, [&](const QPointF& p) { return p + QPointF(shift); });
     forEachLayer(doc->root(), [&](Layer* l) {
         l->offset += shift;
         l->mask.offset += shift;
@@ -300,6 +327,7 @@ void crop(Document* doc, const QRect& rect, bool deletePixels, const QColor& bac
         }
     });
     doc->setCanvasSize(rect.size());
+    smart.apply(doc);
     doc->commit(historyName);
 }
 
@@ -320,6 +348,7 @@ void resizeImage(Document* doc, const QSize& size, bool smooth)
         const int x1 = int(std::ceil((r.right() + 1) * sx)), y1 = int(std::ceil((r.bottom() + 1) * sy));
         return QRect(QPoint(x0, y0), QSize(std::max(1, x1 - x0), std::max(1, y1 - y0)));
     };
+    SmartRemap smart(doc, [&](const QPointF& p) { return QPointF(p.x() * sx, p.y() * sy); });
     forEachLayer(doc->root(), [&](Layer* l) {
         if (!l->isGroup && !l->image.isNull()) {
             const QRect r = scaleRect(l->bounds());
@@ -333,6 +362,7 @@ void resizeImage(Document* doc, const QSize& size, bool smooth)
         }
     });
     doc->setCanvasSize(size);
+    smart.apply(doc);
     doc->commit("Image Size");
 }
 
@@ -356,6 +386,8 @@ void rotateCanvas(Document* doc, int degrees)
         const QRect canvas = t.mapRect(QRectF(QPoint(0, 0), old)).toAlignedRect();
         return m.translated(-canvas.topLeft());
     };
+    const QPointF canvasTl = t.mapRect(QRectF(QPoint(0, 0), old)).topLeft();
+    SmartRemap smart(doc, [&](const QPointF& p) { return t.map(p) - canvasTl; });
     forEachLayer(doc->root(), [&](Layer* l) {
         if (!l->isGroup && !l->image.isNull()) {
             const QRect r = mapRect(l->bounds());
@@ -369,12 +401,14 @@ void rotateCanvas(Document* doc, int degrees)
         }
     });
     doc->setCanvasSize(newSize);
+    smart.apply(doc);
     doc->commit(degrees == 180 ? "Rotate 180°" : degrees == 90 ? "Rotate 90° Clockwise" : "Rotate 90° Counter Clockwise");
 }
 
 void flipCanvas(Document* doc, bool horizontal)
 {
     const int W = doc->width(), H = doc->height();
+    SmartRemap smart(doc, [&](const QPointF& p) { return horizontal ? QPointF(W - p.x(), p.y()) : QPointF(p.x(), H - p.y()); });
     forEachLayer(doc->root(), [&](Layer* l) {
         if (!l->isGroup && !l->image.isNull()) {
             const QRect b = l->bounds();
@@ -395,6 +429,7 @@ void flipCanvas(Document* doc, bool horizontal)
             l->mask.offset = horizontal ? QPoint(W - b.right() - 1, b.top()) : QPoint(b.left(), H - b.bottom() - 1);
         }
     });
+    smart.apply(doc);
     doc->setSelection(QImage(), "Deselect", false);
     doc->commit(horizontal ? "Flip Canvas Horizontal" : "Flip Canvas Vertical");
 }

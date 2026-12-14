@@ -8,6 +8,7 @@
 #include <QPainter>
 
 #include <functional>
+#include <cmath>
 
 namespace {
 void shiftLayer(Layer* l, const QPoint& d)
@@ -43,6 +44,23 @@ bool MoveTool::begin()
     m_applied = QPoint();
     m_floating = false;
     m_lastDirty = m_layer->contentBounds();
+    m_others.clear();
+    if (!d->hasSelection()) {
+        // Other selected layers move along (not ones inside a moving group, not the Background).
+        const std::vector<Layer*> sel = d->selectedLayers();
+        for (Layer* o : sel) {
+            if (o == m_layer || o->isBackground || o->isAncestorOf(m_layer) || m_layer->isAncestorOf(o))
+                continue;
+            bool inside = false;
+            for (Layer* p : sel)
+                if (p != o && p->isAncestorOf(o))
+                    inside = true;
+            if (!inside) {
+                m_others.push_back(o);
+                m_lastDirty |= o->contentBounds();
+            }
+        }
+    }
 
     if (d->hasSelection() && !m_layer->isGroup) {
         // Lift the selected pixels so they can be moved on their own.
@@ -102,7 +120,11 @@ void MoveTool::applyDelta(const QPoint& delta)
         dirty = QRect(QPoint(0, 0), doc()->size());
     } else {
         shiftLayer(m_layer, delta - m_applied);
-        const QRect now = m_layer->contentBounds();
+        QRect now = m_layer->contentBounds();
+        for (Layer* o : m_others) {
+            shiftLayer(o, delta - m_applied);
+            now |= o->contentBounds();
+        }
         dirty = dirty.united(now);
         m_lastDirty = now;
     }
@@ -125,13 +147,39 @@ void MoveTool::finish(const QString& name)
         doc()->commit(name);
     }
     m_layer = nullptr;
+    m_others.clear();
     m_floating = false;
     m_base = m_float = m_selectionStart = QImage();
 }
 
 void MoveTool::press(const ToolEvent& e)
 {
-    if (e.button != Qt::LeftButton || !begin())
+    if (e.button != Qt::LeftButton)
+        return;
+    const bool pick = m_settings->moveAutoSelect != bool(e.modifiers & Qt::ControlModifier);
+    if (pick && !doc()->hasSelection()) {
+        // Auto-select: the top-most visible layer with a pixel under the cursor.
+        const QPoint at(int(std::floor(e.pos.x())), int(std::floor(e.pos.y())));
+        Layer* hit = nullptr;
+        std::function<void(Layer*, bool)> walk = [&](Layer* g, bool visible) {
+            for (const auto& c : g->children) {
+                const bool vis = visible && c->visible;
+                if (c->isGroup) {
+                    walk(c.get(), vis);
+                    continue;
+                }
+                if (!vis || c->isSpecial() || !c->bounds().contains(at))
+                    continue;
+                const QPoint lp = at - c->offset;
+                if (qAlpha(c->image.pixel(lp)) > 8 && c->mask.valueAt(at.x(), at.y()) > 8)
+                    hit = c.get(); // later = higher in the stack
+            }
+        };
+        walk(doc()->root(), true);
+        if (hit && hit != doc()->activeLayer() && !doc()->isLayerSelected(hit))
+            doc()->setActiveLayer(hit);
+    }
+    if (!begin())
         return;
     m_dragging = true;
     m_start = e.pos;
@@ -147,6 +195,8 @@ void MoveTool::press(const ToolEvent& e)
         walk(m_layer);
     } else
         r = SmartGuides::contentRect(m_layer);
+    for (Layer* o : m_others)
+        r |= SmartGuides::contentRect(o);
     m_startRect = QRectF(r.left(), r.top(), r.width(), r.height());
     m_guides.collect(doc(), m_layer);
 }
