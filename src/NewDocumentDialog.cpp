@@ -1,4 +1,5 @@
 #include "NewDocumentDialog.h"
+#include "Channels.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -580,11 +581,9 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
 
     grid->addWidget(caption("Color Mode", right), row++, 0, 1, 2);
     m_mode = combo(right, {"RGB Color", "Grayscale", "CMYK Color", "Lab Color", "Bitmap"});
-    for (int i = 1; i < 5; ++i)
-        disableItem(m_mode, i, "Coming in a later update");
     m_depth = combo(right, {"8 bit", "16 bit", "32 bit"});
-    disableItem(m_depth, 1, "Coming in a later update");
-    disableItem(m_depth, 2, "Coming in a later update");
+    disableItem(m_depth, 1, "Images are edited at 8 bits per channel");
+    disableItem(m_depth, 2, "Images are edited at 8 bits per channel");
     grid->addWidget(m_mode, row, 0);
     grid->addWidget(m_depth, row++, 1);
 
@@ -615,7 +614,9 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
     adv->setContentsMargins(0, 0, 0, 0);
     adv->setSpacing(4);
     adv->addWidget(caption("Color Profile", m_advanced));
-    adv->addWidget(combo(m_advanced, {"sRGB IEC61966-2.1", "Don't Color Manage"}));
+    m_profile = combo(m_advanced, Channels::rgbSpaceNames() << "Don't Color Manage");
+    m_profile->setCurrentIndex(Channels::workingRgb());
+    adv->addWidget(m_profile);
     adv->addWidget(caption("Pixel Aspect Ratio", m_advanced));
     adv->addWidget(combo(m_advanced, {"Square Pixels"}));
     m_advanced->hide();
@@ -926,4 +927,16 @@ QColor NewDocumentDialog::fillColor() const
     case 4: return m_customColor;
     default: return Qt::white;
     }
+}
+
+int NewDocumentDialog::colorMode() const
+{
+    static const ColorMode modes[] = {ColorMode::RGB, ColorMode::Grayscale, ColorMode::CMYK, ColorMode::Lab, ColorMode::Bitmap};
+    return int(modes[std::clamp(m_mode->currentIndex(), 0, 4)]);
+}
+
+QByteArray NewDocumentDialog::profile() const
+{
+    const int i = m_profile ? m_profile->currentIndex() : 0;
+    return i >= 0 && i < 4 ? Channels::rgbSpaceProfile(i) : QByteArray();
 }

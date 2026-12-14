@@ -57,6 +57,8 @@ struct LayerStyle;
 struct SmartObjectData;
 struct ShapeData;
 struct PathList;
+struct ChannelList;
+struct ColorSetup;
 namespace Adjustments { class Processor; }
 class Layer;
 
@@ -106,6 +108,8 @@ public:
     std::shared_ptr<const SmartObjectData> smart;     // smart object source; null otherwise
     std::shared_ptr<const ShapeData> shape;           // shape layer (vector path + fill/stroke); null otherwise
     std::shared_ptr<const PathList> paths;            // root layer only: the document's paths (Paths panel)
+    std::shared_ptr<const ChannelList> channels;      // root layer only: alpha channels (Channels panel)
+    std::shared_ptr<const ColorSetup> colorSetup;     // root layer only: colour mode / depth / profile
     // Prepared adjustment (built by the compositor before drawing; not part of the document).
     mutable std::shared_ptr<const Adjustments::Processor> adjProc;
     mutable const AdjustmentData* adjProcFor = nullptr;

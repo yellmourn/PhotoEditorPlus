@@ -1,4 +1,5 @@
 #include "tools/PaintTool.h"
+#include "Channels.h"
 
 #include <QGuiApplication>
 #include <QMessageBox>
@@ -176,7 +177,24 @@ void PaintTool::beginStroke(const ToolEvent& e)
     }
     Layer* layer = nullptr;
     m_maskTarget = ToolUtil::maskTarget(d);
-    if (m_maskTarget) {
+    m_alphaTarget = d->editingAlpha();
+    if (m_alphaTarget >= 0 && m_alphaTarget < int(Channels::list(d).list.size())) {
+        // Paint the alpha channel as a grey image (white = selected).
+        m_maskTarget = nullptr;
+        m_quickMaskLayer = std::make_shared<Layer>();
+        const QImage& ch = Channels::list(d).list[size_t(m_alphaTarget)].image;
+        QImage img(d->size(), QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < img.height(); ++y) {
+            const uchar* s = ch.constScanLine(y);
+            QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = 0; x < img.width(); ++x)
+                o[x] = qRgb(s[x], s[x], s[x]);
+        }
+        m_quickMaskLayer->image = img;
+        layer = m_quickMaskLayer.get();
+        // Work on a private copy of the channel list (undo keeps the old one).
+        doc()->root()->channels = std::make_shared<const ChannelList>(Channels::list(d));
+    } else if (m_maskTarget) {
         if (!m_maskTarget->visible) {
             status("The selected layer is hidden. Show it first to edit it.");
             return;
@@ -874,6 +892,22 @@ void PaintTool::composite(QRect layerRect)
             }
         }
     }
+    // Only one colour channel selected in the Channels panel: keep the others as they were.
+    const int single = d->activeChannel();
+    if (!qm && single >= 0 && single < 3 && Channels::setup(d).mode == ColorMode::RGB) {
+        for (int y = layerRect.top(); y <= layerRect.bottom(); ++y) {
+            QRgb* o = reinterpret_cast<QRgb*>(m_layer->image.scanLine(y));
+            const QRgb* b = reinterpret_cast<const QRgb*>(m_base.constScanLine(y));
+            for (int x = layerRect.left(); x <= layerRect.right(); ++x) {
+                if (o[x] == b[x])
+                    continue;
+                const QRgb n = qUnpremultiply(o[x]), u = qUnpremultiply(b[x]);
+                const int a = qAlpha(b[x]);
+                o[x] = qPremultiply(qRgba(single == 0 ? qRed(n) : qRed(u), single == 1 ? qGreen(n) : qGreen(u),
+                                          single == 2 ? qBlue(n) : qBlue(u), a));
+            }
+        }
+    }
     const QRect docRect = layerRect.translated(off);
     m_strokeBounds |= docRect;
     m_dirty = QRect();
@@ -886,6 +920,21 @@ void PaintTool::composite(QRect layerRect)
 void PaintTool::updateQuickMask(const QRect& layerRect)
 {
     Document* d = doc();
+    if (m_alphaTarget >= 0) {
+        auto* list = const_cast<ChannelList*>(d->root()->channels.get());
+        if (!list || m_alphaTarget >= int(list->list.size()))
+            return;
+        QImage& ch = list->list[size_t(m_alphaTarget)].image;
+        const QRect r = layerRect & ch.rect();
+        for (int y = r.top(); y <= r.bottom(); ++y) {
+            const QRgb* src = reinterpret_cast<const QRgb*>(m_layer->image.constScanLine(y));
+            uchar* o = ch.scanLine(y);
+            for (int x = r.left(); x <= r.right(); ++x)
+                o[x] = uchar(qRed(src[x]));
+        }
+        emit d->channelsChanged();
+        return;
+    }
     if (m_maskTarget) {
         ToolUtil::grayToMask(m_maskTarget, m_layer->image, layerRect);
         d->refresh(layerRect);
@@ -963,6 +1012,13 @@ void PaintTool::endStroke()
         m_layer = nullptr;
         Layer* target = m_maskTarget;
         m_maskTarget = nullptr;
+        if (m_alphaTarget >= 0) {
+            m_alphaTarget = -1;
+            if (!m_strokeBounds.isEmpty())
+                d->commit(historyName(m_kind));
+            d->notifyChannelsChanged();
+            return;
+        }
         if (target) {
             if (!m_strokeBounds.isEmpty())
                 d->commit(historyName(m_kind));

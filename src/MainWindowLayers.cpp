@@ -1,6 +1,7 @@
 #include "tools/PathTools.h"
 #include "VectorPath.h"
 #include "panels/PathsPanel.h"
+#include "panels/ChannelsPanel.h"
 #include "ToolBox.h"
 #include "ColorSwatches.h"
 #include <QVBoxLayout>
@@ -75,6 +76,7 @@ void MainWindow::createLayerDocks(const std::function<QDockWidget*(const QString
     m_compsDock = makeDock("Layer Comps", "LayerCompsDock", m_comps);
     m_paths = new PathsPanel(&m_settings, this);
     m_pathsDock = makeDock("Paths", "PathsDock", m_paths);
+    createChannelsDock(makeDock);
     connect(m_properties, &PropertiesPanel::layerStyleRequested, this, [this] { openLayerStyle(0); });
     connect(m_layers, &LayersPanel::layerStyleRequested, this, [this] { openLayerStyle(0); });
     connect(m_layers, &LayersPanel::addMaskRequested, this, [this] {
@@ -97,6 +99,8 @@ void MainWindow::setLayerPanelsDocument(Document* doc)
         m_comps->setDocument(doc);
     if (m_paths)
         m_paths->setDocument(doc);
+    if (m_channels)
+        m_channels->setDocument(doc);
 }
 
 void MainWindow::createAdjustmentsMenu(QMenu* adj)

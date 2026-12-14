@@ -1,10 +1,12 @@
 #include "Document.h"
 #include "Preferences.h"
 
+#include "Channels.h"
 #include "Compositor.h"
 #include "PsdFormat.h"
 
 #include <algorithm>
+#include <QColorSpace>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QImageWriter>
@@ -72,6 +74,15 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
             return nullptr;
         }
         doc = new Document(img, parent);
+        if (img.format() == QImage::Format_Grayscale8 || img.format() == QImage::Format_Grayscale16) {
+            ColorSetup cs;
+            cs.mode = ColorMode::Grayscale;
+            doc->m_root->colorSetup = std::make_shared<const ColorSetup>(cs);
+        } else if (img.colorSpace().isValid()) {
+            Channels::applyOpenPolicy(doc, img.colorSpace().iccProfile());
+        }
+        if (img.depth() > 32)
+            doc->loadWarnings() << "This image has more than 8 bits per channel. It was converted to 8 bits.";
     }
     if (doc)
         doc->m_filePath = QFileInfo(path).absoluteFilePath();
@@ -103,6 +114,11 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
             if (suffix == "png")
                 writer.setCompression(6);
         }
+        const ColorSetup& cs = Channels::setup(this);
+        if (!cs.icc.isEmpty())
+            out.setColorSpace(QColorSpace::fromIccProfile(cs.icc));
+        if ((cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) && !out.hasAlphaChannel())
+            out = out.convertToFormat(QImage::Format_Grayscale8);
         const int dpm = qRound(m_dpi / 0.0254);
         out.setDotsPerMeterX(dpm);
         out.setDotsPerMeterY(dpm);
@@ -178,6 +194,67 @@ QColor Document::sampleColor(int x, int y, int radius) const
 
 // ------------------------------------------------------------------ layers
 
+void Document::notifyChannelsChanged()
+{
+    const int n = int(Channels::list(this).list.size());
+    if (m_activeChannel >= Channels::kAlphaBase + n)
+        m_activeChannel = Channels::kComposite;
+    const int nc = Channels::colorChannelNames(Channels::setup(this).mode).size();
+    if (m_activeChannel >= nc && m_activeChannel < Channels::kAlphaBase)
+        m_activeChannel = Channels::kComposite;
+    m_shownAlpha.erase(std::remove_if(m_shownAlpha.begin(), m_shownAlpha.end(), [n](int i) { return i >= n; }),
+                       m_shownAlpha.end());
+    m_hiddenColor.erase(std::remove_if(m_hiddenColor.begin(), m_hiddenColor.end(), [nc](int i) { return i >= nc; }),
+                        m_hiddenColor.end());
+    emit channelsChanged();
+}
+
+void Document::setActiveChannel(int c)
+{
+    const int nc = Channels::colorChannelNames(Channels::setup(this).mode).size();
+    m_activeChannel = c;
+    m_hiddenColor.clear();
+    m_shownAlpha.clear();
+    if (c >= Channels::kAlphaBase) {
+        for (int i = 0; i < nc; ++i)
+            m_hiddenColor.push_back(i);
+        m_shownAlpha.push_back(c - Channels::kAlphaBase);
+    } else if (c >= 0) {
+        for (int i = 0; i < nc; ++i)
+            if (i != c)
+                m_hiddenColor.push_back(i);
+    }
+    emit channelsChanged();
+}
+
+bool Document::channelVisible(int c) const
+{
+    if (c >= Channels::kAlphaBase)
+        return std::find(m_shownAlpha.begin(), m_shownAlpha.end(), c - Channels::kAlphaBase) != m_shownAlpha.end();
+    return std::find(m_hiddenColor.begin(), m_hiddenColor.end(), c) == m_hiddenColor.end();
+}
+
+void Document::setChannelVisible(int c, bool on)
+{
+    std::vector<int>& v = c >= Channels::kAlphaBase ? m_shownAlpha : m_hiddenColor;
+    const int key = c >= Channels::kAlphaBase ? c - Channels::kAlphaBase : c;
+    const bool want = c >= Channels::kAlphaBase ? on : !on;
+    v.erase(std::remove(v.begin(), v.end(), key), v.end());
+    if (want)
+        v.push_back(key);
+    emit channelsChanged();
+}
+
+bool Document::showsSingleChannels() const
+{
+    return !m_hiddenColor.empty() || !m_shownAlpha.empty();
+}
+
+int Document::editingAlpha() const
+{
+    return m_activeChannel >= Channels::kAlphaBase ? m_activeChannel - Channels::kAlphaBase : -1;
+}
+
 void Document::refresh(const QRect& rect)
 {
     const QRect r = rect.isNull() ? m_composite.rect() : rect.intersected(m_composite.rect());
@@ -187,6 +264,8 @@ void Document::refresh(const QRect& rect)
     for (int y = r.top(); y <= r.bottom(); ++y)
         std::fill_n(reinterpret_cast<QRgb*>(m_composite.scanLine(y)) + r.left(), r.width(), QRgb(0));
     Compositor::render(*m_root, m_composite, r);
+    if (m_root->colorSetup)
+        Channels::applyModeLook(*m_root->colorSetup, m_composite, r);
     if (m_maskView && m_active && !m_active->mask.isNull()) {
         // Show the mask itself in black and white.
         for (int y = r.top(); y <= r.bottom(); ++y) {
@@ -751,6 +830,8 @@ void Document::restoreState(const HistoryEntry& e)
     emit selectionChanged();
     emit layersChanged();
     emit activeLayerChanged(m_active);
+    emit pathsChanged();
+    notifyChannelsChanged();
 }
 
 void Document::resetHistory(const QString& firstStateName)

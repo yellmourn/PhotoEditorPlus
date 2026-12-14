@@ -1,4 +1,5 @@
 #include "ImageOps.h"
+#include "Channels.h"
 #include "SmartObject.h"
 #include "VectorPath.h"
 
@@ -7,6 +8,7 @@
 #include "tools/Tool.h"
 
 #include <QPainter>
+#include <cstring>
 #include <QTransform>
 
 #include <algorithm>
@@ -354,6 +356,15 @@ void crop(Document* doc, const QRect& rect, bool deletePixels, const QColor& bac
             }
         }
     });
+    Channels::remap(doc, [&rect](const QImage& img) {
+        QImage out(rect.size(), QImage::Format_Grayscale8);
+        out.fill(0);
+        const QRect both = rect & img.rect();
+        for (int y = both.top(); y <= both.bottom(); ++y)
+            std::memcpy(out.scanLine(y - rect.top()) + (both.left() - rect.left()), img.constScanLine(y) + both.left(),
+                        size_t(both.width()));
+        return out;
+    });
     doc->setCanvasSize(rect.size());
     smart.apply(doc);
     doc->commit(historyName);
@@ -389,6 +400,7 @@ void resizeImage(Document* doc, const QSize& size, bool smooth)
             l->mask.offset = r.topLeft();
         }
     });
+    Channels::remap(doc, [&size, mode](const QImage& img) { return img.scaled(size, Qt::IgnoreAspectRatio, mode); });
     doc->setCanvasSize(size);
     smart.apply(doc);
     doc->commit("Image Size");
@@ -428,6 +440,7 @@ void rotateCanvas(Document* doc, int degrees)
             l->mask.offset = r.topLeft();
         }
     });
+    Channels::remap(doc, [&t](const QImage& img) { return transformMask(img, t); });
     doc->setCanvasSize(newSize);
     smart.apply(doc);
     doc->commit(degrees == 180 ? "Rotate 180°" : degrees == 90 ? "Rotate 90° Clockwise" : "Rotate 90° Counter Clockwise");
@@ -458,6 +471,7 @@ void flipCanvas(Document* doc, bool horizontal)
         }
     });
     smart.apply(doc);
+    Channels::remap(doc, [horizontal](const QImage& img) { return img.mirrored(horizontal, !horizontal); });
     doc->setSelection(QImage(), "Deselect", false);
     doc->commit(horizontal ? "Flip Canvas Horizontal" : "Flip Canvas Vertical");
 }

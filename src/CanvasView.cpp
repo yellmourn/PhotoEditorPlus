@@ -1,4 +1,5 @@
 #include "CanvasView.h"
+#include "Channels.h"
 #include <functional>
 #include "Preferences.h"
 #include "Document.h"
@@ -346,6 +347,7 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     connect(doc, &Document::selectionChanged, this, &CanvasView::rebuildSelectionPath);
     connect(doc, &Document::guidesChanged, viewport(), qOverload<>(&QWidget::update));
     connect(doc, &Document::pathsChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(doc, &Document::channelsChanged, viewport(), qOverload<>(&QWidget::update));
     connect(doc, &Document::activeLayerChanged, viewport(), qOverload<>(&QWidget::update));
     m_hRuler = new Ruler(this, true);
     m_vRuler = new Ruler(this, false);
@@ -752,7 +754,18 @@ void CanvasView::paintEvent(QPaintEvent* event)
         // Only draw the part of the image that is on screen.
         const QRectF src((target.topLeft() - o) / m_zoom, target.size() / m_zoom);
         p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 1.0);
-        p.drawImage(target, m_doc->image(), src);
+        const Channels::DisplayOptions dopt{m_proofColors, m_gamutWarning};
+        if (Channels::needsDisplayPass(m_doc, dopt)) {
+            // Channel views, proofing and colour profiles: convert just the part on screen.
+            const QRect sr = src.toAlignedRect() & QRect(QPoint(0, 0), m_doc->size());
+            const QRectF vr(o + QPointF(sr.topLeft()) * m_zoom, QSizeF(sr.size()) * m_zoom);
+            const QSize outSize = m_zoom < 1.0 ? vr.size().toSize().expandedTo(QSize(1, 1)) : sr.size();
+            const QImage part = Channels::displayImage(m_doc, sr, outSize, dopt);
+            if (!part.isNull())
+                p.drawImage(vr, part, QRectF(part.rect()));
+        } else {
+            p.drawImage(target, m_doc->image(), src);
+        }
 
         // Pixel grid when zoomed in a long way, like a pro editor.
         if (m_pixelGrid && m_zoom >= 8.0) {

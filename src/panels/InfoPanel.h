@@ -18,6 +18,7 @@ public:
 private:
     QLabel* m_rgb = nullptr;
     QLabel* m_pos = nullptr;
+    QLabel* m_cmyk = nullptr;
     QLabel* m_swatch = nullptr;
     QLabel* m_doc = nullptr;
 };

@@ -186,6 +186,21 @@ private:
     class PathsPanel* m_paths = nullptr;
     QDockWidget* m_pathsDock = nullptr;
     QDockWidget* m_compsDock = nullptr;
+    // Colour modes, profiles, proofing, channels (MainWindowColor.cpp)
+    void createModeMenu(QMenu* mode);
+    void createColorEditActions(QMenu* edit);
+    void createProofActions(QMenu* view);
+    void createChannelSelectActions(QMenu* select);
+    void createChannelsDock(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
+    void updateColorActions();
+    void changeMode(int mode);
+    void profileCommand(bool convert);
+    QList<QAction*> m_modeActions;
+    QAction* m_colorTableAction = nullptr;
+    QAction* m_proofAction = nullptr;
+    QAction* m_gamutAction = nullptr;
+    class ChannelsPanel* m_channels = nullptr;
+    QDockWidget* m_channelsDock = nullptr;
     // Smart object contents opened with Edit Contents: temp file path -> where to put it back.
     struct SmartLink {
         QPointer<Document> parent;

@@ -1,0 +1,702 @@
+#include "Channels.h"
+
+#include "Document.h"
+#include "ImageOps.h"
+#include "Layer.h"
+
+#include <QColorSpace>
+#include <QColorTransform>
+#include <QHash>
+#include <QMessageBox>
+#include <QSettings>
+
+#include <algorithm>
+#include <cmath>
+
+namespace Channels {
+
+const ChannelList& list(const Document* doc)
+{
+    static const ChannelList empty;
+    const Layer* root = doc ? doc->root() : nullptr;
+    return root && root->channels ? *root->channels : empty;
+}
+
+void setList(Document* doc, const ChannelList& l)
+{
+    doc->root()->channels = l.list.empty() ? nullptr : std::make_shared<const ChannelList>(l);
+    doc->notifyChannelsChanged();
+}
+
+const ColorSetup& setup(const Document* doc)
+{
+    static const ColorSetup rgb;
+    const Layer* root = doc ? doc->root() : nullptr;
+    return root && root->colorSetup ? *root->colorSetup : rgb;
+}
+
+void setSetup(Document* doc, const ColorSetup& s)
+{
+    doc->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+    doc->notifyChannelsChanged();
+}
+
+QString modeName(ColorMode m)
+{
+    switch (m) {
+    case ColorMode::Bitmap: return "Bitmap";
+    case ColorMode::Grayscale: return "Grayscale";
+    case ColorMode::Indexed: return "Index";
+    case ColorMode::CMYK: return "CMYK";
+    case ColorMode::Lab: return "Lab";
+    case ColorMode::Duotone: return "Duotone";
+    case ColorMode::Multichannel: return "Multichannel";
+    default: return "RGB";
+    }
+}
+
+QStringList colorChannelNames(ColorMode m)
+{
+    switch (m) {
+    case ColorMode::Bitmap: return {"Bitmap"};
+    case ColorMode::Grayscale: return {"Gray"};
+    case ColorMode::Indexed: return {"Index"};
+    case ColorMode::Duotone: return {"Duotone"};
+    case ColorMode::CMYK: return {"Cyan", "Magenta", "Yellow", "Black"};
+    case ColorMode::Lab: return {"Lightness", "a", "b"};
+    default: return {"Red", "Green", "Blue"};
+    }
+}
+
+QString compositeName(ColorMode m)
+{
+    switch (m) {
+    case ColorMode::CMYK: return "CMYK";
+    case ColorMode::Lab: return "Lab";
+    case ColorMode::RGB: return "RGB";
+    default: return QString();
+    }
+}
+
+int luminance(QRgb px)
+{
+    return std::clamp((qRed(px) * 299 + qGreen(px) * 587 + qBlue(px) * 114 + 500) / 1000, 0, 255);
+}
+
+namespace {
+// Printing model: inks are not perfect (cyan absorbs some green, magenta some blue) and paper isn't pure white.
+void inkToRgb(double C, double M, double Y, double K, double& R, double& G, double& B)
+{
+    R = (1 - C) * (1 - 0.06 * M) * (1 - K);
+    G = (1 - M) * (1 - 0.10 * C) * (1 - 0.04 * Y) * (1 - K);
+    B = (1 - Y) * (1 - 0.12 * M) * (1 - 0.04 * C) * (1 - K);
+    R = 0.035 + R * 0.955;
+    G = 0.035 + G * 0.955;
+    B = 0.04 + B * 0.94;
+}
+} // namespace
+
+void rgbToCmyk(int r, int g, int b, int& c, int& m, int& y, int& k)
+{
+    const double R = r / 255.0, G = g / 255.0, B = b / 255.0;
+    // Black generation "medium": black only replaces part of the darkness.
+    const double K0 = 1.0 - std::max({R, G, B});
+    const double K = std::clamp(K0 * K0 * 0.85 + K0 * K0 * 0.15 * K0, 0.0, 1.0);
+    double C = 1 - R, M = 1 - G, Y = 1 - B;
+    // Solve the printing model for C, M, Y with K fixed (a few correction steps).
+    for (int it = 0; it < 12; ++it) {
+        double r1, g1, b1;
+        inkToRgb(C, M, Y, K, r1, g1, b1);
+        const double er = r1 - R, eg = g1 - G, eb = b1 - B;
+        if (std::abs(er) + std::abs(eg) + std::abs(eb) < 0.0005)
+            break;
+        const double gain = 1.0 / std::max(0.05, 1 - K);
+        C = std::clamp(C + er * gain, 0.0, 1.0);
+        M = std::clamp(M + eg * gain, 0.0, 1.0);
+        Y = std::clamp(Y + eb * gain, 0.0, 1.0);
+    }
+    c = int(std::lround(C * 255));
+    m = int(std::lround(M * 255));
+    y = int(std::lround(Y * 255));
+    k = int(std::lround(K * 255));
+}
+
+QRgb cmykToRgb(int c, int m, int y, int k)
+{
+    double R, G, B;
+    inkToRgb(c / 255.0, m / 255.0, y / 255.0, k / 255.0, R, G, B);
+    return qRgb(std::clamp(int(std::lround(R * 255)), 0, 255), std::clamp(int(std::lround(G * 255)), 0, 255),
+                std::clamp(int(std::lround(B * 255)), 0, 255));
+}
+
+namespace {
+double toLinear(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
+double fromLinear(double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
+double labF(double t) { return t > 0.008856 ? std::cbrt(t) : 7.787 * t + 16.0 / 116.0; }
+double labFi(double t) { return t > 0.206893 ? t * t * t : (t - 16.0 / 116.0) / 7.787; }
+constexpr double kXn = 0.96422, kYn = 1.0, kZn = 0.82521; // D50 (Photoshop Lab)
+} // namespace
+
+void rgbToLab(int r, int g, int b, double& L, double& A, double& B)
+{
+    const double R = toLinear(r / 255.0), G = toLinear(g / 255.0), Bl = toLinear(b / 255.0);
+    // sRGB -> XYZ (D50, Bradford adapted)
+    const double X = 0.4360747 * R + 0.3850649 * G + 0.1430804 * Bl;
+    const double Y = 0.2225045 * R + 0.7168786 * G + 0.0606169 * Bl;
+    const double Z = 0.0139322 * R + 0.0971045 * G + 0.7141733 * Bl;
+    const double fx = labF(X / kXn), fy = labF(Y / kYn), fz = labF(Z / kZn);
+    L = 116 * fy - 16;
+    A = 500 * (fx - fy);
+    B = 200 * (fy - fz);
+}
+
+QRgb labToRgb(double L, double A, double B)
+{
+    const double fy = (L + 16) / 116, fx = fy + A / 500, fz = fy - B / 200;
+    const double X = labFi(fx) * kXn, Y = labFi(fy) * kYn, Z = labFi(fz) * kZn;
+    const double R = 3.1338561 * X - 1.6168667 * Y - 0.4906146 * Z;
+    const double G = -0.9787684 * X + 1.9161415 * Y + 0.0334540 * Z;
+    const double Bl = 0.0719453 * X - 0.2289914 * Y + 1.4052427 * Z;
+    auto out = [](double v) { return std::clamp(int(std::lround(fromLinear(std::clamp(v, 0.0, 1.0)) * 255)), 0, 255); };
+    return qRgb(out(R), out(G), out(Bl));
+}
+
+int channelValue(ColorMode m, QRgb px, int c)
+{
+    switch (m) {
+    case ColorMode::Grayscale:
+    case ColorMode::Bitmap:
+    case ColorMode::Duotone:
+    case ColorMode::Indexed:
+        return luminance(px);
+    case ColorMode::CMYK: {
+        int cc, mm, yy, kk;
+        rgbToCmyk(qRed(px), qGreen(px), qBlue(px), cc, mm, yy, kk);
+        const int v = c == 0 ? cc : c == 1 ? mm : c == 2 ? yy : kk;
+        return 255 - v; // shown like Photoshop: ink is dark
+    }
+    case ColorMode::Lab: {
+        double L, A, B;
+        rgbToLab(qRed(px), qGreen(px), qBlue(px), L, A, B);
+        const double v = c == 0 ? L * 2.55 : (c == 1 ? A : B) + 128;
+        return std::clamp(int(std::lround(v)), 0, 255);
+    }
+    default:
+        return c == 0 ? qRed(px) : c == 1 ? qGreen(px) : qBlue(px);
+    }
+}
+
+// ------------------------------------------------------------------ palettes
+
+std::vector<QRgb> buildPalette(const QImage& src, int kind, int colors)
+{
+    colors = std::clamp(colors, 2, 256);
+    const QImage img = src.convertToFormat(QImage::Format_ARGB32);
+    if (kind == 0) {
+        // Exact: only possible with 256 colours or fewer.
+        QHash<QRgb, int> seen;
+        for (int y = 0; y < img.height(); ++y) {
+            const QRgb* l = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+            for (int x = 0; x < img.width(); ++x) {
+                seen.insert(l[x] | 0xff000000u, 0);
+                if (seen.size() > 256)
+                    return buildPalette(src, 2, colors);
+            }
+        }
+        std::vector<QRgb> pal(seen.keyBegin(), seen.keyEnd());
+        std::sort(pal.begin(), pal.end());
+        return pal;
+    }
+    if (kind == 1) {
+        std::vector<QRgb> pal;
+        for (int r = 0; r < 6; ++r)
+            for (int g = 0; g < 6; ++g)
+                for (int b = 0; b < 6; ++b)
+                    pal.push_back(qRgb(r * 51, g * 51, b * 51));
+        return pal;
+    }
+    // Adaptive: median cut on a sample of pixels.
+    struct Box { std::vector<QRgb> px; };
+    std::vector<QRgb> sample;
+    const int step = std::max(1, int(std::sqrt(double(img.width()) * img.height() / 250000.0)));
+    for (int y = 0; y < img.height(); y += step) {
+        const QRgb* l = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        for (int x = 0; x < img.width(); x += step)
+            sample.push_back(l[x]);
+    }
+    std::vector<Box> boxes(1);
+    boxes[0].px = std::move(sample);
+    auto range = [](const Box& b, int ch) {
+        int lo = 255, hi = 0;
+        for (QRgb p : b.px) {
+            const int v = ch == 0 ? qRed(p) : ch == 1 ? qGreen(p) : qBlue(p);
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+        return hi - lo;
+    };
+    while (int(boxes.size()) < colors) {
+        int best = -1, bestScore = 0, bestCh = 0;
+        for (int i = 0; i < int(boxes.size()); ++i) {
+            if (boxes[size_t(i)].px.size() < 2)
+                continue;
+            for (int ch = 0; ch < 3; ++ch) {
+                const int s = range(boxes[size_t(i)], ch) * int(std::sqrt(double(boxes[size_t(i)].px.size())));
+                if (s > bestScore) {
+                    bestScore = s;
+                    best = i;
+                    bestCh = ch;
+                }
+            }
+        }
+        if (best < 0)
+            break;
+        auto& px = boxes[size_t(best)].px;
+        auto key = [bestCh](QRgb p) { return bestCh == 0 ? qRed(p) : bestCh == 1 ? qGreen(p) : qBlue(p); };
+        std::nth_element(px.begin(), px.begin() + px.size() / 2, px.end(), [&](QRgb a, QRgb b) { return key(a) < key(b); });
+        Box other;
+        other.px.assign(px.begin() + px.size() / 2, px.end());
+        px.resize(px.size() / 2);
+        boxes.push_back(std::move(other));
+    }
+    std::vector<QRgb> pal;
+    for (const Box& b : boxes) {
+        if (b.px.empty())
+            continue;
+        qint64 r = 0, g = 0, bl = 0;
+        for (QRgb p : b.px) {
+            r += qRed(p);
+            g += qGreen(p);
+            bl += qBlue(p);
+        }
+        const qint64 n = qint64(b.px.size());
+        pal.push_back(qRgb(int(r / n), int(g / n), int(bl / n)));
+    }
+    return pal;
+}
+
+namespace {
+int nearest(const std::vector<QRgb>& pal, int r, int g, int b)
+{
+    int best = 0, bestD = INT32_MAX;
+    for (int i = 0; i < int(pal.size()); ++i) {
+        const int dr = qRed(pal[size_t(i)]) - r, dg = qGreen(pal[size_t(i)]) - g, db = qBlue(pal[size_t(i)]) - b;
+        const int d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+        if (d < bestD) {
+            bestD = d;
+            best = i;
+        }
+    }
+    return best;
+}
+} // namespace
+
+QImage mapToPalette(const QImage& src, const std::vector<QRgb>& pal, bool dither)
+{
+    QImage img = src.convertToFormat(QImage::Format_ARGB32);
+    if (pal.empty())
+        return img;
+    const int w = img.width();
+    std::vector<float> err((size_t(w) + 2) * 3 * 2, 0.f);
+    QHash<QRgb, int> cache;
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb* l = reinterpret_cast<QRgb*>(img.scanLine(y));
+        float* cur = err.data() + size_t(y % 2) * (size_t(w) + 2) * 3;
+        float* nxt = err.data() + size_t((y + 1) % 2) * (size_t(w) + 2) * 3;
+        std::fill(nxt, nxt + (size_t(w) + 2) * 3, 0.f);
+        for (int x = 0; x < w; ++x) {
+            float* e = cur + size_t(x + 1) * 3;
+            const int r = std::clamp(int(qRed(l[x]) + (dither ? e[0] : 0)), 0, 255);
+            const int g = std::clamp(int(qGreen(l[x]) + (dither ? e[1] : 0)), 0, 255);
+            const int b = std::clamp(int(qBlue(l[x]) + (dither ? e[2] : 0)), 0, 255);
+            const QRgb key = qRgb(r, g, b);
+            auto it = cache.find(key);
+            const int idx = it != cache.end() ? it.value() : *cache.insert(key, nearest(pal, r, g, b));
+            const QRgb p = pal[size_t(idx)];
+            if (dither) {
+                const float er[3] = {float(r - qRed(p)), float(g - qGreen(p)), float(b - qBlue(p))};
+                for (int c = 0; c < 3; ++c) {
+                    cur[size_t(x + 2) * 3 + c] += er[c] * 7 / 16;
+                    nxt[size_t(x) * 3 + c] += er[c] * 3 / 16;
+                    nxt[size_t(x + 1) * 3 + c] += er[c] * 5 / 16;
+                    nxt[size_t(x + 2) * 3 + c] += er[c] * 1 / 16;
+                }
+            }
+            l[x] = qRgba(qRed(p), qGreen(p), qBlue(p), qAlpha(l[x]));
+        }
+        if (cache.size() > 200000)
+            cache.clear();
+    }
+    return img;
+}
+
+void applyModeLook(const ColorSetup& s, QImage& img, const QRect& rect)
+{
+    const QRect r = rect & img.rect();
+    switch (s.mode) {
+    case ColorMode::Grayscale:
+    case ColorMode::Bitmap:
+        for (int y = r.top(); y <= r.bottom(); ++y) {
+            QRgb* l = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = r.left(); x <= r.right(); ++x) {
+                const QRgb p = l[x];
+                const int a = qAlpha(p);
+                if (!a)
+                    continue;
+                // Premultiplied: grey of premultiplied values stays premultiplied.
+                int v = luminance(p);
+                if (s.mode == ColorMode::Bitmap)
+                    v = (a == 0 || v * 255 / a >= 128) ? a : 0;
+                l[x] = qRgba(v, v, v, a);
+            }
+        }
+        break;
+    case ColorMode::Duotone: {
+        const QColor ink = s.duotone;
+        for (int y = r.top(); y <= r.bottom(); ++y) {
+            QRgb* l = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = r.left(); x <= r.right(); ++x) {
+                const int a = qAlpha(l[x]);
+                if (!a)
+                    continue;
+                const int g = luminance(qUnpremultiply(l[x]));
+                // Monotone: the ink amount is the darkness.
+                const int t = 255 - g;
+                auto mix = [t](int c) { return 255 - (255 - c) * t / 255; };
+                l[x] = qPremultiply(qRgba(mix(ink.red()), mix(ink.green()), mix(ink.blue()), a));
+            }
+        }
+        break;
+    }
+    case ColorMode::Indexed: {
+        if (s.palette.empty())
+            break;
+        QHash<QRgb, QRgb> cache;
+        for (int y = r.top(); y <= r.bottom(); ++y) {
+            QRgb* l = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = r.left(); x <= r.right(); ++x) {
+                const int a = qAlpha(l[x]);
+                if (!a)
+                    continue;
+                const QRgb u = qUnpremultiply(l[x]) | 0xff000000u;
+                auto it = cache.find(u);
+                QRgb p;
+                if (it != cache.end()) {
+                    p = it.value();
+                } else {
+                    p = s.palette[size_t(nearest(s.palette, qRed(u), qGreen(u), qBlue(u)))];
+                    cache.insert(u, p);
+                }
+                l[x] = qPremultiply(qRgba(qRed(p), qGreen(p), qBlue(p), a));
+            }
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+QImage channelImage(const Document* doc, int channel)
+{
+    const ColorMode m = setup(doc).mode;
+    const QImage& comp = doc->image();
+    QImage out(comp.size(), QImage::Format_Grayscale8);
+    for (int y = 0; y < comp.height(); ++y) {
+        const QRgb* s = reinterpret_cast<const QRgb*>(comp.constScanLine(y));
+        uchar* o = out.scanLine(y);
+        for (int x = 0; x < comp.width(); ++x) {
+            // Flattened onto white, like Photoshop's channels.
+            const QRgb p = s[x];
+            const int a = qAlpha(p);
+            const QRgb flat = qRgb(qRed(p) + 255 - a, qGreen(p) + 255 - a, qBlue(p) + 255 - a);
+            o[x] = uchar(channelValue(m, flat, channel));
+        }
+    }
+    return out;
+}
+
+void remap(Document* doc, const std::function<QImage(const QImage&)>& fn)
+{
+    if (!doc->root()->channels)
+        return;
+    ChannelList l = *doc->root()->channels;
+    for (AlphaChannel& c : l.list)
+        c.image = fn(c.image).convertToFormat(QImage::Format_Grayscale8);
+    doc->root()->channels = std::make_shared<const ChannelList>(l);
+}
+
+bool needsDisplayPass(const Document* doc, const DisplayOptions& o)
+{
+    if (!doc)
+        return false;
+    if (o.proof || o.gamutWarning || doc->showsSingleChannels())
+        return true;
+    const ColorSetup& s = setup(doc);
+    return !s.icc.isEmpty();
+}
+
+QImage displayImage(const Document* doc, const QRect& srcRect, const QSize& outSize, const DisplayOptions& o)
+{
+    const QImage& comp = doc->image();
+    const QRect sr = srcRect & comp.rect();
+    if (sr.isEmpty() || outSize.isEmpty())
+        return QImage();
+    const bool scale = outSize != sr.size();
+    QImage base = comp.copy(sr);
+    if (scale)
+        base = base.scaled(outSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    base = base.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const ColorSetup& cs = setup(doc);
+    const ColorMode mode = cs.mode;
+    const int nc = colorChannelNames(mode).size();
+    std::vector<int> shown;
+    for (int i = 0; i < nc; ++i)
+        if (doc->channelVisible(i))
+            shown.push_back(i);
+    const auto& alphas = list(doc).list;
+    std::vector<int> overlays;
+    for (int i = 0; i < int(alphas.size()); ++i)
+        if (doc->channelVisible(kAlphaBase + i))
+            overlays.push_back(i);
+    std::vector<QImage> alphaParts;
+    for (int i : overlays) {
+        QImage a = alphas[size_t(i)].image.copy(sr);
+        if (scale)
+            a = a.scaled(outSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        alphaParts.push_back(a.convertToFormat(QImage::Format_Grayscale8));
+    }
+    // Profile: show the document's colours on an sRGB screen.
+    std::unique_ptr<QColorTransform> toScreen;
+    if (!cs.icc.isEmpty()) {
+        const QColorSpace docSpace = QColorSpace::fromIccProfile(cs.icc);
+        if (docSpace.isValid() && docSpace != QColorSpace(QColorSpace::SRgb))
+            toScreen = std::make_unique<QColorTransform>(docSpace.transformationToColorSpace(QColorSpace(QColorSpace::SRgb)));
+    }
+    const bool allColor = int(shown.size()) == nc;
+    const bool alphaAlone = shown.empty() && !overlays.empty();
+    QImage out(base.size(), QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < base.height(); ++y) {
+        const QRgb* s = reinterpret_cast<const QRgb*>(base.constScanLine(y));
+        QRgb* d = reinterpret_cast<QRgb*>(out.scanLine(y));
+        for (int x = 0; x < base.width(); ++x) {
+            QRgb p = s[x];
+            if (allColor) {
+                if (o.proof || o.gamutWarning) {
+                    const QRgb u = qUnpremultiply(p);
+                    int c, m, yy, k;
+                    rgbToCmyk(qRed(u), qGreen(u), qBlue(u), c, m, yy, k);
+                    const QRgb q = cmykToRgb(c, m, yy, k);
+                    const int diff = std::abs(qRed(q) - qRed(u)) + std::abs(qGreen(q) - qGreen(u)) + std::abs(qBlue(q) - qBlue(u));
+                    QRgb res = o.proof ? q : u;
+                    if (o.gamutWarning && diff > 60)
+                        res = qRgb(128, 128, 128);
+                    p = qPremultiply(qRgba(qRed(res), qGreen(res), qBlue(res), qAlpha(u)));
+                }
+                if (toScreen && qAlpha(p))
+                    p = qPremultiply(toScreen->map(qUnpremultiply(p)));
+            } else if (alphaAlone) {
+                const AlphaChannel& ac = alphas[size_t(overlays.front())];
+                int v = alphaParts.front().constScanLine(y)[x];
+                if (!ac.colorMasked)
+                    v = 255 - v;
+                p = qRgb(v, v, v);
+            } else {
+                // Flatten on white, then show the visible channels.
+                const int a = qAlpha(p);
+                const QRgb flat = qRgb(qRed(p) + 255 - a, qGreen(p) + 255 - a, qBlue(p) + 255 - a);
+                if (shown.size() == 1 || mode != ColorMode::RGB) {
+                    const int v = channelValue(mode, flat, shown.front());
+                    p = qRgb(v, v, v);
+                } else {
+                    auto keep = [&shown](int c, int v) { return std::find(shown.begin(), shown.end(), c) != shown.end() ? v : 0; };
+                    p = qRgb(keep(0, qRed(flat)), keep(1, qGreen(flat)), keep(2, qBlue(flat)));
+                }
+            }
+            // Alpha channel overlays (in their colour), like Quick Mask.
+            for (size_t k = alphaAlone ? 1 : 0; k < overlays.size(); ++k) {
+                const AlphaChannel& ac = alphas[size_t(overlays[k])];
+                int v = alphaParts[k].constScanLine(y)[x];
+                const int amount = (ac.colorMasked ? 255 - v : v) * ac.opacity / 100;
+                if (!amount)
+                    continue;
+                const int ia = 255 - amount;
+                auto mix = [&](int c, int t) { return (c * ia + t * amount) / 255; };
+                const int a = qAlpha(p);
+                const QRgb flat = qRgb(qRed(p) + 255 - a, qGreen(p) + 255 - a, qBlue(p) + 255 - a);
+                p = qRgb(mix(qRed(flat), ac.color.red()), mix(qGreen(flat), ac.color.green()), mix(qBlue(flat), ac.color.blue()));
+            }
+            d[x] = p;
+        }
+    }
+    return out;
+}
+
+QStringList rgbSpaceNames()
+{
+    return {"sRGB IEC61966-2.1", "Adobe RGB (1998)", "Display P3", "ProPhoto RGB"};
+}
+
+QByteArray rgbSpaceProfile(int index)
+{
+    switch (index) {
+    case 1: return QColorSpace(QColorSpace::AdobeRgb).iccProfile();
+    case 2: return QColorSpace(QColorSpace::DisplayP3).iccProfile();
+    case 3: return QColorSpace(QColorSpace::ProPhotoRgb).iccProfile();
+    default: return QByteArray();
+    }
+}
+
+int workingRgb() { return std::clamp(QSettings().value("color/workingRgb", 0).toInt(), 0, 3); }
+int rgbPolicy() { return std::clamp(QSettings().value("color/rgbPolicy", 1).toInt(), 0, 2); }
+
+QString profileName(const QByteArray& icc)
+{
+    if (icc.isEmpty())
+        return rgbSpaceNames().front();
+    const QColorSpace cs = QColorSpace::fromIccProfile(icc);
+    if (!cs.isValid())
+        return "Unknown profile";
+    for (int i = 1; i < 4; ++i)
+        if (cs == QColorSpace::fromIccProfile(rgbSpaceProfile(i)))
+            return rgbSpaceNames()[i];
+    if (cs == QColorSpace(QColorSpace::SRgb))
+        return rgbSpaceNames().front();
+    const QString d = cs.description();
+    return d.isEmpty() ? QString("Embedded profile") : d;
+}
+
+void convertPixels(Document* doc, const QByteArray& fromIcc, const QByteArray& toIcc)
+{
+    const QColorSpace from = fromIcc.isEmpty() ? QColorSpace(QColorSpace::SRgb) : QColorSpace::fromIccProfile(fromIcc);
+    const QColorSpace to = toIcc.isEmpty() ? QColorSpace(QColorSpace::SRgb) : QColorSpace::fromIccProfile(toIcc);
+    if (!from.isValid() || !to.isValid() || from == to)
+        return;
+    const QColorTransform t = from.transformationToColorSpace(to);
+    auto convert = [&t](QImage& img) {
+        for (int y = 0; y < img.height(); ++y) {
+            QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = 0; x < img.width(); ++x)
+                if (qAlpha(line[x]))
+                    line[x] = qPremultiply(t.map(qUnpremultiply(line[x])));
+        }
+    };
+    ImageOps::forEachLayer(doc->root(), [&](Layer* l) {
+        if (!l->isGroup && !l->image.isNull() && !l->isSpecial())
+            convert(l->image);
+    });
+}
+
+void applyOpenPolicy(Document* doc, const QByteArray& embedded)
+{
+    if (embedded.isEmpty())
+        return;
+    const QColorSpace cs = QColorSpace::fromIccProfile(embedded);
+    if (!cs.isValid() || cs == QColorSpace(QColorSpace::SRgb))
+        return;
+    ColorSetup s = setup(doc);
+    switch (rgbPolicy()) {
+    case 0: // off: ignore the profile
+        return;
+    case 2: { // convert to the working space
+        const QByteArray working = rgbSpaceProfile(workingRgb());
+        convertPixels(doc, embedded, working);
+        s.icc = working;
+        doc->loadWarnings() << QString("The image's colour profile (%1) was converted to the working space (%2).")
+                                   .arg(profileName(embedded), profileName(working));
+        break;
+    }
+    default:
+        s.icc = embedded;
+        break;
+    }
+    doc->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+    doc->refresh();
+}
+
+QImage selectionOrAll(const Document* doc)
+{
+    if (doc->hasSelection())
+        return doc->selection();
+    QImage all(doc->size(), QImage::Format_Grayscale8);
+    all.fill(255);
+    return all;
+}
+
+// ------------------------------------------------------------------ mode conversion
+
+bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why)
+{
+    Q_UNUSED(parent);
+    ColorSetup s = setup(doc);
+    const ColorMode from = s.mode;
+    if (from == to)
+        return true;
+    auto eachPixelLayer = [doc](const std::function<void(QRgb&)>& fn) {
+        ImageOps::forEachLayer(doc->root(), [&](Layer* l) {
+            if (l->isGroup || l->image.isNull() || l->isSpecial())
+                return;
+            QImage& img = l->image;
+            for (int y = 0; y < img.height(); ++y) {
+                QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+                for (int x = 0; x < img.width(); ++x) {
+                    if (!qAlpha(line[x]))
+                        continue;
+                    QRgb u = qUnpremultiply(line[x]);
+                    fn(u);
+                    line[x] = qPremultiply(u);
+                }
+            }
+        });
+    };
+    QString history = "Convert to " + modeName(to);
+    switch (to) {
+    case ColorMode::Grayscale:
+        if (from != ColorMode::Bitmap && from != ColorMode::Duotone)
+            eachPixelLayer([](QRgb& p) {
+                const int v = luminance(p);
+                p = qRgba(v, v, v, qAlpha(p));
+            });
+        if (from == ColorMode::Bitmap)
+            history = "Grayscale";
+        break;
+    case ColorMode::CMYK:
+        // Bring colours into the printable range.
+        eachPixelLayer([](QRgb& p) {
+            int c, m, y, k;
+            rgbToCmyk(qRed(p), qGreen(p), qBlue(p), c, m, y, k);
+            const QRgb q = cmykToRgb(c, m, y, k);
+            p = qRgba(qRed(q), qGreen(q), qBlue(q), qAlpha(p));
+        });
+        break;
+    case ColorMode::Bitmap:
+    case ColorMode::Duotone:
+        if (from != ColorMode::Grayscale) {
+            if (why)
+                *why = QString("Only Grayscale images can be converted to %1. Convert to Grayscale first.").arg(modeName(to));
+            return false;
+        }
+        break;
+    case ColorMode::Indexed:
+    case ColorMode::RGB:
+    case ColorMode::Lab:
+    case ColorMode::Multichannel:
+        break;
+    }
+    if (from == ColorMode::Indexed || from == ColorMode::Bitmap || from == ColorMode::Duotone) {
+        // Bake the look of the old mode into the pixels.
+        ImageOps::forEachLayer(doc->root(), [&s](Layer* l) {
+            if (!l->isGroup && !l->image.isNull() && !l->isSpecial())
+                applyModeLook(s, l->image, l->image.rect());
+        });
+    }
+    s.mode = to;
+    if (to != ColorMode::Indexed)
+        s.palette.clear();
+    doc->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+    doc->commit(history);
+    doc->notifyChannelsChanged();
+    return true;
+}
+
+} // namespace Channels

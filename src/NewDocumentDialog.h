@@ -27,6 +27,8 @@ public:
     int pixelHeight() const;
     double resolution() const; // pixels per inch
     QColor fillColor() const;
+    int colorMode() const;      // ColorMode value
+    QByteArray profile() const; // ICC data, empty = sRGB
 
     struct Preset {
         QString name;
@@ -67,6 +69,7 @@ private:
     QComboBox* m_resUnits = nullptr;
     QComboBox* m_mode = nullptr;
     QComboBox* m_depth = nullptr;
+    QComboBox* m_profile = nullptr;
     QComboBox* m_background = nullptr;
     QToolButton* m_bgSwatch = nullptr;
     QWidget* m_advanced = nullptr;

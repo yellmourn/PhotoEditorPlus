@@ -47,6 +47,15 @@ public:
 
     // Paths panel contents live on the root layer (so undo covers them); this tells views to redraw.
     void notifyPathsChanged() { emit pathsChanged(); }
+    // Alpha channels / colour mode live on the root layer too; views redraw on this.
+    void notifyChannelsChanged();
+    // Channels panel view state (not saved, not part of undo).
+    int activeChannel() const { return m_activeChannel; } // Channels::kComposite, colour index, or kAlphaBase + i
+    void setActiveChannel(int c);
+    bool channelVisible(int c) const;   // colour index or kAlphaBase + i
+    void setChannelVisible(int c, bool on);
+    bool showsSingleChannels() const;   // some colour channel hidden, or an alpha channel shown alone
+    int editingAlpha() const;           // alpha channel index being edited by paint tools, or -1
     // Document-wide extras saved in the PSD (layer comps, ...). Not part of undo.
     QJsonObject& meta() { return m_meta; }
     const QJsonObject& meta() const { return m_meta; }
@@ -170,6 +179,7 @@ signals:
     void activeLayerChanged(Layer* layer);
     void layerSelectionChanged();
     void pathsChanged();
+    void channelsChanged();
     void selectionChanged();
     void selectionPixelsChanged(const QRect& rect);
     void quickMaskChanged(bool on);
@@ -201,6 +211,9 @@ private:
     bool m_quickMask = false;
     bool m_maskEditing = false;
     bool m_maskView = false;
+    int m_activeChannel = -1;
+    std::vector<int> m_hiddenColor;   // hidden colour channels
+    std::vector<int> m_shownAlpha;    // alpha channels with their eye on
     int m_historySource = 0;
     std::vector<Guide> m_guides;
     std::vector<HistoryEntry> m_history;

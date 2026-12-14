@@ -14,6 +14,9 @@
 #include "LayerAlign.h"
 #include "LayerComps.h"
 #include "VectorPath.h"
+#include "Channels.h"
+#include <cstring>
+#include <QFile>
 #include "SmartGuides.h"
 #include <algorithm>
 #include "tools/Tool.h"
@@ -765,6 +768,130 @@ int main(int argc, char* argv[])
         // Photoshop path records round trip.
         delete d2;
         delete d;
+    }
+
+    // Colour modes, alpha channels and profiles survive a PSD save and reload.
+    {
+        auto makeDoc = [] {
+            Document* d = Document::createBlank(64, 48, QColor(200, 40, 30), 72, "modes");
+            auto top = Layer::createPixelLayer("Blue", QImage());
+            QImage img(20, 20, QImage::Format_ARGB32_Premultiplied);
+            img.fill(QColor(20, 60, 220));
+            top->image = img;
+            top->offset = QPoint(10, 10);
+            d->insertLayer(top);
+            d->refresh();
+            return d;
+        };
+        const QString path = tmp.filePath("modes.psd");
+        QString why;
+        // Alpha channels: one "masked areas", one "selected areas".
+        {
+            Document* d = makeDoc();
+            ChannelList cl;
+            AlphaChannel a;
+            a.name = "Sky";
+            a.image = QImage(64, 48, QImage::Format_Grayscale8);
+            a.image.fill(0);
+            for (int y = 0; y < 10; ++y)
+                std::memset(a.image.scanLine(y), 255, 64);
+            cl.list.push_back(a);
+            AlphaChannel b = a;
+            b.name = "Ink";
+            b.colorMasked = false;
+            b.color = QColor(0, 200, 0);
+            b.opacity = 70;
+            cl.list.push_back(b);
+            Channels::setList(d, cl);
+            CHECK(d->save(path, 90, &why));
+            if (qEnvironmentVariableIsSet("PEP_KEEP"))
+                QFile::copy(path, "/tmp/mode_alpha.psd");
+            Document* r = Document::load(path, &why);
+            CHECK(r && Channels::list(r).list.size() == 2);
+            if (r && Channels::list(r).list.size() == 2) {
+                const auto& l = Channels::list(r).list;
+                CHECK(l[0].name == "Sky" && l[1].name == "Ink");
+                CHECK(l[0].image.constScanLine(5)[5] == 255 && l[0].image.constScanLine(30)[5] == 0);
+                CHECK(l[1].image.constScanLine(5)[5] == 255 && !l[1].colorMasked && l[1].opacity == 70);
+                CHECK(l[1].color == QColor(0, 200, 0));
+                // Layers still load.
+                CHECK(r->root()->children.size() == 2);
+            }
+            delete r;
+            delete d;
+        }
+        struct ModeCase { ColorMode mode; int tolerance; };
+        for (const ModeCase& mc : {ModeCase{ColorMode::Grayscale, 2}, ModeCase{ColorMode::CMYK, 4},
+                                   ModeCase{ColorMode::Lab, 3}}) {
+            Document* d = makeDoc();
+            QString w;
+            CHECK(Channels::convertMode(d, mc.mode, nullptr, &w));
+            d->refresh();
+            const QRgb before = d->image().pixel(15, 15), bg = d->image().pixel(2, 2);
+            CHECK(d->save(path, 90, &why));
+            if (qEnvironmentVariableIsSet("PEP_KEEP"))
+                QFile::copy(path, QString("/tmp/mode_%1.psd").arg(int(mc.mode)));
+            Document* r = Document::load(path, &why);
+            CHECK(r && Channels::setup(r).mode == mc.mode);
+            if (r) {
+                const QRgb after = r->image().pixel(15, 15), bga = r->image().pixel(2, 2);
+                auto near = [&](QRgb x, QRgb y) {
+                    return std::abs(qRed(x) - qRed(y)) <= mc.tolerance && std::abs(qGreen(x) - qGreen(y)) <= mc.tolerance
+                           && std::abs(qBlue(x) - qBlue(y)) <= mc.tolerance;
+                };
+                CHECK(near(before, after));
+                CHECK(near(bg, bga));
+                if (!near(before, after) || !near(bg, bga))
+                    QTextStream(stdout) << "mode " << int(mc.mode) << " " << Qt::hex << before << " " << after << " " << bg << " " << bga << Qt::dec << "\n";
+                CHECK(r->root()->children.size() == 2);
+            }
+            delete r;
+            delete d;
+        }
+        // Indexed and bitmap: flat files with a colour table / one bit per pixel.
+        {
+            Document* d = makeDoc();
+            d->flatten();
+            ColorSetup cs = Channels::setup(d);
+            Layer* bg = d->root()->children.front().get();
+            const QImage flat = bg->image.convertToFormat(QImage::Format_ARGB32);
+            cs.palette = Channels::buildPalette(flat, 0, 256);
+            cs.mode = ColorMode::Indexed;
+            d->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+            d->refresh();
+            CHECK(cs.palette.size() == 2);
+            CHECK(d->save(path, 90, &why));
+            if (qEnvironmentVariableIsSet("PEP_KEEP"))
+                QFile::copy(path, "/tmp/mode_2.psd");
+            Document* r = Document::load(path, &why);
+            CHECK(r && Channels::setup(r).mode == ColorMode::Indexed);
+            CHECK(r && r->image().pixel(15, 15) == d->image().pixel(15, 15));
+            delete r;
+            QString w;
+            CHECK(Channels::convertMode(d, ColorMode::Grayscale, nullptr, &w));
+            CHECK(Channels::convertMode(d, ColorMode::Bitmap, nullptr, &w));
+            d->refresh();
+            CHECK(d->save(path, 90, &why));
+            if (qEnvironmentVariableIsSet("PEP_KEEP"))
+                QFile::copy(path, "/tmp/mode_0.psd");
+            r = Document::load(path, &why);
+            CHECK(r && Channels::setup(r).mode == ColorMode::Bitmap);
+            CHECK(r && r->image().pixel(15, 15) == d->image().pixel(15, 15) && r->image().pixel(2, 2) == d->image().pixel(2, 2));
+            delete r;
+            delete d;
+        }
+        // Embedded profile is kept.
+        {
+            Document* d = makeDoc();
+            ColorSetup cs;
+            cs.icc = Channels::rgbSpaceProfile(1);
+            d->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+            CHECK(d->save(path, 90, &why));
+            Document* r = Document::load(path, &why);
+            CHECK(r && Channels::profileName(Channels::setup(r).icc) == "Adobe RGB (1998)");
+            delete r;
+            delete d;
+        }
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

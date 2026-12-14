@@ -52,6 +52,7 @@ private:
     bool m_painting = false;
     Layer* m_layer = nullptr;
     Layer* m_maskTarget = nullptr;             // layer whose mask is painted (or nullptr)
+    int m_alphaTarget = -1;                    // alpha channel being painted (or -1)
     std::shared_ptr<Layer> m_quickMaskLayer;   // Quick Mask: paints the selection instead
     QImage m_base;                  // layer pixels before the stroke
     std::vector<float> m_mask;      // stroke coverage per layer pixel

@@ -1,4 +1,5 @@
 #include "PsdFormat.h"
+#include "Channels.h"
 #include "SmartObject.h"
 #include "VectorPath.h"
 #include <QHash>
@@ -89,7 +90,7 @@ struct Header {
     int mode = 3;
 };
 
-enum ColorMode { Bitmap = 0, Grayscale = 1, Indexed = 2, RGB = 3, CMYK = 4, Multichannel = 7, Duotone = 8, Lab = 9 };
+enum PsdMode { Bitmap = 0, Grayscale = 1, Indexed = 2, RGB = 3, CMYK = 4, Multichannel = 7, Duotone = 8, Lab = 9 };
 
 bool isBigKey(const QByteArray& key)
 {
@@ -284,7 +285,12 @@ QRgb pixelFromChannels(const Context& ctx, const uchar* c0, const uchar* c1, con
     case CMYK: {
         // Stored inverted: 255 means no ink.
         const int c = c0 ? c0[i] : 255, m = c1 ? c1[i] : 255, y = c2 ? c2[i] : 255, k = c3 ? c3[i] : 255;
-        return qRgb(c * k / 255, m * k / 255, y * k / 255);
+        return Channels::cmykToRgb(255 - c, 255 - m, 255 - y, 255 - k);
+    }
+    case Lab: {
+        const double L = (c0 ? c0[i] : 0) * 100.0 / 255.0;
+        const double A = (c1 ? c1[i] : 128) - 128.0, B = (c2 ? c2[i] : 128) - 128.0;
+        return Channels::labToRgb(L, A, B);
     }
     default:
         return qRgb(c0 ? c0[i] : 0, c1 ? c1[i] : 0, c2 ? c2[i] : 0);
@@ -1017,34 +1023,43 @@ LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
     return layer;
 }
 
-QImage readMerged(Reader& r, Context& ctx)
+// All planes of the flattened image data (colour, transparency, alpha channels), 8 bits each.
+std::vector<std::vector<uchar>> readMergedPlanes(Reader& r, Context& ctx, int count)
 {
     const Header& h = ctx.h;
     const int compression = r.u16();
-    const int nColor = colorChannelCount(h.mode);
-    const int nUsed = std::min(h.channels, nColor + 1);
-    std::vector<std::vector<uchar>> planes(static_cast<size_t>(nUsed));
-
+    count = std::min(count, int(h.channels));
+    std::vector<std::vector<uchar>> planes(static_cast<size_t>(count));
     std::vector<quint32> counts;
     if (compression == 1) {
         counts.resize(size_t(h.channels) * h.height);
         for (auto& c : counts)
             c = h.version == 2 ? r.u32() : r.u16();
     }
-    for (int c = 0; c < nUsed; ++c) {
+    for (int c = 0; c < count; ++c) {
         if (!decodePlane(r, compression, h.width, h.height, h.depth, h.version, r.size(), planes[size_t(c)],
                          compression == 1 ? counts.data() + size_t(c) * h.height : nullptr))
             throw ParseError("The flattened image data could not be read.");
         if (compression >= 2)
             break; // ZIP merged data isn't used by Photoshop; stop here
     }
+    return planes;
+}
+
+QImage readMerged(Reader& r, Context& ctx, int nAlpha, std::vector<std::vector<uchar>>* alphaPlanes)
+{
+    const Header& h = ctx.h;
+    const int nColor = colorChannelCount(h.mode);
+    const bool transparency = h.channels - nAlpha > nColor;
+    std::vector<std::vector<uchar>> planes = readMergedPlanes(r, ctx, h.channels);
+    const int nUsed = int(planes.size());
 
     QImage img(h.width, h.height, QImage::Format_ARGB32);
     if (img.isNull())
         throw ParseError("There isn't enough memory to open an image this large.");
-    const bool hasAlpha = nUsed > nColor && !planes[size_t(nColor)].empty();
+    const bool hasAlpha = transparency && nUsed > nColor && !planes[size_t(nColor)].empty();
     auto plane = [&](int i) -> const uchar* {
-        return i < nUsed && !planes[size_t(i)].empty() ? planes[size_t(i)].data() : nullptr;
+        return i < nUsed && i < nColor && !planes[size_t(i)].empty() ? planes[size_t(i)].data() : nullptr;
     };
     for (int y = 0; y < h.height; ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
@@ -1059,6 +1074,10 @@ QImage readMerged(Reader& r, Context& ctx)
             }
             line[x] = qRgba(qRed(c), qGreen(c), qBlue(c), a);
         }
+    }
+    if (alphaPlanes) {
+        for (int c = nColor + (transparency ? 1 : 0); c < nUsed; ++c)
+            alphaPlanes->push_back(std::move(planes[size_t(c)]));
     }
     return img;
 }
@@ -1156,6 +1175,35 @@ QRect opaqueBounds(const QImage& img)
     if (maxX < 0)
         return QRect();
     return QRect(QPoint(minX, minY), QPoint(maxX, maxY));
+}
+
+thread_local int t_writeMode = 3; // PsdMode of the file being written
+
+// Channel values of one (unpremultiplied) pixel in the file's colour mode.
+int pixelToPlanes(int mode, QRgb u, uchar* out)
+{
+    switch (mode) {
+    case Grayscale:
+        out[0] = uchar(Channels::luminance(u));
+        return 1;
+    case CMYK: {
+        int c, m, y, k;
+        Channels::rgbToCmyk(qRed(u), qGreen(u), qBlue(u), c, m, y, k);
+        out[0] = uchar(255 - c); out[1] = uchar(255 - m); out[2] = uchar(255 - y); out[3] = uchar(255 - k);
+        return 4;
+    }
+    case Lab: {
+        double L, A, B;
+        Channels::rgbToLab(qRed(u), qGreen(u), qBlue(u), L, A, B);
+        out[0] = uchar(std::clamp(int(std::lround(L * 2.55)), 0, 255));
+        out[1] = uchar(std::clamp(int(std::lround(A + 128)), 0, 255));
+        out[2] = uchar(std::clamp(int(std::lround(B + 128)), 0, 255));
+        return 3;
+    }
+    default:
+        out[0] = uchar(qRed(u)); out[1] = uchar(qGreen(u)); out[2] = uchar(qBlue(u));
+        return 3;
+    }
 }
 
 struct OutLayer {
@@ -1275,7 +1323,7 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
         if (l.isGroup || l.isSpecial()) {
             if (!l.isGroup) {
                 o.rect = QRect();
-                for (int id : {-1, 0, 1, 2})
+                for (int id = -1; id < colorChannelCount(t_writeMode); ++id)
                     o.channels.push_back({id, encodeLayerChannel({}, 0, 0)});
             }
         }
@@ -1288,7 +1336,7 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 o.blendKey = "pass";
             else
                 o.blendKey = o.sectionBlend;
-            for (int id : {-1, 0, 1, 2})
+            for (int id = -1; id < colorChannelCount(t_writeMode); ++id)
                 o.channels.push_back({id, encodeLayerChannel({}, 0, 0)});
         } else {
             const QImage img = l.image.convertToFormat(QImage::Format_ARGB32);
@@ -1297,26 +1345,30 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 local = img.rect();
             o.rect = local.isValid() ? local.translated(l.offset) : QRect();
             const int w = local.width(), h = local.height();
-            std::vector<uchar> pa, pr, pg, pb;
+            const int nColor = colorChannelCount(t_writeMode);
+            std::vector<uchar> pa;
+            std::vector<std::vector<uchar>> pc(static_cast<size_t>(nColor));
             if (local.isValid()) {
                 const size_t n = size_t(w) * h;
-                pa.resize(n); pr.resize(n); pg.resize(n); pb.resize(n);
+                pa.resize(n);
+                for (auto& v : pc)
+                    v.resize(n);
+                uchar vals[4];
                 for (int y = 0; y < h; ++y) {
                     const QRgb* line = reinterpret_cast<const QRgb*>(img.constScanLine(local.top() + y)) + local.left();
                     for (int x = 0; x < w; ++x) {
                         const size_t i = size_t(y) * w + x;
                         pa[i] = uchar(qAlpha(line[x]));
-                        pr[i] = uchar(qRed(line[x]));
-                        pg[i] = uchar(qGreen(line[x]));
-                        pb[i] = uchar(qBlue(line[x]));
+                        pixelToPlanes(t_writeMode, line[x], vals);
+                        for (int c = 0; c < nColor; ++c)
+                            pc[size_t(c)][i] = vals[c];
                     }
                 }
             }
             if (!l.isBackground)
                 o.channels.push_back({-1, encodeLayerChannel(pa, w, h)});
-            o.channels.push_back({0, encodeLayerChannel(pr, w, h)});
-            o.channels.push_back({1, encodeLayerChannel(pg, w, h)});
-            o.channels.push_back({2, encodeLayerChannel(pb, w, h)});
+            for (int c = 0; c < nColor; ++c)
+                o.channels.push_back({c, encodeLayerChannel(pc[size_t(c)], w, h)});
             if (l.text) {
                 // Keep the text editable when the file is opened here again.
                 TextData d = TextTool::currentData(&l);
@@ -1412,12 +1464,12 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             throw ParseError("The image size in this file is invalid.");
         if (h.depth != 1 && h.depth != 8 && h.depth != 16 && h.depth != 32)
             throw ParseError(QString("%1-bit images are not supported.").arg(h.depth).toStdString());
-        if (h.mode == Lab)
-            throw ParseError("Lab colour mode files are not supported yet.");
-        if (h.depth != 8)
-            ctx.warnings << QString("This file is %1 bits per channel. It was converted to 8 bits.").arg(h.depth);
-        if (h.mode == CMYK)
-            ctx.warnings << "This file is in CMYK mode. It was converted to RGB.";
+        if (h.depth != 8 && h.depth != 1)
+            ctx.warnings << QString("This file is %1 bits per channel. It was converted to 8 bits for editing.").arg(h.depth);
+        if (h.mode == Duotone)
+            ctx.warnings << "This duotone image opens as Grayscale (its ink settings aren't kept).";
+        if (h.mode == Multichannel)
+            ctx.warnings << "This multichannel image opens as Grayscale.";
 
         // Colour mode data (palette for indexed images)
         const quint32 cmLen = r.u32();
@@ -1432,6 +1484,9 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         // Image resources (the resolution, and our own document data)
         double dpi = 72.0;
         QJsonObject ownMeta;
+        QByteArray iccProfile;
+        QStringList alphaNames, unicodeAlphaNames;
+        std::vector<AlphaChannel> alphaInfo;
         std::vector<std::pair<int, std::pair<QString, QByteArray>>> psdPaths;
         const quint32 resLen = r.u32();
         const qint64 resEnd = r.pos() + resLen;
@@ -1454,6 +1509,63 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 psdPaths.push_back({id, {resName, r.bytes(size)}});
             } else if (id == kOwnResourceId && size > 4) {
                 ownMeta = QJsonDocument::fromJson(r.bytes(size)).object();
+            } else if (id == 1039 && size > 0) {
+                iccProfile = r.bytes(size);
+            } else if (id == 1006 && size > 0) {
+                const qint64 end = r.pos() + size;
+                while (r.pos() < end) {
+                    const int n = r.u8();
+                    if (r.pos() + n > end)
+                        break;
+                    alphaNames << QString::fromLatin1(r.bytes(n));
+                }
+            } else if (id == 1045 && size >= 4) {
+                const qint64 end = r.pos() + size;
+                QStringList names;
+                while (r.pos() + 4 <= end) {
+                    const quint32 n = r.u32();
+                    if (r.pos() + qint64(n) * 2 > end)
+                        break;
+                    QString name;
+                    for (quint32 k = 0; k < n; ++k)
+                        name += QChar(ushort(r.u16()));
+                    while (name.endsWith(QChar(0)))
+                        name.chop(1);
+                    names << name;
+                }
+                unicodeAlphaNames = names;
+            } else if (id == 1077 && size >= 4) {
+                const qint64 end = r.pos() + size;
+                r.u32(); // version
+                while (r.pos() + 13 <= end) {
+                    AlphaChannel c;
+                    const int space = r.u16();
+                    const int c1 = r.u16(), c2 = r.u16(), c3 = r.u16();
+                    r.u16();
+                    if (space == 0)
+                        c.color = QColor(c1 >> 8, c2 >> 8, c3 >> 8);
+                    c.opacity = std::clamp(int(r.u16()), 0, 100);
+                    const int kind = r.u8();
+                    c.colorMasked = kind == 1;
+                    c.spot = kind == 2;
+                    alphaInfo.push_back(c);
+                }
+            } else if (id == 1007 && size >= 14 && alphaInfo.empty()) {
+                const qint64 end = r.pos() + size;
+                while (r.pos() + 14 <= end) {
+                    AlphaChannel c;
+                    const int space = r.u16();
+                    const int c1 = r.u16(), c2 = r.u16(), c3 = r.u16();
+                    r.u16();
+                    if (space == 0)
+                        c.color = QColor(c1 >> 8, c2 >> 8, c3 >> 8);
+                    c.opacity = std::clamp(int(r.u16()), 0, 100);
+                    const int kind = r.u8();
+                    r.u8();
+                    c.colorMasked = kind == 1;
+                    c.spot = kind == 2;
+                    alphaInfo.push_back(c);
+                }
             }
             r.seek(dataEnd + (size % 2));
         }
@@ -1503,11 +1615,14 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         t_pidMap.clear();
         t_docSize = QSize(h.width, h.height);
 
+        const QStringList& chNames = unicodeAlphaNames.size() >= alphaNames.size() ? unicodeAlphaNames : alphaNames;
+        const int nAlpha = std::min(int(chNames.size()), std::max(0, int(h.channels) - colorChannelCount(h.mode)));
+        std::vector<std::vector<uchar>> alphaPlanes;
         if (records.empty()) {
             // No layers: use the flattened image.
-            QImage merged = readMerged(r, ctx);
+            QImage merged = readMerged(r, ctx, nAlpha, &alphaPlanes);
             auto bg = Layer::createPixelLayer("Background", merged);
-            bg->isBackground = !merged.hasAlphaChannel() || h.channels <= colorChannelCount(h.mode);
+            bg->isBackground = !merged.hasAlphaChannel() || h.channels - nAlpha <= colorChannelCount(h.mode);
             doc->root()->addChild(bg);
             doc->setActiveLayer(bg.get());
         } else {
@@ -1581,8 +1696,52 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                                 "Use File › Save As to keep the original untouched.";
         }
 
+        if (nAlpha > 0 && alphaPlanes.empty() && !records.empty()) {
+            // Alpha channels follow the colour (and transparency) planes of the flattened image.
+            try {
+                std::vector<std::vector<uchar>> planes = readMergedPlanes(r, ctx, h.channels);
+                for (int c = int(h.channels) - nAlpha; c < int(planes.size()); ++c)
+                    alphaPlanes.push_back(std::move(planes[size_t(c)]));
+            } catch (const std::exception&) {
+                ctx.warnings << "The saved selections (alpha channels) in this file could not be read.";
+            }
+        }
+        if (!alphaPlanes.empty()) {
+            ChannelList cl;
+            for (int c = 0; c < int(alphaPlanes.size()) && c < nAlpha; ++c) {
+                const auto& pl = alphaPlanes[size_t(c)];
+                if (pl.size() != size_t(h.width) * h.height)
+                    continue;
+                AlphaChannel ac = c < int(alphaInfo.size()) ? alphaInfo[size_t(c)] : AlphaChannel();
+                ac.name = chNames.value(c, QString("Alpha %1").arg(c + 1));
+                ac.image = QImage(h.width, h.height, QImage::Format_Grayscale8);
+                for (int y = 0; y < h.height; ++y)
+                    std::memcpy(ac.image.scanLine(y), pl.data() + size_t(y) * h.width, size_t(h.width));
+                if (!ac.colorMasked)
+                    ac.image.invertPixels(); // stored as ink (black = selected / full ink)
+                cl.list.push_back(ac);
+            }
+            if (!cl.list.empty())
+                doc->root()->channels = std::make_shared<const ChannelList>(cl);
+        }
+        {
+            ColorSetup cs;
+            cs.depth = h.depth == 1 ? 8 : h.depth;
+            switch (h.mode) {
+            case Bitmap: cs.mode = ColorMode::Bitmap; break;
+            case Grayscale: case Duotone: case Multichannel: cs.mode = ColorMode::Grayscale; break;
+            case Indexed: cs.mode = ColorMode::Indexed; cs.palette = ctx.palette; break;
+            case CMYK: cs.mode = ColorMode::CMYK; break;
+            case Lab: cs.mode = ColorMode::Lab; break;
+            default: cs.mode = ColorMode::RGB; break;
+            }
+            if (cs.mode != ColorMode::RGB || cs.depth != 8)
+                doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+            if (!iccProfile.isEmpty() && (cs.mode == ColorMode::RGB))
+                Channels::applyOpenPolicy(doc, iccProfile);
+        }
         doc->refresh();
-        doc->loadWarnings() = ctx.warnings;
+        doc->loadWarnings() << ctx.warnings;
         if (!ownMeta.isEmpty()) {
             // Layer references in our data use the ids layers had when saved.
             QHash<QString, QString> remap;
@@ -1640,7 +1799,7 @@ QImage readThumbnail(const QString& path)
         h.width = int(r.u32());
         h.depth = r.u16();
         h.mode = r.u16();
-        if (h.width <= 0 || h.height <= 0 || h.width > 300000 || h.height > 300000 || h.mode == Lab)
+        if (h.width <= 0 || h.height <= 0 || h.width > 300000 || h.height > 300000)
             return {};
         const quint32 cmLen = r.u32();
         const qint64 cmEnd = r.pos() + cmLen;
@@ -1672,7 +1831,7 @@ QImage readThumbnail(const QString& path)
         r.seek(resEnd);
         const qint64 lmLen = h.version == 2 ? qint64(r.u64()) : qint64(r.u32());
         r.seek(r.pos() + lmLen);
-        return readMerged(r, ctx);
+        return readMerged(r, ctx, 0, nullptr);
     } catch (...) {
         return {};
     }
@@ -1687,8 +1846,25 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     }
 
     const QImage composite = doc.image().convertToFormat(QImage::Format_ARGB32);
-    const bool alpha = doc.hasAlpha();
-    const int nChannels = alpha ? 4 : 3;
+    const ColorSetup& cs = Channels::setup(&doc);
+    int mode = RGB;
+    switch (cs.mode) {
+    case ColorMode::Grayscale: case ColorMode::Duotone: case ColorMode::Multichannel: mode = Grayscale; break;
+    case ColorMode::CMYK: mode = CMYK; break;
+    case ColorMode::Lab: mode = Lab; break;
+    case ColorMode::Indexed: mode = Indexed; break;
+    case ColorMode::Bitmap: mode = Bitmap; break;
+    default: mode = RGB; break;
+    }
+    t_writeMode = mode;
+    const bool layered = mode != Indexed && mode != Bitmap; // those modes keep a single flat image
+    const int nColor = colorChannelCount(mode);
+    const bool alpha = layered && doc.hasAlpha();
+    const auto& alphaChannels = Channels::list(&doc).list;
+    const int nChannels = nColor + (alpha ? 1 : 0) + int(alphaChannels.size());
+    std::vector<QRgb> palette = cs.palette;
+    if (mode == Indexed && palette.empty())
+        palette = Channels::buildPalette(composite, 2, 256);
 
     Writer w;
     // Header
@@ -1698,11 +1874,20 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     w.u16(nChannels);
     w.u32(quint32(doc.height()));
     w.u32(quint32(doc.width()));
-    w.u16(8);
-    w.u16(RGB);
+    w.u16(mode == Bitmap ? 1 : 8);
+    w.u16(mode);
 
-    // Colour mode data
-    w.u32(0);
+    // Colour mode data (the colour table of indexed images)
+    if (mode == Indexed) {
+        w.u32(768);
+        for (int c = 0; c < 3; ++c)
+            for (int i = 0; i < 256; ++i) {
+                const QRgb p = i < int(palette.size()) ? palette[size_t(i)] : qRgb(0, 0, 0);
+                w.u8(c == 0 ? qRed(p) : c == 1 ? qGreen(p) : qBlue(p));
+            }
+    } else {
+        w.u32(0);
+    }
 
     // Image resources: resolution
     {
@@ -1714,6 +1899,40 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         const quint32 fixedDpi = quint32(std::lround(doc.dpi() * 65536.0));
         res.u32(fixedDpi); res.u16(1); res.u16(1);
         res.u32(fixedDpi); res.u16(1); res.u16(1);
+        auto resource = [&res](int id, const QByteArray& data) {
+            res.raw("8BIM", 4);
+            res.u16(id);
+            res.u16(0);
+            res.u32(quint32(data.size()));
+            res.raw(data);
+            if (data.size() % 2)
+                res.raw(QByteArray(1, '\0'));
+        };
+        if (mode == RGB && !cs.icc.isEmpty())
+            resource(1039, cs.icc);
+        if (!alphaChannels.empty()) {
+            Writer names, uni, info;
+            info.u32(1);
+            for (const AlphaChannel& c : alphaChannels) {
+                const QByteArray latin = c.name.toLatin1().left(255);
+                names.u8(int(latin.size()));
+                names.raw(latin);
+                uni.u32(quint32(c.name.size() + 1));
+                for (QChar ch : c.name)
+                    uni.u16(ch.unicode());
+                uni.u16(0);
+                info.u16(0); // RGB colour space
+                info.u16(c.color.red() * 257);
+                info.u16(c.color.green() * 257);
+                info.u16(c.color.blue() * 257);
+                info.u16(0);
+                info.u16(c.opacity);
+                info.u8(c.spot ? 2 : c.colorMasked ? 1 : 0);
+            }
+            resource(1006, names.data);
+            resource(1045, uni.data);
+            resource(1077, info.data);
+        }
         QJsonObject meta = doc.meta();
         if (doc.root()->paths && !doc.root()->paths->paths.empty()) {
             const PathList& pl = *doc.root()->paths;
@@ -1750,7 +1969,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
 
     // Layer and mask information
     std::vector<OutLayer> layers;
-    collectLayers(*doc.root(), layers);
+    if (layered)
+        collectLayers(*doc.root(), layers);
 
     const int lmLenAt = w.pos();
     w.u32(0);
@@ -1855,30 +2075,85 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     w.patch32(liLenAt, quint32(w.pos() - liStart));
     w.u32(0); // global mask info
     w.patch32(lmLenAt, quint32(w.pos() - lmLenAt - 4));
+    if (!layered) {
+        // Indexed and bitmap files have no layer section.
+        w.data.truncate(lmLenAt);
+        w.u32(0);
+    }
 
-    // Flattened image (colours matted against white where transparent)
+    // Flattened image (colours matted against white where transparent), then the alpha channels.
     {
         const int width = composite.width(), height = composite.height();
-        std::vector<std::vector<uchar>> planes(size_t(nChannels), std::vector<uchar>(size_t(width) * height));
+        const int rowBytes = mode == Bitmap ? (width + 7) / 8 : width;
+        std::vector<std::vector<uchar>> planes(size_t(nChannels), std::vector<uchar>(size_t(rowBytes) * height, 0));
+        QHash<QRgb, int> indexOf;
+        for (int i = 0; i < int(palette.size()); ++i)
+            indexOf.insert(palette[size_t(i)] | 0xff000000u, i);
+        uchar vals[4];
         for (int y = 0; y < height; ++y) {
             const QRgb* line = reinterpret_cast<const QRgb*>(composite.constScanLine(y));
             for (int x = 0; x < width; ++x) {
-                const size_t i = size_t(y) * width + x;
                 const QRgb p = line[x];
                 const int a = qAlpha(p);
-                auto matte = [a](int v) { return uchar((v * a + 255 * (255 - a) + 127) / 255); };
-                planes[0][i] = matte(qRed(p));
-                planes[1][i] = matte(qGreen(p));
-                planes[2][i] = matte(qBlue(p));
-                if (nChannels == 4)
-                    planes[3][i] = uchar(a);
+                auto matte = [a](int v) { return (v * a + 255 * (255 - a) + 127) / 255; };
+                const QRgb flat = qRgb(matte(qRed(p)), matte(qGreen(p)), matte(qBlue(p)));
+                if (mode == Bitmap) {
+                    if (Channels::luminance(flat) < 128) // 1 = black
+                        planes[0][size_t(y) * rowBytes + x / 8] |= uchar(0x80 >> (x % 8));
+                    continue;
+                }
+                const size_t i = size_t(y) * width + x;
+                if (mode == Indexed) {
+                    auto it = indexOf.find(flat | 0xff000000u);
+                    int idx = 0;
+                    if (it != indexOf.end()) {
+                        idx = it.value();
+                    } else {
+                        int best = INT32_MAX;
+                        for (int k = 0; k < int(palette.size()); ++k) {
+                            const QRgb q = palette[size_t(k)];
+                            const int d = std::abs(qRed(q) - qRed(flat)) + std::abs(qGreen(q) - qGreen(flat)) + std::abs(qBlue(q) - qBlue(flat));
+                            if (d < best) {
+                                best = d;
+                                idx = k;
+                            }
+                        }
+                        indexOf.insert(flat | 0xff000000u, idx);
+                    }
+                    planes[0][i] = uchar(idx);
+                } else {
+                    pixelToPlanes(mode, flat, vals);
+                    for (int c = 0; c < nColor; ++c)
+                        planes[size_t(c)][i] = vals[c];
+                    if (alpha)
+                        planes[size_t(nColor)][i] = uchar(a);
+                }
+            }
+        }
+        // Alpha channels (stored as ink when the colour shows selected areas or a spot colour).
+        const int firstAlpha = nColor + (alpha ? 1 : 0);
+        for (int k = 0; k < int(alphaChannels.size()); ++k) {
+            const AlphaChannel& c = alphaChannels[size_t(k)];
+            auto& pl = planes[size_t(firstAlpha + k)];
+            pl.assign(size_t(rowBytes) * height, 0);
+            for (int y = 0; y < height && y < c.image.height(); ++y) {
+                const uchar* src = c.image.constScanLine(y);
+                for (int x = 0; x < width && x < c.image.width(); ++x) {
+                    const uchar v = c.colorMasked ? src[x] : uchar(255 - src[x]);
+                    if (mode == Bitmap) {
+                        if (v < 128)
+                            pl[size_t(y) * rowBytes + x / 8] |= uchar(0x80 >> (x % 8));
+                    } else {
+                        pl[size_t(y) * width + x] = v;
+                    }
+                }
             }
         }
         w.u16(1); // RLE
         std::vector<QByteArray> bodies;
         std::vector<std::vector<quint16>> counts(static_cast<size_t>(nChannels));
         for (int c = 0; c < nChannels; ++c)
-            bodies.push_back(rlePlane(planes[size_t(c)], width, height, counts[size_t(c)]));
+            bodies.push_back(rlePlane(planes[size_t(c)], rowBytes, height, counts[size_t(c)]));
         for (int c = 0; c < nChannels; ++c)
             for (quint16 n : counts[size_t(c)])
                 w.u16(n);

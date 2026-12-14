@@ -105,6 +105,13 @@ protected:
     bool event(QEvent* event) override;
     bool focusNextPrevChild(bool next) override;
 
+public:
+    // View > Proof Colors / Gamut Warning (CMYK printing preview).
+    bool proofColors() const { return m_proofColors; }
+    void setProofColors(bool on) { m_proofColors = on; viewport()->update(); }
+    bool gamutWarning() const { return m_gamutWarning; }
+    void setGamutWarning(bool on) { m_gamutWarning = on; viewport()->update(); }
+
 private:
     QPointF origin() const;
     QSizeF scaledSize() const;
@@ -128,6 +135,8 @@ private:
     ToolId m_tool = ToolId::Hand;
     int m_sampleRadius = 0;
     bool m_pixelGrid = true;
+    bool m_proofColors = false;
+    bool m_gamutWarning = false;
 
     bool m_spaceHeld = false;
     bool m_panning = false;

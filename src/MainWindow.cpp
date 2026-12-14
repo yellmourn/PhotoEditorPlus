@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "Channels.h"
 #include "LayerAlign.h"
 
 #include "dialogs/PreferencesDialog.h"
@@ -78,7 +79,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 7;
+constexpr int kStateVersion = 8;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -287,7 +288,7 @@ QList<QWidget*> MainWindow::workspaceWidgets() const
 QList<QDockWidget*> MainWindow::allDocks() const
 {
     return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
-            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock};
+            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock, m_channelsDock};
 }
 
 void MainWindow::createDocks()
@@ -359,7 +360,8 @@ void MainWindow::resetWorkspace()
     tabifyDockWidget(m_historyDock, m_infoDock);
     tabifyDockWidget(m_historyDock, m_brushesDock);
     tabifyDockWidget(m_historyDock, m_compsDock);
-    tabifyDockWidget(m_layersDock, m_pathsDock);
+    tabifyDockWidget(m_layersDock, m_channelsDock);
+    tabifyDockWidget(m_channelsDock, m_pathsDock);
     for (QDockWidget* d : docks)
         d->show();
     m_compsDock->hide(); // Window > Layer Comps
@@ -458,7 +460,7 @@ void MainWindow::createMenus()
     QAction* redo = docAction(edit->addAction("Redo", this, [this] {
         if (auto* v = currentView()) { v->finishTool(); v->document()->redo(); }
     }));
-    redo->setShortcuts({QKeySequence("Shift+Ctrl+Z"), QKeySequence("Ctrl+Y")});
+    redo->setShortcuts({QKeySequence("Shift+Ctrl+Z")}); // Ctrl+Y is Proof Colors
     m_undoActions = {undo, redo};
     edit->addSeparator();
     docAction(edit->addAction("Cu&t", QKeySequence::Cut, this, [this] {
@@ -518,6 +520,8 @@ void MainWindow::createMenus()
     docAction(edit->addAction("Define Brush Preset…", this, &MainWindow::defineBrush));
     docAction(edit->addAction("Define Pattern…", this, &MainWindow::definePattern));
     edit->addSeparator();
+    createColorEditActions(edit);
+    edit->addSeparator();
     edit->addAction("Keyboard Shortcuts…", QKeySequence("Alt+Shift+Ctrl+K"), this, [this] {
         ShortcutsDialog dlg(this);
         if (dlg.exec() == QDialog::Accepted && dlg.toolsChanged())
@@ -549,14 +553,7 @@ void MainWindow::createMenus()
     // Image
     QMenu* image = mb->addMenu("&Image");
     QMenu* mode = image->addMenu("Mode");
-    QAction* rgb = mode->addAction("RGB Color");
-    rgb->setCheckable(true);
-    rgb->setChecked(true);
-    rgb->setEnabled(false);
-    QAction* bits = mode->addAction("8 Bits/Channel");
-    bits->setCheckable(true);
-    bits->setChecked(true);
-    bits->setEnabled(false);
+    createModeMenu(mode);
     image->addSeparator();
     QMenu* adj = image->addMenu("Adjustments");
     createAdjustmentsMenu(adj);
@@ -688,6 +685,8 @@ void MainWindow::createMenus()
     select->addSeparator();
     docAction(select->addAction("Transform Selection", this, [this] { startTransform(0, true); }));
     select->addSeparator();
+    createChannelSelectActions(select);
+    select->addSeparator();
     m_quickMaskAction = docAction(select->addAction("Edit in &Quick Mask Mode", QKeySequence("Q"), this, [this] {
         if (auto* v = currentView()) {
             v->finishTool();
@@ -710,7 +709,9 @@ void MainWindow::createMenus()
     docAction(view->addAction("Zoom &Out", QKeySequence("Ctrl+-"), this, [this] { if (auto* v = currentView()) v->zoomOut(); }));
     docAction(view->addAction("&Fit on Screen", QKeySequence("Ctrl+0"), this, [this] { if (auto* v = currentView()) v->fitOnScreen(); }));
     docAction(view->addAction("&100%", QKeySequence("Ctrl+1"), this, [this] { if (auto* v = currentView()) v->actualPixels(); }));
-    docAction(view->addAction("&200%", QKeySequence("Ctrl+2"), this, [this] { if (auto* v = currentView()) v->setZoomCentered(2.0); }));
+    docAction(view->addAction("&200%", this, [this] { if (auto* v = currentView()) v->setZoomCentered(2.0); }));
+    view->addSeparator();
+    createProofActions(view);
     view->addSeparator();
     // Rulers, extras (guides and grid) and snapping.
     {
@@ -882,6 +883,21 @@ void MainWindow::newDocument()
         return;
     }
     ++m_untitledCounter;
+    {
+        ColorSetup cs;
+        cs.mode = ColorMode(dlg.colorMode());
+        cs.icc = dlg.profile();
+        if (cs.mode != ColorMode::RGB || !cs.icc.isEmpty()) {
+            if (cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) {
+                // Start with a grey (or black / white) background.
+                Layer* bg = doc->root()->children.empty() ? nullptr : doc->root()->children.front().get();
+                if (bg)
+                    Channels::applyModeLook(cs, bg->image, bg->image.rect());
+            }
+            doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+            doc->refresh();
+        }
+    }
     addDocument(doc, true);
 }
 
@@ -1388,8 +1404,12 @@ void MainWindow::updateTabTitle(CanvasView* view)
         return;
     Document* d = view->document();
     const QString layerName = d->activeLayer() ? d->activeLayer()->name + ", " : QString();
-    m_tabs->setTabText(i, QString("%1 @ %2 (%3RGB/8)%4").arg(d->displayName(), zoomText(view->zoom()), layerName,
-                                                             d->isModified() ? "*" : ""));
+    const ColorMode m = Channels::setup(d).mode;
+    const QString mode = m == ColorMode::Grayscale ? "Gray/8" : m == ColorMode::Indexed ? "Index"
+                       : m == ColorMode::Bitmap ? "Bitmap" : m == ColorMode::Duotone ? "Duotone/8"
+                       : Channels::modeName(m) + "/8";
+    m_tabs->setTabText(i, QString("%1 @ %2 (%3%4)%5").arg(d->displayName(), zoomText(view->zoom()), layerName, mode,
+                                                           d->isModified() ? "*" : ""));
 }
 
 void MainWindow::updateWindowTitle()
