@@ -52,6 +52,7 @@ void MarqueeTool::press(const ToolEvent& e)
         return;
     m_dragging = true;
     m_guides.collect(doc(), nullptr);
+    m_guides.setInvertSnap(e.modifiers & Qt::ControlModifier);
     m_start = m_end = m_guides.snapPoint(e.pos, 6 / m_view->zoom());
     m_mods = e.modifiers;
     m_startedWithShift = e.modifiers & Qt::ShiftModifier;
@@ -80,12 +81,51 @@ QRectF MarqueeTool::currentRect() const
     return QRectF(a, a + d).normalized().intersected(canvas);
 }
 
+void MarqueeTool::trackEnd(const ToolEvent& e)
+{
+    const double tol = 6 / m_view->zoom();
+    m_guides.setInvertSnap(e.modifiers & Qt::ControlModifier);
+    m_end = m_guides.snapPoint(e.pos, tol);
+    if (!m_guides.enabled() || m_settings->marqueeShape == MarqueeShape::SingleRow ||
+        m_settings->marqueeShape == MarqueeShape::SingleColumn)
+        return;
+    // The selection's middle lines up with the canvas middle: show centre lines and snap lightly.
+    const double cw = doc()->width(), ch = doc()->height();
+    const bool fromCenter = (m_mods & Qt::AltModifier) && m_mode != SelectionMode::Subtract;
+    for (int axis = 0; axis < 2; ++axis) {
+        const QRectF r = currentRect();
+        const double c = axis == 0 ? r.center().x() : r.center().y();
+        const double target = (axis == 0 ? cw : ch) / 2.0;
+        double diff = target - c;
+        if (std::fabs(diff) >= tol)
+            continue;
+        if (m_guides.snapping() && std::fabs(diff) > 1e-6 && !fromCenter) {
+            // Moving the free end shifts the middle by half as much when the far side is
+            // inside the canvas, and fully when the far side is clamped at the canvas edge.
+            const QPointF old = m_end;
+            (axis == 0 ? m_end.rx() : m_end.ry()) += 2 * diff;
+            const QRectF r2 = currentRect();
+            const double c2 = axis == 0 ? r2.center().x() : r2.center().y();
+            if (std::fabs(target - c2) > std::fabs(diff))
+                m_end = old; // made it worse (e.g. clamped): leave it
+            diff = target - c2;
+        }
+        if (std::fabs(diff) < 0.5) {
+            const QRectF r3 = currentRect();
+            if (axis == 0)
+                m_guides.addLine({true, target, std::min(0.0, r3.top()), std::max(ch, r3.bottom())});
+            else
+                m_guides.addLine({false, target, std::min(0.0, r3.left()), std::max(cw, r3.right())});
+        }
+    }
+}
+
 void MarqueeTool::move(const ToolEvent& e)
 {
     if (!m_dragging)
         return;
-    m_end = m_guides.snapPoint(e.pos, 6 / m_view->zoom());
     m_mods = e.modifiers;
+    trackEnd(e);
     updateView();
 }
 
@@ -94,7 +134,7 @@ void MarqueeTool::release(const ToolEvent& e)
     if (!m_dragging)
         return;
     m_dragging = false;
-    m_end = m_guides.snapPoint(e.pos, 6 / m_view->zoom());
+    trackEnd(e);
     m_guides.clear();
     QRectF r = currentRect();
     // Snap to whole pixels like other editors.

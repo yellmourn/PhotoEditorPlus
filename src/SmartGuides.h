@@ -30,6 +30,10 @@ public:
     // Lines up a point (e.g. the corner of a marquee).
     QPointF snapPoint(const QPointF& p, double tolerance);
     void clear() { m_lines.clear(); }
+    // Ctrl held: snapping does the opposite of View > Snap (off when on, on when off).
+    void setInvertSnap(bool invert) { m_invertSnap = invert; }
+    bool snapping() const;
+    void addLine(const Line& l) { m_lines.push_back(l); }
     const std::vector<Line>& lines() const { return m_lines; }
     void draw(QPainter& p, const CanvasView* view) const;
 
@@ -43,6 +47,7 @@ private:
     };
     std::vector<Target> m_x, m_y;
     std::vector<Line> m_lines;
+    bool m_invertSnap = false;
 };
 
 namespace ToolUtil {

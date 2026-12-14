@@ -17,6 +17,7 @@ public:
     bool isBusy() const override { return m_dragging; }
 
 private:
+    void trackEnd(const ToolEvent& e);
     QRectF currentRect() const;
     SmartGuides m_guides;
     bool m_dragging = false;

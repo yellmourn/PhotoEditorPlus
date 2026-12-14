@@ -160,6 +160,7 @@ void MoveTool::move(const ToolEvent& e)
         std::abs(d.x()) > std::abs(d.y()) ? d.setY(0) : d.setX(0);
     if (!m_startRect.isEmpty()) {
         const QPointF dr(qRound(d.x()), qRound(d.y()));
+        m_guides.setInvertSnap(e.modifiers & Qt::ControlModifier);
         QPointF adj = m_guides.snapRect(m_startRect.translated(dr), 6 / m_view->zoom());
         if (e.modifiers & Qt::ShiftModifier)
             std::abs(d.x()) > std::abs(d.y()) ? adj.setY(0) : adj.setX(0);

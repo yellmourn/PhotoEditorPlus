@@ -469,6 +469,7 @@ void TransformTool::move(const ToolEvent& e)
         QPointF d = delta;
         if (shift)
             std::abs(d.x()) > std::abs(d.y()) ? d.setY(0) : d.setX(0);
+        m_guides.setInvertSnap(ctrl);
         d += m_guides.snapRect(m_quadStart.boundingRect().translated(d), 6 / m_view->zoom());
         if (shift && std::abs(delta.x()) > std::abs(delta.y()))
             d.setY(0);

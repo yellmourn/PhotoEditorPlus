@@ -103,12 +103,17 @@ bool bestShift(const std::vector<double>& features, const std::vector<double>& t
 }
 } // namespace
 
+bool SmartGuides::snapping() const
+{
+    return CanvasView::viewOptions().snap != m_invertSnap;
+}
+
 QPointF SmartGuides::snapRect(const QRectF& r, double tol)
 {
     m_lines.clear();
     if (!enabled())
         return {};
-    const bool snap = CanvasView::viewOptions().snap;
+    const bool snap = snapping();
     std::vector<double> tx, ty;
     for (const Target& t : m_x)
         tx.push_back(t.v);
@@ -141,7 +146,7 @@ QPointF SmartGuides::snapPoint(const QPointF& p, double tol)
     m_lines.clear();
     if (!enabled())
         return p;
-    const bool snap = CanvasView::viewOptions().snap;
+    const bool snap = snapping();
     double bx = p.x(), by = p.y(), dx = tol, dy = tol;
     const Target* hx = nullptr;
     const Target* hy = nullptr;
