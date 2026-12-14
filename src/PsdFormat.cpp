@@ -920,6 +920,69 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
     }
 }
 
+QImage readThumbnail(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const qint64 fileSize = file.size();
+    const uchar* mapped = file.map(0, fileSize);
+    QByteArray buffer;
+    if (!mapped) {
+        buffer = file.readAll();
+        mapped = reinterpret_cast<const uchar*>(buffer.constData());
+    }
+    try {
+        Reader r(mapped, fileSize);
+        Context ctx;
+        Header& h = ctx.h;
+        if (r.bytes(4) != "8BPS")
+            return {};
+        h.version = r.u16();
+        r.skip(6);
+        h.channels = r.u16();
+        h.height = int(r.u32());
+        h.width = int(r.u32());
+        h.depth = r.u16();
+        h.mode = r.u16();
+        if (h.width <= 0 || h.height <= 0 || h.width > 300000 || h.height > 300000 || h.mode == Lab)
+            return {};
+        const quint32 cmLen = r.u32();
+        const qint64 cmEnd = r.pos() + cmLen;
+        if (h.mode == Indexed && cmLen >= 768) {
+            const uchar* p = r.ptr(768);
+            for (int i = 0; i < 256; ++i)
+                ctx.palette.push_back(qRgb(p[i], p[256 + i], p[512 + i]));
+        }
+        r.seek(cmEnd);
+        const quint32 resLen = r.u32();
+        const qint64 resEnd = r.pos() + resLen;
+        while (r.pos() + 12 <= resEnd) {
+            if (r.bytes(4) != "8BIM")
+                break;
+            const int id = r.u16();
+            const int nameLen = r.u8();
+            r.skip(nameLen + ((nameLen + 1) % 2));
+            const quint32 size = r.u32();
+            const qint64 dataEnd = r.pos() + size;
+            if ((id == 1036 || id == 1033) && size > 28) {
+                r.skip(28);
+                const uchar* jpeg = r.ptr(size - 28);
+                QImage img = QImage::fromData(jpeg, int(size - 28), "JPG");
+                if (!img.isNull())
+                    return id == 1033 ? img.rgbSwapped() : img;
+            }
+            r.seek(dataEnd + (size % 2));
+        }
+        r.seek(resEnd);
+        const qint64 lmLen = h.version == 2 ? qint64(r.u64()) : qint64(r.u32());
+        r.seek(r.pos() + lmLen);
+        return readMerged(r, ctx);
+    } catch (...) {
+        return {};
+    }
+}
+
 bool write(const Document& doc, const QString& path, QString* errorMessage)
 {
     if (doc.width() > 30000 || doc.height() > 30000) {

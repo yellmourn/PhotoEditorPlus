@@ -7,8 +7,10 @@ class QSlider;
 class QSpinBox;
 class QLineEdit;
 class QLabel;
+class ColorField;
 
-// RGB sliders and hex field that edit the foreground colour.
+// A colour field (saturation/brightness square + hue strip), RGB sliders and hex field
+// that edit the foreground colour.
 class ColorPanel : public QWidget
 {
     Q_OBJECT
@@ -23,6 +25,7 @@ private:
     void fromControls();
     void refreshGradients();
 
+    ColorField* m_field = nullptr;
     QSlider* m_sliders[3] = {};
     QSpinBox* m_spins[3] = {};
     QLineEdit* m_hex = nullptr;

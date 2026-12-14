@@ -1,6 +1,104 @@
 #include "ColorPanel.h"
 
 #include <QGridLayout>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <functional>
+
+// Saturation/brightness square for the current hue, with a hue strip beside it.
+class ColorField : public QWidget
+{
+public:
+    explicit ColorField(QWidget* parent)
+        : QWidget(parent)
+    {
+        setMinimumSize(160, 120);
+        setMaximumHeight(190);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setCursor(Qt::CrossCursor);
+    }
+    std::function<void(const QColor&)> onPicked;
+
+    void setColor(const QColor& c)
+    {
+        const QColor hsv = c.toHsv();
+        if (hsv.hsvHue() >= 0 && hsv.hsvSaturation() > 0)
+            m_hue = hsv.hsvHueF();
+        m_sat = hsv.hsvSaturationF();
+        m_val = hsv.valueF();
+        update();
+    }
+
+protected:
+    QRect squareRect() const { return QRect(0, 0, width() - kStrip - 8, height()); }
+    QRect stripRect() const { return QRect(width() - kStrip, 0, kStrip, height()); }
+
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        const QRect sq = squareRect();
+        if (m_cache.size() != sq.size() || m_cacheHue != m_hue) {
+            m_cache = QImage(sq.size(), QImage::Format_RGB32);
+            for (int y = 0; y < sq.height(); ++y) {
+                auto* line = reinterpret_cast<QRgb*>(m_cache.scanLine(y));
+                const double v = 1.0 - double(y) / std::max(1, sq.height() - 1);
+                for (int x = 0; x < sq.width(); ++x)
+                    line[x] = QColor::fromHsvF(m_hue, double(x) / std::max(1, sq.width() - 1), v).rgb();
+            }
+            m_cacheHue = m_hue;
+        }
+        p.drawImage(sq.topLeft(), m_cache);
+        const QRect st = stripRect();
+        QLinearGradient g(st.topLeft(), st.bottomLeft());
+        for (int i = 0; i <= 6; ++i)
+            g.setColorAt(i / 6.0, QColor::fromHsvF(1.0 - i / 6.0 >= 1.0 ? 0.0 : 1.0 - i / 6.0, 1, 1));
+        p.fillRect(st, g);
+        p.setRenderHint(QPainter::Antialiasing);
+        // Markers
+        const QPointF m(sq.left() + m_sat * (sq.width() - 1), sq.top() + (1 - m_val) * (sq.height() - 1));
+        p.setPen(QPen(m_val > 0.6 && m_sat < 0.4 ? Qt::black : Qt::white, 1.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(m, 5, 5);
+        const double hy = st.top() + (1.0 - m_hue) * (st.height() - 1);
+        p.setPen(QPen(Qt::white, 1.5));
+        p.drawRect(QRectF(st.left() - 1, hy - 2, st.width() + 1, 4));
+    }
+
+    void mousePressEvent(QMouseEvent* e) override
+    {
+        m_dragStrip = stripRect().adjusted(-4, 0, 4, 0).contains(e->position().toPoint());
+        pick(e->position());
+    }
+    void mouseMoveEvent(QMouseEvent* e) override
+    {
+        if (e->buttons() & Qt::LeftButton)
+            pick(e->position());
+    }
+
+private:
+    void pick(QPointF pos)
+    {
+        if (m_dragStrip) {
+            const QRect st = stripRect();
+            m_hue = std::clamp(1.0 - (pos.y() - st.top()) / std::max(1, st.height() - 1), 0.0, 0.9999);
+        } else {
+            const QRect sq = squareRect();
+            m_sat = std::clamp((pos.x() - sq.left()) / std::max(1, sq.width() - 1), 0.0, 1.0);
+            m_val = std::clamp(1.0 - (pos.y() - sq.top()) / std::max(1, sq.height() - 1), 0.0, 1.0);
+        }
+        update();
+        if (onPicked)
+            onPicked(QColor::fromHsvF(m_hue, m_sat, m_val));
+    }
+
+    static constexpr int kStrip = 14;
+    double m_hue = 0, m_sat = 0, m_val = 0;
+    bool m_dragStrip = false;
+    QImage m_cache;
+    double m_cacheHue = -1;
+};
 #include <QLabel>
 #include <QLineEdit>
 #include <QRegularExpressionValidator>
@@ -10,8 +108,26 @@
 ColorPanel::ColorPanel(QWidget* parent)
     : QWidget(parent)
 {
-    auto* grid = new QGridLayout(this);
-    grid->setContentsMargins(10, 10, 10, 10);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(10, 10, 10, 10);
+    outer->setSpacing(10);
+    m_field = new ColorField(this);
+    m_field->onPicked = [this](const QColor& c) {
+        m_updating = true;
+        m_spins[0]->setValue(c.red());
+        m_spins[1]->setValue(c.green());
+        m_spins[2]->setValue(c.blue());
+        m_updating = false;
+        m_color = c;
+        m_hex->setText(c.name().toUpper());
+        m_preview->setStyleSheet(QString("background: %1; border: 1px solid #111;").arg(c.name()));
+        refreshGradients();
+        emit colorEdited(c);
+    };
+    outer->addWidget(m_field, 1);
+    auto* grid = new QGridLayout;
+    outer->addLayout(grid);
+    grid->setContentsMargins(0, 0, 0, 0);
     grid->setVerticalSpacing(8);
     const char* names[3] = {"R", "G", "B"};
     for (int i = 0; i < 3; ++i) {
@@ -48,7 +164,6 @@ ColorPanel::ColorPanel(QWidget* parent)
     hexLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     grid->addWidget(hexLabel, 3, 1);
     grid->addWidget(m_hex, 3, 2);
-    grid->setRowStretch(4, 1);
 
     setColor(Qt::black);
 }
@@ -63,6 +178,7 @@ void ColorPanel::setColor(const QColor& c)
     m_updating = false;
     m_hex->setText(c.name().toUpper());
     m_preview->setStyleSheet(QString("background: %1; border: 1px solid #111;").arg(c.name()));
+    m_field->setColor(c);
     refreshGradients();
 }
 
@@ -74,6 +190,7 @@ void ColorPanel::fromControls()
     m_color = c;
     m_hex->setText(c.name().toUpper());
     m_preview->setStyleSheet(QString("background: %1; border: 1px solid #111;").arg(c.name()));
+    m_field->setColor(c);
     refreshGradients();
     emit colorEdited(c);
 }

@@ -1,10 +1,13 @@
 #include "OptionsBar.h"
 
+#include "BrushPicker.h"
+#include "ScrubField.h"
 #include "ToolSettings.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -47,13 +50,20 @@ OptionsBar::OptionsBar(ToolSettings* settings, QWidget* parent)
     setMovable(false);
     setFloatable(false);
 
+    auto* home = new QToolButton(this);
+    home->setIcon(QIcon(":/icons/home.svg"));
+    home->setIconSize(QSize(20, 20));
+    home->setToolTip("Home screen");
+    home->setFocusPolicy(Qt::NoFocus);
+    home->setAutoRaise(true);
+    connect(home, &QToolButton::clicked, this, &OptionsBar::homeRequested);
+    addWidget(home);
+    addSeparator();
+
     m_toolIcon = new QLabel(this);
     m_toolIcon->setFixedSize(26, 26);
     m_toolIcon->setAlignment(Qt::AlignCenter);
     addWidget(m_toolIcon);
-    m_toolName = new QLabel(this);
-    m_toolName->setStyleSheet("color: #e8e8e8; font-weight: 600; padding-right: 10px;");
-    addWidget(m_toolName);
     addSeparator();
 
     m_stack = new QStackedWidget(this);
@@ -61,51 +71,43 @@ OptionsBar::OptionsBar(ToolSettings* settings, QWidget* parent)
     setTool(ToolId::Hand);
 }
 
-// A labelled spin box (with optional slider) bound to an int setting.
+// A compact number field (scrub the label, type, or pop out a slider) bound to an int setting.
 static QWidget* intControl(QWidget* parent, const QString& label, int min, int max, const QString& suffix,
                            int* value, bool slider, std::vector<std::function<void()>>& refreshers)
 {
-    auto* w = new QWidget(parent);
-    auto* lay = rowLayout(w);
-    lay->setSpacing(4);
-    lay->setContentsMargins(0, 0, 10, 0);
-    // Keep the label, box and slider snug together; never let them spread out.
-    w->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-    auto* lbl = new QLabel(label, w);
-    lbl->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-    lay->addWidget(lbl);
-    auto* spin = new QSpinBox(w);
-    spin->setRange(min, max);
-    spin->setSuffix(suffix);
-    spin->setValue(*value);
-    spin->setFixedWidth(suffix.size() > 1 ? 78 : 64);
-    lay->addWidget(spin);
-    QSlider* sl = nullptr;
-    if (slider) {
-        sl = new QSlider(Qt::Horizontal, w);
-        sl->setRange(min, std::min(max, 1000));
-        sl->setFixedWidth(90);
-        sl->setFocusPolicy(Qt::NoFocus);
-        sl->setValue(*value);
-        lay->addWidget(sl);
-        QObject::connect(sl, &QSlider::valueChanged, spin, &QSpinBox::setValue);
-    }
-    QObject::connect(spin, &QSpinBox::valueChanged, w, [value, sl](int v) {
-        *value = v;
-        if (sl) {
-            QSignalBlocker b(sl);
-            sl->setValue(v);
-        }
-    });
-    refreshers.push_back([spin, sl, value] {
-        QSignalBlocker b(spin);
-        spin->setValue(*value);
-        if (sl) {
-            QSignalBlocker b2(sl);
-            sl->setValue(*value);
-        }
-    });
-    return w;
+    auto* f = new ScrubField(label, min, max, suffix, slider, parent);
+    f->setValue(*value);
+    QObject::connect(f, &ScrubField::valueChanged, parent, [value](int v) { *value = v; });
+    refreshers.push_back([f, value] { f->setValue(*value); });
+    return f;
+}
+
+// A small on/off icon button bound to a bool setting.
+static QToolButton* toggleButton(QWidget* parent, const QString& icon, const QString& tip, bool* value,
+                                 std::vector<std::function<void()>>& refreshers)
+{
+    auto* b = new QToolButton(parent);
+    b->setIcon(QIcon(icon));
+    b->setIconSize(QSize(18, 18));
+    b->setToolTip(tip);
+    b->setCheckable(true);
+    b->setChecked(*value);
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setStyleSheet("QToolButton { border: 1px solid transparent; border-radius: 2px; padding: 2px; }"
+                     "QToolButton:hover { background: #3a3a3a; }"
+                     "QToolButton:checked { background: #1d1d1d; border-color: #5a5a5a; }");
+    QObject::connect(b, &QToolButton::toggled, parent, [value](bool on) { *value = on; });
+    refreshers.push_back([b, value] { QSignalBlocker bl(b); b->setChecked(*value); });
+    return b;
+}
+
+static QFrame* vline(QWidget* parent)
+{
+    auto* f = new QFrame(parent);
+    f->setFrameShape(QFrame::VLine);
+    f->setStyleSheet("color: #444;");
+    f->setFixedHeight(22);
+    return f;
 }
 
 static QCheckBox* boolControl(QWidget* parent, const QString& label, bool* value,
@@ -164,19 +166,23 @@ QWidget* OptionsBar::buildBrushPage(bool eraser)
     BrushParams& bp = eraser ? m_settings->eraser : m_settings->brush;
     auto* w = new QWidget(this);
     auto* lay = rowLayout(w);
-    lay->setSpacing(14);
-    lay->addWidget(intControl(w, "Size:", 1, 5000, " px", &bp.size, true, m_refreshers));
-    lay->addWidget(intControl(w, "Hardness:", 0, 100, "%", &bp.hardness, true, m_refreshers));
+    lay->setSpacing(8);
+    auto* picker = new BrushPicker(&bp, w);
+    lay->addWidget(picker);
+    m_refreshers.push_back([picker] { picker->refresh(); });
+    lay->addWidget(vline(w));
+    lay->addSpacing(4);
     lay->addWidget(intControl(w, "Opacity:", 1, 100, "%", &bp.opacity, true, m_refreshers));
+    lay->addWidget(toggleButton(w, ":/icons/pressure-opacity.svg",
+                                "Pen pressure controls opacity (pressing harder makes the paint stronger)",
+                                &m_settings->pressureOpacity, m_refreshers));
+    lay->addSpacing(6);
     lay->addWidget(intControl(w, "Flow:", 1, 100, "%", &bp.flow, true, m_refreshers));
-    auto* pSize = boolControl(w, "Pressure → size", &m_settings->pressureSize, m_refreshers);
-    pSize->setToolTip("With a pen tablet, pressing harder makes the brush bigger");
-    lay->addWidget(pSize);
-    auto* pOp = boolControl(w, "Pressure → opacity", &m_settings->pressureOpacity, m_refreshers);
-    pOp->setToolTip("With a pen tablet, pressing harder makes the paint stronger");
-    lay->addWidget(pOp);
+    lay->addSpacing(6);
+    lay->addWidget(toggleButton(w, ":/icons/pressure-size.svg",
+                                "Pen pressure controls size (pressing harder makes the brush bigger)",
+                                &m_settings->pressureSize, m_refreshers));
     lay->addStretch();
-    w->setToolTip("[ and ] change the size. Shift+[ and Shift+] change the hardness. Shift+click draws a straight line.");
     return w;
 }
 
@@ -257,7 +263,7 @@ QWidget* OptionsBar::buildBucketPage()
 {
     auto* w = new QWidget(this);
     auto* lay = rowLayout(w);
-    lay->setSpacing(14);
+    lay->setSpacing(12);
     lay->addWidget(intControl(w, "Opacity:", 1, 100, "%", &m_settings->fillOpacity, true, m_refreshers));
     lay->addWidget(intControl(w, "Tolerance:", 0, 255, "", &m_settings->tolerance, false, m_refreshers));
     lay->addWidget(boolControl(w, "Contiguous", &m_settings->contiguous, m_refreshers));
@@ -270,7 +276,7 @@ QWidget* OptionsBar::buildGradientPage()
 {
     auto* w = new QWidget(this);
     auto* lay = rowLayout(w);
-    lay->setSpacing(14);
+    lay->setSpacing(12);
     auto* shape = new QComboBox(w);
     shape->setFocusPolicy(Qt::NoFocus);
     shape->addItems({"Linear", "Radial"});
@@ -321,7 +327,7 @@ void OptionsBar::setTool(ToolId id)
 {
     const ToolInfo& info = toolInfo(id);
     m_toolIcon->setPixmap(QIcon(info.iconPath).pixmap(QSize(22, 22), devicePixelRatioF()));
-    m_toolName->setText(info.name);
+    m_toolIcon->setToolTip(info.name);
     m_stack->setCurrentWidget(page(id));
 }
 

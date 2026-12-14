@@ -9,6 +9,7 @@
 class Document;
 class QComboBox;
 class QSpinBox;
+class ScrubField;
 class QToolButton;
 class QAction;
 
@@ -41,7 +42,9 @@ private:
 
     QPointer<Document> m_doc;
     QComboBox* m_blend = nullptr;
-    QSpinBox* m_opacity = nullptr;
+    ScrubField* m_opacity = nullptr;
+    ScrubField* m_fill = nullptr;
+    bool m_pendingOpacity = false;
     LayerTree* m_tree = nullptr;
     QToolButton* m_newLayer = nullptr;
     QToolButton* m_newGroup = nullptr;

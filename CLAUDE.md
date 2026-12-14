@@ -18,3 +18,7 @@
 - Tools live in `src/tools/` (one `Tool` subclass each, created by `CanvasView::currentTool`), settings in
   `ToolSettings`, per-tool options UI in `OptionsBar`. Pixel/geometry ops in `ImageOps`, dialogs in `src/dialogs/`.
 - Don't use `QKeySequence::Undo` (on Windows it includes Alt+Backspace, which is Fill with Foreground).
+- UI pieces: `HomePage` (start screen, hides panels via `MainWindow::showHome`), `ScrubField` (compact number field:
+  scrub label, typed value, pop-out slider; use it for option/panel numbers), `BrushPicker` (size/hardness popup),
+  `NewDocumentDialog` (preset gallery; recent/saved presets in QSettings `newDoc/*`). Tabbed docks hide their title bar
+  (`MainWindow::updateDockTitles`). Bump `kStateVersion` when the default dock layout changes.

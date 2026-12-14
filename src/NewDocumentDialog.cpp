@@ -1,34 +1,201 @@
 #include "NewDocumentDialog.h"
 
+#include <QApplication>
+#include <QClipboard>
+#include <QColorDialog>
 #include <QComboBox>
-#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
-#include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QLocale>
+#include <QMenu>
+#include <QMimeData>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QSettings>
+#include <QStandardItemModel>
+#include <QTabBar>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
 
 namespace {
-struct Preset {
-    const char* name;
-    int w, h;
-    double dpi;
-};
-const Preset kPresets[] = {
-    {"Default (1920 x 1080 px)", 1920, 1080, 72},
-    {"Square (1080 x 1080 px)", 1080, 1080, 72},
-    {"HD 720p (1280 x 720 px)", 1280, 720, 72},
-    {"4K UHD (3840 x 2160 px)", 3840, 2160, 72},
-    {"US Letter (8.5 x 11 in, 300 ppi)", 2550, 3300, 300},
-    {"A4 (210 x 297 mm, 300 ppi)", 2480, 3508, 300},
-    {"4 x 6 in Photo (300 ppi)", 1800, 1200, 300},
-};
-enum Unit { Pixels = 0, Inches = 1, Centimeters = 2 };
+enum Unit { Pixels = 0, Inches, Centimeters, Millimeters, Points, Picas };
+const char* kUnitNames[] = {"Pixels", "Inches", "Centimeters", "Millimeters", "Points", "Picas"};
+const char* kUnitShort[] = {"px", "in", "cm", "mm", "pt", "pica"};
 constexpr int kMaxPixels = 30000;
+constexpr int kMaxRecent = 16;
+
+enum Category { Recent = 0, Saved, Photo, Print, Art, Web, Mobile, Film };
+const char* kCategoryNames[] = {"Recent", "Saved", "Photo", "Print", "Art & Illustration", "Web", "Mobile", "Film & Video"};
+
+using Preset = NewDocumentDialog::Preset;
+
+QVector<Preset> builtInPresets(int category)
+{
+    switch (category) {
+    case Photo:
+        return {{"Landscape, 4 x 6", 6, 4, Inches, 300},  {"Portrait, 4 x 6", 4, 6, Inches, 300},
+                {"Landscape, 5 x 7", 7, 5, Inches, 300},  {"Portrait, 5 x 7", 5, 7, Inches, 300},
+                {"Landscape, 8 x 10", 10, 8, Inches, 300}, {"Portrait, 8 x 10", 8, 10, Inches, 300},
+                {"Square, 8 x 8", 8, 8, Inches, 300},     {"Landscape, 2 x 3", 3, 2, Inches, 300}};
+    case Print:
+        return {{"Letter", 8.5, 11, Inches, 300},  {"Legal", 8.5, 14, Inches, 300}, {"Tabloid", 11, 17, Inches, 300},
+                {"A3", 297, 420, Millimeters, 300}, {"A4", 210, 297, Millimeters, 300}, {"A5", 148, 210, Millimeters, 300},
+                {"B5", 176, 250, Millimeters, 300}, {"Postcard", 6, 4, Inches, 300}};
+    case Art:
+        return {{"Canvas", 1920, 1080, Pixels, 300},      {"Square Canvas", 3000, 3000, Pixels, 300},
+                {"Poster", 18, 24, Inches, 300},          {"Comic Page", 6.625, 10.25, Inches, 600},
+                {"Texture 1K", 1024, 1024, Pixels, 72},    {"Texture 2K", 2048, 2048, Pixels, 72},
+                {"Texture 4K", 4096, 4096, Pixels, 72},    {"Concept Art", 3840, 2160, Pixels, 150}};
+    case Web:
+        return {{"Web Large", 1920, 1080, Pixels, 72},   {"Web Medium", 1440, 900, Pixels, 72},
+                {"Web Small", 1366, 768, Pixels, 72},    {"Web Minimum", 1024, 768, Pixels, 72},
+                {"Social Square", 1080, 1080, Pixels, 72}, {"Social Portrait", 1080, 1350, Pixels, 72},
+                {"Social Link Image", 1200, 628, Pixels, 72}, {"Banner", 1500, 500, Pixels, 72}};
+    case Mobile:
+        return {{"Phone, Small", 1080, 1920, Pixels, 72},  {"Phone, Medium", 1170, 2532, Pixels, 72},
+                {"Phone, Large", 1290, 2796, Pixels, 72},  {"Android Phone", 1440, 3120, Pixels, 72},
+                {"Tablet", 1620, 2160, Pixels, 72},        {"Tablet, Large", 2048, 2732, Pixels, 72},
+                {"Watch", 396, 484, Pixels, 72},           {"App Icon", 1024, 1024, Pixels, 72}};
+    case Film:
+        return {{"HD 720p", 1280, 720, Pixels, 72},   {"HD 1080p", 1920, 1080, Pixels, 72},
+                {"4K UHD", 3840, 2160, Pixels, 72},   {"DCI 4K", 4096, 2160, Pixels, 72},
+                {"8K UHD", 7680, 4320, Pixels, 72},   {"Vertical Video", 1080, 1920, Pixels, 72},
+                {"Square Video", 1080, 1080, Pixels, 72}, {"Widescreen 2.39", 1920, 804, Pixels, 72}};
+    default:
+        return {};
+    }
+}
+
+QString encodePreset(const Preset& p)
+{
+    return QString("%1|%2|%3|%4|%5").arg(p.name).arg(p.w, 0, 'g', 10).arg(p.h, 0, 'g', 10).arg(p.unit).arg(p.dpi, 0, 'g', 10);
+}
+
+bool decodePreset(const QString& s, Preset* p)
+{
+    const QStringList f = s.split('|');
+    if (f.size() != 5)
+        return false;
+    p->name = f[0];
+    p->w = f[1].toDouble();
+    p->h = f[2].toDouble();
+    p->unit = std::clamp(f[3].toInt(), 0, 5);
+    p->dpi = f[4].toDouble();
+    return p->w > 0 && p->h > 0 && p->dpi > 0;
+}
+
+QVector<Preset> loadList(const char* key)
+{
+    QVector<Preset> out;
+    for (const QString& s : QSettings().value(key).toStringList()) {
+        Preset p;
+        if (decodePreset(s, &p))
+            out.push_back(p);
+    }
+    return out;
+}
+
+void saveList(const char* key, const QVector<Preset>& list)
+{
+    QStringList l;
+    for (const Preset& p : list)
+        l << encodePreset(p);
+    QSettings().setValue(key, l);
+}
+
+QString fmt(double v)
+{
+    return QLocale().toString(v, 'g', 6);
+}
+
+QString describe(const Preset& p)
+{
+    return QString("%1 x %2 %3 @ %4 ppi").arg(fmt(p.w), fmt(p.h), kUnitShort[p.unit], fmt(p.dpi));
+}
+
+// A simple outline drawing of a page with the preset's proportions.
+QIcon presetIcon(const Preset& p, bool recent, qreal dpr)
+{
+    const int box = 72;
+    QPixmap pm(QSize(box, box) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter g(&pm);
+    g.setRenderHint(QPainter::Antialiasing);
+    QPen pen(QColor(200, 200, 200), 1.6);
+    g.setPen(pen);
+    if (p.clipboard) {
+        QRectF r(18, 14, 36, 50);
+        g.drawRoundedRect(r, 3, 3);
+        g.drawRoundedRect(QRectF(29, 9, 14, 9), 2, 2);
+        return QIcon(pm);
+    }
+    const double aspect = p.w / p.h;
+    double w = 46, h = 46;
+    if (aspect >= 1)
+        h = std::max(16.0, 46 / aspect);
+    else
+        w = std::max(16.0, 46 * aspect);
+    const QRectF r((box - w) / 2 + 4, (box - h) / 2 + 4, w, h);
+    const double fold = std::min(10.0, std::min(w, h) / 3);
+    QPainterPath path;
+    path.moveTo(r.topLeft());
+    path.lineTo(r.right() - fold, r.top());
+    path.lineTo(r.right(), r.top() + fold);
+    path.lineTo(r.bottomRight());
+    path.lineTo(r.bottomLeft());
+    path.closeSubpath();
+    g.drawPath(path);
+    g.drawLine(QPointF(r.right() - fold, r.top()), QPointF(r.right() - fold, r.top() + fold));
+    g.drawLine(QPointF(r.right() - fold, r.top() + fold), QPointF(r.right(), r.top() + fold));
+    if (recent) {
+        // Little crop-mark lines at the top-left corner.
+        g.drawLine(QPointF(r.left() - 12, r.top()), QPointF(r.left() - 4, r.top()));
+        g.drawLine(QPointF(r.left(), r.top() - 12), QPointF(r.left(), r.top() - 4));
+    }
+    return QIcon(pm);
+}
+
+QDoubleSpinBox* numberBox(QWidget* parent)
+{
+    auto* s = new QDoubleSpinBox(parent);
+    s->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    s->setFixedHeight(30);
+    s->setMinimumWidth(90);
+    return s;
+}
+
+QComboBox* combo(QWidget* parent, const QStringList& items)
+{
+    auto* c = new QComboBox(parent);
+    c->addItems(items);
+    c->setFixedHeight(30);
+    return c;
+}
+
+void disableItem(QComboBox* c, int index, const QString& tip)
+{
+    if (auto* m = qobject_cast<QStandardItemModel*>(c->model())) {
+        QStandardItem* it = m->item(index);
+        it->setFlags(it->flags() & ~Qt::ItemIsEnabled);
+        it->setToolTip(tip);
+    }
+}
+
+QLabel* caption(const QString& text, QWidget* parent)
+{
+    auto* l = new QLabel(text, parent);
+    l->setStyleSheet("color: #bdbdbd; font-size: 12px;");
+    return l;
+}
 } // namespace
 
 NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& backgroundColor, QWidget* parent)
@@ -36,156 +203,450 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
     , m_bgColor(backgroundColor)
 {
     setWindowTitle("New Document");
-    setMinimumWidth(420);
+    resize(1080, 720);
+    setMinimumSize(880, 600);
+    setStyleSheet("NewDocumentDialog { background: #262626; }");
 
-    m_name = new QLineEdit(defaultName, this);
+    // ---------------------------------------------------------------- left: gallery
+    auto* left = new QWidget(this);
+    auto* leftLay = new QVBoxLayout(left);
+    leftLay->setContentsMargins(24, 8, 12, 16);
+    leftLay->setSpacing(10);
 
-    m_preset = new QComboBox(this);
-    for (const Preset& p : kPresets)
-        m_preset->addItem(p.name);
-    m_preset->addItem("Custom");
+    m_tabs = new QTabBar(left);
+    m_tabs->setDrawBase(false);
+    m_tabs->setExpanding(false);
+    m_tabs->setFocusPolicy(Qt::NoFocus);
+    m_tabs->setStyleSheet("QTabBar::tab { background: transparent; border: none; color: #a8a8a8; padding: 10px 12px;"
+                          " font-size: 13px; margin-right: 4px; }"
+                          "QTabBar::tab:hover { color: #e0e0e0; }"
+                          "QTabBar::tab:selected { color: #ffffff; border-bottom: 2px solid #ffffff; }");
+    for (const char* n : kCategoryNames)
+        m_tabs->addTab(QString(n).replace("&", "&&"));
+    leftLay->addWidget(m_tabs);
+    auto* line = new QFrame(left);
+    line->setFrameShape(QFrame::HLine);
+    line->setStyleSheet("color: #3a3a3a;");
+    leftLay->addWidget(line);
 
-    m_width = new QDoubleSpinBox(this);
-    m_height = new QDoubleSpinBox(this);
-    for (auto* s : {m_width, m_height}) {
-        s->setDecimals(0);
-        s->setRange(1, kMaxPixels);
-        s->setMinimumWidth(110);
-    }
+    m_header = new QLabel(left);
+    m_header->setStyleSheet("color: #cfcfcf; font-size: 12px; font-weight: 600; margin-top: 6px;");
+    leftLay->addWidget(m_header);
 
-    m_units = new QComboBox(this);
-    m_units->addItems({"Pixels", "Inches", "Centimeters"});
+    m_list = new QListWidget(left);
+    m_list->setViewMode(QListView::IconMode);
+    m_list->setMovement(QListView::Static);
+    m_list->setResizeMode(QListView::Adjust);
+    m_list->setWrapping(true);
+    m_list->setIconSize(QSize(72, 72));
+    m_list->setGridSize(QSize(176, 168));
+    m_list->setWordWrap(true);
+    m_list->setUniformItemSizes(true);
+    m_list->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_list->setStyleSheet("QListWidget { background: transparent; border: none; font-size: 12px; }"
+                          "QListWidget::item { color: #d8d8d8; border: 2px solid transparent; padding: 10px 4px; }"
+                          "QListWidget::item:hover { background: #2f2f2f; }"
+                          "QListWidget::item:selected { background: #2f2f2f; border: 2px solid #2d7de0; color: #ffffff; }");
+    leftLay->addWidget(m_list, 1);
 
-    m_resolution = new QDoubleSpinBox(this);
+    // ---------------------------------------------------------------- right: details
+    auto* right = new QWidget(this);
+    right->setObjectName("details");
+    right->setFixedWidth(310);
+    right->setStyleSheet("#details { background: #323232; }");
+    auto* r = new QVBoxLayout(right);
+    r->setContentsMargins(20, 22, 20, 20);
+    r->setSpacing(6);
+
+    auto* detailsTitle = new QLabel("PRESET DETAILS", right);
+    detailsTitle->setStyleSheet("color: #cfcfcf; font-size: 11px; font-weight: 600;");
+    r->addWidget(detailsTitle);
+    auto* nameRow = new QHBoxLayout;
+    m_name = new QLineEdit(defaultName, right);
+    m_name->setFixedHeight(30);
+    m_name->setStyleSheet("QLineEdit { background: transparent; border: none; border-bottom: 1px solid #555; font-size: 13px; }");
+    auto* saveBtn = new QToolButton(right);
+    saveBtn->setIcon(QIcon(":/icons/save-preset.svg"));
+    saveBtn->setIconSize(QSize(20, 20));
+    saveBtn->setAutoRaise(true);
+    saveBtn->setToolTip("Save these settings as a preset (shows under Saved)");
+    connect(saveBtn, &QToolButton::clicked, this, &NewDocumentDialog::savePreset);
+    nameRow->addWidget(m_name, 1);
+    nameRow->addWidget(saveBtn);
+    r->addLayout(nameRow);
+    r->addSpacing(8);
+
+    auto* grid = new QGridLayout;
+    grid->setHorizontalSpacing(10);
+    grid->setVerticalSpacing(4);
+    int row = 0;
+
+    grid->addWidget(caption("Width", right), row++, 0, 1, 2);
+    m_width = numberBox(right);
+    m_units = combo(right, {});
+    for (const char* u : kUnitNames)
+        m_units->addItem(u);
+    grid->addWidget(m_width, row, 0);
+    grid->addWidget(m_units, row++, 1);
+
+    grid->addWidget(caption("Height", right), row, 0);
+    grid->addWidget(caption("Orientation", right), row++, 1);
+    m_height = numberBox(right);
+    grid->addWidget(m_height, row, 0);
+    auto* orient = new QHBoxLayout;
+    orient->setSpacing(4);
+    auto makeOrient = [&](const char* icon, const char* tip) {
+        auto* b = new QToolButton(right);
+        b->setIcon(QIcon(icon));
+        b->setIconSize(QSize(22, 22));
+        b->setCheckable(true);
+        b->setToolTip(tip);
+        b->setStyleSheet("QToolButton { border: 1px solid #555; border-radius: 2px; padding: 2px; background: #3a3a3a; }"
+                         "QToolButton:checked { background: #2d7de0; border-color: #2d7de0; }");
+        orient->addWidget(b);
+        return b;
+    };
+    m_portrait = makeOrient(":/icons/portrait.svg", "Portrait (taller than wide)");
+    m_landscape = makeOrient(":/icons/landscape.svg", "Landscape (wider than tall)");
+    orient->addStretch();
+    grid->addLayout(orient, row++, 1);
+
+    grid->addWidget(caption("Resolution", right), row++, 0, 1, 2);
+    m_resolution = numberBox(right);
     m_resolution->setRange(1, 9999);
     m_resolution->setDecimals(0);
-    m_resolution->setSuffix(" pixels/inch");
+    m_resUnits = combo(right, {"Pixels/Inch", "Pixels/Centimeter"});
+    grid->addWidget(m_resolution, row, 0);
+    grid->addWidget(m_resUnits, row++, 1);
 
-    m_background = new QComboBox(this);
-    m_background->addItems({"White", "Black", "Background Color", "Transparent"});
+    grid->addWidget(caption("Color Mode", right), row++, 0, 1, 2);
+    m_mode = combo(right, {"RGB Color", "Grayscale", "CMYK Color", "Lab Color", "Bitmap"});
+    for (int i = 1; i < 5; ++i)
+        disableItem(m_mode, i, "Coming in a later update");
+    m_depth = combo(right, {"8 bit", "16 bit", "32 bit"});
+    disableItem(m_depth, 1, "Coming in a later update");
+    disableItem(m_depth, 2, "Coming in a later update");
+    grid->addWidget(m_mode, row, 0);
+    grid->addWidget(m_depth, row++, 1);
 
-    m_sizeLabel = new QLabel(this);
-    m_sizeLabel->setStyleSheet("color: #9a9a9a;");
+    grid->addWidget(caption("Background Contents", right), row++, 0, 1, 2);
+    m_background = combo(right, {"White", "Black", "Background Color", "Transparent", "Custom…"});
+    m_bgSwatch = new QToolButton(right);
+    m_bgSwatch->setFixedSize(30, 30);
+    m_bgSwatch->setToolTip("Pick a custom colour");
+    auto* bgRow = new QHBoxLayout;
+    bgRow->addWidget(m_background, 1);
+    bgRow->addWidget(m_bgSwatch);
+    grid->addLayout(bgRow, row++, 0, 1, 2);
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
+    r->addLayout(grid);
 
-    auto* sizeRow = new QHBoxLayout;
-    sizeRow->addWidget(m_width);
-    sizeRow->addWidget(new QLabel("x", this));
-    sizeRow->addWidget(m_height);
-    sizeRow->addWidget(m_units);
-
-    auto* form = new QFormLayout;
-    form->setLabelAlignment(Qt::AlignRight);
-    form->addRow("Name:", m_name);
-    form->addRow("Preset:", m_preset);
-    form->addRow("Size:", sizeRow);
-    form->addRow("Resolution:", m_resolution);
-    form->addRow("Background:", m_background);
-    form->addRow("", m_sizeLabel);
-
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    buttons->button(QDialogButtonBox::Ok)->setText("Create");
-    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-
-    auto* lay = new QVBoxLayout(this);
-    lay->addLayout(form);
-    lay->addSpacing(8);
-    lay->addWidget(buttons);
-
-    connect(m_preset, &QComboBox::currentIndexChanged, this, &NewDocumentDialog::applyPreset);
-    connect(m_units, &QComboBox::currentIndexChanged, this, &NewDocumentDialog::unitsChanged);
-    auto markCustom = [this] {
-        if (!m_updating)
-            m_preset->setCurrentIndex(m_preset->count() - 1);
-        updateSizeLabel();
-    };
-    connect(m_width, &QDoubleSpinBox::valueChanged, this, markCustom);
-    connect(m_height, &QDoubleSpinBox::valueChanged, this, markCustom);
-    connect(m_resolution, &QDoubleSpinBox::valueChanged, this, markCustom);
-
-    // Remember the last settings used.
-    QSettings s;
-    m_background->setCurrentIndex(s.value("newDoc/background", 0).toInt());
-    const int presetIndex = s.value("newDoc/preset", 0).toInt();
-    if (presetIndex >= 0 && presetIndex < int(std::size(kPresets))) {
-        applyPreset(presetIndex);
-        m_preset->setCurrentIndex(presetIndex);
-    } else {
-        m_updating = true;
-        m_resolution->setValue(s.value("newDoc/dpi", 72).toDouble());
-        m_width->setValue(s.value("newDoc/width", 1920).toInt());
-        m_height->setValue(s.value("newDoc/height", 1080).toInt());
-        m_updating = false;
-        m_preset->setCurrentIndex(m_preset->count() - 1);
-        updateSizeLabel();
-    }
-
-    connect(this, &QDialog::accepted, this, [this] {
-        QSettings st;
-        st.setValue("newDoc/background", m_background->currentIndex());
-        st.setValue("newDoc/preset", m_preset->currentIndex());
-        st.setValue("newDoc/width", pixelWidth());
-        st.setValue("newDoc/height", pixelHeight());
-        st.setValue("newDoc/dpi", resolution());
+    // Advanced options (collapsed by default)
+    auto* advToggle = new QToolButton(right);
+    advToggle->setText("Advanced Options");
+    advToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    advToggle->setArrowType(Qt::RightArrow);
+    advToggle->setCheckable(true);
+    advToggle->setAutoRaise(true);
+    advToggle->setStyleSheet("QToolButton { border: none; color: #cfcfcf; padding: 6px 0; }");
+    r->addWidget(advToggle);
+    m_advanced = new QWidget(right);
+    auto* adv = new QVBoxLayout(m_advanced);
+    adv->setContentsMargins(0, 0, 0, 0);
+    adv->setSpacing(4);
+    adv->addWidget(caption("Color Profile", m_advanced));
+    adv->addWidget(combo(m_advanced, {"sRGB IEC61966-2.1", "Don't Color Manage"}));
+    adv->addWidget(caption("Pixel Aspect Ratio", m_advanced));
+    adv->addWidget(combo(m_advanced, {"Square Pixels"}));
+    m_advanced->hide();
+    r->addWidget(m_advanced);
+    connect(advToggle, &QToolButton::toggled, this, [this, advToggle](bool on) {
+        advToggle->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
+        m_advanced->setVisible(on);
     });
-}
 
-void NewDocumentDialog::applyPreset(int index)
-{
-    if (index < 0 || index >= int(std::size(kPresets)))
-        return;
-    const Preset& p = kPresets[index];
+    r->addSpacing(6);
+    m_sizeLabel = new QLabel(right);
+    m_sizeLabel->setStyleSheet("color: #9a9a9a; font-size: 11px;");
+    m_sizeLabel->setWordWrap(true);
+    r->addWidget(m_sizeLabel);
+    r->addStretch();
+
+    auto* create = new QPushButton("Create", right);
+    auto* close = new QPushButton("Close", right);
+    create->setDefault(true);
+    create->setStyleSheet("QPushButton { background: #2d7de0; color: white; border: none; border-radius: 15px;"
+                          " padding: 6px 26px; font-size: 13px; } QPushButton:hover { background: #3b8cf0; }");
+    close->setStyleSheet("QPushButton { background: transparent; color: #e0e0e0; border: 2px solid #bdbdbd;"
+                         " border-radius: 15px; padding: 5px 24px; font-size: 13px; } QPushButton:hover { background: #3a3a3a; }");
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    buttons->addWidget(create);
+    buttons->addWidget(close);
+    r->addLayout(buttons);
+    connect(create, &QPushButton::clicked, this, &QDialog::accept);
+    connect(close, &QPushButton::clicked, this, &QDialog::reject);
+
+    auto* main = new QHBoxLayout(this);
+    main->setContentsMargins(0, 0, 0, 0);
+    main->setSpacing(0);
+    main->addWidget(left, 1);
+    main->addWidget(right);
+
+    // ---------------------------------------------------------------- behaviour
+    auto bindEdit = [this](QDoubleSpinBox* s) {
+        connect(s, &QDoubleSpinBox::valueChanged, this, [this] { sizeEdited(); });
+    };
+    bindEdit(m_width);
+    bindEdit(m_height);
+    bindEdit(m_resolution);
+    connect(m_units, &QComboBox::currentIndexChanged, this, [this] { unitsChanged(); });
+    connect(m_resUnits, &QComboBox::currentIndexChanged, this, [this] { resolutionUnitChanged(); });
+    connect(m_portrait, &QToolButton::clicked, this, [this] {
+        if (m_wPx > m_hPx) { std::swap(m_wPx, m_hPx); applyPreset({QString(), toUnit(m_wPx, m_unit), toUnit(m_hPx, m_unit), m_unit, m_dpi}); }
+        updateOrientation();
+    });
+    connect(m_landscape, &QToolButton::clicked, this, [this] {
+        if (m_hPx > m_wPx) { std::swap(m_wPx, m_hPx); applyPreset({QString(), toUnit(m_wPx, m_unit), toUnit(m_hPx, m_unit), m_unit, m_dpi}); }
+        updateOrientation();
+    });
+    connect(m_background, &QComboBox::currentIndexChanged, this, [this](int i) {
+        if (i == 4 && !m_updating) {
+            const QColor c = QColorDialog::getColor(m_customColor, this, "Background Color");
+            if (c.isValid())
+                m_customColor = c;
+        }
+        updateBackgroundSwatch();
+    });
+    connect(m_bgSwatch, &QToolButton::clicked, this, [this] {
+        const QColor c = QColorDialog::getColor(fillColor().alpha() ? fillColor() : m_customColor, this, "Background Color");
+        if (!c.isValid())
+            return;
+        m_customColor = c;
+        m_updating = true;
+        m_background->setCurrentIndex(4);
+        m_updating = false;
+        updateBackgroundSwatch();
+    });
+
+    connect(m_tabs, &QTabBar::currentChanged, this, &NewDocumentDialog::showCategory);
+    connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row >= 0 && row < m_shown.size())
+            applyPreset(m_shown[row]);
+    });
+    connect(m_list, &QListWidget::itemDoubleClicked, this, [this] { accept(); });
+    connect(m_list, &QListWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QListWidgetItem* it = m_list->itemAt(pos);
+        if (!it || (m_tabs->currentIndex() != Saved && m_tabs->currentIndex() != Recent))
+            return;
+        const int row = m_list->row(it);
+        if (m_shown[row].clipboard || m_shown[row].name == "Default Size")
+            return;
+        QMenu menu(this);
+        QAction* del = menu.addAction("Remove");
+        if (menu.exec(m_list->viewport()->mapToGlobal(pos)) != del)
+            return;
+        const char* key = m_tabs->currentIndex() == Saved ? "newDoc/saved" : "newDoc/recent";
+        QVector<Preset> list = loadList(key);
+        const QString enc = encodePreset(m_shown[row]);
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const Preset& p) { return encodePreset(p) == enc; }),
+                   list.end());
+        saveList(key, list);
+        showCategory(m_tabs->currentIndex());
+    });
+    connect(this, &QDialog::accepted, this, &NewDocumentDialog::rememberRecent);
+
+    QSettings s;
     m_updating = true;
-    m_resolution->setValue(p.dpi);
-    m_width->setValue(fromPixels(p.w));
-    m_height->setValue(fromPixels(p.h));
+    m_background->setCurrentIndex(std::clamp(s.value("newDoc/background", 0).toInt(), 0, 4));
+    m_customColor = s.value("newDoc/customColor", QColor(Qt::white)).value<QColor>();
     m_updating = false;
-    updateSizeLabel();
+    updateBackgroundSwatch();
+    m_tabs->setCurrentIndex(Recent);
+    showCategory(Recent);
 }
 
-double NewDocumentDialog::toPixels(double v) const
+void NewDocumentDialog::showCategory(int index)
 {
-    switch (m_currentUnit) {
-    case Inches: return v * m_resolution->value();
-    case Centimeters: return v / 2.54 * m_resolution->value();
-    default: return v;
+    m_shown.clear();
+    if (index == Recent) {
+        const QClipboard* cb = QApplication::clipboard();
+        if (const QMimeData* md = cb->mimeData(); md && md->hasImage()) {
+            const QImage img = cb->image();
+            if (!img.isNull()) {
+                Preset p{"Clipboard", double(img.width()), double(img.height()), Pixels, 72};
+                p.clipboard = true;
+                m_shown.push_back(p);
+            }
+        }
+        m_shown += loadList("newDoc/recent");
+        m_shown.push_back({"Default Size", 1920, 1080, Pixels, 72});
+    } else if (index == Saved) {
+        m_shown = loadList("newDoc/saved");
+    } else {
+        m_shown = builtInPresets(index);
+    }
+
+    if (index == Recent)
+        m_header->setText(QString("YOUR RECENT ITEMS (%1)").arg(m_shown.size()));
+    else if (index == Saved)
+        m_header->setText(m_shown.isEmpty() ? QString("SAVED PRESETS (0): use the save button next to the name to add one")
+                                            : QString("SAVED PRESETS (%1)").arg(m_shown.size()));
+    else
+        m_header->setText(QString("BLANK DOCUMENT PRESETS (%1)").arg(m_shown.size()));
+
+    QSignalBlocker b(m_list);
+    m_list->clear();
+    const qreal dpr = devicePixelRatioF();
+    for (const Preset& p : m_shown) {
+        auto* it = new QListWidgetItem(presetIcon(p, index == Recent && !p.clipboard && p.name != "Default Size", dpr),
+                                       QString("%1\n%2").arg(p.name, describe(p)));
+        it->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
+        it->setSizeHint(QSize(170, 160));
+        m_list->addItem(it);
+    }
+    if (!m_shown.isEmpty()) {
+        m_list->setCurrentRow(0);
+        applyPreset(m_shown[0]);
     }
 }
 
-double NewDocumentDialog::fromPixels(double px) const
+double NewDocumentDialog::toUnit(double px, int unit) const
 {
-    switch (m_currentUnit) {
-    case Inches: return px / m_resolution->value();
-    case Centimeters: return px / m_resolution->value() * 2.54;
+    switch (unit) {
+    case Inches: return px / m_dpi;
+    case Centimeters: return px / m_dpi * 2.54;
+    case Millimeters: return px / m_dpi * 25.4;
+    case Points: return px / m_dpi * 72.0;
+    case Picas: return px / m_dpi * 6.0;
     default: return px;
     }
 }
 
-void NewDocumentDialog::unitsChanged()
+double NewDocumentDialog::fromUnit(double v, int unit) const
 {
-    const double wPx = toPixels(m_width->value());
-    const double hPx = toPixels(m_height->value());
-    m_currentUnit = m_units->currentIndex();
+    switch (unit) {
+    case Inches: return v * m_dpi;
+    case Centimeters: return v / 2.54 * m_dpi;
+    case Millimeters: return v / 25.4 * m_dpi;
+    case Points: return v / 72.0 * m_dpi;
+    case Picas: return v / 6.0 * m_dpi;
+    default: return v;
+    }
+}
+
+void NewDocumentDialog::applyPreset(const Preset& p)
+{
     m_updating = true;
-    const int decimals = m_currentUnit == Pixels ? 0 : 2;
-    const double maxVal = fromPixels(kMaxPixels);
+    m_dpi = p.dpi;
+    m_unit = p.unit;
+    m_wPx = fromUnit(p.w, p.unit);
+    m_hPx = fromUnit(p.h, p.unit);
+    m_units->setCurrentIndex(p.unit);
+    const bool perCm = m_resUnits->currentIndex() == 1;
+    m_resolution->setValue(perCm ? m_dpi / 2.54 : m_dpi);
+    const int decimals = m_unit == Pixels ? 0 : 2;
     for (auto* s : {m_width, m_height}) {
         s->setDecimals(decimals);
-        s->setRange(m_currentUnit == Pixels ? 1 : 0.01, maxVal);
+        s->setRange(m_unit == Pixels ? 1 : 0.001, toUnit(kMaxPixels, m_unit));
     }
-    m_width->setValue(fromPixels(wPx));
-    m_height->setValue(fromPixels(hPx));
+    m_width->setValue(p.w);
+    m_height->setValue(p.h);
     m_updating = false;
+    updateOrientation();
     updateSizeLabel();
+}
+
+void NewDocumentDialog::unitsChanged()
+{
+    if (m_updating)
+        return;
+    const int unit = m_units->currentIndex();
+    applyPreset({QString(), toUnit(m_wPx, unit), toUnit(m_hPx, unit), unit, m_dpi});
+}
+
+void NewDocumentDialog::resolutionUnitChanged()
+{
+    m_updating = true;
+    const bool perCm = m_resUnits->currentIndex() == 1;
+    m_resolution->setDecimals(perCm ? 2 : 0);
+    m_resolution->setValue(perCm ? m_dpi / 2.54 : m_dpi);
+    m_updating = false;
+}
+
+void NewDocumentDialog::sizeEdited()
+{
+    if (m_updating)
+        return;
+    const bool perCm = m_resUnits->currentIndex() == 1;
+    const double newDpi = perCm ? m_resolution->value() * 2.54 : m_resolution->value();
+    if (m_unit == Pixels) {
+        m_dpi = newDpi;
+    } else if (std::abs(newDpi - m_dpi) > 1e-6) {
+        // Changing resolution keeps the physical size, so the pixel count changes.
+        m_dpi = newDpi;
+    }
+    m_wPx = fromUnit(m_width->value(), m_unit);
+    m_hPx = fromUnit(m_height->value(), m_unit);
+    // Editing makes it a custom size: drop the gallery highlight.
+    {
+        QSignalBlocker b(m_list);
+        m_list->clearSelection();
+    }
+    updateOrientation();
+    updateSizeLabel();
+}
+
+void NewDocumentDialog::updateOrientation()
+{
+    m_portrait->setChecked(m_hPx >= m_wPx);
+    m_landscape->setChecked(m_wPx > m_hPx);
 }
 
 void NewDocumentDialog::updateSizeLabel()
 {
     const qint64 bytes = qint64(pixelWidth()) * pixelHeight() * 4;
-    m_sizeLabel->setText(QString("%1 x %2 pixels, %3 in memory")
+    m_sizeLabel->setText(QString("%1 x %2 pixels · %3")
                              .arg(pixelWidth())
                              .arg(pixelHeight())
                              .arg(QLocale().formattedDataSize(bytes)));
+}
+
+void NewDocumentDialog::updateBackgroundSwatch()
+{
+    const QColor c = fillColor();
+    if (c.alpha() == 0)
+        m_bgSwatch->setStyleSheet("QToolButton { border: 1px solid #777; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+                                  " stop:0 #fff, stop:0.49 #fff, stop:0.5 #bbb, stop:1 #bbb); }");
+    else
+        m_bgSwatch->setStyleSheet(QString("QToolButton { border: 1px solid #777; background: %1; }").arg(c.name()));
+}
+
+void NewDocumentDialog::savePreset()
+{
+    Preset p{documentName(), m_width->value(), m_height->value(), m_unit, m_dpi};
+    QVector<Preset> list = loadList("newDoc/saved");
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Preset& q) { return q.name == p.name; }), list.end());
+    list.push_front(p);
+    saveList("newDoc/saved", list);
+    m_tabs->setCurrentIndex(Saved);
+}
+
+void NewDocumentDialog::rememberRecent()
+{
+    Preset p{"Custom", m_width->value(), m_height->value(), m_unit, m_dpi};
+    QVector<Preset> list = loadList("newDoc/recent");
+    const QString key = describe(p);
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Preset& q) { return describe(q) == key; }), list.end());
+    list.push_front(p);
+    while (list.size() > kMaxRecent)
+        list.pop_back();
+    saveList("newDoc/recent", list);
+    QSettings s;
+    s.setValue("newDoc/background", m_background->currentIndex());
+    s.setValue("newDoc/customColor", m_customColor);
 }
 
 QString NewDocumentDialog::documentName() const
@@ -194,9 +655,9 @@ QString NewDocumentDialog::documentName() const
     return n.isEmpty() ? QStringLiteral("Untitled") : n;
 }
 
-int NewDocumentDialog::pixelWidth() const { return qBound(1, qRound(toPixels(m_width->value())), kMaxPixels); }
-int NewDocumentDialog::pixelHeight() const { return qBound(1, qRound(toPixels(m_height->value())), kMaxPixels); }
-double NewDocumentDialog::resolution() const { return m_resolution->value(); }
+int NewDocumentDialog::pixelWidth() const { return std::clamp(int(std::lround(m_wPx)), 1, kMaxPixels); }
+int NewDocumentDialog::pixelHeight() const { return std::clamp(int(std::lround(m_hPx)), 1, kMaxPixels); }
+double NewDocumentDialog::resolution() const { return m_dpi; }
 
 QColor NewDocumentDialog::fillColor() const
 {
@@ -204,6 +665,7 @@ QColor NewDocumentDialog::fillColor() const
     case 1: return Qt::black;
     case 2: return m_bgColor;
     case 3: return Qt::transparent;
+    case 4: return m_customColor;
     default: return Qt::white;
     }
 }

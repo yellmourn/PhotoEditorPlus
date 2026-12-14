@@ -29,6 +29,9 @@ set(SOURCES
     src/CanvasView.cpp
     src/ToolBox.cpp
     src/OptionsBar.cpp
+    src/ScrubField.cpp
+    src/BrushPicker.cpp
+    src/HomePage.cpp
     src/ColorSwatches.cpp
     src/NewDocumentDialog.cpp
     src/MainWindow.cpp
@@ -59,6 +62,9 @@ set(HEADERS
     src/CanvasView.h
     src/ToolBox.h
     src/OptionsBar.h
+    src/ScrubField.h
+    src/BrushPicker.h
+    src/HomePage.h
     src/ColorSwatches.h
     src/NewDocumentDialog.h
     src/MainWindow.h

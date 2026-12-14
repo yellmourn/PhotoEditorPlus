@@ -1,0 +1,56 @@
+#pragma once
+
+#include <QDateTime>
+#include <QHash>
+#include <QImage>
+#include <QWidget>
+
+class QComboBox;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+class QToolButton;
+
+// The start screen: New file / Open on the left, and a grid (or list) of recent
+// files with thumbnails that can be sorted and filtered.
+class HomePage : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit HomePage(QWidget* parent = nullptr);
+
+    // paths newest first; times = when each was last opened (may be missing)
+    void setRecentFiles(const QStringList& paths, const QHash<QString, QDateTime>& times);
+    void setHasDocuments(bool has);
+
+signals:
+    void newFileRequested();
+    void openRequested();
+    void openFileRequested(const QString& path);
+    void backRequested();
+    void clearRecentRequested();
+
+private:
+    struct Entry {
+        QString path;
+        QString name;
+        QDateTime opened;
+        qint64 size = 0;
+    };
+    void rebuild();
+    void loadThumbnails();
+    static QImage makeThumbnail(const QString& path, int box);
+    static QString relativeTime(const QDateTime& t);
+
+    QPushButton* m_back = nullptr;
+    QComboBox* m_sort = nullptr;
+    QToolButton* m_order = nullptr;
+    QToolButton* m_listMode = nullptr;
+    QToolButton* m_gridMode = nullptr;
+    QLineEdit* m_filter = nullptr;
+    QListWidget* m_list = nullptr;
+    QWidget* m_empty = nullptr;
+    QVector<Entry> m_entries;
+    QHash<QString, QImage> m_thumbs; // cache for this session
+    bool m_descending = true;
+};

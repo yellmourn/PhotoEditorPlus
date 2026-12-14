@@ -1,5 +1,8 @@
 #include "MainWindow.h"
 
+#include "HomePage.h"
+#include <QTimer>
+
 #include "CanvasView.h"
 #include "ColorSwatches.h"
 #include "Document.h"
@@ -47,8 +50,9 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 1;
-constexpr int kMaxRecent = 10;
+constexpr int kStateVersion = 2;
+constexpr int kMaxRecent = 40;     // shown on the Home screen
+constexpr int kMaxRecentMenu = 10; // shown in File > Open Recent
 
 QString zoomText(double z)
 {
@@ -94,6 +98,10 @@ MainWindow::MainWindow(QWidget* parent)
     addToolBar(Qt::TopToolBarArea, m_optionsBar);
 
     connect(m_toolBox, &ToolBox::toolChanged, this, &MainWindow::onToolChanged);
+    connect(m_optionsBar, &OptionsBar::homeRequested, this, [this] {
+        // Toggle between the home screen and the open documents.
+        showHome(m_central->currentWidget() == m_tabs);
+    });
     connect(m_optionsBar, &OptionsBar::actualPixelsRequested, this, [this] { if (auto* v = currentView()) v->actualPixels(); });
     connect(m_optionsBar, &OptionsBar::fitScreenRequested, this, [this] { if (auto* v = currentView()) v->fitOnScreen(); });
     connect(m_optionsBar, &OptionsBar::fillScreenRequested, this, [this] { if (auto* v = currentView()) v->fillScreen(); });
@@ -127,6 +135,7 @@ MainWindow::MainWindow(QWidget* parent)
     resetWorkspace();
     restoreSettings();
     rebuildRecentMenus();
+    showHome(true);
     updateActions();
     updateWindowTitle();
 }
@@ -135,52 +144,53 @@ MainWindow::MainWindow(QWidget* parent)
 
 QWidget* MainWindow::createWelcomePage()
 {
-    auto* page = new QWidget(this);
-    page->setStyleSheet("QWidget#welcome { background: #282828; }");
-    page->setObjectName("welcome");
-
-    auto* title = new QLabel("PhotoEditorPlus", page);
-    title->setStyleSheet("font-size: 28px; font-weight: 300; color: #f0f0f0;");
-    auto* subtitle = new QLabel("Create a new image or open one to get started. You can also drag files onto this window.", page);
-    subtitle->setStyleSheet("color: #9a9a9a; font-size: 13px;");
-
-    auto* newBtn = new QPushButton("New file…", page);
-    auto* openBtn = new QPushButton("Open…", page);
-    newBtn->setStyleSheet("QPushButton { background: #2d7de0; color: white; border: none; padding: 8px 22px; font-size: 13px; }"
-                          "QPushButton:hover { background: #3b8cf0; }");
-    openBtn->setStyleSheet("QPushButton { padding: 8px 22px; font-size: 13px; }");
-    connect(newBtn, &QPushButton::clicked, this, &MainWindow::newDocument);
-    connect(openBtn, &QPushButton::clicked, this, &MainWindow::openDialog);
-
-    auto* buttons = new QHBoxLayout;
-    buttons->addWidget(newBtn);
-    buttons->addWidget(openBtn);
-    buttons->addStretch();
-
-    auto* recentLabel = new QLabel("Recent", page);
-    recentLabel->setStyleSheet("color: #d8d8d8; font-size: 14px; margin-top: 18px;");
-    m_welcomeRecent = new QListWidget(page);
-    m_welcomeRecent->setStyleSheet("QListWidget { background: transparent; border: none; font-size: 13px; }"
-                                   "QListWidget::item { padding: 6px; color: #c8c8c8; }"
-                                   "QListWidget::item:hover { background: #333; }");
-    m_welcomeRecent->setMaximumWidth(700);
-    connect(m_welcomeRecent, &QListWidget::itemActivated, this, [this](QListWidgetItem* item) {
-        openFile(item->data(Qt::UserRole).toString());
+    m_home = new HomePage(this);
+    connect(m_home, &HomePage::newFileRequested, this, &MainWindow::newDocument);
+    connect(m_home, &HomePage::openRequested, this, &MainWindow::openDialog);
+    connect(m_home, &HomePage::openFileRequested, this, [this](const QString& path) { openFile(path); });
+    connect(m_home, &HomePage::backRequested, this, [this] { showHome(false); });
+    connect(m_home, &HomePage::clearRecentRequested, this, [this] {
+        QSettings().remove("recentFiles");
+        rebuildRecentMenus();
     });
-    connect(m_welcomeRecent, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-        openFile(item->data(Qt::UserRole).toString());
-    });
+    return m_home;
+}
 
-    auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(60, 50, 60, 40);
-    lay->setSpacing(10);
-    lay->addWidget(title);
-    lay->addWidget(subtitle);
-    lay->addSpacing(12);
-    lay->addLayout(buttons);
-    lay->addWidget(recentLabel);
-    lay->addWidget(m_welcomeRecent, 1);
-    return page;
+// The Home screen hides the tools and panels (like the familiar editor) and brings
+// them back when a document is shown.
+void MainWindow::showHome(bool on)
+{
+    if (!on && m_tabs->count() == 0)
+        return; // nothing else to show
+    if (on) {
+        m_central->setCurrentIndex(0);
+        m_home->setHasDocuments(m_tabs->count() > 0);
+        if (m_homeHiding)
+            return;
+        for (QWidget* w : workspaceWidgets())
+            if (!w->isHidden()) {
+                m_hiddenForHome << w;
+                w->hide();
+            }
+        statusBar()->hide();
+        m_homeHiding = true;
+    } else {
+        m_central->setCurrentWidget(m_tabs);
+        if (!m_homeHiding)
+            return;
+        for (QWidget* w : m_hiddenForHome)
+            if (w)
+                w->show();
+        m_hiddenForHome.clear();
+        statusBar()->show();
+        m_homeHiding = false;
+        QTimer::singleShot(0, this, &MainWindow::updateDockTitles);
+    }
+}
+
+QList<QWidget*> MainWindow::workspaceWidgets() const
+{
+    return {m_colorDock, m_navigatorDock, m_infoDock, m_historyDock, m_layersDock, m_toolBox, m_optionsBar};
 }
 
 void MainWindow::createDocks()
@@ -190,7 +200,9 @@ void MainWindow::createDocks()
         d->setObjectName(name);
         d->setWidget(w);
         d->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
-        d->setMinimumWidth(240);
+        d->setMinimumWidth(200);
+        connect(d, &QDockWidget::dockLocationChanged, this, [this] { QTimer::singleShot(0, this, &MainWindow::updateDockTitles); });
+        connect(d, &QDockWidget::topLevelChanged, this, [this] { QTimer::singleShot(0, this, &MainWindow::updateDockTitles); });
         return d;
     };
     m_colorPanel = new ColorPanel(this);
@@ -212,19 +224,42 @@ void MainWindow::resetWorkspace()
         removeDockWidget(d);
         d->setFloating(false);
     }
-    addDockWidget(Qt::RightDockWidgetArea, m_colorDock);
-    splitDockWidget(m_colorDock, m_infoDock, Qt::Vertical);
-    splitDockWidget(m_infoDock, m_layersDock, Qt::Vertical);
+    // Two columns on the right: a narrow one with History/Info, and the main one
+    // with Color/Navigator above Layers.
+    addDockWidget(Qt::RightDockWidgetArea, m_historyDock);
+    splitDockWidget(m_historyDock, m_colorDock, Qt::Horizontal);
+    splitDockWidget(m_colorDock, m_layersDock, Qt::Vertical);
     tabifyDockWidget(m_colorDock, m_navigatorDock);
-    tabifyDockWidget(m_infoDock, m_historyDock);
+    tabifyDockWidget(m_historyDock, m_infoDock);
     for (QDockWidget* d : docks)
         d->show();
     m_colorDock->raise();
-    m_infoDock->raise();
-    resizeDocks({m_colorDock, m_infoDock, m_layersDock}, {200, 170, 320}, Qt::Vertical);
-    resizeDocks({m_colorDock}, {280}, Qt::Horizontal);
+    m_historyDock->raise();
+    resizeDocks({m_historyDock, m_colorDock}, {220, 300}, Qt::Horizontal);
+    resizeDocks({m_colorDock, m_layersDock}, {330, 500}, Qt::Vertical);
+    updateDockTitles();
     m_toolBox->show();
     m_optionsBar->show();
+}
+
+// Panels grouped in tabs show only their tabs (no extra title bar), like the familiar
+// editor; a panel on its own keeps its title bar so it can still be dragged.
+void MainWindow::updateDockTitles()
+{
+    if (m_homeHiding)
+        return; // hidden panels don't report their tab groups
+    for (QDockWidget* d : {m_colorDock, m_navigatorDock, m_infoDock, m_historyDock, m_layersDock}) {
+        const bool tabbed = !d->isFloating() && !tabifiedDockWidgets(d).isEmpty();
+        QWidget* current = d->titleBarWidget();
+        if (tabbed && !current) {
+            auto* empty = new QWidget(d);
+            empty->setFixedHeight(0);
+            d->setTitleBarWidget(empty);
+        } else if (!tabbed && current) {
+            d->setTitleBarWidget(nullptr);
+            current->deleteLater();
+        }
+    }
 }
 
 void MainWindow::restoreSettings()
@@ -233,6 +268,7 @@ void MainWindow::restoreSettings()
     if (!restoreGeometry(s.value("window/geometry").toByteArray()))
         resize(1400, 860);
     restoreState(s.value("window/state").toByteArray(), kStateVersion);
+    updateDockTitles();
 }
 
 void MainWindow::createMenus()
@@ -633,7 +669,7 @@ void MainWindow::addDocument(Document* doc, bool isNew)
     const int index = m_tabs->addTab(view, doc->displayName());
     m_tabs->setTabToolTip(index, doc->isUntitled() ? doc->displayName() : doc->filePath());
     m_tabs->setCurrentIndex(index);
-    m_central->setCurrentWidget(m_tabs);
+    showHome(false);
     updateTabTitle(view);
     view->setFocus();
 }
@@ -776,7 +812,7 @@ bool MainWindow::closeTab(int index)
     m_tabs->removeTab(index);
     view->deleteLater();
     if (m_tabs->count() == 0)
-        m_central->setCurrentIndex(0);
+        showHome(true);
     return true;
 }
 
@@ -946,6 +982,11 @@ void MainWindow::addRecentFile(const QString& path)
     while (recent.size() > kMaxRecent)
         recent.removeLast();
     s.setValue("recentFiles", recent);
+    QVariantMap times = s.value("recentTimes").toMap();
+    times.insert(path, QDateTime::currentDateTime());
+    for (auto it = times.begin(); it != times.end();)
+        it = recent.contains(it.key()) ? std::next(it) : times.erase(it);
+    s.setValue("recentTimes", times);
     rebuildRecentMenus();
 }
 
@@ -953,13 +994,15 @@ void MainWindow::rebuildRecentMenus()
 {
     const QStringList recent = QSettings().value("recentFiles").toStringList();
     m_recentMenu->clear();
-    m_welcomeRecent->clear();
-    for (const QString& path : recent) {
+    for (int i = 0; i < recent.size() && i < kMaxRecentMenu; ++i) {
+        const QString path = recent[i];
         m_recentMenu->addAction(QFileInfo(path).fileName(), this, [this, path] { openFile(path); })->setToolTip(path);
-        auto* item = new QListWidgetItem(QString("%1    —    %2").arg(QFileInfo(path).fileName(), QFileInfo(path).path()),
-                                         m_welcomeRecent);
-        item->setData(Qt::UserRole, path);
     }
+    QHash<QString, QDateTime> times;
+    const QVariantMap stored = QSettings().value("recentTimes").toMap();
+    for (auto it = stored.begin(); it != stored.end(); ++it)
+        times.insert(it.key(), it.value().toDateTime());
+    m_home->setRecentFiles(recent, times);
     if (recent.isEmpty()) {
         m_recentMenu->addAction("(none)")->setEnabled(false);
     } else {
@@ -1001,6 +1044,11 @@ void MainWindow::closeEvent(QCloseEvent* event)
             return;
         }
     }
+    // Don't remember the panels as hidden just because the Home screen is showing.
+    for (QWidget* w : m_hiddenForHome)
+        if (w)
+            w->show();
+    m_hiddenForHome.clear();
     QSettings s;
     s.setValue("window/geometry", saveGeometry());
     s.setValue("window/state", saveState(kStateVersion));

@@ -18,6 +18,12 @@
         <file>icons/trash.svg</file>
         <file>icons/duplicate.svg</file>
         <file>icons/lock.svg</file>
+        <file>icons/home.svg</file>
+        <file>icons/pressure-size.svg</file>
+        <file>icons/pressure-opacity.svg</file>
+        <file>icons/save-preset.svg</file>
+        <file>icons/portrait.svg</file>
+        <file>icons/landscape.svg</file>
         <file>icons/app.png</file>
     </qresource>
 </RCC>

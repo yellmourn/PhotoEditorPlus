@@ -1,4 +1,6 @@
 #include "LayersPanel.h"
+
+#include "ScrubField.h"
 #include "Document.h"
 
 #include <QComboBox>
@@ -79,16 +81,17 @@ LayersPanel::LayersPanel(QWidget* parent)
         if (m.separatorAfter)
             m_blend->insertSeparator(m_blend->count());
     }
-    m_opacity = new QSpinBox(this);
-    m_opacity->setRange(0, 100);
-    m_opacity->setSuffix("%");
-    m_opacity->setKeyboardTracking(false);
-    m_opacity->setFixedWidth(64);
+    m_opacity = new ScrubField("Opacity:", 0, 100, "%", true, this);
+    m_opacity->setToolTip("Layer opacity: drag the label, type a value, or use the arrow for a slider");
+    m_fill = new ScrubField("Fill:", 0, 100, "%", true, this);
+    m_fill->setToolTip("Fill opacity: like Opacity, but layer effects stay fully visible");
 
     auto* top = new QHBoxLayout;
     top->addWidget(m_blend, 1);
-    top->addWidget(new QLabel("Opacity:", this));
     top->addWidget(m_opacity);
+    auto* second = new QHBoxLayout;
+    second->addStretch();
+    second->addWidget(m_fill);
 
     m_tree = new LayerTree(this);
     m_tree->setColumnCount(2);
@@ -132,6 +135,7 @@ LayersPanel::LayersPanel(QWidget* parent)
     lay->setContentsMargins(6, 6, 6, 4);
     lay->setSpacing(4);
     lay->addLayout(top);
+    lay->addLayout(second);
     lay->addWidget(m_tree, 1);
     lay->addLayout(bottom);
 
@@ -145,11 +149,27 @@ LayersPanel::LayersPanel(QWidget* parent)
             return;
         m_doc->setLayerBlendMode(m_doc->activeLayer(), BlendMode(m_blend->currentData().toInt()));
     });
-    connect(m_opacity, &QSpinBox::valueChanged, this, [this](int v) {
-        if (m_updating || !m_doc || !m_doc->activeLayer())
-            return;
-        m_doc->setLayerOpacity(m_doc->activeLayer(), qRound(v * 2.55));
-    });
+    // While dragging, show the change live; record one history step when the user lets go.
+    auto bindOpacity = [this](ScrubField* f, bool fill, const QString& historyName) {
+        connect(f, &ScrubField::valueChanged, this, [this, fill](int v) {
+            if (m_updating || !m_doc || !m_doc->activeLayer())
+                return;
+            Layer* l = m_doc->activeLayer();
+            (fill ? l->fillOpacity : l->opacity) = qRound(v * 2.55);
+            if (l->isBackground && v < 100)
+                l->isBackground = false;
+            m_pendingOpacity = true;
+            m_doc->refresh();
+        });
+        connect(f, &ScrubField::editingFinished, this, [this, historyName] {
+            if (!m_pendingOpacity || !m_doc)
+                return;
+            m_pendingOpacity = false;
+            m_doc->commit(historyName);
+        });
+    };
+    bindOpacity(m_opacity, false, "Layer Opacity");
+    bindOpacity(m_fill, true, "Fill Opacity");
 
     connect(m_tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
         if (m_updating || !m_doc)
@@ -344,6 +364,7 @@ void LayersPanel::syncControls()
     const bool has = l != nullptr;
     m_blend->setEnabled(has && !l->isBackground);
     m_opacity->setEnabled(has && !l->isBackground);
+    m_fill->setEnabled(has && !l->isBackground && !l->isGroup);
     m_newLayer->setEnabled(m_doc != nullptr);
     m_newGroup->setEnabled(m_doc != nullptr);
     m_duplicate->setEnabled(has);
@@ -358,5 +379,6 @@ void LayersPanel::syncControls()
             item->setEnabled(l->isGroup);
     m_blend->setCurrentIndex(m_blend->findData(int(l->blend)));
     m_opacity->setValue(qRound(l->opacity / 2.55));
+    m_fill->setValue(qRound(l->fillOpacity / 2.55));
     m_updating = false;
 }

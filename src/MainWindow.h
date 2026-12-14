@@ -10,6 +10,7 @@ class QAction;
 class QDockWidget;
 class QLabel;
 class QListWidget;
+class HomePage;
 class QMenu;
 class QStackedWidget;
 class QTabWidget;
@@ -42,7 +43,10 @@ private:
     void createDocks();
     void createStatusBar();
     QWidget* createWelcomePage();
+    void showHome(bool on);
+    QList<QWidget*> workspaceWidgets() const;
     void resetWorkspace();
+    void updateDockTitles();
     void restoreSettings();
 
     // documents
@@ -74,7 +78,9 @@ private:
 
     QStackedWidget* m_central = nullptr;
     QTabWidget* m_tabs = nullptr;
-    QListWidget* m_welcomeRecent = nullptr;
+    HomePage* m_home = nullptr;
+    QList<QPointer<QWidget>> m_hiddenForHome;
+    bool m_homeHiding = false;
     ToolBox* m_toolBox = nullptr;
     OptionsBar* m_optionsBar = nullptr;
 
