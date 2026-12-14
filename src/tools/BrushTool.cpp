@@ -53,8 +53,9 @@ void BrushTool::move(const ToolEvent& e)
     const QPointF oldHover = m_hover;
     m_hover = e.pos;
     if (!m_painting) {
-        // Only the cursor outline moves.
-        const double r = params().size / 2.0 * m_view->zoom() + 3;
+        // Only the cursor outline moves. Small brushes draw a crosshair that
+        // reaches 5 px out, so always repaint at least that far.
+        const double r = std::max(params().size / 2.0 * m_view->zoom(), 6.0) + 4;
         const QPointF a = m_view->imageToView(oldHover), b = m_view->imageToView(m_hover);
         m_view->viewport()->update(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r).toAlignedRect());
         m_view->viewport()->update(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r).toAlignedRect());
