@@ -33,6 +33,8 @@ public:
         double w = 1920, h = 1080; // in `unit`
         int unit = 0;              // Unit enum in the .cpp
         double dpi = 72;
+        int icon = 0;     // PresetIcon enum in the .cpp
+        QString badge;    // small label drawn on the icon (e.g. "4K")
         bool clipboard = false;
     };
 

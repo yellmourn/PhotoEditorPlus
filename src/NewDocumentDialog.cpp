@@ -37,38 +37,92 @@ const char* kCategoryNames[] = {"Recent", "Saved", "Photo", "Print", "Art & Illu
 
 using Preset = NewDocumentDialog::Preset;
 
+enum PresetIcon {
+    IconPage = 0, IconPhoto, IconPrint, IconGrid, IconCanvas, IconBrowser,
+    IconPhoneIsland, IconPhoneNotch, IconPhoneHome, IconPhonePunch, IconFoldable,
+    IconTablet, IconTabletHome, IconSurface, IconWatch, IconWatchRound, IconVideo, IconVideoWide
+};
+
 QVector<Preset> builtInPresets(int category)
 {
     switch (category) {
     case Photo:
-        return {{"Landscape, 4 x 6", 6, 4, Inches, 300},  {"Portrait, 4 x 6", 4, 6, Inches, 300},
-                {"Landscape, 5 x 7", 7, 5, Inches, 300},  {"Portrait, 5 x 7", 5, 7, Inches, 300},
-                {"Landscape, 8 x 10", 10, 8, Inches, 300}, {"Portrait, 8 x 10", 8, 10, Inches, 300},
-                {"Square, 8 x 8", 8, 8, Inches, 300},     {"Landscape, 2 x 3", 3, 2, Inches, 300}};
+        return {{"Default Photo Size", 7, 5, Inches, 300, IconPhoto},
+                {"Landscape, 3 x 2", 3, 2, Inches, 300, IconPhoto},   {"Landscape, 6 x 4", 6, 4, Inches, 300, IconPhoto},
+                {"Landscape, 7 x 5", 7, 5, Inches, 300, IconPhoto},   {"Landscape, 10 x 8", 10, 8, Inches, 300, IconPhoto},
+                {"Portrait, 2 x 3", 2, 3, Inches, 300, IconPhoto},    {"Portrait, 4 x 6", 4, 6, Inches, 300, IconPhoto},
+                {"Portrait, 5 x 7", 5, 7, Inches, 300, IconPhoto},    {"Portrait, 8 x 10", 8, 10, Inches, 300, IconPhoto},
+                {"Square, 8 x 8", 8, 8, Inches, 300, IconPhoto},      {"Square, 12 x 12", 12, 12, Inches, 300, IconPhoto}};
     case Print:
-        return {{"Letter", 8.5, 11, Inches, 300},  {"Legal", 8.5, 14, Inches, 300}, {"Tabloid", 11, 17, Inches, 300},
-                {"A3", 297, 420, Millimeters, 300}, {"A4", 210, 297, Millimeters, 300}, {"A5", 148, 210, Millimeters, 300},
-                {"B5", 176, 250, Millimeters, 300}, {"Postcard", 6, 4, Inches, 300}};
+        return {{"Letter", 8.5, 11, Inches, 300, IconPrint},     {"Legal", 8.5, 14, Inches, 300, IconPrint},
+                {"Tabloid", 11, 17, Inches, 300, IconPrint},     {"A3", 297, 420, Millimeters, 300, IconPrint},
+                {"A4", 210, 297, Millimeters, 300, IconPrint},   {"A5", 148, 210, Millimeters, 300, IconPrint},
+                {"A6", 105, 148, Millimeters, 300, IconPrint},   {"B4", 250, 353, Millimeters, 300, IconPrint},
+                {"B5", 176, 250, Millimeters, 300, IconPrint},   {"Business Card", 3.5, 2, Inches, 300, IconPrint},
+                {"Postcard", 6, 4, Inches, 300, IconPrint},      {"Flyer, Half Letter", 5.5, 8.5, Inches, 300, IconPrint}};
     case Art:
-        return {{"Canvas", 1920, 1080, Pixels, 300},      {"Square Canvas", 3000, 3000, Pixels, 300},
-                {"Poster", 18, 24, Inches, 300},          {"Comic Page", 6.625, 10.25, Inches, 600},
-                {"Texture 1K", 1024, 1024, Pixels, 72},    {"Texture 2K", 2048, 2048, Pixels, 72},
-                {"Texture 4K", 4096, 4096, Pixels, 72},    {"Concept Art", 3840, 2160, Pixels, 150}};
+        return {{"1000 pixel grid", 1000, 1000, Pixels, 300, IconGrid},  {"2000 pixel grid", 2000, 2000, Pixels, 300, IconGrid},
+                {"4000 pixel grid", 4000, 4000, Pixels, 300, IconGrid},  {"Poster", 18, 24, Inches, 300, IconCanvas},
+                {"Postcard", 4, 6, Inches, 300, IconCanvas},             {"Comic Page", 6.625, 10.25, Inches, 600, IconCanvas},
+                {"4K Illustration", 3840, 2160, Pixels, 300, IconCanvas}, {"1080p", 1920, 1080, Pixels, 300, IconCanvas},
+                {"720p", 1280, 720, Pixels, 300, IconCanvas},            {"Texture 2K", 2048, 2048, Pixels, 72, IconGrid},
+                {"Texture 4K", 4096, 4096, Pixels, 72, IconGrid}};
     case Web:
-        return {{"Web Large", 1920, 1080, Pixels, 72},   {"Web Medium", 1440, 900, Pixels, 72},
-                {"Web Small", 1366, 768, Pixels, 72},    {"Web Minimum", 1024, 768, Pixels, 72},
-                {"Social Square", 1080, 1080, Pixels, 72}, {"Social Portrait", 1080, 1350, Pixels, 72},
-                {"Social Link Image", 1200, 628, Pixels, 72}, {"Banner", 1500, 500, Pixels, 72}};
+        return {{"Web Most Common", 1920, 1080, Pixels, 72, IconBrowser}, {"Web Large", 2560, 1440, Pixels, 72, IconBrowser},
+                {"Web Medium", 1440, 900, Pixels, 72, IconBrowser},       {"Web Small", 1366, 768, Pixels, 72, IconBrowser},
+                {"Web Minimum", 1024, 768, Pixels, 72, IconBrowser},      {"Desktop HD Design", 1440, 1024, Pixels, 72, IconBrowser},
+                {"MacBook Air 13 in", 2560, 1664, Pixels, 72, IconBrowser}, {"MacBook Air 15 in", 2880, 1864, Pixels, 72, IconBrowser},
+                {"MacBook Pro 14 in", 3024, 1964, Pixels, 72, IconBrowser}, {"MacBook Pro 16 in", 3456, 2234, Pixels, 72, IconBrowser},
+                {"iMac 24 in", 4480, 2520, Pixels, 72, IconBrowser},      {"4K Monitor", 3840, 2160, Pixels, 72, IconBrowser},
+                {"Social Square Post", 1080, 1080, Pixels, 72, IconBrowser}, {"Social Portrait Post", 1080, 1350, Pixels, 72, IconBrowser},
+                {"Social Link Image", 1200, 630, Pixels, 72, IconBrowser}};
     case Mobile:
-        return {{"Phone, Small", 1080, 1920, Pixels, 72},  {"Phone, Medium", 1170, 2532, Pixels, 72},
-                {"Phone, Large", 1290, 2796, Pixels, 72},  {"Android Phone", 1440, 3120, Pixels, 72},
-                {"Tablet", 1620, 2160, Pixels, 72},        {"Tablet, Large", 2048, 2732, Pixels, 72},
-                {"Watch", 396, 484, Pixels, 72},           {"App Icon", 1024, 1024, Pixels, 72}};
+        return {{"iPhone 17 Pro Max", 1320, 2868, Pixels, 72, IconPhoneIsland},
+                {"iPhone 17 Pro / 17", 1206, 2622, Pixels, 72, IconPhoneIsland},
+                {"iPhone Air", 1260, 2736, Pixels, 72, IconPhoneIsland},
+                {"iPhone 16 Plus / 15 Plus", 1290, 2796, Pixels, 72, IconPhoneIsland},
+                {"iPhone 16 / 15", 1179, 2556, Pixels, 72, IconPhoneIsland},
+                {"iPhone 16e / 14 / 13", 1170, 2532, Pixels, 72, IconPhoneNotch},
+                {"iPhone X / XS / 11 Pro", 1125, 2436, Pixels, 72, IconPhoneNotch},
+                {"iPhone 8/7/6 Plus", 1242, 2208, Pixels, 72, IconPhoneHome},
+                {"iPhone SE / 8/7/6", 750, 1334, Pixels, 72, IconPhoneHome},
+                {"iPhone 5", 640, 1136, Pixels, 72, IconPhoneHome},
+                {"iPad Pro 13 in (M4/M5)", 2064, 2752, Pixels, 72, IconTablet},
+                {"iPad Pro 11 in (M4/M5)", 1668, 2420, Pixels, 72, IconTablet},
+                {"iPad Air 13 in / Pro 12.9 in", 2048, 2732, Pixels, 72, IconTablet},
+                {"iPad Air 11 in / iPad", 1640, 2360, Pixels, 72, IconTablet},
+                {"iPad mini", 1488, 2266, Pixels, 72, IconTablet},
+                {"iPad Pro 10.5 in", 1668, 2224, Pixels, 72, IconTabletHome},
+                {"iPad Retina", 1536, 2048, Pixels, 72, IconTabletHome},
+                {"Galaxy S26 Ultra", 1440, 3120, Pixels, 72, IconPhonePunch},
+                {"Galaxy S26", 1080, 2340, Pixels, 72, IconPhonePunch},
+                {"Pixel 10 Pro XL", 1344, 2992, Pixels, 72, IconPhonePunch},
+                {"Pixel 10", 1080, 2424, Pixels, 72, IconPhonePunch},
+                {"Galaxy Z Fold7 (open)", 1968, 2184, Pixels, 72, IconFoldable},
+                {"Android 1080p", 1080, 1920, Pixels, 72, IconPhonePunch},
+                {"Surface Pro 13 in", 2880, 1920, Pixels, 72, IconSurface},
+                {"Surface Pro 12 in", 2196, 1464, Pixels, 72, IconSurface},
+                {"Surface Pro 4", 2736, 1824, Pixels, 72, IconSurface},
+                {"Surface Pro 3", 2160, 1440, Pixels, 72, IconSurface},
+                {"Apple Watch 46mm", 416, 496, Pixels, 72, IconWatch},
+                {"Apple Watch 42mm", 374, 446, Pixels, 72, IconWatch},
+                {"Apple Watch Ultra 49mm", 422, 514, Pixels, 72, IconWatch},
+                {"Apple Watch 42mm (Original)", 312, 390, Pixels, 72, IconWatch},
+                {"Galaxy Watch 44mm", 480, 480, Pixels, 72, IconWatchRound},
+                {"Android Watch (round)", 454, 454, Pixels, 72, IconWatchRound}};
     case Film:
-        return {{"HD 720p", 1280, 720, Pixels, 72},   {"HD 1080p", 1920, 1080, Pixels, 72},
-                {"4K UHD", 3840, 2160, Pixels, 72},   {"DCI 4K", 4096, 2160, Pixels, 72},
-                {"8K UHD", 7680, 4320, Pixels, 72},   {"Vertical Video", 1080, 1920, Pixels, 72},
-                {"Square Video", 1080, 1080, Pixels, 72}, {"Widescreen 2.39", 1920, 804, Pixels, 72}};
+        return {{"HDTV 1080p", 1920, 1080, Pixels, 72, IconVideo},     {"HDV/HDTV 720p", 1280, 720, Pixels, 72, IconVideo},
+                {"HDV 1080p", 1440, 1080, Pixels, 72, IconVideo},      {"DVCPRO HD 720p", 960, 720, Pixels, 72, IconVideo},
+                {"DVCPRO HD 1080p", 1280, 1080, Pixels, 72, IconVideo}, {"DCI 2K 1080p", 2048, 1080, Pixels, 72, IconVideo, "2K"},
+                {"UHDTV/4K 2160p", 3840, 2160, Pixels, 72, IconVideo, "4K"}, {"DCI 4K 2160p", 4096, 2160, Pixels, 72, IconVideo, "4K"},
+                {"UHDTV/8K 4320p", 7680, 4320, Pixels, 72, IconVideo, "8K"}, {"DCI 8K 4320p", 8192, 4320, Pixels, 72, IconVideo, "8K"},
+                {"NTSC DV", 720, 480, Pixels, 72, IconVideo},          {"NTSC DV Widescreen", 720, 480, Pixels, 72, IconVideoWide},
+                {"NTSC D1", 720, 486, Pixels, 72, IconVideo},          {"PAL D1/DV", 720, 576, Pixels, 72, IconVideo},
+                {"PAL D1/DV Widescreen", 720, 576, Pixels, 72, IconVideoWide},
+                {"Vertical Video 1080p", 1080, 1920, Pixels, 72, IconVideo},
+                {"Vertical Video 4K", 2160, 3840, Pixels, 72, IconVideo, "4K"},
+                {"Square Video", 1080, 1080, Pixels, 72, IconVideo},
+                {"Cinemascope 2.39", 1920, 804, Pixels, 72, IconVideoWide}};
     default:
         return {};
     }
@@ -121,7 +175,98 @@ QString describe(const Preset& p)
     return QString("%1 x %2 %3 @ %4 ppi").arg(fmt(p.w), fmt(p.h), kUnitShort[p.unit], fmt(p.dpi));
 }
 
-// A simple outline drawing of a page with the preset's proportions.
+QRectF fitRect(double aspect, double maxW, double maxH, double cx = 36, double cy = 36)
+{
+    double w = maxW, h = maxW / aspect;
+    if (h > maxH) {
+        h = maxH;
+        w = maxH * aspect;
+    }
+    w = std::max(w, 10.0);
+    h = std::max(h, 10.0);
+    return QRectF(cx - w / 2, cy - h / 2, w, h);
+}
+
+void drawPlay(QPainter& g, QPointF c, double s)
+{
+    QPolygonF tri;
+    tri << QPointF(c.x() - s * 0.4, c.y() - s * 0.5) << QPointF(c.x() + s * 0.55, c.y())
+        << QPointF(c.x() - s * 0.4, c.y() + s * 0.5);
+    g.drawPolygon(tri);
+}
+
+void drawPhone(QPainter& g, const Preset& p)
+{
+    const double aspect = std::clamp(p.w / p.h, 0.42, 0.62);
+    const bool home = p.icon == IconPhoneHome;
+    const double h = 56, w = h * aspect + (home ? 2 : 0);
+    const QRectF r(36 - w / 2, 36 - h / 2, w, h);
+    g.drawRoundedRect(r, home ? 5 : 6, home ? 5 : 6);
+    switch (p.icon) {
+    case IconPhoneIsland: // pill-shaped cut-out
+        g.drawRoundedRect(QRectF(36 - 4, r.top() + 3.5, 8, 2.6), 1.3, 1.3);
+        break;
+    case IconPhoneNotch: {
+        QPainterPath n;
+        n.moveTo(36 - 7, r.top());
+        n.lineTo(36 - 6, r.top() + 3);
+        n.lineTo(36 + 6, r.top() + 3);
+        n.lineTo(36 + 7, r.top());
+        g.drawPath(n);
+        break;
+    }
+    case IconPhoneHome:
+        g.drawLine(QPointF(36 - 3, r.top() + 4), QPointF(36 + 3, r.top() + 4));
+        g.drawEllipse(QPointF(36, r.bottom() - 4.5), 2.4, 2.4);
+        g.drawLine(QPointF(r.left(), r.top() + 8), QPointF(r.right(), r.top() + 8));
+        g.drawLine(QPointF(r.left(), r.bottom() - 9), QPointF(r.right(), r.bottom() - 9));
+        break;
+    default: // punch-hole camera
+        g.drawEllipse(QPointF(36, r.top() + 4.5), 1.4, 1.4);
+        break;
+    }
+}
+
+void drawTablet(QPainter& g, const Preset& p)
+{
+    const double aspect = std::clamp(p.w / p.h, 0.6, 0.8);
+    const double h = p.name.contains("mini") ? 50 : (p.h >= 2700 ? 62 : 58);
+    const double w = h * aspect;
+    const QRectF r(36 - w / 2, 36 - h / 2, w, h);
+    g.drawRoundedRect(r, 4, 4);
+    if (p.icon == IconTabletHome) {
+        g.drawEllipse(QPointF(36, r.top() + 3.5), 0.9, 0.9);
+        g.drawEllipse(QPointF(36, r.bottom() - 4.5), 2.4, 2.4);
+        g.drawRect(r.adjusted(3, 7.5, -3, -9.5));
+    } else {
+        g.drawEllipse(QPointF(36, r.top() + 2.8), 0.8, 0.8);
+        g.drawRoundedRect(r.adjusted(2.5, 5, -2.5, -2.5), 2, 2);
+    }
+}
+
+void drawWatch(QPainter& g, bool round, double k, bool rugged)
+{
+    // Strap stubs, body and crown; k scales the body so bigger watches look bigger.
+    g.save();
+    g.translate(36, 36);
+    g.scale(k, k);
+    g.drawRoundedRect(QRectF(-10, -27, 20, 10), 2, 2);
+    g.drawRoundedRect(QRectF(-10, 17, 20, 10), 2, 2);
+    g.setBrush(QColor(0x2a, 0x2a, 0x2a));
+    if (round)
+        g.drawEllipse(QPointF(0, 0), 17, 17);
+    else
+        g.drawRoundedRect(QRectF(-14, -17, 28, 34), rugged ? 5 : 8, rugged ? 5 : 8);
+    g.setBrush(Qt::NoBrush);
+    if (round)
+        g.drawEllipse(QPointF(0, 0), 13.5, 13.5);
+    g.drawRoundedRect(QRectF(round ? 16.5 : 13.5, -5, 3.5, 8), 1.2, 1.2);
+    if (rugged) // side guard and action button
+        g.drawLine(QPointF(-15.5, -6), QPointF(-15.5, 4));
+    g.restore();
+}
+
+// Simple outline drawings in the style of the familiar editor's preset gallery.
 QIcon presetIcon(const Preset& p, bool recent, qreal dpr)
 {
     const int box = 72;
@@ -130,36 +275,149 @@ QIcon presetIcon(const Preset& p, bool recent, qreal dpr)
     pm.fill(Qt::transparent);
     QPainter g(&pm);
     g.setRenderHint(QPainter::Antialiasing);
-    QPen pen(QColor(200, 200, 200), 1.6);
-    g.setPen(pen);
+    g.setPen(QPen(QColor(205, 205, 205), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    g.setBrush(Qt::NoBrush);
+    const double aspect = p.w / p.h;
+
     if (p.clipboard) {
-        QRectF r(18, 14, 36, 50);
-        g.drawRoundedRect(r, 3, 3);
+        g.drawRoundedRect(QRectF(18, 14, 36, 50), 3, 3);
         g.drawRoundedRect(QRectF(29, 9, 14, 9), 2, 2);
         return QIcon(pm);
     }
-    const double aspect = p.w / p.h;
-    double w = 46, h = 46;
-    if (aspect >= 1)
-        h = std::max(16.0, 46 / aspect);
-    else
-        w = std::max(16.0, 46 * aspect);
-    const QRectF r((box - w) / 2 + 4, (box - h) / 2 + 4, w, h);
-    const double fold = std::min(10.0, std::min(w, h) / 3);
-    QPainterPath path;
-    path.moveTo(r.topLeft());
-    path.lineTo(r.right() - fold, r.top());
-    path.lineTo(r.right(), r.top() + fold);
-    path.lineTo(r.bottomRight());
-    path.lineTo(r.bottomLeft());
-    path.closeSubpath();
-    g.drawPath(path);
-    g.drawLine(QPointF(r.right() - fold, r.top()), QPointF(r.right() - fold, r.top() + fold));
-    g.drawLine(QPointF(r.right() - fold, r.top() + fold), QPointF(r.right(), r.top() + fold));
-    if (recent) {
-        // Little crop-mark lines at the top-left corner.
-        g.drawLine(QPointF(r.left() - 12, r.top()), QPointF(r.left() - 4, r.top()));
-        g.drawLine(QPointF(r.left(), r.top() - 12), QPointF(r.left(), r.top() - 4));
+
+    switch (recent ? IconPage : p.icon) {
+    case IconPhoto: {
+        const QRectF r = fitRect(aspect, 56, 56);
+        g.drawRect(r);
+        const double s = std::min(r.width(), r.height());
+        g.drawEllipse(QPointF(r.right() - s * 0.22, r.top() + s * 0.22), s * 0.08, s * 0.08);
+        QPolygonF m;
+        m << QPointF(r.left() + r.width() * 0.08, r.bottom() - s * 0.12)
+          << QPointF(r.left() + r.width() * 0.38, r.bottom() - s * 0.52)
+          << QPointF(r.left() + r.width() * 0.62, r.bottom() - s * 0.25)
+          << QPointF(r.left() + r.width() * 0.74, r.bottom() - s * 0.38)
+          << QPointF(r.right() - r.width() * 0.08, r.bottom() - s * 0.12);
+        g.drawPolyline(m);
+        break;
+    }
+    case IconPrint: {
+        const QRectF r = fitRect(aspect, 50, 58);
+        g.drawRect(r);
+        const double step = r.height() / 7;
+        for (int i = 1; i <= 4; ++i) {
+            const double y = r.top() + step * (i + 0.6);
+            g.drawLine(QPointF(r.left() + r.width() * 0.18, y),
+                       QPointF(r.right() - r.width() * (i == 4 ? 0.45 : 0.18), y));
+        }
+        break;
+    }
+    case IconGrid: {
+        const double s = std::clamp(28 + std::log2(std::max(p.w, 1000.0) / 1000.0) * 14, 28.0, 58.0);
+        const QRectF r(36 - s / 2, 36 - s / 2, s, s);
+        g.drawRoundedRect(r, 2, 2);
+        const int n = s > 50 ? 10 : (s > 38 ? 8 : 6);
+        g.setPen(Qt::NoPen);
+        g.setBrush(QColor(205, 205, 205));
+        for (int y = 1; y < n; ++y)
+            for (int x = 1; x < n; ++x)
+                g.drawEllipse(QPointF(r.left() + x * s / n, r.top() + y * s / n), 0.9, 0.9);
+        break;
+    }
+    case IconCanvas: {
+        const QRectF r = fitRect(aspect, 60, 60);
+        g.drawRoundedRect(r, 2, 2);
+        const QPointF c = r.center();
+        const double s = std::min(r.width(), r.height()) * 0.5;
+        // brush: handle + ferrule + rounded tip
+        g.drawLine(c + QPointF(s * 0.55, -s * 0.6), c + QPointF(-s * 0.05, s * 0.05));
+        g.drawLine(c + QPointF(s * 0.65, -s * 0.5), c + QPointF(s * 0.05, s * 0.15));
+        QPainterPath tip;
+        tip.moveTo(c + QPointF(-s * 0.05, s * 0.05));
+        tip.cubicTo(c + QPointF(-s * 0.35, s * 0.05), c + QPointF(-s * 0.45, s * 0.45), c + QPointF(-s * 0.55, s * 0.6));
+        tip.cubicTo(c + QPointF(-s * 0.2, s * 0.55), c + QPointF(s * 0.1, s * 0.45), c + QPointF(s * 0.05, s * 0.15));
+        g.drawPath(tip);
+        break;
+    }
+    case IconBrowser: {
+        const double maxW = std::clamp(30 + std::sqrt(p.w * p.h) / 90.0, 36.0, 62.0);
+        const QRectF r = fitRect(aspect, maxW, maxW * 0.9);
+        g.drawRoundedRect(r, 2, 2);
+        g.drawLine(QPointF(r.left(), r.top() + 6), QPointF(r.right(), r.top() + 6));
+        g.drawLine(QPointF(r.left() + 3, r.top() + 3), QPointF(r.left() + 6, r.top() + 3));
+        break;
+    }
+    case IconPhoneIsland:
+    case IconPhoneNotch:
+    case IconPhoneHome:
+    case IconPhonePunch:
+        drawPhone(g, p);
+        break;
+    case IconFoldable: {
+        const QRectF r(36 - 26, 36 - 28, 52, 56);
+        g.drawRoundedRect(r, 5, 5);
+        g.setPen(QPen(QColor(205, 205, 205), 1.0, Qt::DashLine));
+        g.drawLine(QPointF(36, r.top() + 2), QPointF(36, r.bottom() - 2));
+        g.setPen(QPen(QColor(205, 205, 205), 1.5));
+        g.drawEllipse(QPointF(r.right() - 7, r.top() + 5), 1.3, 1.3);
+        break;
+    }
+    case IconTablet:
+    case IconTabletHome:
+        drawTablet(g, p);
+        break;
+    case IconSurface: {
+        const QRectF r = fitRect(std::max(aspect, 1.3), 54, 40, 33, 36);
+        g.drawRoundedRect(r, 3, 3);
+        g.drawRect(r.adjusted(3, 3, -3, -3));
+        g.drawEllipse(QPointF(r.center().x(), r.top() + 1.6), 0.7, 0.7);
+        // pen beside it
+        g.drawRoundedRect(QRectF(r.right() + 4, r.top() + 2, 3, r.height() - 6), 1.5, 1.5);
+        g.drawLine(QPointF(r.right() + 5.5, r.bottom() - 4), QPointF(r.right() + 5.5, r.bottom() - 1));
+        break;
+    }
+    case IconWatch:
+    case IconWatchRound:
+        drawWatch(g, p.icon == IconWatchRound, std::clamp(0.55 + p.h / 1100.0, 0.8, 1.05), p.name.contains("Ultra"));
+        break;
+    case IconVideo:
+    case IconVideoWide: {
+        const double maxW = std::clamp(34 + std::sqrt(p.w * p.h) / 120.0, 40.0, 60.0);
+        const QRectF r = fitRect(aspect, maxW, 52);
+        g.drawRoundedRect(r, 2, 2);
+        if (p.icon == IconVideoWide) {
+            g.drawLine(QPointF(r.left() + 6, r.top() + 3), QPointF(r.left() + 6, r.bottom() - 3));
+            g.drawLine(QPointF(r.right() - 6, r.top() + 3), QPointF(r.right() - 6, r.bottom() - 3));
+        }
+        drawPlay(g, r.center(), std::min(r.width(), r.height()) * 0.36);
+        if (!p.badge.isEmpty()) {
+            QFont f = g.font();
+            f.setPixelSize(8);
+            f.setBold(true);
+            g.setFont(f);
+            g.drawText(QRectF(r.right() - 18, r.top() + 1, 16, 10), Qt::AlignRight | Qt::AlignVCenter, p.badge);
+        }
+        break;
+    }
+    default: {
+        // Plain page with a folded corner (recent sizes, saved presets).
+        const QRectF r = fitRect(aspect, 46, 46, 40, 40);
+        const double fold = std::min(10.0, std::min(r.width(), r.height()) / 3);
+        QPainterPath path;
+        path.moveTo(r.topLeft());
+        path.lineTo(r.right() - fold, r.top());
+        path.lineTo(r.right(), r.top() + fold);
+        path.lineTo(r.bottomRight());
+        path.lineTo(r.bottomLeft());
+        path.closeSubpath();
+        g.drawPath(path);
+        g.drawLine(QPointF(r.right() - fold, r.top()), QPointF(r.right() - fold, r.top() + fold));
+        g.drawLine(QPointF(r.right() - fold, r.top() + fold), QPointF(r.right(), r.top() + fold));
+        if (recent) {
+            g.drawLine(QPointF(r.left() - 12, r.top()), QPointF(r.left() - 4, r.top()));
+            g.drawLine(QPointF(r.left(), r.top() - 12), QPointF(r.left(), r.top() - 4));
+        }
+        break;
+    }
     }
     return QIcon(pm);
 }
