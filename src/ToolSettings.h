@@ -4,6 +4,8 @@
 #include <QImage>
 #include <QString>
 
+#include "TextEngine.h"
+
 #include <map>
 #include <memory>
 #include <vector>
@@ -63,6 +65,11 @@ struct ToolSettings {
 
     SelectionMode selectionMode = SelectionMode::New;
     MarqueeShape marqueeShape = MarqueeShape::Rectangle;
+    // Type tools: 0 horizontal, 1 vertical, 2 vertical mask, 3 horizontal mask.
+    int typeVariant = 0;
+    CharStyle typeStyle;
+    ParaStyle typePara;
+    int typeAntiAlias = 2;
     int feather = 0;
     bool antiAlias = true;
 

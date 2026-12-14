@@ -19,6 +19,10 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QToolButton>
+#include <QFontComboBox>
+#include <QLineEdit>
+#include "panels/TypePanels.h"
+#include "dialogs/ColorPickerDialog.h"
 #include <cmath>
 
 namespace {
@@ -537,6 +541,132 @@ QWidget* OptionsBar::buildPlaceholderPage(const QString& text)
     return w;
 }
 
+QWidget* OptionsBar::buildTypePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto iconButton = [w](const QString& icon, const QString& tip) {
+        auto* b = new QToolButton(w);
+        b->setIcon(QIcon(icon));
+        b->setIconSize(QSize(18, 18));
+        b->setToolTip(tip);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setAutoRaise(true);
+        return b;
+    };
+    auto* orient = iconButton(":/icons/type-orientation.svg", "Toggle text orientation");
+    connect(orient, &QToolButton::clicked, this, &OptionsBar::typeOrientationToggled);
+    lay->addWidget(orient);
+    m_type.family = new QFontComboBox(w);
+    m_type.family->setMaximumWidth(190);
+    m_type.family->setFocusPolicy(Qt::ClickFocus);
+    m_type.style = new QComboBox(w);
+    m_type.style->setMinimumWidth(90);
+    m_type.style->setFocusPolicy(Qt::ClickFocus);
+    m_type.size = TypeUi::makeSizeCombo(w);
+    m_type.size->setFocusPolicy(Qt::ClickFocus);
+    m_type.size->setToolTip("Font size");
+    lay->addWidget(m_type.family);
+    lay->addWidget(m_type.style);
+    lay->addWidget(m_type.size);
+    lay->addWidget(vline(w));
+    auto* aaLabel = new QLabel("aa", w);
+    aaLabel->setStyleSheet("color: #a8a8a8; font-style: italic;");
+    aaLabel->setToolTip("Anti-aliasing");
+    m_type.aa = new QComboBox(w);
+    m_type.aa->addItems(TypeUi::antiAliasNames());
+    m_type.aa->setFocusPolicy(Qt::ClickFocus);
+    lay->addWidget(aaLabel);
+    lay->addWidget(m_type.aa);
+    lay->addWidget(vline(w));
+    const char* alignIcons[3] = {":/icons/text-align-left.svg", ":/icons/text-align-center.svg", ":/icons/text-align-right.svg"};
+    const char* alignTips[3] = {"Left align text", "Center text", "Right align text"};
+    for (int i = 0; i < 3; ++i) {
+        auto* b = iconButton(alignIcons[i], alignTips[i]);
+        b->setCheckable(true);
+        b->setAutoRaise(false);
+        b->setStyleSheet("QToolButton { border: 1px solid transparent; border-radius: 2px; padding: 2px; }"
+                         "QToolButton:hover { background: #3a3a3a; }"
+                         "QToolButton:checked { background: #1d1d1d; border-color: #5a5a5a; }");
+        connect(b, &QToolButton::clicked, this, [this, i] { emit typeParaEdited(int(ParaField::Align), i); });
+        lay->addWidget(b);
+        m_type.align[i] = b;
+    }
+    lay->addWidget(vline(w));
+    m_type.color = new QToolButton(w);
+    m_type.color->setFixedSize(34, 22);
+    m_type.color->setIconSize(QSize(26, 14));
+    m_type.color->setToolTip("Set the text color");
+    m_type.color->setFocusPolicy(Qt::NoFocus);
+    lay->addWidget(m_type.color);
+    auto* warp = iconButton(":/icons/warp-text.svg", "Create warped text");
+    connect(warp, &QToolButton::clicked, this, &OptionsBar::warpTextRequested);
+    lay->addWidget(warp);
+    auto* panels = iconButton(":/icons/char-panel.svg", "Toggle the Character and Paragraph panels");
+    connect(panels, &QToolButton::clicked, this, &OptionsBar::typePanelsRequested);
+    lay->addWidget(panels);
+    lay->addWidget(hintLabel("Click to type, or drag a box for paragraph text. Click type to edit it.", w));
+    m_type.cancel = new QPushButton("✕ Cancel", w);
+    m_type.cancel->setToolTip("Cancel all current edits");
+    m_type.cancel->setFocusPolicy(Qt::NoFocus);
+    m_type.commit = new QPushButton("✓ Commit", w);
+    m_type.commit->setToolTip("Commit all current edits (Ctrl+Enter)");
+    m_type.commit->setFocusPolicy(Qt::NoFocus);
+    connect(m_type.cancel, &QPushButton::clicked, this, &OptionsBar::typeCancelRequested);
+    connect(m_type.commit, &QPushButton::clicked, this, &OptionsBar::typeCommitRequested);
+    lay->addWidget(m_type.cancel);
+    lay->addWidget(m_type.commit);
+    m_type.cancel->hide();
+    m_type.commit->hide();
+
+    connect(m_type.family, &QFontComboBox::currentFontChanged, this, [this](const QFont& f) {
+        TypeUi::fillStyles(m_type.style, f.family(), m_type.state.style);
+        emit typeCharEdited(int(CharField::Family), f.family());
+        emit typeCharEdited(int(CharField::Style), m_type.style->currentText());
+    });
+    connect(m_type.style, &QComboBox::activated, this, [this](int) {
+        emit typeCharEdited(int(CharField::Style), m_type.style->currentText());
+    });
+    auto sizeDone = [this] {
+        const double v = TypeUi::sizeFromText(m_type.size->currentText(), m_type.state.size);
+        if (v > 0 && v != m_type.state.size)
+            emit typeCharEdited(int(CharField::Size), v);
+    };
+    connect(m_type.size->lineEdit(), &QLineEdit::editingFinished, this, sizeDone);
+    connect(m_type.size, &QComboBox::activated, this, sizeDone);
+    connect(m_type.aa, &QComboBox::activated, this, [this](int i) { emit typeAntiAliasEdited(i); });
+    connect(m_type.color, &QToolButton::clicked, this, [this] {
+        const QColor c = ColorPickerDialog::getColor(m_type.state.color, this, "Color Picker (Text Color)");
+        if (c.isValid())
+            emit typeCharEdited(int(CharField::Color), c);
+    });
+    setTypeState(m_settings->typeStyle, m_settings->typePara, m_settings->typeAntiAlias, false);
+    return w;
+}
+
+void OptionsBar::setTypeState(const CharStyle& s, const ParaStyle& p, int antiAlias, bool editing)
+{
+    if (!m_type.family)
+        return;
+    m_type.state = s;
+    {
+        QSignalBlocker b(m_type.family);
+        m_type.family->setCurrentFont(QFont(s.family));
+    }
+    TypeUi::fillStyles(m_type.style, s.family, s.style);
+    TypeUi::setSizeText(m_type.size, s.size);
+    {
+        QSignalBlocker b(m_type.aa);
+        m_type.aa->setCurrentIndex(std::clamp(antiAlias, 0, 4));
+    }
+    const int a = p.align == 1 || p.align == 4 ? 1 : p.align == 2 || p.align == 5 ? 2 : 0;
+    for (int i = 0; i < 3; ++i)
+        m_type.align[i]->setChecked(i == a);
+    m_type.color->setIcon(TypeUi::colorIcon(s.color, QSize(26, 14)));
+    m_type.cancel->setVisible(editing);
+    m_type.commit->setVisible(editing);
+}
+
 QWidget* OptionsBar::page(ToolId id)
 {
     for (auto& [key, w] : m_pages)
@@ -578,6 +708,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::PaintBucket: w = buildBucketPage(); break;
     case ToolId::Gradient: w = buildGradientPage(); break;
     case ToolId::Transform: w = buildTransformPage(); break;
+    case ToolId::Type: w = buildTypePage(); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
     }
     if (auto* box = qobject_cast<QBoxLayout*>(w->layout()))

@@ -1,0 +1,1490 @@
+#include "TextEngine.h"
+
+#include <QAbstractTextDocumentLayout>
+#include <QFontDatabase>
+#include <QFontMetricsF>
+#include <QJsonArray>
+#include <QPainter>
+#include <QPen>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextLayout>
+#include <QtEndian>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+}
+
+// ================================================================ styles
+
+bool CharStyle::operator==(const CharStyle& o) const
+{
+    return family == o.family && style == o.style && size == o.size && leading == o.leading && kerning == o.kerning &&
+           tracking == o.tracking && hScale == o.hScale && vScale == o.vScale && baselineShift == o.baselineShift &&
+           color == o.color && fauxBold == o.fauxBold && fauxItalic == o.fauxItalic && allCaps == o.allCaps &&
+           smallCaps == o.smallCaps && superscript == o.superscript && subscript == o.subscript &&
+           underline == o.underline && strike == o.strike;
+}
+
+QJsonObject CharStyle::toJson() const
+{
+    QJsonObject o;
+    o["family"] = family;
+    o["style"] = style;
+    o["size"] = size;
+    o["leading"] = leading;
+    o["kerning"] = kerning;
+    o["tracking"] = tracking;
+    o["hScale"] = hScale;
+    o["vScale"] = vScale;
+    o["baseline"] = baselineShift;
+    o["color"] = color.name(QColor::HexArgb);
+    int flags = 0;
+    const bool f[] = {fauxBold, fauxItalic, allCaps, smallCaps, superscript, subscript, underline, strike};
+    for (int i = 0; i < 8; ++i)
+        if (f[i])
+            flags |= 1 << i;
+    o["flags"] = flags;
+    return o;
+}
+
+CharStyle CharStyle::fromJson(const QJsonObject& o)
+{
+    CharStyle s;
+    s.family = o["family"].toString(s.family);
+    s.style = o["style"].toString(s.style);
+    s.size = o["size"].toDouble(s.size);
+    s.leading = o["leading"].toDouble(0);
+    s.kerning = o["kerning"].toInt(1);
+    s.tracking = o["tracking"].toInt(0);
+    s.hScale = o["hScale"].toDouble(100);
+    s.vScale = o["vScale"].toDouble(100);
+    s.baselineShift = o["baseline"].toDouble(0);
+    s.color = QColor(o["color"].toString("#ff000000"));
+    const int flags = o["flags"].toInt(0);
+    bool* f[] = {&s.fauxBold, &s.fauxItalic, &s.allCaps, &s.smallCaps, &s.superscript, &s.subscript, &s.underline, &s.strike};
+    for (int i = 0; i < 8; ++i)
+        *f[i] = flags & (1 << i);
+    return s;
+}
+
+void applyCharField(CharStyle& s, CharField f, const QVariant& v)
+{
+    switch (f) {
+    case CharField::Family: s.family = v.toString(); break;
+    case CharField::Style: s.style = v.toString(); break;
+    case CharField::Size: s.size = std::clamp(v.toDouble(), 0.1, 1296.0); break;
+    case CharField::Leading: s.leading = std::max(0.0, v.toDouble()); break;
+    case CharField::Kerning: s.kerning = v.toInt(); break;
+    case CharField::Tracking: s.tracking = std::clamp(v.toInt(), -1000, 10000); break;
+    case CharField::HScale: s.hScale = std::clamp(v.toDouble(), 1.0, 1000.0); break;
+    case CharField::VScale: s.vScale = std::clamp(v.toDouble(), 1.0, 1000.0); break;
+    case CharField::Baseline: s.baselineShift = v.toDouble(); break;
+    case CharField::Color: s.color = v.value<QColor>(); break;
+    case CharField::FauxBold: s.fauxBold = v.toBool(); break;
+    case CharField::FauxItalic: s.fauxItalic = v.toBool(); break;
+    case CharField::AllCaps: s.allCaps = v.toBool(); if (s.allCaps) s.smallCaps = false; break;
+    case CharField::SmallCaps: s.smallCaps = v.toBool(); if (s.smallCaps) s.allCaps = false; break;
+    case CharField::Superscript: s.superscript = v.toBool(); if (s.superscript) s.subscript = false; break;
+    case CharField::Subscript: s.subscript = v.toBool(); if (s.subscript) s.superscript = false; break;
+    case CharField::Underline: s.underline = v.toBool(); break;
+    case CharField::Strike: s.strike = v.toBool(); break;
+    }
+}
+
+bool ParaStyle::operator==(const ParaStyle& o) const
+{
+    return align == o.align && indentLeft == o.indentLeft && indentRight == o.indentRight &&
+           indentFirst == o.indentFirst && spaceBefore == o.spaceBefore && spaceAfter == o.spaceAfter &&
+           hyphenate == o.hyphenate;
+}
+
+QJsonObject ParaStyle::toJson() const
+{
+    QJsonObject o;
+    o["align"] = align;
+    o["left"] = indentLeft;
+    o["right"] = indentRight;
+    o["first"] = indentFirst;
+    o["before"] = spaceBefore;
+    o["after"] = spaceAfter;
+    o["hyphenate"] = hyphenate;
+    return o;
+}
+
+ParaStyle ParaStyle::fromJson(const QJsonObject& o)
+{
+    ParaStyle p;
+    p.align = o["align"].toInt(0);
+    p.indentLeft = o["left"].toDouble();
+    p.indentRight = o["right"].toDouble();
+    p.indentFirst = o["first"].toDouble();
+    p.spaceBefore = o["before"].toDouble();
+    p.spaceAfter = o["after"].toDouble();
+    p.hyphenate = o["hyphenate"].toBool();
+    return p;
+}
+
+void applyParaField(ParaStyle& s, ParaField f, const QVariant& v)
+{
+    switch (f) {
+    case ParaField::Align: s.align = std::clamp(v.toInt(), 0, 6); break;
+    case ParaField::IndentLeft: s.indentLeft = v.toDouble(); break;
+    case ParaField::IndentRight: s.indentRight = v.toDouble(); break;
+    case ParaField::IndentFirst: s.indentFirst = v.toDouble(); break;
+    case ParaField::SpaceBefore: s.spaceBefore = v.toDouble(); break;
+    case ParaField::SpaceAfter: s.spaceAfter = v.toDouble(); break;
+    case ParaField::Hyphenate: s.hyphenate = v.toBool(); break;
+    }
+}
+
+QStringList warpStyleNames()
+{
+    return {"None", "Arc", "Arc Lower", "Arc Upper", "Arch", "Bulge", "Shell Lower", "Shell Upper", "Flag", "Wave",
+            "Fish", "Rise", "Fisheye", "Inflate", "Squeeze", "Twist"};
+}
+
+// ================================================================ TextData
+
+int TextData::paragraphAt(int pos) const
+{
+    pos = std::clamp(pos, 0, int(text.size()));
+    return int(QStringView(text).left(pos).count('\n'));
+}
+
+std::pair<int, int> TextData::paragraphRange(int index) const
+{
+    int start = 0;
+    for (int i = 0; i < index; ++i) {
+        const int nl = int(text.indexOf('\n', start));
+        if (nl < 0)
+            return {int(text.size()), int(text.size())};
+        start = nl + 1;
+    }
+    int end = int(text.indexOf('\n', start));
+    if (end < 0)
+        end = int(text.size());
+    return {start, end};
+}
+
+CharStyle TextData::styleAt(int pos) const
+{
+    if (text.isEmpty() || runs.empty())
+        return typingStyle;
+    int ch = std::clamp(pos - 1, 0, int(text.size()) - 1);
+    if (pos > 0 && pos - 1 < text.size() && text[pos - 1] == '\n' && pos < text.size())
+        ch = pos; // start of a paragraph: use the paragraph's first character
+    int acc = 0;
+    for (const StyleRun& r : runs) {
+        if (ch < acc + r.length)
+            return r.style;
+        acc += r.length;
+    }
+    return runs.back().style;
+}
+
+ParaStyle& TextData::para(int index)
+{
+    if (paras.empty())
+        paras.resize(1);
+    return paras[size_t(std::clamp(index, 0, int(paras.size()) - 1))];
+}
+
+const ParaStyle& TextData::para(int index) const
+{
+    static const ParaStyle def;
+    if (paras.empty())
+        return def;
+    return paras[size_t(std::clamp(index, 0, int(paras.size()) - 1))];
+}
+
+void TextData::insert(int pos, const QString& s, const CharStyle& style)
+{
+    if (s.isEmpty())
+        return;
+    pos = std::clamp(pos, 0, int(text.size()));
+    normalize();
+    // Split the run at pos and put the new run in between.
+    std::vector<StyleRun> out;
+    int acc = 0;
+    bool done = false;
+    for (const StyleRun& r : runs) {
+        if (!done && pos >= acc && pos <= acc + r.length) {
+            const int before = pos - acc;
+            if (before > 0)
+                out.push_back({before, r.style});
+            out.push_back({int(s.size()), style});
+            if (r.length - before > 0)
+                out.push_back({r.length - before, r.style});
+            done = true;
+        } else {
+            out.push_back(r);
+        }
+        acc += r.length;
+    }
+    if (!done)
+        out.push_back({int(s.size()), style});
+    runs = out;
+    // New paragraphs copy the style of the one they were split from.
+    const int p = paragraphAt(pos);
+    const int newParas = int(s.count('\n'));
+    if (paras.empty())
+        paras.resize(1);
+    const ParaStyle ps = para(p);
+    paras.insert(paras.begin() + std::min<size_t>(size_t(p) + 1, paras.size()), size_t(newParas), ps);
+    text.insert(pos, s);
+    normalize();
+}
+
+void TextData::remove(int pos, int length)
+{
+    pos = std::clamp(pos, 0, int(text.size()));
+    length = std::clamp(length, 0, int(text.size()) - pos);
+    if (length == 0)
+        return;
+    normalize();
+    const int p = paragraphAt(pos);
+    const int gone = int(QStringView(text).mid(pos, length).count('\n'));
+    if (gone > 0 && size_t(p + 1) < paras.size())
+        paras.erase(paras.begin() + p + 1, paras.begin() + std::min<size_t>(paras.size(), size_t(p + 1 + gone)));
+    int acc = 0;
+    for (StyleRun& r : runs) {
+        const int a = std::max(acc, pos), b = std::min(acc + r.length, pos + length);
+        acc += r.length;
+        if (b > a)
+            r.length -= b - a;
+    }
+    if (!runs.empty() && text.size() == length)
+        typingStyle = runs.front().style;
+    text.remove(pos, length);
+    normalize();
+}
+
+void TextData::applyChar(int from, int to, const std::function<void(CharStyle&)>& f)
+{
+    if (from > to)
+        std::swap(from, to);
+    from = std::clamp(from, 0, int(text.size()));
+    to = std::clamp(to, 0, int(text.size()));
+    if (from == to)
+        return;
+    normalize();
+    std::vector<StyleRun> out;
+    int acc = 0;
+    for (const StyleRun& r : runs) {
+        const int a = acc, b = acc + r.length;
+        acc = b;
+        const int s = std::max(a, from), e = std::min(b, to);
+        if (e <= s) {
+            out.push_back(r);
+            continue;
+        }
+        if (s > a)
+            out.push_back({s - a, r.style});
+        StyleRun mid{e - s, r.style};
+        f(mid.style);
+        out.push_back(mid);
+        if (b > e)
+            out.push_back({b - e, r.style});
+    }
+    runs = out;
+    normalize();
+}
+
+void TextData::applyPara(int from, int to, const std::function<void(ParaStyle&)>& f)
+{
+    normalize();
+    const int a = paragraphAt(std::min(from, to)), b = paragraphAt(std::max(from, to));
+    for (int i = a; i <= b; ++i)
+        f(para(i));
+}
+
+void TextData::normalize()
+{
+    int total = 0;
+    std::vector<StyleRun> out;
+    for (const StyleRun& r : runs) {
+        if (r.length <= 0)
+            continue;
+        if (!out.empty() && out.back().style == r.style)
+            out.back().length += r.length;
+        else
+            out.push_back(r);
+        total += r.length;
+    }
+    if (total < text.size()) {
+        if (out.empty())
+            out.push_back({int(text.size()) - total, typingStyle});
+        else
+            out.back().length += int(text.size()) - total;
+    } else if (total > text.size()) {
+        int extra = total - int(text.size());
+        while (extra > 0 && !out.empty()) {
+            const int cut = std::min(extra, out.back().length);
+            out.back().length -= cut;
+            extra -= cut;
+            if (out.back().length == 0)
+                out.pop_back();
+        }
+    }
+    runs = out;
+    const size_t n = size_t(paragraphCount());
+    if (paras.empty())
+        paras.resize(1);
+    if (paras.size() != n)
+        paras.resize(n, paras.back());
+}
+
+QString TextData::layerName() const
+{
+    QString n = text.section('\n', 0, 0).simplified();
+    if (n.size() > 40)
+        n = n.left(40);
+    return n.isEmpty() ? QString("Type Layer") : n;
+}
+
+QJsonObject TextData::toJson() const
+{
+    QJsonObject o;
+    o["version"] = 1;
+    o["text"] = text;
+    QJsonArray r;
+    for (const StyleRun& s : runs) {
+        QJsonObject j = s.style.toJson();
+        j["length"] = s.length;
+        r.append(j);
+    }
+    o["runs"] = r;
+    QJsonArray p;
+    for (const ParaStyle& s : paras)
+        p.append(s.toJson());
+    o["paras"] = p;
+    o["typing"] = typingStyle.toJson();
+    o["box"] = boxText;
+    o["boxW"] = box.width();
+    o["boxH"] = box.height();
+    o["vertical"] = vertical;
+    o["aa"] = antiAlias;
+    o["xf"] = QJsonArray{transform.m11(), transform.m12(), transform.m13(), transform.m21(), transform.m22(),
+                         transform.m23(), transform.m31(), transform.m32(), transform.m33()};
+    o["warp"] = QJsonArray{int(warp.style), warp.vertical, warp.bend, warp.hDistort, warp.vDistort};
+    o["rx"] = rasterOffset.x();
+    o["ry"] = rasterOffset.y();
+    return o;
+}
+
+TextData TextData::fromJson(const QJsonObject& o)
+{
+    TextData d;
+    d.text = o["text"].toString();
+    for (const QJsonValue& v : o["runs"].toArray()) {
+        const QJsonObject j = v.toObject();
+        d.runs.push_back({j["length"].toInt(), CharStyle::fromJson(j)});
+    }
+    for (const QJsonValue& v : o["paras"].toArray())
+        d.paras.push_back(ParaStyle::fromJson(v.toObject()));
+    d.typingStyle = CharStyle::fromJson(o["typing"].toObject());
+    d.boxText = o["box"].toBool();
+    d.box = QSizeF(o["boxW"].toDouble(), o["boxH"].toDouble());
+    d.vertical = o["vertical"].toBool();
+    d.antiAlias = o["aa"].toInt(2);
+    const QJsonArray x = o["xf"].toArray();
+    if (x.size() == 9)
+        d.transform = QTransform(x[0].toDouble(), x[1].toDouble(), x[2].toDouble(), x[3].toDouble(), x[4].toDouble(),
+                                 x[5].toDouble(), x[6].toDouble(), x[7].toDouble(), x[8].toDouble());
+    const QJsonArray w = o["warp"].toArray();
+    if (w.size() == 5)
+        d.warp = {WarpStyle(std::clamp(w[0].toInt(), 0, 15)), w[1].toBool(), w[2].toInt(), w[3].toInt(), w[4].toInt()};
+    d.rasterOffset = QPoint(o["rx"].toInt(), o["ry"].toInt());
+    d.normalize();
+    return d;
+}
+
+// ================================================================ layout
+
+TextLayout::TextLayout(const TextData& data, double dpi)
+    : m_data(data), m_dpi(dpi > 1 ? dpi : 72.0), m_device(TextEngine::makeDevice(QSize(4, 4), m_dpi))
+{
+    if (m_data.vertical)
+        layoutVertical();
+    else
+        layoutHorizontal();
+}
+
+TextLayout::~TextLayout() = default;
+
+QFont TextLayout::fontFor(const CharStyle& s) const
+{
+    QFont f = QFontDatabase::font(s.family, s.style, 12);
+    if (f.family().compare(s.family, Qt::CaseInsensitive) != 0)
+        f = QFont(s.family);
+    if (s.fauxItalic) {
+        f.setStyleName(QString());
+        f.setItalic(true);
+    }
+    f.setPointSizeF(std::max(0.1, s.size * s.vScale / 100.0));
+    f.setStretch(std::clamp(int(std::lround(100.0 * s.hScale / std::max(1.0, s.vScale))), 1, 4000));
+    f.setKerning(s.kerning != 0);
+    if (s.tracking != 0)
+        f.setLetterSpacing(QFont::AbsoluteSpacing, s.tracking / 1000.0 * pointsToPixels(s.size));
+    f.setCapitalization(s.allCaps ? QFont::AllUppercase : s.smallCaps ? QFont::SmallCaps : QFont::MixedCase);
+    switch (m_data.antiAlias) {
+    case 0: f.setStyleStrategy(QFont::NoAntialias); break;
+    case 1: f.setHintingPreference(QFont::PreferFullHinting); break;
+    case 3: f.setHintingPreference(QFont::PreferVerticalHinting); break;
+    case 4: f.setHintingPreference(QFont::PreferNoHinting); break;
+    default: break;
+    }
+    return f;
+}
+
+void TextLayout::layoutHorizontal()
+{
+    m_doc = std::make_unique<QTextDocument>();
+    m_doc->setUndoRedoEnabled(false);
+    m_doc->setDocumentMargin(0);
+    m_doc->documentLayout()->setPaintDevice(&m_device);
+    m_doc->setDefaultFont(fontFor(m_data.styleAt(0)));
+
+    auto charFormat = [this](const CharStyle& s) {
+        QTextCharFormat f;
+        f.setFont(fontFor(s), QTextCharFormat::FontPropertiesAll);
+        f.setForeground(s.color);
+        f.setFontUnderline(s.underline);
+        f.setFontStrikeOut(s.strike);
+        if (s.superscript)
+            f.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
+        else if (s.subscript)
+            f.setVerticalAlignment(QTextCharFormat::AlignSubScript);
+        if (s.baselineShift != 0 && s.size > 0)
+            f.setBaselineOffset(s.baselineShift / (s.size * 1.2) * 100.0);
+        if (s.fauxBold)
+            f.setTextOutline(QPen(s.color, std::max(0.5, pointsToPixels(s.size) * 0.035), Qt::SolidLine, Qt::RoundCap,
+                                  Qt::RoundJoin));
+        return f;
+    };
+
+    // The text layout scales block lengths by the device resolution relative to the
+    // platform's default; undo that so lengths are document pixels.
+#ifdef Q_OS_MACOS
+    constexpr double kDefaultDpi = 72.0;
+#else
+    constexpr double kDefaultDpi = 96.0;
+#endif
+    const double devScale = m_device.logicalDpiY() / kDefaultDpi;
+    auto dev = [devScale](double px) { return px / devScale; };
+
+    QTextCursor c(m_doc.get());
+    const int nParas = m_data.paragraphCount();
+    for (int p = 0; p < nParas; ++p) {
+        const auto [start, end] = m_data.paragraphRange(p);
+        const ParaStyle& ps = m_data.para(p);
+        QTextBlockFormat bf;
+        static const Qt::Alignment aligns[] = {Qt::AlignLeft, Qt::AlignHCenter, Qt::AlignRight, Qt::AlignJustify,
+                                               Qt::AlignJustify, Qt::AlignJustify, Qt::AlignJustify};
+        bf.setAlignment(aligns[std::clamp(ps.align, 0, 6)] | Qt::AlignAbsolute);
+        bf.setLeftMargin(dev(pointsToPixels(ps.indentLeft)));
+        bf.setRightMargin(dev(pointsToPixels(ps.indentRight)));
+        bf.setTextIndent(dev(pointsToPixels(ps.indentFirst)));
+        bf.setTopMargin(p == 0 ? 0 : dev(pointsToPixels(ps.spaceBefore)));
+        bf.setBottomMargin(dev(pointsToPixels(ps.spaceAfter)));
+        // Leading: the largest in the paragraph; Auto is 120% of the largest type size.
+        double leading = 0, maxSize = 0;
+        for (int i = start; i <= std::max(start, end - 1); ++i) {
+            const CharStyle cs = m_data.styleAt(i + 1);
+            leading = std::max(leading, cs.leading);
+            maxSize = std::max(maxSize, cs.size * cs.vScale / 100.0);
+        }
+        if (leading <= 0)
+            leading = maxSize * 1.2;
+        if (leading > 0)
+            bf.setLineHeight(dev(pointsToPixels(leading)), QTextBlockFormat::FixedHeight);
+        const QTextCharFormat first = charFormat(m_data.styleAt(start + 1));
+        if (p == 0) {
+            c.setBlockFormat(bf);
+            c.setBlockCharFormat(first);
+        } else {
+            c.insertBlock(bf, first);
+        }
+        // Insert the paragraph's text run by run.
+        int acc = 0;
+        for (const StyleRun& r : m_data.runs) {
+            const int a = std::max(acc, start), b = std::min(acc + r.length, end);
+            acc += r.length;
+            if (b > a)
+                c.insertText(m_data.text.mid(a, b - a), charFormat(r.style));
+        }
+    }
+
+    if (m_data.boxText) {
+        m_doc->setTextWidth(std::max(1.0, m_data.box.width()));
+        m_docOffset = QPointF(0, 0);
+    } else {
+        m_doc->setTextWidth(-1);
+        const double w = m_doc->idealWidth();
+        m_doc->setTextWidth(w + 1);
+        double x = 0;
+        switch (m_data.para(0).align) {
+        case 1: case 4: x = -(w + 1) / 2; break;
+        case 2: case 5: x = -(w + 1); break;
+        default: break;
+        }
+        double y = 0;
+        const QTextBlock b = m_doc->begin();
+        if (b.layout() && b.layout()->lineCount() > 0) {
+            const QTextLine line = b.layout()->lineAt(0);
+            y = -(b.layout()->position().y() + line.y() + line.ascent());
+        }
+        m_docOffset = QPointF(x, y);
+    }
+}
+
+void TextLayout::layoutVertical()
+{
+    const int nParas = m_data.paragraphCount();
+    double colX = m_data.boxText ? m_data.box.width() : 0;
+    bool firstColumn = true;
+    int column = 0;
+    for (int p = 0; p < nParas; ++p) {
+        const auto [start, end] = m_data.paragraphRange(p);
+        double maxSize = m_data.styleAt(start + 1).size, leading = 0;
+        for (int i = start; i < end; ++i) {
+            maxSize = std::max(maxSize, m_data.styleAt(i + 1).size);
+            leading = std::max(leading, m_data.styleAt(i + 1).leading);
+        }
+        const double advance = leading > 0 ? pointsToPixels(leading) : pointsToPixels(maxSize) * 1.2;
+        auto newColumn = [&] {
+            if (firstColumn)
+                colX -= m_data.boxText ? advance / 2 : 0;
+            else
+                colX -= advance;
+            firstColumn = false;
+            ++column;
+        };
+        newColumn();
+        const size_t colStart = m_vchars.size();
+        double y = pointsToPixels(m_data.para(p).indentFirst);
+        const double colW = pointsToPixels(maxSize);
+        auto align = [&](size_t from, double length) {
+            const int a = m_data.para(p).align;
+            double shift = 0;
+            const double room = m_data.boxText ? m_data.box.height() : 0;
+            if (a == 1 || a == 4)
+                shift = m_data.boxText ? (room - length) / 2 : -length / 2;
+            else if (a == 2 || a == 5)
+                shift = m_data.boxText ? room - length : -length;
+            for (size_t k = from; k < m_vchars.size(); ++k)
+                m_vchars[k].rect.translate(0, shift);
+        };
+        size_t segStart = colStart;
+        for (int i = start; i <= end; ++i) {
+            if (i == end) {
+                m_vchars.push_back({QRectF(colX - colW / 2, y, colW, 0), i, QFont(), QColor(), QChar(), false});
+                break;
+            }
+            const CharStyle s = m_data.styleAt(i + 1);
+            const QFont f = fontFor(s);
+            const QFontMetricsF fm(f, &m_device);
+            QChar ch = m_data.text[i];
+            if (s.allCaps || s.smallCaps)
+                ch = ch.toUpper();
+            const double adv = fm.height() + (s.tracking / 1000.0) * pointsToPixels(s.size);
+            if (m_data.boxText && y + adv > m_data.box.height() && i > start && m_vchars.size() > segStart) {
+                align(segStart, y);
+                newColumn();
+                segStart = m_vchars.size();
+                y = 0;
+            }
+            const double w = fm.horizontalAdvance(ch);
+            const double shift = -pointsToPixels(s.baselineShift);
+            m_vchars.push_back({QRectF(colX - w / 2 + shift, y, w, adv), i, f, s.color, ch, s.fauxBold});
+            y += adv;
+        }
+        align(segStart, y);
+    }
+    Q_UNUSED(column);
+    QRectF r;
+    for (const VChar& v : m_vchars)
+        r = r.united(v.rect.adjusted(-1, 0, 1, 1));
+    m_vframe = m_data.boxText ? QRectF(QPointF(0, 0), m_data.box) : r;
+}
+
+QRectF TextLayout::frame() const
+{
+    if (m_data.boxText)
+        return QRectF(QPointF(0, 0), m_data.box);
+    if (m_data.vertical)
+        return m_vframe;
+    return QRectF(m_docOffset, m_doc->size());
+}
+
+QRectF TextLayout::paintBounds() const
+{
+    double maxSize = m_data.typingStyle.size;
+    for (const StyleRun& r : m_data.runs)
+        maxSize = std::max(maxSize, r.style.size * std::max(r.style.vScale, r.style.hScale) / 100.0 +
+                                        std::abs(r.style.baselineShift));
+    const double m = pointsToPixels(maxSize) * 0.5 + 2;
+    if (m_data.boxText)
+        return frame().adjusted(-2, -2, 2, 2);
+    return frame().adjusted(-m, -m, m, m);
+}
+
+QLineF TextLayout::caret(int pos) const
+{
+    pos = std::clamp(pos, 0, int(m_data.text.size()));
+    if (m_data.vertical) {
+        for (const VChar& v : m_vchars)
+            if (v.pos == pos) {
+                const double w = std::max(v.rect.width(), 6.0);
+                const double cx = v.rect.center().x();
+                return QLineF(cx - w / 2 - 2, v.rect.top(), cx + w / 2 + 2, v.rect.top());
+            }
+        return QLineF();
+    }
+    const QTextBlock block = m_doc->findBlock(pos);
+    QTextLayout* tl = block.layout();
+    if (!tl || tl->lineCount() == 0)
+        return QLineF();
+    const int rel = pos - block.position();
+    QTextLine line = tl->lineForTextPosition(rel);
+    if (!line.isValid())
+        line = tl->lineAt(tl->lineCount() - 1);
+    const double x = line.cursorToX(rel);
+    const QPointF base = tl->position() + m_docOffset;
+    return QLineF(base.x() + x, base.y() + line.y(), base.x() + x, base.y() + line.y() + line.height());
+}
+
+int TextLayout::hitTest(const QPointF& p) const
+{
+    if (m_data.vertical) {
+        int best = 0;
+        double bestD = 1e18;
+        for (const VChar& v : m_vchars) {
+            const double dx = std::abs(p.x() - v.rect.center().x());
+            const double dy = p.y() < v.rect.top() ? v.rect.top() - p.y() : p.y() > v.rect.bottom() ? p.y() - v.rect.bottom() : 0;
+            const double d = dx * 4 + dy;
+            if (d < bestD) {
+                bestD = d;
+                best = v.ch.isNull() ? v.pos : (p.y() > v.rect.center().y() ? v.pos + 1 : v.pos);
+            }
+        }
+        return std::clamp(best, 0, int(m_data.text.size()));
+    }
+    const QRectF f = frame();
+    QPointF q = p - m_docOffset;
+    if (p.y() < f.top())
+        return 0;
+    if (p.y() > f.bottom())
+        return int(m_data.text.size());
+    int pos = m_doc->documentLayout()->hitTest(q, Qt::FuzzyHit);
+    if (pos < 0)
+        pos = int(m_data.text.size());
+    return std::clamp(pos, 0, int(m_data.text.size()));
+}
+
+QPainterPath TextLayout::selection(int from, int to) const
+{
+    QPainterPath path;
+    if (from > to)
+        std::swap(from, to);
+    if (from == to)
+        return path;
+    if (m_data.vertical) {
+        for (const VChar& v : m_vchars)
+            if (v.pos >= from && v.pos < to && !v.ch.isNull())
+                path.addRect(v.rect.adjusted(-2, 0, 2, 0));
+        return path.simplified();
+    }
+    for (QTextBlock b = m_doc->findBlock(from); b.isValid() && b.position() <= to; b = b.next()) {
+        QTextLayout* tl = b.layout();
+        if (!tl)
+            continue;
+        const QPointF base = tl->position() + m_docOffset;
+        for (int i = 0; i < tl->lineCount(); ++i) {
+            const QTextLine line = tl->lineAt(i);
+            const int ls = b.position() + line.textStart(), le = ls + line.textLength();
+            const int s = std::max(from, ls), e = std::min(to, le);
+            if (s > e || (s == e && to <= le))
+                continue;
+            const double x1 = line.cursorToX(s - b.position());
+            double x2 = line.cursorToX(e - b.position());
+            if (to > le)
+                x2 += line.height() * 0.25; // the selection continues past the line end
+            path.addRect(QRectF(base.x() + std::min(x1, x2), base.y() + line.y(), std::abs(x2 - x1), line.height()));
+        }
+    }
+    return path;
+}
+
+int TextLayout::lineStart(int pos) const
+{
+    if (m_data.vertical) {
+        double x = 0;
+        for (const VChar& v : m_vchars)
+            if (v.pos == pos)
+                x = v.rect.center().x();
+        int best = pos;
+        for (const VChar& v : m_vchars)
+            if (std::abs(v.rect.center().x() - x) < 0.5)
+                best = std::min(best, v.pos);
+        return best;
+    }
+    const QTextBlock b = m_doc->findBlock(pos);
+    if (!b.layout())
+        return pos;
+    const QTextLine line = b.layout()->lineForTextPosition(pos - b.position());
+    return line.isValid() ? b.position() + line.textStart() : b.position();
+}
+
+int TextLayout::lineEnd(int pos) const
+{
+    if (m_data.vertical) {
+        double x = 0;
+        for (const VChar& v : m_vchars)
+            if (v.pos == pos)
+                x = v.rect.center().x();
+        int best = pos;
+        for (const VChar& v : m_vchars)
+            if (std::abs(v.rect.center().x() - x) < 0.5)
+                best = std::max(best, v.ch.isNull() ? v.pos : v.pos + 1);
+        return std::min(best, int(m_data.text.size()));
+    }
+    const QTextBlock b = m_doc->findBlock(pos);
+    if (!b.layout())
+        return pos;
+    const QTextLine line = b.layout()->lineForTextPosition(pos - b.position());
+    if (!line.isValid())
+        return b.position() + b.length() - 1;
+    int e = b.position() + line.textStart() + line.textLength();
+    // A wrapped line ends with the space that caused the wrap: stay before it.
+    if (line.lineNumber() + 1 < b.layout()->lineCount() && e > 0 && m_data.text.at(e - 1).isSpace())
+        --e;
+    return std::min(e, b.position() + b.length() - 1);
+}
+
+int TextLayout::moveVertical(int pos, int lines) const
+{
+    const QLineF c = caret(pos);
+    if (c.isNull())
+        return pos;
+    if (m_data.vertical) {
+        // Columns run right to left: "down" a line means the next column to the left.
+        double colW = 0;
+        for (const VChar& v : m_vchars)
+            colW = std::max(colW, v.rect.width());
+        const QPointF target(c.center().x() - lines * std::max(colW * 1.3, 4.0), c.y1() + 1);
+        const int r = hitTest(target);
+        return r;
+    }
+    const double h = c.length();
+    const QPointF target(c.x1(), c.center().y() + lines * h);
+    const QRectF f = frame();
+    if (target.y() < f.top())
+        return 0;
+    if (target.y() > f.bottom())
+        return int(m_data.text.size());
+    return hitTest(target);
+}
+
+void TextLayout::paint(QPainter& p) const
+{
+    p.save();
+    if (m_data.boxText)
+        p.setClipRect(QRectF(QPointF(0, 0), m_data.box).adjusted(-1, -1, 1, 1), Qt::IntersectClip);
+    if (m_data.vertical) {
+        for (const VChar& v : m_vchars) {
+            if (v.ch.isNull() || v.ch == '\n')
+                continue;
+            const QFontMetricsF fm(v.font, p.device());
+            const QPointF at(v.rect.left(), v.rect.top() + fm.ascent());
+            if (v.outline) {
+                QPainterPath path;
+                path.addText(at, v.font, QString(v.ch));
+                p.setPen(QPen(v.color, std::max(0.5, v.font.pointSizeF() * m_dpi / 72.0 * 0.035)));
+                p.setBrush(v.color);
+                p.drawPath(path);
+            } else {
+                p.setFont(v.font);
+                p.setPen(v.color);
+                p.drawText(at, QString(v.ch));
+            }
+        }
+    } else {
+        p.translate(m_docOffset);
+        QAbstractTextDocumentLayout::PaintContext ctx;
+        ctx.palette.setColor(QPalette::Text, Qt::black);
+        m_doc->documentLayout()->draw(&p, ctx);
+    }
+    p.restore();
+}
+
+// ================================================================ rendering
+
+namespace TextEngine {
+
+QImage makeDevice(const QSize& size, double dpi)
+{
+    QImage img(size.expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
+    const int dpm = int(std::lround(dpi / 0.0254));
+    img.setDotsPerMeterX(dpm);
+    img.setDotsPerMeterY(dpm);
+    img.fill(Qt::transparent);
+    return img;
+}
+
+namespace {
+void setupPainter(QPainter& p, int antiAlias)
+{
+    p.setRenderHint(QPainter::Antialiasing, antiAlias != 0);
+    p.setRenderHint(QPainter::TextAntialiasing, antiAlias != 0);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, antiAlias != 0);
+}
+
+QRgb sample(const QImage& img, double x, double y)
+{
+    x -= 0.5;
+    y -= 0.5;
+    const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
+    const double fx = x - x0, fy = y - y0;
+    double acc[4] = {0, 0, 0, 0};
+    for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 2; ++i) {
+            const int sx = x0 + i, sy = y0 + j;
+            if (sx < 0 || sy < 0 || sx >= img.width() || sy >= img.height())
+                continue;
+            const double w = (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
+            const QRgb c = reinterpret_cast<const QRgb*>(img.constScanLine(sy))[sx];
+            acc[0] += qAlpha(c) * w;
+            acc[1] += qRed(c) * w;
+            acc[2] += qGreen(c) * w;
+            acc[3] += qBlue(c) * w;
+        }
+    auto c8 = [](double v) { return std::clamp(int(v + 0.5), 0, 255); };
+    const int a = c8(acc[0]);
+    return qRgba(std::min(c8(acc[1]), a), std::min(c8(acc[2]), a), std::min(c8(acc[3]), a), a);
+}
+} // namespace
+
+QImage warpImage(const QImage& src, const TextWarp& warp, QPointF* offset)
+{
+    const double W = src.width(), H = src.height();
+    const double b = warp.bend / 100.0, hd = warp.hDistort / 100.0, vd = warp.vDistort / 100.0;
+    auto fwd = [&](double x, double y) -> QPointF {
+        double X = x, Y = y, w = W, h = H;
+        if (warp.vertical) {
+            std::swap(X, Y);
+            std::swap(w, h);
+        }
+        const double u = (X - w / 2) / (w / 2), v = (Y - h / 2) / (h / 2);
+        double nx = X, ny = Y;
+        switch (warp.style) {
+        case WarpStyle::Arc:
+            if (std::abs(b) > 1e-4) {
+                const double R = w / (b * kPi);
+                const double th = u * b * kPi / 2;
+                const double r = R - (Y - h / 2);
+                nx = w / 2 + r * std::sin(th);
+                ny = h / 2 + R - r * std::cos(th);
+            }
+            break;
+        case WarpStyle::ArcLower: ny = Y + b * (1 - u * u) * (v + 1) / 2 * h / 2; break;
+        case WarpStyle::ArcUpper: ny = Y - b * (1 - u * u) * (1 - v) / 2 * h / 2; break;
+        case WarpStyle::Arch: ny = Y - b * (1 - u * u) * h / 2; break;
+        case WarpStyle::Bulge: ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u)); break;
+        case WarpStyle::ShellLower: ny = Y + b * (1 - u * u) * std::max(v, 0.0) * h / 2 - b * u * u * std::max(-v, 0.0) * h / 4; break;
+        case WarpStyle::ShellUpper: ny = Y - b * (1 - u * u) * std::max(-v, 0.0) * h / 2 + b * u * u * std::max(v, 0.0) * h / 4; break;
+        case WarpStyle::Flag: ny = Y - b * std::sin(u * kPi) * h / 4; break;
+        case WarpStyle::Wave: ny = Y - b * std::sin(u * kPi + v * kPi / 2) * h / 4; break;
+        case WarpStyle::Fish: ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u) * (1 - u)); break;
+        case WarpStyle::Rise: ny = Y - b * u * h / 2; break;
+        case WarpStyle::Fisheye: {
+            const double f = 1 + b * std::max(0.0, 1 - (u * u + v * v) / 2) * 0.6;
+            nx = w / 2 + (X - w / 2) * f;
+            ny = h / 2 + (Y - h / 2) * f;
+            break;
+        }
+        case WarpStyle::Inflate:
+            nx = w / 2 + (X - w / 2) * (1 + b * (1 - v * v) * 0.3);
+            ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u) * 0.5);
+            break;
+        case WarpStyle::Squeeze: ny = h / 2 + (Y - h / 2) * (1 - b * (1 - u * u) * 0.5); break;
+        case WarpStyle::Twist: {
+            const double r = std::min(1.0, std::sqrt(u * u + v * v) / std::sqrt(2.0));
+            const double a = b * kPi / 2 * (1 - r);
+            const double dx = X - w / 2, dy = (Y - h / 2);
+            nx = w / 2 + dx * std::cos(a) - dy * std::sin(a);
+            ny = h / 2 + dx * std::sin(a) + dy * std::cos(a);
+            break;
+        }
+        case WarpStyle::None: break;
+        }
+        // Horizontal / vertical distortion: one side bigger than the other.
+        ny = h / 2 + (ny - h / 2) * (1 + hd * u * 0.8);
+        nx = w / 2 + (nx - w / 2) * (1 + vd * v * 0.8);
+        if (warp.vertical)
+            std::swap(nx, ny);
+        return QPointF(nx, ny);
+    };
+
+    const int N = std::clamp(int(std::max(W, H) / 6), 8, 160);
+    std::vector<QPointF> grid(size_t((N + 1) * (N + 1)));
+    QRectF bounds;
+    for (int j = 0; j <= N; ++j)
+        for (int i = 0; i <= N; ++i) {
+            const QPointF q = fwd(W * i / N, H * j / N);
+            grid[size_t(j * (N + 1) + i)] = q;
+            bounds = bounds.isNull() ? QRectF(q, QSizeF(0.001, 0.001)) : bounds.united(QRectF(q, QSizeF(0.001, 0.001)));
+        }
+    const QRect ir = bounds.toAlignedRect().adjusted(-1, -1, 1, 1);
+    if (offset)
+        *offset = ir.topLeft();
+    QImage out(ir.size().boundedTo(QSize(20000, 20000)), QImage::Format_ARGB32_Premultiplied);
+    out.setDotsPerMeterX(src.dotsPerMeterX());
+    out.setDotsPerMeterY(src.dotsPerMeterY());
+    out.fill(Qt::transparent);
+
+    auto tri = [&](QPointF d0, QPointF d1, QPointF d2, QPointF s0, QPointF s1, QPointF s2) {
+        d0 -= ir.topLeft();
+        d1 -= ir.topLeft();
+        d2 -= ir.topLeft();
+        const double den = (d1.y() - d2.y()) * (d0.x() - d2.x()) + (d2.x() - d1.x()) * (d0.y() - d2.y());
+        if (std::abs(den) < 1e-9)
+            return;
+        const int x0 = std::max(0, int(std::floor(std::min({d0.x(), d1.x(), d2.x()}))));
+        const int x1 = std::min(out.width() - 1, int(std::ceil(std::max({d0.x(), d1.x(), d2.x()}))));
+        const int y0 = std::max(0, int(std::floor(std::min({d0.y(), d1.y(), d2.y()}))));
+        const int y1 = std::min(out.height() - 1, int(std::ceil(std::max({d0.y(), d1.y(), d2.y()}))));
+        for (int y = y0; y <= y1; ++y) {
+            QRgb* row = reinterpret_cast<QRgb*>(out.scanLine(y));
+            for (int x = x0; x <= x1; ++x) {
+                const double px = x + 0.5, py = y + 0.5;
+                const double l0 = ((d1.y() - d2.y()) * (px - d2.x()) + (d2.x() - d1.x()) * (py - d2.y())) / den;
+                const double l1 = ((d2.y() - d0.y()) * (px - d2.x()) + (d0.x() - d2.x()) * (py - d2.y())) / den;
+                const double l2 = 1 - l0 - l1;
+                if (l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6)
+                    continue;
+                const QPointF s = s0 * l0 + s1 * l1 + s2 * l2;
+                const QRgb c = sample(src, s.x(), s.y());
+                if (qAlpha(c) > qAlpha(row[x]))
+                    row[x] = c;
+            }
+        }
+    };
+    for (int j = 0; j < N; ++j)
+        for (int i = 0; i < N; ++i) {
+            const QPointF s00(W * i / N, H * j / N), s10(W * (i + 1) / N, H * j / N);
+            const QPointF s01(W * i / N, H * (j + 1) / N), s11(W * (i + 1) / N, H * (j + 1) / N);
+            const QPointF d00 = grid[size_t(j * (N + 1) + i)], d10 = grid[size_t(j * (N + 1) + i + 1)];
+            const QPointF d01 = grid[size_t((j + 1) * (N + 1) + i)], d11 = grid[size_t((j + 1) * (N + 1) + i + 1)];
+            tri(d00, d10, d11, s00, s10, s11);
+            tri(d00, d11, d01, s00, s11, s01);
+        }
+    return out;
+}
+
+TextRaster rasterize(const TextData& data, double dpi)
+{
+    TextRaster r;
+    if (data.text.isEmpty())
+        return r;
+    TextLayout L(data, dpi);
+    const QRectF tb = L.paintBounds();
+    if (tb.isEmpty())
+        return r;
+    if (data.warp.style == WarpStyle::None || (data.warp.bend == 0 && data.warp.hDistort == 0 && data.warp.vDistort == 0)) {
+        const QRect ir = data.transform.mapRect(tb).toAlignedRect().adjusted(-1, -1, 1, 1);
+        if (ir.width() > 30000 || ir.height() > 30000)
+            return r;
+        r.image = makeDevice(ir.size(), dpi);
+        QPainter p(&r.image);
+        setupPainter(p, data.antiAlias);
+        p.setTransform(data.transform * QTransform::fromTranslate(-ir.left(), -ir.top()));
+        L.paint(p);
+        r.offset = ir.topLeft();
+        return r;
+    }
+    const double det = std::abs(data.transform.m11() * data.transform.m22() - data.transform.m12() * data.transform.m21());
+    const double s = std::clamp(std::sqrt(det), 0.05, 20.0);
+    const QSize fs(int(std::ceil(tb.width() * s)) + 2, int(std::ceil(tb.height() * s)) + 2);
+    if (fs.width() > 20000 || fs.height() > 20000)
+        return r;
+    QImage flat = makeDevice(fs, dpi);
+    {
+        QPainter p(&flat);
+        setupPainter(p, data.antiAlias);
+        p.scale(s, s);
+        p.translate(-tb.topLeft());
+        L.paint(p);
+    }
+    QPointF woff;
+    const QImage w = warpImage(flat, data.warp, &woff);
+    const QTransform wToText = QTransform::fromTranslate(woff.x(), woff.y()) * QTransform::fromScale(1 / s, 1 / s) *
+                               QTransform::fromTranslate(tb.left(), tb.top());
+    const QTransform wToDoc = wToText * data.transform;
+    const QRect ir = wToDoc.mapRect(QRectF(w.rect())).toAlignedRect().adjusted(-1, -1, 1, 1);
+    r.image = makeDevice(ir.size(), dpi);
+    QPainter p(&r.image);
+    setupPainter(p, data.antiAlias);
+    p.setTransform(wToDoc * QTransform::fromTranslate(-ir.left(), -ir.top()));
+    p.drawImage(QPointF(0, 0), w);
+    r.offset = ir.topLeft();
+    return r;
+}
+
+QImage rasterizeMask(const TextData& data, double dpi, const QSize& docSize)
+{
+    QImage mask(docSize, QImage::Format_Grayscale8);
+    mask.fill(0);
+    const TextRaster r = rasterize(data, dpi);
+    const QRect area = QRect(r.offset, r.image.size()).intersected(mask.rect());
+    for (int y = area.top(); y <= area.bottom(); ++y) {
+        const QRgb* s = reinterpret_cast<const QRgb*>(r.image.constScanLine(y - r.offset.y()));
+        uchar* o = mask.scanLine(y);
+        for (int x = area.left(); x <= area.right(); ++x)
+            o[x] = uchar(qAlpha(s[x - r.offset.x()]));
+    }
+    return mask;
+}
+
+// ================================================================ Photoshop type layers
+
+namespace {
+
+// Reads Photoshop "descriptor" structures (used inside TySh).
+struct DescReader {
+    const QByteArray& d;
+    int pos = 0;
+    bool ok = true;
+
+    bool need(int n)
+    {
+        if (pos + n > d.size()) {
+            ok = false;
+            return false;
+        }
+        return true;
+    }
+    quint32 u32()
+    {
+        if (!need(4))
+            return 0;
+        const quint32 v = qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(d.constData() + pos));
+        pos += 4;
+        return v;
+    }
+    quint16 u16()
+    {
+        if (!need(2))
+            return 0;
+        const quint16 v = qFromBigEndian<quint16>(reinterpret_cast<const uchar*>(d.constData() + pos));
+        pos += 2;
+        return v;
+    }
+    double f64()
+    {
+        if (!need(8))
+            return 0;
+        quint64 v = qFromBigEndian<quint64>(reinterpret_cast<const uchar*>(d.constData() + pos));
+        pos += 8;
+        double r;
+        memcpy(&r, &v, 8);
+        return r;
+    }
+    QByteArray bytes(int n)
+    {
+        if (n < 0 || !need(n))
+            return {};
+        const QByteArray b = d.mid(pos, n);
+        pos += n;
+        return b;
+    }
+    QString unicode()
+    {
+        const quint32 n = u32();
+        if (n > 1000000 || !need(int(n) * 2))
+            return {};
+        QString s;
+        for (quint32 i = 0; i < n; ++i)
+            s += QChar(u16());
+        while (s.endsWith(QChar(0)))
+            s.chop(1);
+        return s;
+    }
+    QString id()
+    {
+        const quint32 n = u32();
+        return QString::fromLatin1(bytes(n == 0 ? 4 : int(n)));
+    }
+    QVariant value(const QByteArray& type)
+    {
+        if (type == "Objc" || type == "GlbO")
+            return descriptor();
+        if (type == "VlLs") {
+            QVariantList list;
+            const quint32 n = u32();
+            for (quint32 i = 0; i < n && ok; ++i)
+                list << value(bytes(4));
+            return list;
+        }
+        if (type == "doub")
+            return f64();
+        if (type == "UntF") {
+            bytes(4);
+            return f64();
+        }
+        if (type == "TEXT")
+            return unicode();
+        if (type == "enum") {
+            id();
+            return id();
+        }
+        if (type == "long")
+            return int(u32());
+        if (type == "comp") {
+            const quint64 hi = u32(), lo = u32();
+            return qlonglong((hi << 32) | lo);
+        }
+        if (type == "bool")
+            { const QByteArray b1 = bytes(1); return !b1.isEmpty() && b1[0] != 0; }
+        if (type == "type" || type == "GlbC") {
+            unicode();
+            return id();
+        }
+        if (type == "alis" || type == "tdta" || type == "Pth ")
+            return bytes(int(u32()));
+        if (type == "UnFl") {
+            bytes(4);
+            const quint32 n = u32();
+            QVariantList l;
+            for (quint32 i = 0; i < n && ok; ++i)
+                l << f64();
+            return l;
+        }
+        ok = false; // references and other rare types are not needed for type layers
+        return {};
+    }
+    QVariantMap descriptor()
+    {
+        QVariantMap m;
+        unicode();
+        id();
+        const quint32 n = u32();
+        for (quint32 i = 0; i < n && ok && n < 100000; ++i) {
+            const QString key = id();
+            const QByteArray type = bytes(4);
+            m.insert(key, value(type));
+        }
+        return m;
+    }
+};
+
+// Reads the PostScript-like "EngineData" text of a type layer into maps and lists.
+struct EngineReader {
+    const QByteArray& d;
+    int pos = 0;
+
+    void skipSpace()
+    {
+        while (pos < d.size() && (uchar(d[pos]) <= ' '))
+            ++pos;
+    }
+    QVariant parse(int depth = 0)
+    {
+        skipSpace();
+        if (pos >= d.size() || depth > 200)
+            return {};
+        if (d.mid(pos, 2) == "<<") {
+            pos += 2;
+            QVariantMap m;
+            while (true) {
+                skipSpace();
+                if (pos >= d.size())
+                    break;
+                if (d.mid(pos, 2) == ">>") {
+                    pos += 2;
+                    break;
+                }
+                if (d[pos] != '/') {
+                    ++pos;
+                    continue;
+                }
+                ++pos;
+                const int s = pos;
+                while (pos < d.size() && !strchr(" \t\r\n/[]<>()", d[pos]))
+                    ++pos;
+                const QString key = QString::fromLatin1(d.mid(s, pos - s));
+                m.insert(key, parse(depth + 1));
+            }
+            return m;
+        }
+        if (d[pos] == '[') {
+            ++pos;
+            QVariantList l;
+            while (true) {
+                skipSpace();
+                if (pos >= d.size())
+                    break;
+                if (d[pos] == ']') {
+                    ++pos;
+                    break;
+                }
+                const int before = pos;
+                l << parse(depth + 1);
+                if (pos == before)
+                    ++pos;
+            }
+            return l;
+        }
+        if (d[pos] == '(') {
+            ++pos;
+            QByteArray raw;
+            while (pos < d.size() && d[pos] != ')') {
+                if (d[pos] == '\\' && pos + 1 < d.size()) {
+                    raw += d[pos + 1];
+                    pos += 2;
+                    continue;
+                }
+                raw += d[pos++];
+            }
+            ++pos;
+            if (raw.startsWith("\xfe\xff")) {
+                QString s;
+                for (int i = 2; i + 1 < raw.size(); i += 2)
+                    s += QChar((uchar(raw[i]) << 8) | uchar(raw[i + 1]));
+                return s;
+            }
+            return QString::fromLatin1(raw);
+        }
+        if (d[pos] == '/') {
+            ++pos;
+            const int s = pos;
+            while (pos < d.size() && !strchr(" \t\r\n/[]<>()", d[pos]))
+                ++pos;
+            return QString::fromLatin1(d.mid(s, pos - s));
+        }
+        const int s = pos;
+        while (pos < d.size() && !strchr(" \t\r\n/[]<>()", d[pos]))
+            ++pos;
+        const QByteArray tok = d.mid(s, pos - s);
+        if (tok == "true")
+            return true;
+        if (tok == "false")
+            return false;
+        bool ok = false;
+        const double v = tok.toDouble(&ok);
+        return ok ? QVariant(v) : QVariant(QString::fromLatin1(tok));
+    }
+};
+
+QVariant path(const QVariant& v, const QStringList& keys)
+{
+    QVariant cur = v;
+    for (const QString& k : keys) {
+        bool isIndex = false;
+        const int i = k.toInt(&isIndex);
+        if (isIndex)
+            cur = cur.toList().value(i);
+        else
+            cur = cur.toMap().value(k);
+    }
+    return cur;
+}
+
+// "Arial-BoldMT" -> family "Arial", style "Bold".
+void fontFromPostScript(const QString& ps, CharStyle& s)
+{
+    QString base = ps, style;
+    const int dash = int(ps.indexOf('-'));
+    if (dash > 0) {
+        base = ps.left(dash);
+        style = ps.mid(dash + 1);
+    }
+    for (const char* suffix : {"PSMT", "MT", "PS"}) {
+        if (style.endsWith(suffix))
+            style.chop(int(strlen(suffix)));
+        if (base.endsWith(suffix) && style.isEmpty())
+            base.chop(int(strlen(suffix)));
+    }
+    const QString key = base.toLower();
+    QString found;
+    for (const QString& fam : QFontDatabase::families()) {
+        QString f = fam.toLower();
+        f.remove(' ');
+        if (f == key) {
+            found = fam;
+            break;
+        }
+    }
+    s.family = found.isEmpty() ? base : found;
+    // Split "BoldItalic" into "Bold Italic".
+    QString pretty;
+    for (int i = 0; i < style.size(); ++i) {
+        if (i > 0 && style[i].isUpper() && style[i - 1].isLower())
+            pretty += ' ';
+        pretty += style[i];
+    }
+    s.style = pretty.isEmpty() ? "Regular" : pretty;
+}
+
+void applyStyleSheet(const QVariantMap& m, const QStringList& fonts, double dpi, CharStyle& s)
+{
+    const double toPt = 72.0 / dpi;
+    if (m.contains("Font"))
+        fontFromPostScript(fonts.value(m["Font"].toInt()), s);
+    if (m.contains("FontSize"))
+        s.size = m["FontSize"].toDouble() * toPt;
+    if (m.contains("AutoLeading") && m["AutoLeading"].toBool())
+        s.leading = 0;
+    else if (m.contains("Leading"))
+        s.leading = m["Leading"].toDouble() * toPt;
+    if (m.contains("Tracking"))
+        s.tracking = m["Tracking"].toInt();
+    if (m.contains("AutoKerning"))
+        s.kerning = m["AutoKerning"].toBool() ? 1 : 0;
+    if (m.contains("HorizontalScale"))
+        s.hScale = m["HorizontalScale"].toDouble() * 100;
+    if (m.contains("VerticalScale"))
+        s.vScale = m["VerticalScale"].toDouble() * 100;
+    if (m.contains("BaselineShift"))
+        s.baselineShift = m["BaselineShift"].toDouble() * toPt;
+    if (m.contains("FauxBold"))
+        s.fauxBold = m["FauxBold"].toBool();
+    if (m.contains("FauxItalic"))
+        s.fauxItalic = m["FauxItalic"].toBool();
+    if (m.contains("Underline"))
+        s.underline = m["Underline"].toBool();
+    if (m.contains("Strikethrough"))
+        s.strike = m["Strikethrough"].toBool();
+    if (m.contains("FontCaps")) {
+        s.smallCaps = m["FontCaps"].toInt() == 1;
+        s.allCaps = m["FontCaps"].toInt() == 2;
+    }
+    if (m.contains("FontBaseline")) {
+        s.superscript = m["FontBaseline"].toInt() == 1;
+        s.subscript = m["FontBaseline"].toInt() == 2;
+    }
+    const QVariantList c = path(m, {"FillColor", "Values"}).toList();
+    if (c.size() == 4)
+        s.color = QColor::fromRgbF(float(c[1].toDouble()), float(c[2].toDouble()), float(c[3].toDouble()),
+                                   float(c[0].toDouble()));
+}
+
+} // namespace
+
+bool parsePsdText(const QByteArray& tysh, TextData& out, double dpi)
+{
+    DescReader r{tysh};
+    if (r.u16() != 1)
+        return false;
+    double m[6];
+    for (double& v : m)
+        v = r.f64();
+    if (r.u16() != 50 || r.u32() != 16)
+        return false;
+    const QVariantMap text = r.descriptor();
+    if (!r.ok)
+        return false;
+    TextData d;
+    d.transform = QTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+    d.vertical = text.value("Ornt").toString() == "Vrtc";
+    const QString aa = text.value("AntA").toString();
+    d.antiAlias = aa == "Anno" ? 0 : aa.contains("Sh") ? 1 : aa.contains("St") ? 3 : aa.contains("Sm") ? 4 : 2;
+
+    // Warp settings follow the text descriptor.
+    if (r.u16() == 1 && r.u32() == 16) {
+        const QVariantMap w = r.descriptor();
+        if (r.ok) {
+            static const QStringList keys = {"warpNone", "warpArc", "warpArcLower", "warpArcUpper", "warpArch",
+                                             "warpBulge", "warpShellLower", "warpShellUpper", "warpFlag", "warpWave",
+                                             "warpFish", "warpRise", "warpFisheye", "warpInflate", "warpSqueeze",
+                                             "warpTwist"};
+            const int idx = int(keys.indexOf(w.value("warpStyle").toString()));
+            d.warp.style = WarpStyle(std::max(0, idx));
+            d.warp.bend = int(std::lround(w.value("warpValue").toDouble()));
+            d.warp.hDistort = int(std::lround(w.value("warpPerspective").toDouble()));
+            d.warp.vDistort = int(std::lround(w.value("warpPerspectiveOther").toDouble()));
+            d.warp.vertical = w.value("warpRotate").toString() == "Vrtc";
+        }
+    }
+
+    const QByteArray engine = text.value("EngineData").toByteArray();
+    QString str = text.value("Txt ").toString();
+    if (!engine.isEmpty()) {
+        EngineReader er{engine};
+        const QVariant root = er.parse();
+        const QString etext = path(root, {"EngineDict", "Editor", "Text"}).toString();
+        if (!etext.isEmpty())
+            str = etext;
+        QStringList fonts;
+        for (const QVariant& f : path(root, {"ResourceDict", "FontSet"}).toList())
+            fonts << f.toMap().value("Name").toString();
+        CharStyle normal;
+        normal.family.clear();
+        const QVariant normalSheet = path(root, {"ResourceDict", "StyleSheetSet", "0", "StyleSheetData"});
+        applyStyleSheet(normalSheet.toMap(), fonts, dpi, normal);
+        if (normal.family.isEmpty())
+            normal.family = "Arial";
+        // Style runs.
+        const QVariantList runArray = path(root, {"EngineDict", "StyleRun", "RunArray"}).toList();
+        const QVariantList runLengths = path(root, {"EngineDict", "StyleRun", "RunLengthArray"}).toList();
+        str.replace('\r', '\n');
+        const bool trailing = str.endsWith('\n');
+        for (int i = 0; i < runArray.size(); ++i) {
+            CharStyle s = normal;
+            applyStyleSheet(path(runArray[i], {"StyleSheet", "StyleSheetData"}).toMap(), fonts, dpi, s);
+            d.runs.push_back({runLengths.value(i).toInt(), s});
+        }
+        // Paragraph runs.
+        const QVariantList pArray = path(root, {"EngineDict", "ParagraphRun", "RunArray"}).toList();
+        const QVariantList pLengths = path(root, {"EngineDict", "ParagraphRun", "RunLengthArray"}).toList();
+        if (trailing)
+            str.chop(1);
+        d.text = str;
+        int acc = 0;
+        for (int i = 0; i < pArray.size(); ++i) {
+            const QVariantMap props = path(pArray[i], {"ParagraphSheet", "Properties"}).toMap();
+            ParaStyle ps;
+            static const int justMap[] = {0, 2, 1, 3, 5, 4, 6};
+            ps.align = justMap[std::clamp(props.value("Justification").toInt(), 0, 6)];
+            const double toPt = 72.0 / dpi;
+            ps.indentFirst = props.value("FirstLineIndent").toDouble() * toPt;
+            ps.indentLeft = props.value("StartIndent").toDouble() * toPt;
+            ps.indentRight = props.value("EndIndent").toDouble() * toPt;
+            ps.spaceBefore = props.value("SpaceBefore").toDouble() * toPt;
+            ps.spaceAfter = props.value("SpaceAfter").toDouble() * toPt;
+            const int len = pLengths.value(i).toInt();
+            const int paras = std::max(1, int(QStringView(d.text).mid(acc, len).count('\n')) + (acc + len >= d.text.size() ? 1 : 0));
+            for (int k = 0; k < paras; ++k)
+                d.paras.push_back(ps);
+            acc += len;
+        }
+        // Box (paragraph) text.
+        const QVariantList box = path(root, {"EngineDict", "Rendered", "Shapes", "Children", "0", "Cookie", "Photoshop", "BoxBounds"}).toList();
+        const int shapeType = path(root, {"EngineDict", "Rendered", "Shapes", "Children", "0", "Cookie", "Photoshop", "ShapeType"}).toInt();
+        if (shapeType == 1 && box.size() == 4) {
+            d.boxText = true;
+            d.box = QSizeF(box[2].toDouble() - box[0].toDouble(), box[3].toDouble() - box[1].toDouble());
+            d.transform = QTransform::fromTranslate(box[0].toDouble(), box[1].toDouble()) * d.transform;
+        }
+        if (!d.runs.empty())
+            d.typingStyle = d.runs.front().style;
+    } else {
+        str.replace('\r', '\n');
+        if (str.endsWith('\n'))
+            str.chop(1);
+        d.text = str;
+    }
+    if (d.text.isEmpty())
+        return false;
+    d.normalize();
+    out = d;
+    return true;
+}
+
+} // namespace TextEngine

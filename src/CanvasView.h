@@ -51,6 +51,7 @@ public:
     Tool* currentTool();
     void finishTool(); // commit/cancel anything pending in the current tool
     class TransformTool* transformTool(); // created on first use
+    class TextTool* textTool();           // created on first use
     void setPixelGridVisible(bool visible);
 
     // Area of the image (in image pixels) currently visible.
@@ -82,6 +83,7 @@ signals:
     void toolSettingsChanged();
     void transformChanged();  // the Free Transform box moved
     void transformFinished(); // applied or cancelled
+    void typeStateChanged();  // type tool: editing started/ended, cursor or style changed
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -97,6 +99,8 @@ protected:
     void leaveEvent(QEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
     bool viewportEvent(QEvent* event) override;
+    bool event(QEvent* event) override;
+    bool focusNextPrevChild(bool next) override;
 
 private:
     QPointF origin() const;

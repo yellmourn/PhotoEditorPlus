@@ -1,0 +1,259 @@
+// Type (text) commands of the main window: options bar, Character/Paragraph panels and the Type menu.
+#include "MainWindow.h"
+
+#include "CanvasView.h"
+#include "Document.h"
+#include "Layer.h"
+#include "OptionsBar.h"
+#include "dialogs/WarpTextDialog.h"
+#include "panels/TypePanels.h"
+#include "tools/TextTool.h"
+#include "ToolBox.h"
+#include "ColorSwatches.h"
+#include <QStackedWidget>
+#include <QTabWidget>
+
+#include <QActionGroup>
+#include <QDockWidget>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QStatusBar>
+
+TextTool* MainWindow::editingTextTool() const
+{
+    CanvasView* v = currentView();
+    if (!v || m_central->currentWidget() != m_tabs)
+        return nullptr;
+    TextTool* t = v->textTool();
+    return t && t->isEditing() ? t : nullptr;
+}
+
+Layer* MainWindow::activeTypeLayer() const
+{
+    CanvasView* v = currentView();
+    if (!v || m_central->currentWidget() != m_tabs)
+        return nullptr;
+    Layer* l = v->document()->activeLayer();
+    return l && l->text ? l : nullptr;
+}
+
+void MainWindow::applyTypeChar(int field, const QVariant& value)
+{
+    const CharField f = CharField(field);
+    applyCharField(m_settings.typeStyle, f, value);
+    if (TextTool* t = editingTextTool()) {
+        t->applyChar(f, value);
+        if (f == CharField::Size || f == CharField::Family || f == CharField::Style)
+            currentView()->setFocus(); // keep typing after picking a font or size
+    } else if (Layer* l = activeTypeLayer()) {
+        TextTool::modifyLayer(currentView()->document(), l, [f, value](TextData& d) {
+            d.applyChar(0, int(d.text.size()), [f, value](CharStyle& s) { applyCharField(s, f, value); });
+            applyCharField(d.typingStyle, f, value);
+        }, "Character");
+    } else if (f == CharField::Color) {
+        m_toolBox->swatches()->setForeground(value.value<QColor>());
+        m_settings.foreground = value.value<QColor>();
+    }
+    refreshTypeUi();
+}
+
+void MainWindow::applyTypePara(int field, const QVariant& value)
+{
+    const ParaField f = ParaField(field);
+    applyParaField(m_settings.typePara, f, value);
+    if (TextTool* t = editingTextTool()) {
+        t->applyPara(f, value);
+    } else if (Layer* l = activeTypeLayer()) {
+        TextTool::modifyLayer(currentView()->document(), l, [f, value](TextData& d) {
+            d.applyPara(0, int(d.text.size()), [f, value](ParaStyle& s) { applyParaField(s, f, value); });
+        }, "Paragraph");
+    }
+    refreshTypeUi();
+}
+
+void MainWindow::applyTypeAntiAlias(int antiAlias)
+{
+    m_settings.typeAntiAlias = antiAlias;
+    if (TextTool* t = editingTextTool())
+        t->modifyData([antiAlias](TextData& d) { d.antiAlias = antiAlias; });
+    else if (Layer* l = activeTypeLayer())
+        TextTool::modifyLayer(currentView()->document(), l, [antiAlias](TextData& d) { d.antiAlias = antiAlias; },
+                              "Anti-Alias");
+    refreshTypeUi();
+}
+
+void MainWindow::setTypeOrientation(bool vertical)
+{
+    if (TextTool* t = editingTextTool()) {
+        t->modifyData([vertical](TextData& d) { d.vertical = vertical; });
+    } else if (Layer* l = activeTypeLayer()) {
+        TextTool::modifyLayer(currentView()->document(), l, [vertical](TextData& d) { d.vertical = vertical; },
+                              "Change Text Orientation");
+    } else {
+        // No type selected: switch between the horizontal and vertical Type tools.
+        const bool mask = m_settings.typeVariant >= 2;
+        m_settings.typeVariant = vertical ? (mask ? 2 : 1) : (mask ? 3 : 0);
+    }
+    refreshTypeUi();
+}
+
+void MainWindow::toggleTypeOrientation()
+{
+    if (TextTool* t = editingTextTool())
+        setTypeOrientation(!t->data().vertical);
+    else if (Layer* l = activeTypeLayer())
+        setTypeOrientation(!l->text->vertical);
+    else
+        setTypeOrientation(!(m_settings.typeVariant == 1 || m_settings.typeVariant == 2));
+}
+
+void MainWindow::convertTypeKind()
+{
+    if (TextTool* t = editingTextTool())
+        t->commit();
+    Layer* l = activeTypeLayer();
+    if (!l)
+        return;
+    Document* doc = currentView()->document();
+    const bool toBox = !l->text->boxText;
+    TextTool::modifyLayer(doc, l, [toBox, doc](TextData& d) {
+        TextLayout lay(d, doc->dpi());
+        const QRectF f = lay.frame();
+        if (toBox) {
+            // The box goes around the current lines.
+            d.boxText = true;
+            d.box = f.size() + QSizeF(4, 4);
+            d.transform = QTransform::fromTranslate(f.left() - 2, f.top() - 2) * d.transform;
+        } else {
+            // Each wrapped line becomes its own line of point text.
+            d.boxText = false;
+            const QPointF origin = TextLayout(d, doc->dpi()).frame().topLeft();
+            d.transform = QTransform::fromTranslate(f.left() - origin.x(), f.top() - origin.y()) * d.transform;
+        }
+    }, toBox ? "Convert to Paragraph Text" : "Convert to Point Text");
+    refreshTypeUi();
+}
+
+void MainWindow::warpText()
+{
+    if (TextTool* t = editingTextTool())
+        t->commit();
+    Layer* l = activeTypeLayer();
+    CanvasView* view = currentView();
+    if (!l || !view) {
+        statusBar()->showMessage("Select a type layer first (Warp Text bends type and keeps it editable).", 5000);
+        return;
+    }
+    Document* doc = view->document();
+    const quint64 id = l->id();
+    TextData base = TextTool::currentData(l);
+    WarpTextDialog dlg(base.warp, this);
+    connect(&dlg, &WarpTextDialog::previewChanged, this, [doc, id, base](const TextWarp& w) {
+        Layer* layer = doc->findLayer(id);
+        if (!layer)
+            return;
+        TextData d = base;
+        d.warp = w;
+        TextTool::renderInto(doc, layer, d);
+    });
+    const bool ok = dlg.exec() == QDialog::Accepted;
+    Layer* layer = doc->findLayer(id);
+    if (!layer)
+        return;
+    if (ok && !(dlg.warp() == base.warp)) {
+        const TextWarp w = dlg.warp();
+        layer->text = std::make_shared<TextData>(base);
+        TextTool::modifyLayer(doc, layer, [w](TextData& d) { d.warp = w; }, "Warp Text");
+    } else {
+        TextData d = base;
+        TextTool::renderInto(doc, layer, d);
+    }
+}
+
+void MainWindow::rasterizeType()
+{
+    if (TextTool* t = editingTextTool())
+        t->commit();
+    if (Layer* l = activeTypeLayer()) {
+        l->text.reset();
+        currentView()->document()->commit("Rasterize Type");
+        refreshTypeUi();
+        updateLayerActions();
+    }
+}
+
+void MainWindow::showTypePanels()
+{
+    const bool show = !(m_characterDock->isVisible() && m_paragraphDock->isVisible());
+    m_characterDock->setVisible(show);
+    m_paragraphDock->setVisible(show);
+    if (show) {
+        m_characterDock->raise();
+        refreshTypeUi();
+    }
+}
+
+void MainWindow::refreshTypeUi()
+{
+    if (!m_character || !m_optionsBar)
+        return;
+    CharStyle cs = m_settings.typeStyle;
+    cs.color = m_settings.foreground;
+    ParaStyle ps = m_settings.typePara;
+    int aa = m_settings.typeAntiAlias;
+    bool editing = false;
+    bool vertical = m_settings.typeVariant == 1 || m_settings.typeVariant == 2;
+    bool box = false;
+    if (TextTool* t = editingTextTool()) {
+        cs = t->currentCharStyle();
+        ps = t->currentParaStyle();
+        aa = t->data().antiAlias;
+        vertical = t->data().vertical;
+        box = t->data().boxText;
+        editing = true;
+    } else if (Layer* l = activeTypeLayer()) {
+        cs = l->text->styleAt(1);
+        ps = l->text->para(0);
+        aa = l->text->antiAlias;
+        vertical = l->text->vertical;
+        box = l->text->boxText;
+    }
+    Q_UNUSED(vertical);
+    m_optionsBar->setTypeState(cs, ps, aa, editing);
+    m_character->setState(cs, aa);
+    m_paragraph->setState(ps);
+    if (m_typeConvertAction) {
+        m_typeConvertAction->setText(box ? "Convert to Point Text" : "Convert to Paragraph Text");
+        m_typeConvertAction->setEnabled(activeTypeLayer() != nullptr);
+    }
+}
+
+void MainWindow::createTypeMenu(QMenuBar* mb)
+{
+    QMenu* type = mb->addMenu("&Type");
+    QMenu* panels = type->addMenu("Panels");
+    panels->addAction("Character Panel", this, [this] {
+        m_characterDock->show();
+        m_characterDock->raise();
+        refreshTypeUi();
+    });
+    panels->addAction("Paragraph Panel", this, [this] {
+        m_paragraphDock->show();
+        m_paragraphDock->raise();
+        refreshTypeUi();
+    });
+    QMenu* aa = type->addMenu("Anti-Alias");
+    const QStringList names = TypeUi::antiAliasNames();
+    for (int i = 0; i < names.size(); ++i)
+        aa->addAction(names[i], this, [this, i] { applyTypeAntiAlias(i); });
+    QMenu* orient = type->addMenu("Orientation");
+    orient->addAction("Horizontal", this, [this] { setTypeOrientation(false); });
+    orient->addAction("Vertical", this, [this] { setTypeOrientation(true); });
+    type->addSeparator();
+    m_typeConvertAction = type->addAction("Convert to Paragraph Text", this, &MainWindow::convertTypeKind);
+    type->addAction("Warp Text…", this, &MainWindow::warpText);
+    type->addSeparator();
+    type->addAction("Rasterize Type Layer", this, &MainWindow::rasterizeType);
+    connect(type, &QMenu::aboutToShow, this, [this] { refreshTypeUi(); });
+}

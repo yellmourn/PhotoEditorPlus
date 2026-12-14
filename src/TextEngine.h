@@ -1,0 +1,179 @@
+#pragma once
+
+#include <QColor>
+#include <QFont>
+#include <QImage>
+#include <QJsonObject>
+#include <QLineF>
+#include <QPainterPath>
+#include <QRectF>
+#include <QString>
+#include <QTransform>
+#include <QVariant>
+
+#include <functional>
+#include <memory>
+#include <vector>
+
+class QPainter;
+class QTextDocument;
+
+// ---------------------------------------------------------------- type styles
+
+// Character panel settings for a run of text.
+struct CharStyle {
+    QString family = "Arial";
+    QString style = "Regular";   // font face, e.g. "Bold Italic"
+    double size = 12;            // points
+    double leading = 0;          // points, 0 = Auto (120% of the size)
+    int kerning = 1;             // 0 = 0 (off), 1 = Metrics, 2 = Optical
+    int tracking = 0;            // 1/1000 em
+    double hScale = 100, vScale = 100; // %
+    double baselineShift = 0;    // points, up is positive
+    QColor color = Qt::black;
+    bool fauxBold = false, fauxItalic = false, allCaps = false, smallCaps = false;
+    bool superscript = false, subscript = false, underline = false, strike = false;
+
+    bool operator==(const CharStyle& o) const;
+    bool operator!=(const CharStyle& o) const { return !(*this == o); }
+    QJsonObject toJson() const;
+    static CharStyle fromJson(const QJsonObject& o);
+};
+
+enum class CharField {
+    Family, Style, Size, Leading, Kerning, Tracking, HScale, VScale, Baseline, Color,
+    FauxBold, FauxItalic, AllCaps, SmallCaps, Superscript, Subscript, Underline, Strike
+};
+void applyCharField(CharStyle& s, CharField f, const QVariant& v);
+
+// Paragraph panel settings.
+struct ParaStyle {
+    int align = 0;   // 0 left, 1 center, 2 right, 3 justify last left, 4 last centered, 5 last right, 6 justify all
+    double indentLeft = 0, indentRight = 0, indentFirst = 0, spaceBefore = 0, spaceAfter = 0; // points
+    bool hyphenate = false;
+
+    bool operator==(const ParaStyle& o) const;
+    QJsonObject toJson() const;
+    static ParaStyle fromJson(const QJsonObject& o);
+};
+
+enum class ParaField { Align, IndentLeft, IndentRight, IndentFirst, SpaceBefore, SpaceAfter, Hyphenate };
+void applyParaField(ParaStyle& s, ParaField f, const QVariant& v);
+
+// Warp Text dialog.
+enum class WarpStyle { None, Arc, ArcLower, ArcUpper, Arch, Bulge, ShellLower, ShellUpper, Flag, Wave, Fish, Rise,
+                       Fisheye, Inflate, Squeeze, Twist };
+QStringList warpStyleNames();
+
+struct TextWarp {
+    WarpStyle style = WarpStyle::None;
+    bool vertical = false;  // bend along the vertical axis
+    int bend = 50;          // -100..100 %
+    int hDistort = 0, vDistort = 0; // -100..100 %
+    bool operator==(const TextWarp& o) const
+    {
+        return style == o.style && vertical == o.vertical && bend == o.bend && hDistort == o.hDistort && vDistort == o.vDistort;
+    }
+};
+
+// ---------------------------------------------------------------- type layer data
+
+struct StyleRun {
+    int length = 0;
+    CharStyle style;
+};
+
+// The editable contents of a type layer. Text space: for point text (0,0) is the start of
+// the first baseline; for paragraph text it is the top-left corner of the text box.
+struct TextData {
+    QString text;                    // paragraphs are separated by '\n'
+    std::vector<StyleRun> runs;      // lengths add up to text.size()
+    std::vector<ParaStyle> paras;    // one per paragraph
+    CharStyle typingStyle;           // used while the text is empty
+    bool boxText = false;            // paragraph (box) text instead of point text
+    QSizeF box;                      // text box size (text space units = document pixels)
+    bool vertical = false;
+    int antiAlias = 2;               // 0 none, 1 sharp, 2 crisp, 3 strong, 4 smooth
+    QTransform transform;            // text space -> document
+    TextWarp warp;
+    QPoint rasterOffset;             // where the layer pixels were put by the last render
+
+    int paragraphCount() const { return int(text.count('\n')) + 1; }
+    int paragraphAt(int pos) const;
+    std::pair<int, int> paragraphRange(int index) const; // [start, end) without the '\n'
+    CharStyle styleAt(int pos) const;      // style of the character before pos (or after at the start)
+    ParaStyle& para(int index);
+    const ParaStyle& para(int index) const;
+
+    void insert(int pos, const QString& s, const CharStyle& style);
+    void remove(int pos, int length);
+    void applyChar(int from, int to, const std::function<void(CharStyle&)>& f);
+    void applyPara(int from, int to, const std::function<void(ParaStyle&)>& f);
+    void normalize();
+
+    QString layerName() const;
+    QJsonObject toJson() const;
+    static TextData fromJson(const QJsonObject& o);
+};
+
+// ---------------------------------------------------------------- layout and rendering
+
+// Lays out a TextData for a document resolution, for drawing and for the caret / hit tests.
+class TextLayout
+{
+public:
+    TextLayout(const TextData& data, double dpi);
+    ~TextLayout();
+
+    QRectF frame() const;          // point text: the lines' box; box text: the box (text space)
+    QRectF paintBounds() const;    // area the drawing can touch (text space)
+    QLineF caret(int pos) const;   // from top to bottom of the line (text space)
+    int hitTest(const QPointF& p) const;
+    QPainterPath selection(int from, int to) const;
+    int lineStart(int pos) const;
+    int lineEnd(int pos) const;
+    int moveVertical(int pos, int lines) const; // up (-1) / down (+1) a line
+    void paint(QPainter& p) const;              // in text space
+    double pointsToPixels(double pt) const { return pt * m_dpi / 72.0; }
+
+    QFont fontFor(const CharStyle& s) const;
+
+private:
+    struct VChar {
+        QRectF rect;   // character cell (text space)
+        int pos;
+        QFont font;
+        QColor color;
+        QChar ch;
+        bool outline;
+    };
+    void layoutHorizontal();
+    void layoutVertical();
+
+    const TextData& m_data;
+    double m_dpi;
+    QImage m_device;                 // gives the layout the document's resolution
+    std::unique_ptr<QTextDocument> m_doc;
+    QPointF m_docOffset;             // where the text document sits in text space
+    std::vector<VChar> m_vchars;     // vertical type: one cell per character (plus paragraph ends)
+    QRectF m_vframe;
+};
+
+struct TextRaster {
+    QImage image;    // ARGB32 premultiplied
+    QPoint offset;   // document position of the image
+};
+
+namespace TextEngine {
+// Renders the text (with its transform and warp) into document pixels.
+TextRaster rasterize(const TextData& data, double dpi);
+// Renders the text into a selection-shaped mask (Type Mask tools).
+QImage rasterizeMask(const TextData& data, double dpi, const QSize& docSize);
+// A paint device with the document's resolution (so font point sizes match).
+QImage makeDevice(const QSize& size, double dpi);
+// Distorts an image with a warp style; returns the result and where its top-left lands
+// relative to the original image's top-left.
+QImage warpImage(const QImage& src, const TextWarp& warp, QPointF* offset);
+// Parses Photoshop's type layer block (TySh): text, transform and the main style.
+bool parsePsdText(const QByteArray& tysh, TextData& out, double dpi);
+}

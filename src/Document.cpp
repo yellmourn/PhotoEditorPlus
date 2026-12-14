@@ -282,6 +282,40 @@ Layer* Document::addLayer(const QString& name)
     return layer.get();
 }
 
+Layer* Document::insertLayer(const LayerPtr& layer)
+{
+    Layer* parent;
+    int index;
+    insertionPoint(m_root.get(), m_active, parent, index);
+    parent->addChild(layer, index);
+    m_active = layer.get();
+    refresh(layer->bounds());
+    emit layersChanged();
+    emit activeLayerChanged(m_active);
+    return layer.get();
+}
+
+static Layer* findLayerIn(Layer* l, quint64 id)
+{
+    if (l->id() == id)
+        return l;
+    for (const auto& c : l->children)
+        if (Layer* f = findLayerIn(c.get(), id))
+            return f;
+    return nullptr;
+}
+
+Layer* Document::findLayer(quint64 id) const
+{
+    return findLayerIn(m_root.get(), id);
+}
+
+void Document::revertToCurrentState()
+{
+    if (m_historyIndex >= 0 && m_historyIndex < int(m_history.size()))
+        restoreState(m_history[size_t(m_historyIndex)]);
+}
+
 Layer* Document::addGroup(const QString& name)
 {
     auto group = Layer::createGroup(name.isEmpty() ? nextLayerName("Group") : name);

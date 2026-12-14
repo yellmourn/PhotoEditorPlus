@@ -1,4 +1,7 @@
 // Developer self-check for layer operations and .psd round trips.
+#include "tools/TextTool.h"
+#include <QKeyEvent>
+#include <QDir>
 #include "Document.h"
 #include "Layer.h"
 
@@ -472,6 +475,107 @@ int main(int argc, char* argv[])
         CHECK((d->selection().pixel(20, 10) & 0xff) < 30);
         d->setQuickMask(false);
         CHECK(d->hasSelection() && d->selectionAt(20, 10) < 30 && d->selectionAt(60, 60) == 255);
+        delete d;
+    }
+
+
+    // ---- Type: typing, styles, undo, transform, warp, PSD round trip
+    {
+        Document* d = Document::createBlank(400, 200, Qt::white, 72, "Type");
+        ToolSettings settings;
+        settings.typeStyle.size = 40;
+        CanvasView view(d, &settings);
+        auto ev = [](double x, double y, Qt::MouseButton b = Qt::LeftButton) {
+            ToolEvent e;
+            e.pos = QPointF(x, y);
+            e.button = b;
+            e.buttons = b;
+            return e;
+        };
+        auto typeKeys = [&](TextTool* t, const QString& s) {
+            for (QChar c : s) {
+                QKeyEvent k(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+                t->key(&k);
+            }
+        };
+        view.setTool(ToolId::Type);
+        TextTool* t = view.textTool();
+        t->press(ev(20, 100));
+        t->release(ev(20, 100));
+        CHECK(t->isEditing());
+        typeKeys(t, "Hello");
+        CHECK(t->data().text == "Hello");
+        Layer* tl = d->activeLayer();
+        CHECK(tl && tl->text);
+        CHECK(!tl->image.isNull() && tl->image.width() > 50);
+        // Backspace and undo inside the text
+        QKeyEvent bs(QEvent::KeyPress, Qt::Key_Backspace, Qt::NoModifier);
+        t->key(&bs);
+        CHECK(t->data().text == "Hell");
+        QKeyEvent undo(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
+        t->key(&undo);
+        CHECK(t->data().text == "Hello");
+        // Style a selection: select all, make it red
+        QKeyEvent all(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+        t->key(&all);
+        t->applyChar(CharField::Color, QColor(Qt::red));
+        t->commit();
+        CHECK(!t->isEditing());
+        tl = d->activeLayer();
+        CHECK(tl->text && tl->text->text == "Hello" && tl->name == "Hello");
+        CHECK(tl->text->styleAt(1).color == QColor(Qt::red));
+        // Some red pixels near the baseline start
+        bool red = false;
+        for (int y = 0; y < tl->image.height() && !red; ++y)
+            for (int x = 0; x < tl->image.width(); ++x) {
+                const QRgb c = tl->image.pixel(x, y);
+                if (qAlpha(c) > 200 && qRed(c) > 200 && qGreen(c) < 60) { red = true; break; }
+            }
+        CHECK(red);
+        const int histBefore = int(d->history().size());
+        // Moving the layer keeps the text in step
+        tl->offset += QPoint(30, 0);
+        d->commit("Move");
+        TextData moved = TextTool::currentData(d->activeLayer());
+        CHECK(std::abs(moved.transform.dx() - 50) < 0.01);
+        // Whole-layer change re-renders and records history
+        TextTool::modifyLayer(d, d->activeLayer(), [](TextData& td) { td.warp.style = WarpStyle::Arc; td.warp.bend = 50; }, "Warp Text");
+        CHECK(int(d->history().size()) > histBefore);
+        CHECK(d->activeLayer()->text->warp.style == WarpStyle::Arc);
+        // Vertical text is taller than wide
+        TextTool::modifyLayer(d, d->activeLayer(), [](TextData& td) { td.warp = TextWarp(); td.vertical = true; }, "Vertical");
+        CHECK(d->activeLayer()->image.height() > d->activeLayer()->image.width());
+        // PSD round trip keeps the text editable
+        const QString path = QDir::temp().filePath("pep_type_test.psd");
+        QString err;
+        CHECK(d->save(path, 90, &err));
+        Document* d2 = Document::load(path, &err);
+        CHECK(d2 != nullptr);
+        if (d2) {
+            Layer* l2 = nullptr;
+            for (const auto& c : d2->root()->children)
+                if (c->text)
+                    l2 = c.get();
+            CHECK(l2 && l2->text->text == "Hello" && l2->text->vertical);
+            if (l2) {
+                const TextData r = TextTool::currentData(l2);
+                CHECK(std::abs(r.transform.dx() - 50) < 0.01);
+            }
+            delete d2;
+        }
+        // Type mask makes a selection
+        settings.typeVariant = 3;
+        t->press(ev(20, 180));
+        t->release(ev(20, 180));
+        typeKeys(t, "Mask");
+        t->commit();
+        CHECK(d->hasSelection() && !d->selectionBounds().isEmpty());
+        // Text engine: paragraphs and runs stay consistent
+        TextData td;
+        td.insert(0, "ab\ncd", CharStyle());
+        CHECK(td.paragraphCount() == 2 && td.paras.size() == 2);
+        td.remove(1, 3);
+        CHECK(td.text == "ad" && td.paras.size() == 1);
         delete d;
     }
 

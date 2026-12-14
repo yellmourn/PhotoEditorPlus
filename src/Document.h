@@ -61,6 +61,11 @@ public:
 
     Layer* addLayer(const QString& name = {});
     Layer* addGroup(const QString& name = {});
+    // Puts a ready-made layer above the active one without a history step (the caller commits).
+    Layer* insertLayer(const LayerPtr& layer);
+    Layer* findLayer(quint64 id) const;
+    // Throws away changes made since the last history step.
+    void revertToCurrentState();
     Layer* groupLayers(Layer* layer);              // put the layer in a new group
     Layer* duplicateLayer(Layer* layer);
     void deleteLayer(Layer* layer);

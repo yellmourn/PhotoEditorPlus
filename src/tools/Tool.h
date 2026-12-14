@@ -38,6 +38,7 @@ public:
     virtual bool hidesCursor() const { return false; }
     virtual void deactivate() {}                 // finish or cancel anything pending
     virtual bool isBusy() const { return false; }
+    virtual bool capturesKeyboard() const { return false; } // typing: shortcuts go to the tool
 
 protected:
     Document* doc() const;

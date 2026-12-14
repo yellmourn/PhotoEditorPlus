@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Tools.h"
+#include "TextEngine.h"
 
 #include <QToolBar>
 #include <functional>
@@ -20,6 +21,7 @@ public:
     void setToolIcon(const QString& iconPath, const QString& name);
     void refresh(); // re-read the settings (e.g. after [ or ] changed the brush size)
     void setTransformValues(double x, double y, double w, double h, double angle);
+    void setTypeState(const CharStyle& s, const ParaStyle& p, int antiAlias, bool editing);
 
 signals:
     void homeRequested();
@@ -33,6 +35,14 @@ signals:
     void transformCancelRequested();
     void selectAndMaskRequested();
     void brushSettingsRequested();
+    void typeCharEdited(int field, const QVariant& value);
+    void typeParaEdited(int field, const QVariant& value);
+    void typeAntiAliasEdited(int antiAlias);
+    void typeOrientationToggled();
+    void warpTextRequested();
+    void typePanelsRequested();
+    void typeCommitRequested();
+    void typeCancelRequested();
 
 private:
     QWidget* page(ToolId id);
@@ -47,6 +57,18 @@ private:
     QWidget* buildGradientPage();
     QWidget* buildPlaceholderPage(const QString& text);
     QWidget* buildTransformPage();
+    QWidget* buildTypePage();
+    struct TypeControls {
+        class QFontComboBox* family = nullptr;
+        class QComboBox* style = nullptr;
+        class QComboBox* size = nullptr;
+        class QComboBox* aa = nullptr;
+        class QToolButton* align[3] = {};
+        class QToolButton* color = nullptr;
+        class QPushButton* commit = nullptr;
+        class QPushButton* cancel = nullptr;
+        CharStyle state;
+    } m_type;
     class ScrubField* m_tf[5] = {};
 
     ToolSettings* m_settings;

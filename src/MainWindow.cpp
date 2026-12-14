@@ -1,6 +1,9 @@
 #include "MainWindow.h"
 
 #include "dialogs/PreferencesDialog.h"
+#include "panels/TypePanels.h"
+#include <QKeyEvent>
+#include "tools/TextTool.h"
 #include "dialogs/ShortcutsDialog.h"
 #include "Shortcuts.h"
 #include "Preferences.h"
@@ -73,7 +76,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 3;
+constexpr int kStateVersion = 4;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -124,6 +127,8 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_toolBox, &ToolBox::variantChosen, this, [this](ToolId id, int variant) {
         if (id == ToolId::RectMarquee)
             m_settings.marqueeShape = MarqueeShape(variant);
+        if (id == ToolId::Type)
+            m_settings.typeVariant = variant;
     });
     connect(m_optionsBar, &OptionsBar::homeRequested, this, [this] {
         // Toggle between the home screen and the open documents.
@@ -178,6 +183,14 @@ MainWindow::MainWindow(QWidget* parent)
         if (CanvasView* v = currentView())
             v->viewport()->update();
     });
+    connect(m_optionsBar, &OptionsBar::typeCharEdited, this, &MainWindow::applyTypeChar);
+    connect(m_optionsBar, &OptionsBar::typeParaEdited, this, &MainWindow::applyTypePara);
+    connect(m_optionsBar, &OptionsBar::typeAntiAliasEdited, this, &MainWindow::applyTypeAntiAlias);
+    connect(m_optionsBar, &OptionsBar::typeOrientationToggled, this, &MainWindow::toggleTypeOrientation);
+    connect(m_optionsBar, &OptionsBar::warpTextRequested, this, &MainWindow::warpText);
+    connect(m_optionsBar, &OptionsBar::typePanelsRequested, this, &MainWindow::showTypePanels);
+    connect(m_optionsBar, &OptionsBar::typeCommitRequested, this, [this] { if (auto* t = editingTextTool()) t->commit(); });
+    connect(m_optionsBar, &OptionsBar::typeCancelRequested, this, [this] { if (auto* t = editingTextTool()) t->cancel(); });
     connect(m_optionsBar, &OptionsBar::brushSettingsRequested, this, [this] {
         m_brushSettingsDock->show();
         m_brushSettingsDock->raise();
@@ -263,7 +276,7 @@ QList<QWidget*> MainWindow::workspaceWidgets() const
 QList<QDockWidget*> MainWindow::allDocks() const
 {
     return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
-            m_brushSettingsDock, m_layersDock};
+            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock};
 }
 
 void MainWindow::createDocks()
@@ -294,6 +307,26 @@ void MainWindow::createDocks()
     m_swatchesDock = makeDock("Swatches", "SwatchesDock", m_swatches);
     m_brushesDock = makeDock("Brushes", "BrushesDock", m_brushes);
     m_brushSettingsDock = makeDock("Brush Settings", "BrushSettingsDock", m_brushSettings);
+    m_character = new CharacterPanel(this);
+    m_paragraph = new ParagraphPanel(this);
+    m_characterDock = makeDock("Character", "CharacterDock", m_character);
+    m_paragraphDock = makeDock("Paragraph", "ParagraphDock", m_paragraph);
+    connect(m_layers, &LayersPanel::editTextRequested, this, [this](Layer* l) {
+        CanvasView* v = currentView();
+        if (!v)
+            return;
+        m_toolBox->selectTool(ToolId::Type);
+        if (TextTool* t = v->textTool()) {
+            t->startEditing(l, 0);
+            // Select all the text, like the familiar editor.
+            QKeyEvent selectAll(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+            t->key(&selectAll);
+        }
+        v->setFocus();
+    });
+    connect(m_character, &CharacterPanel::charEdited, this, &MainWindow::applyTypeChar);
+    connect(m_character, &CharacterPanel::antiAliasEdited, this, &MainWindow::applyTypeAntiAlias);
+    connect(m_paragraph, &ParagraphPanel::paraEdited, this, &MainWindow::applyTypePara);
 }
 
 void MainWindow::resetWorkspace()
@@ -320,6 +353,17 @@ void MainWindow::resetWorkspace()
     m_brushSettingsDock->resize(460, 400);
     m_brushSettingsDock->move(geometry().topLeft() + QPoint(260, 120));
     m_brushSettingsDock->hide();
+    // Character and Paragraph float together, hidden until needed (Window menu or the options bar).
+    addDockWidget(Qt::RightDockWidgetArea, m_characterDock);
+    m_characterDock->setFloating(true);
+    m_characterDock->resize(300, 330);
+    m_characterDock->move(geometry().topLeft() + QPoint(300, 140));
+    m_characterDock->hide();
+    addDockWidget(Qt::RightDockWidgetArea, m_paragraphDock);
+    m_paragraphDock->setFloating(true);
+    m_paragraphDock->resize(300, 220);
+    m_paragraphDock->move(geometry().topLeft() + QPoint(620, 140));
+    m_paragraphDock->hide();
     m_colorDock->raise();
     m_historyDock->raise();
     resizeDocks({m_historyDock, m_colorDock}, {220, 300}, Qt::Horizontal);
@@ -597,6 +641,8 @@ void MainWindow::createMenus()
                                            [](Document* d) { d->mergeDown(d->activeLayer()); });
     layerAction(layer, "Merge Visible", QKeySequence("Shift+Ctrl+E"), [](Document* d) { d->mergeVisible(); });
     m_layerActions.flatten = layerAction(layer, "Flatten Image", QKeySequence(), [](Document* d) { d->flatten(); });
+    layer->addSeparator();
+    layer->addMenu("Rasteri&ze")->addAction("Type", this, &MainWindow::rasterizeType);
 
     // Select
     QMenu* select = mb->addMenu("&Select");
@@ -723,6 +769,8 @@ void MainWindow::createMenus()
         isFullScreen() ? showNormal() : showFullScreen();
     });
     full->setShortcutContext(Qt::ApplicationShortcut);
+
+    createTypeMenu(mb);
 
     // Window
     QMenu* window = mb->addMenu("&Window");
@@ -899,7 +947,8 @@ void MainWindow::addDocument(Document* doc, bool isNew)
         fg ? m_toolBox->swatches()->setForeground(opaque) : m_toolBox->swatches()->setBackground(opaque);
     });
     connect(doc, &Document::modifiedChanged, this, [this, view] { updateTabTitle(view); updateWindowTitle(); });
-    connect(doc, &Document::activeLayerChanged, this, [this, view] { updateTabTitle(view); updateLayerActions(); });
+    connect(doc, &Document::activeLayerChanged, this, [this, view] { updateTabTitle(view); updateLayerActions(); refreshTypeUi(); });
+    connect(view, &CanvasView::typeStateChanged, this, &MainWindow::refreshTypeUi);
     connect(doc, &Document::layersChanged, this, [this, view] { updateTabTitle(view); updateLayerActions(); });
 
     const int index = m_tabs->addTab(view, doc->displayName());
@@ -1470,6 +1519,8 @@ void MainWindow::onToolChanged(ToolId id)
     for (int i = 0; i < m_tabs->count(); ++i)
         static_cast<CanvasView*>(m_tabs->widget(i))->setTool(id);
     updateBrushTargets(id);
+    if (id == ToolId::Type)
+        refreshTypeUi();
 }
 
 void MainWindow::updateBrushTargets(ToolId id)

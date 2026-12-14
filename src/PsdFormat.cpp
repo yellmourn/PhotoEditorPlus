@@ -1,5 +1,10 @@
 #include "PsdFormat.h"
 
+#include "TextEngine.h"
+#include "tools/TextTool.h"
+
+#include <QJsonDocument>
+
 #include "Compositor.h"
 #include "Document.h"
 #include "Layer.h"
@@ -234,12 +239,15 @@ struct LayerRecord {
     int maskDefault = 0;
     int maskFlags = 0;
     QStringList unsupported;
+    QByteArray typeData;    // Photoshop type layer block (TySh)
+    QByteArray ownTypeData; // our own type layer data (pepT, JSON)
     std::vector<std::vector<uchar>> planes; // decoded, same order as channels
 };
 
 struct Context {
     Header h;
     std::vector<QRgb> palette; // indexed mode
+    double dpi = 72.0;
     QStringList warnings;
 };
 
@@ -353,7 +361,12 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
                 }
             } else if (key == "iOpa" && len >= 1) {
                 L.fillOpacity = r.u8();
-            } else if (key == "TySh" || key == "tySh") {
+            } else if (key == "TySh") {
+                L.unsupported << "text";
+                L.typeData = r.bytes(int(len));
+            } else if (key == "pepT") {
+                L.ownTypeData = r.bytes(int(len));
+            } else if (key == "tySh") {
                 L.unsupported << "text";
             } else if (key == "SoLd" || key == "PlLd" || key == "SoLE") {
                 L.unsupported << "smart object";
@@ -461,12 +474,27 @@ LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
         notes << "fill layer (not shown yet)";
     if (L.unsupported.contains("layer effects"))
         notes << "layer effects (not shown yet)";
-    if (L.unsupported.contains("text"))
+    // Type layers: our own saved text, or Photoshop's text read into an editable type layer.
+    if (!L.ownTypeData.isEmpty()) {
+        const QJsonObject o = QJsonDocument::fromJson(L.ownTypeData).object();
+        if (!o.isEmpty()) {
+            TextData d = TextData::fromJson(o);
+            d.rasterOffset = layer->offset;
+            layer->text = std::make_shared<TextData>(d);
+        }
+    } else if (!L.typeData.isEmpty()) {
+        TextData d;
+        if (TextEngine::parsePsdText(L.typeData, d, ctx.dpi)) {
+            d.rasterOffset = layer->offset;
+            layer->text = std::make_shared<TextData>(d);
+        }
+    }
+    if (L.unsupported.contains("text") && !layer->text)
         notes << "text (kept as pixels)";
     if (L.unsupported.contains("smart object"))
         notes << "smart object (kept as pixels)";
     if ((L.unsupported.contains("vector") || L.unsupported.contains("fill")) && hasPixels
-        && !L.unsupported.contains("text"))
+        && !L.unsupported.contains("text") && !layer->text)
         notes << "shape or fill (kept as pixels)";
     if (!known)
         notes << "unknown blend mode";
@@ -630,6 +658,7 @@ struct OutLayer {
     QRect maskRect;
     int maskDefault = 255;
     bool maskDisabled = false;
+    QByteArray typeJson; // pepT block for type layers
 };
 
 void collectLayers(const Layer& group, std::vector<OutLayer>& out)
@@ -691,6 +720,12 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
             o.channels.push_back({0, encodeLayerChannel(pr, w, h)});
             o.channels.push_back({1, encodeLayerChannel(pg, w, h)});
             o.channels.push_back({2, encodeLayerChannel(pb, w, h)});
+            if (l.text) {
+                // Keep the text editable when the file is opened here again.
+                TextData d = TextTool::currentData(&l);
+                d.rasterOffset = o.rect.isValid() ? o.rect.topLeft() : l.offset;
+                o.typeJson = QJsonDocument(d.toJson()).toJson(QJsonDocument::Compact);
+            }
         }
 
         if (!l.mask.image.isNull()) {
@@ -795,6 +830,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             r.seek(dataEnd + (size % 2));
         }
         r.seek(resEnd);
+        ctx.dpi = dpi;
 
         // Layer and mask information
         const qint64 lmLen = h.version == 2 ? qint64(r.u64()) : qint64(r.u32());
@@ -1101,6 +1137,12 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             Writer f;
             f.u8(L.fillOpacity);
             writeTaggedBlock(extra, "iOpa", f.data);
+        }
+        if (!L.typeJson.isEmpty()) {
+            QByteArray payload = L.typeJson;
+            while (payload.size() % 4)
+                payload.append(' ');
+            writeTaggedBlock(extra, "pepT", payload);
         }
         w.u32(quint32(extra.data.size()));
         w.raw(extra.data);

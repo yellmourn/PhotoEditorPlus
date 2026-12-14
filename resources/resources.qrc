@@ -57,6 +57,18 @@
         <file>icons/ruler.svg</file>
         <file>icons/slice.svg</file>
         <file>icons/type-vertical.svg</file>
+        <file>icons/type-mask.svg</file>
+        <file>icons/type-orientation.svg</file>
+        <file>icons/char-panel.svg</file>
+        <file>icons/warp-text.svg</file>
+        <file>icons/text-justify-all.svg</file>
+        <file>icons/text-justify-right.svg</file>
+        <file>icons/text-justify-center.svg</file>
+        <file>icons/text-justify-left.svg</file>
+        <file>icons/text-align-right.svg</file>
+        <file>icons/text-align-center.svg</file>
+        <file>icons/text-align-left.svg</file>
+        <file>icons/type-vertical-mask.svg</file>
         <file>icons/slider-handle.svg</file>
         <file>icons/app.png</file>
     </qresource>

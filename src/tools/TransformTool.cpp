@@ -1,4 +1,5 @@
 #include "tools/TransformTool.h"
+#include "tools/TextTool.h"
 
 #include "CanvasView.h"
 #include "Document.h"
@@ -282,6 +283,26 @@ void TransformTool::commit()
         if (!newSelection.isNull())
             d->setSelection(newSelection, "Free Transform", false);
         m_active = false;
+        if (m_layer && m_layer->text) {
+            // Type stays editable when it is scaled, rotated or skewed; distortions rasterize it.
+            QTransform t;
+            const QRectF sr = m_srcRect;
+            const QPolygonF srcPoly({QPointF(0, 0), QPointF(sr.width(), 0), QPointF(sr.width(), sr.height()), QPointF(0, sr.height())});
+            const bool ok = QTransform::quadToQuad(srcPoly, m_quad, t) && t.isAffine() && m_selectionBefore.isNull();
+            if (ok) {
+                const QTransform docT = QTransform::fromTranslate(-sr.left(), -sr.top()) * t;
+                TextData data = *m_layer->text;
+                if (m_layerOffsetBefore != data.rasterOffset) {
+                    const QPoint delta = m_layerOffsetBefore - data.rasterOffset;
+                    data.transform = data.transform * QTransform::fromTranslate(delta.x(), delta.y());
+                }
+                data.transform = data.transform * docT;
+                TextTool::renderInto(d, m_layer, data);
+                m_layer->text = std::make_shared<TextData>(data);
+            } else {
+                m_layer->text.reset();
+            }
+        }
         d->commit("Free Transform");
     }
     finish();

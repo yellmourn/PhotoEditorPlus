@@ -5,6 +5,7 @@
 #include "tools/PaintTool.h"
 #include "tools/RetouchTools.h"
 #include "tools/TransformTool.h"
+#include "tools/TextTool.h"
 #include "tools/CropTool.h"
 #include "tools/FillTools.h"
 #include "tools/MoveTool.h"
@@ -372,7 +373,7 @@ CanvasView::~CanvasView() = default;
 
 bool CanvasView::isViewTool(ToolId id) const
 {
-    return id == ToolId::Hand || id == ToolId::Zoom || id == ToolId::Eyedropper || id == ToolId::Type;
+    return id == ToolId::Hand || id == ToolId::Zoom || id == ToolId::Eyedropper;
 }
 
 Tool* CanvasView::currentTool()
@@ -415,6 +416,7 @@ Tool* CanvasView::currentTool()
     case ToolId::MagneticLasso: t = std::make_unique<PolygonLassoTool>(this, m_settings, true); break;
     case ToolId::MagicWand: t = std::make_unique<MagicWandTool>(this, m_settings); break;
     case ToolId::QuickSelect: t = std::make_unique<QuickSelectTool>(this, m_settings); break;
+    case ToolId::Type: t = std::make_unique<TextTool>(this, m_settings); break;
     default: return nullptr;
     }
     Tool* raw = t.get();
@@ -429,6 +431,34 @@ TransformTool* CanvasView::transformTool()
     Tool* t = currentTool();
     m_tool = saved;
     return static_cast<TransformTool*>(t);
+}
+
+TextTool* CanvasView::textTool()
+{
+    const ToolId saved = m_tool;
+    m_tool = ToolId::Type;
+    Tool* t = currentTool();
+    m_tool = saved;
+    return static_cast<TextTool*>(t);
+}
+
+bool CanvasView::event(QEvent* event)
+{
+    // While typing, every key goes to the type tool instead of menu and tool shortcuts.
+    if (event->type() == QEvent::ShortcutOverride) {
+        if (Tool* t = currentTool(); t && t->capturesKeyboard()) {
+            event->accept();
+            return true;
+        }
+    }
+    return QAbstractScrollArea::event(event);
+}
+
+bool CanvasView::focusNextPrevChild(bool next)
+{
+    if (Tool* t = currentTool(); t && t->capturesKeyboard())
+        return false; // Tab types a tab
+    return QAbstractScrollArea::focusNextPrevChild(next);
 }
 
 void CanvasView::finishTool()
@@ -989,6 +1019,10 @@ bool CanvasView::viewportEvent(QEvent* event)
 
 void CanvasView::keyPressEvent(QKeyEvent* event)
 {
+    if (Tool* t = currentTool(); t && t->capturesKeyboard()) {
+        t->key(event);
+        return;
+    }
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         if (Tool* t = currentTool(); t && t->isBusy())
             return; // don't switch to panning in the middle of a stroke

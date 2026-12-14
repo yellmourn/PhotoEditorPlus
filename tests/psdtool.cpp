@@ -1,10 +1,12 @@
 // Developer check tool: loads an image or .psd, prints its layers, and writes
 // the composite as PNG (and optionally re-saves as .psd).
 //   psdtool <input> <composite.png> [resaved.psd]
+#include "TextEngine.h"
+#include "tools/TextTool.h"
 #include "Document.h"
 #include "Layer.h"
 
-#include <QCoreApplication>
+#include <QGuiApplication>
 #include <QElapsedTimer>
 #include <QTextStream>
 
@@ -12,7 +14,7 @@
 
 int main(int argc, char* argv[])
 {
-    QCoreApplication app(argc, argv);
+    QGuiApplication app(argc, argv);
     QTextStream out(stdout);
     if (argc < 3) {
         out << "usage: psdtool <input> <composite.png> [resaved.psd]\n";
@@ -28,6 +30,19 @@ int main(int argc, char* argv[])
         return 1;
     }
     timer.restart();
+    if (qEnvironmentVariableIsSet("PEP_RERENDER")) {
+        // Re-render type layers with our text engine (to compare with the saved pixels).
+        std::function<void(Layer*)> walk = [&](Layer* g) {
+            for (auto& c : g->children) {
+                if (c->text) {
+                    TextData d = TextTool::currentData(c.get());
+                    TextTool::renderInto(doc, c.get(), d);
+                }
+                walk(c.get());
+            }
+        };
+        walk(doc->root());
+    }
     doc->refresh();
     out << "load " << loadMs << " ms, render " << timer.elapsed() << " ms\n";
     out << "size " << doc->width() << "x" << doc->height() << " dpi " << doc->dpi() << "\n";
@@ -40,6 +55,21 @@ int main(int argc, char* argv[])
                 << " rect=" << l->bounds().x() << "," << l->bounds().y() << "," << l->bounds().width() << "x"
                 << l->bounds().height() << (l->mask.isNull() ? "" : " mask") << (l->isBackground ? " BG" : "")
                 << (l->unsupportedNote.isEmpty() ? "" : " UNSUPPORTED(" + l->unsupportedNote + ")") << "\n";
+            if (l->text) {
+                const CharStyle cs = l->text->styleAt(1);
+                out << QString(depth * 2 + 2, ' ') << "TEXT \"" << QString(l->text->text).replace('\n', "\\n") << "\" font="
+                    << cs.family << " " << cs.style << " " << cs.size << "pt color=" << cs.color.name()
+                    << " runs=" << l->text->runs.size() << " box=" << l->text->boxText << " vertical=" << l->text->vertical
+                    << " warp=" << int(l->text->warp.style) << " xf=" << l->text->transform.m11() << ","
+                    << l->text->transform.dx() << "," << l->text->transform.dy() << "\n";
+                TextLayout lay(*l->text, doc->dpi());
+                out << QString(depth * 2 + 2, ' ') << "lines:";
+                for (int p = 0; p < l->text->paragraphCount(); ++p) {
+                    const QLineF c = lay.caret(l->text->paragraphRange(p).first);
+                    out << " y=" << c.y1() << "-" << c.y2();
+                }
+                out << "\n";
+            }
             if (l->isGroup)
                 dump(l, depth + 1);
         }

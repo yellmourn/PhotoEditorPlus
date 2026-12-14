@@ -47,6 +47,7 @@ struct LayerMask {
     }
 };
 
+struct TextData;
 class Layer;
 using LayerPtr = std::shared_ptr<Layer>;
 
@@ -73,6 +74,7 @@ public:
     bool isBackground = false;
     LayerMask mask;
     QString unsupportedNote;    // e.g. "Adjustment layer" for content we can't edit yet
+    std::shared_ptr<const TextData> text; // type layer contents (pixels are the rendered text); null otherwise
 
     Layer* parent = nullptr;
     std::vector<LayerPtr> children; // index 0 is the bottom-most

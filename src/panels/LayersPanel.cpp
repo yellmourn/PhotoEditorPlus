@@ -228,6 +228,15 @@ LayersPanel::LayersPanel(QWidget* parent)
                 m_doc->setLayerVisible(l, !l->visible);
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
+        // Double-clicking a type layer's thumbnail edits its text.
+        if (column == 1 && m_doc) {
+            Layer* l = layerFor(item);
+            const int x = m_tree->viewport()->mapFromGlobal(QCursor::pos()).x() - m_tree->header()->sectionPosition(1);
+            if (l && l->text && x < kThumb + 8) {
+                emit editTextRequested(l);
+                return;
+            }
+        }
         if (column == 1) {
             item->setFlags(item->flags() | Qt::ItemIsEditable);
             m_tree->editItem(item, 1);
@@ -306,6 +315,21 @@ QIcon LayersPanel::thumbnail(const Layer& layer) const
     QPainter p(&pm);
     if (layer.isGroup) {
         QIcon(":/icons/folder.svg").paint(&p, QRect(5, 5, kThumb - 10, kThumb - 10));
+        return QIcon(pm);
+    }
+    if (layer.text) {
+        // Type layers show a "T" badge instead of their pixels.
+        const QRect r(3, 3, kThumb - 6, kThumb - 6);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QColor(0x14, 0x14, 0x14));
+        p.setBrush(QColor(0xe8, 0xe8, 0xe8));
+        p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 2, 2);
+        QFont f = p.font();
+        f.setPixelSize(r.height() * 3 / 4);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(QColor(0x30, 0x30, 0x30));
+        p.drawText(r, Qt::AlignCenter, "T");
         return QIcon(pm);
     }
     // Box with the document's proportions.

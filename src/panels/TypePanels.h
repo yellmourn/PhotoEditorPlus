@@ -1,0 +1,71 @@
+#pragma once
+
+#include "TextEngine.h"
+
+#include <QWidget>
+
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QFontComboBox;
+class QToolButton;
+
+namespace TypeUi {
+// Fills a combo with the faces (Regular, Bold...) of a font family.
+void fillStyles(QComboBox* combo, const QString& family, const QString& current);
+// Editable size combo ("12 pt") helpers.
+QComboBox* makeSizeCombo(QWidget* parent);
+void setSizeText(QComboBox* combo, double pt);
+double sizeFromText(const QString& text, double fallback);
+QIcon colorIcon(const QColor& c, const QSize& size = QSize(30, 16));
+QStringList antiAliasNames();
+}
+
+// Window > Character: font, size, leading, tracking, scaling, color and styles for type.
+class CharacterPanel : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit CharacterPanel(QWidget* parent = nullptr);
+    void setState(const CharStyle& s, int antiAlias);
+
+signals:
+    void charEdited(int field, const QVariant& value); // CharField
+    void antiAliasEdited(int antiAlias);
+
+private:
+    QFontComboBox* m_family;
+    QComboBox* m_style;
+    QComboBox* m_size;
+    QComboBox* m_leading;
+    QComboBox* m_kerning;
+    QComboBox* m_tracking;
+    QDoubleSpinBox* m_vScale;
+    QDoubleSpinBox* m_hScale;
+    QDoubleSpinBox* m_baseline;
+    QToolButton* m_color;
+    QToolButton* m_flags[8];
+    QComboBox* m_aa;
+    CharStyle m_state;
+};
+
+// Window > Paragraph: alignment, indents and spacing.
+class ParagraphPanel : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit ParagraphPanel(QWidget* parent = nullptr);
+    void setState(const ParaStyle& s);
+
+signals:
+    void paraEdited(int field, const QVariant& value); // ParaField
+
+private:
+    QToolButton* m_align[7];
+    QDoubleSpinBox* m_left;
+    QDoubleSpinBox* m_right;
+    QDoubleSpinBox* m_first;
+    QDoubleSpinBox* m_before;
+    QDoubleSpinBox* m_after;
+    QCheckBox* m_hyphenate;
+};

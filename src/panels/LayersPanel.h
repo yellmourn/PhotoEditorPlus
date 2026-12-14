@@ -33,6 +33,9 @@ public:
     void setDocument(Document* doc);
     void setContextActions(const QList<QAction*>& actions) { m_contextActions = actions; }
 
+signals:
+    void editTextRequested(Layer* layer); // double-click on a type layer's thumbnail
+
 private:
     void rebuild();
     void syncControls();

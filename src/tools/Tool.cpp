@@ -4,6 +4,7 @@
 #include "Document.h"
 #include "Layer.h"
 
+#include <QMessageBox>
 #include <QPainter>
 
 #include <algorithm>
@@ -28,6 +29,17 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
     }
     if (!l->visible) {
         emit view->statusMessage("The selected layer is hidden. Show it first to edit it.");
+        return nullptr;
+    }
+    if (l->text) {
+        const auto answer = QMessageBox::question(view, "Rasterize Type",
+            "This type layer must be rasterized before you can paint on it. Its text will no longer be editable.\n\n"
+            "Rasterize the type layer?", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok);
+        if (answer == QMessageBox::Ok) {
+            l->text.reset();
+            doc->commit("Rasterize Type");
+            emit view->statusMessage("The type layer is now a normal pixel layer.");
+        }
         return nullptr;
     }
     return l;

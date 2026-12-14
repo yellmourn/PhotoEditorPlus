@@ -23,6 +23,10 @@ class LayersPanel;
 class NavigatorPanel;
 class OptionsBar;
 class ToolBox;
+class TextTool;
+class Layer;
+class CharacterPanel;
+class ParagraphPanel;
 
 class MainWindow : public QMainWindow
 {
@@ -88,6 +92,26 @@ private:
     void rebuildRecentMenus();
     void onCursorMoved(const QPoint& pos, bool inside);
     void onToolChanged(ToolId id);
+
+    // type (MainWindowType.cpp)
+    TextTool* editingTextTool() const;   // the type tool while it is typing in the current document
+    Layer* activeTypeLayer() const;      // the active layer if it is a type layer
+    void applyTypeChar(int field, const QVariant& value);
+    void applyTypePara(int field, const QVariant& value);
+    void applyTypeAntiAlias(int antiAlias);
+    void toggleTypeOrientation();
+    void setTypeOrientation(bool vertical);
+    void convertTypeKind();
+    void warpText();
+    void rasterizeType();
+    void refreshTypeUi();
+    void createTypeMenu(class QMenuBar* mb);
+    void showTypePanels();
+    CharacterPanel* m_character = nullptr;
+    ParagraphPanel* m_paragraph = nullptr;
+    QDockWidget* m_characterDock = nullptr;
+    QDockWidget* m_paragraphDock = nullptr;
+    QAction* m_typeConvertAction = nullptr;
 
     QStackedWidget* m_central = nullptr;
     QTabWidget* m_tabs = nullptr;
