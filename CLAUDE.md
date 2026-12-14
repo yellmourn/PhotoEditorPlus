@@ -22,3 +22,15 @@
   scrub label, typed value, pop-out slider; use it for option/panel numbers), `BrushPicker` (size/hardness popup),
   `NewDocumentDialog` (preset gallery; recent/saved presets in QSettings `newDoc/*`). Tabbed docks hide their title bar
   (`MainWindow::updateDockTitles`). Bump `kStateVersion` when the default dock layout changes.
+- Build: CMake object library `pepcore` globs `src/**/*.cpp` (all but main.cpp); app and dev tools link it, so new files
+  only need `cmake .` again.
+- Brush tools: one engine `tools/PaintTool` (dynamics, sampled tips, retouch kinds); presets in `BrushLibrary`
+  (.abr import untested on real files), panels in `panels/BrushPanels`.
+- Preferences: `Preferences::get()` (struct `Prefs`, saved via the PEP_PREFS X-macro, `changed()` signal);
+  dialog `dialogs/PreferencesDialog`. Shortcuts: `Shortcuts` (menu path ids + tool letters, QSettings overrides),
+  editor `dialogs/ShortcutsDialog`. View extras (rulers/guides/grid/snap) live in `CanvasView::viewOptions()`.
+- Type: `TextEngine` (TextData = text + style runs + paragraph styles + transform + warp; TextLayout lays out with
+  QTextDocument at the document dpi, vertical type by hand). `Layer::text` holds it; layer pixels are the rendered
+  text. `TextTool::currentData` applies Move-tool offsets (rasterOffset). Tools that paint ask to rasterize
+  (`ToolUtil::paintableLayer`). PSD: our data in a `pepT` JSON block; Photoshop `TySh` is parsed into editable text.
+  While typing, `Tool::capturesKeyboard()` makes CanvasView take every shortcut.
