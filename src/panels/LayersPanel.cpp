@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPainter>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QToolButton>
@@ -218,6 +219,7 @@ void LayersPanel::setDocument(Document* doc)
                 if (layerFor(*it) == m_doc->activeLayer())
                     m_tree->setCurrentItem(*it);
             m_updating = false;
+            m_lastActive = m_doc->activeLayer();
             syncControls();
         });
     }
@@ -312,11 +314,27 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
 
 void LayersPanel::rebuild()
 {
+    // Keep the list where the user left it: the tree is rebuilt after every
+    // layer change, which would otherwise jump back to the top.
+    QScrollBar* bar = m_tree->verticalScrollBar();
+    const int scroll = bar->value();
+    const bool sameDoc = m_lastDoc == m_doc.data();
+    m_tree->setUpdatesEnabled(false);
     m_updating = true;
     m_tree->clear();
     if (m_doc)
         addItems(m_doc->root(), nullptr);
     m_updating = false;
+    Layer* active = m_doc ? m_doc->activeLayer() : nullptr;
+    m_tree->doItemsLayout(); // make sure the scroll range is up to date
+    if (sameDoc)
+        bar->setValue(scroll);
+    // Only scroll when the selected layer changed (e.g. a new layer was added).
+    if (QTreeWidgetItem* cur = m_tree->currentItem(); cur && (!sameDoc || active != m_lastActive))
+        m_tree->scrollToItem(cur, QAbstractItemView::EnsureVisible);
+    m_lastDoc = m_doc.data();
+    m_lastActive = active;
+    m_tree->setUpdatesEnabled(true);
     syncControls();
 }
 

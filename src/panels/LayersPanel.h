@@ -50,4 +50,6 @@ private:
     QList<QMetaObject::Connection> m_conns;
     QList<QAction*> m_contextActions;
     bool m_updating = false;
+    const Document* m_lastDoc = nullptr;
+    const Layer* m_lastActive = nullptr;
 };
