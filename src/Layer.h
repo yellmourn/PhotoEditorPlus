@@ -55,6 +55,8 @@ struct TextData;
 struct AdjustmentData;
 struct LayerStyle;
 struct SmartObjectData;
+struct ShapeData;
+struct PathList;
 namespace Adjustments { class Processor; }
 class Layer;
 
@@ -102,6 +104,8 @@ public:
     std::shared_ptr<const FillData> fill;             // fill layer contents; null otherwise
     std::shared_ptr<const LayerStyle> style;          // layer effects (drop shadow, stroke, ...); null = none
     std::shared_ptr<const SmartObjectData> smart;     // smart object source; null otherwise
+    std::shared_ptr<const ShapeData> shape;           // shape layer (vector path + fill/stroke); null otherwise
+    std::shared_ptr<const PathList> paths;            // root layer only: the document's paths (Paths panel)
     // Prepared adjustment (built by the compositor before drawing; not part of the document).
     mutable std::shared_ptr<const Adjustments::Processor> adjProc;
     mutable const AdjustmentData* adjProcFor = nullptr;

@@ -28,6 +28,7 @@ private:
     void clearBody();
     void buildAdjustment(Layer* l);
     void buildFill(Layer* l);
+    void buildShape(Layer* l);
     void buildLayerInfo(Layer* l);
     void buildMaskSection(Layer* l);
     void scheduleCommit(const QString& name);

@@ -183,6 +183,8 @@ private:
     QDockWidget* m_propertiesDock = nullptr;
     QJsonObject m_styleClipboard;
     class LayerCompsPanel* m_comps = nullptr;
+    class PathsPanel* m_paths = nullptr;
+    QDockWidget* m_pathsDock = nullptr;
     QDockWidget* m_compsDock = nullptr;
     // Smart object contents opened with Edit Contents: temp file path -> where to put it back.
     struct SmartLink {
@@ -191,6 +193,8 @@ private:
     };
     QHash<QString, SmartLink> m_smartLinks;
     void placeEmbedded();
+    void applyShapeOptions();  // options bar fill/stroke -> selected shape layer
+    void combineShapes();
     void newArtboard(bool fromLayers);
     void alignLayers(int what); // 0-5 align edges, 6-13 distribute
     void editSmartContents();

@@ -27,7 +27,7 @@ HistoryPanel::HistoryPanel(QWidget* parent)
         menu.exec(m_list->viewport()->mapToGlobal(pos));
     });
     auto* note = new QLabel(QString("Click a step to go back to it. Right-click a step to paint from it with the "
-                                    "History Brush.").arg(Document::historyLimit()), this);
+                                    "History Brush."), this);
     note->setWordWrap(true);
     note->setStyleSheet("color: #7c7c7c; padding: 2px;");
     auto* lay = new QVBoxLayout(this);

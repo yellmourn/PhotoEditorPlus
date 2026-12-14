@@ -1,5 +1,6 @@
 #include "PsdFormat.h"
 #include "SmartObject.h"
+#include "VectorPath.h"
 #include <QHash>
 #include <QFileInfo>
 #include <QDir>
@@ -254,6 +255,7 @@ struct LayerRecord {
     QByteArray ownLayerJson;      // our own block (pepL): adjustment, fill, style
     QByteArray soLd, plLd;        // smart object placement
     QByteArray artboard;          // artb / artd / abdd descriptor
+    QByteArray vmsk, vscg, vstk;  // vector mask, shape fill, shape stroke
     std::vector<std::vector<uchar>> planes; // decoded, same order as channels
 };
 
@@ -411,8 +413,14 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
                 L.fillKey = key;
                 L.fillData = r.bytes(int(len));
                 L.unsupported << "fill";
-            } else if (key == "vmsk" || key == "vsms" || key == "vscg") {
+            } else if (key == "vmsk" || key == "vsms" || key == "vscg" || key == "vstk") {
                 L.unsupported << "vector";
+                if (key == "vscg")
+                    L.vscg = r.bytes(int(len));
+                else if (key == "vstk")
+                    L.vstk = r.bytes(int(len));
+                else
+                    L.vmsk = r.bytes(int(len));
             }
             r.seek(blockEnd);
         }
@@ -503,6 +511,214 @@ void parseLinkedBlock(const QByteArray& block)
 
 constexpr int kOwnResourceId = 4097; // PhotoEditorPlus document data (JSON)
 thread_local QHash<qint64, Layer*> t_pidMap; // saved layer id -> loaded layer
+thread_local QSize t_docSize;                  // for Photoshop path coordinates (fractions of the canvas)
+thread_local QHash<QString, QImage> t_patterns; // patterns of the file being read, by id and by name
+
+// Global pattern blocks (Patt / Pat2 / Pat3): pattern fills and pattern overlays use them.
+void parsePatterns(const QByteArray& block)
+{
+    PsdDescReader r{block, 0};
+    while (r.pos + 4 <= block.size()) {
+        const int len = int(r.u32());
+        const int start = r.pos;
+        if (len <= 0 || start + len > block.size())
+            break;
+        const int version = int(r.u32());
+        const int mode = int(r.u32());
+        const int h = qint16(r.u16()), w = qint16(r.u16());
+        const QString name = r.unicode();
+        const int idLen = [&r] { const QByteArray b1 = r.bytes(1); return b1.isEmpty() ? 0 : int(uchar(b1[0])); }();
+        const QString id = QString::fromLatin1(r.bytes(idLen));
+        std::vector<QRgb> palette;
+        if (mode == 2) {
+            for (int i = 0; i < 256; ++i) {
+                const QByteArray c = r.bytes(3);
+                palette.push_back(c.size() == 3 ? qRgb(uchar(c[0]), uchar(c[1]), uchar(c[2])) : 0);
+            }
+            r.bytes(4);
+        }
+        Q_UNUSED(version);
+        // Virtual memory array list.
+        r.u32(); // version 3
+        const int vlen = int(r.u32());
+        const int vend = r.pos + vlen;
+        r.bytes(16); // rectangle
+        const int nch = int(r.u32());
+        std::vector<std::vector<uchar>> planes;
+        for (int c = 0; c < nch + 2 && r.ok && r.pos < vend; ++c) {
+            const quint32 written = r.u32();
+            if (!written) {
+                planes.emplace_back();
+                continue;
+            }
+            const int clen = int(r.u32());
+            if (clen == 0) {
+                planes.emplace_back();
+                continue;
+            }
+            const int cend = r.pos + clen;
+            r.u32(); // depth
+            const int top = int(r.u32()), left = int(r.u32()), bottom = int(r.u32()), right = int(r.u32());
+            const int depth = r.u16();
+            const int comp = [&r] { const QByteArray b1 = r.bytes(1); return b1.isEmpty() ? 0 : int(uchar(b1[0])); }();
+            const int cw = right - left, chh = bottom - top;
+            std::vector<uchar> plane;
+            if (depth == 8 && cw > 0 && chh > 0 && cw * qint64(chh) < 64 * 1024 * 1024) {
+                plane.assign(size_t(cw) * chh, 0);
+                if (comp == 0) {
+                    const QByteArray raw = r.bytes(std::min(cw * chh, cend - r.pos));
+                    std::memcpy(plane.data(), raw.constData(), size_t(raw.size()));
+                } else {
+                    std::vector<int> counts;
+                    for (int y = 0; y < chh; ++y)
+                        counts.push_back(r.u16());
+                    for (int y = 0; y < chh && r.ok; ++y) {
+                        const QByteArray row = r.bytes(counts[size_t(y)]);
+                        unpackBits(reinterpret_cast<const uchar*>(row.constData()), row.size(), plane.data() + size_t(y) * cw, cw);
+                    }
+                }
+            }
+            planes.push_back(std::move(plane));
+            r.pos = cend;
+        }
+        const size_t n = size_t(std::max(0, w)) * std::max(0, h);
+        QImage img;
+        if (w > 0 && h > 0 && !planes.empty() && planes[0].size() == n) {
+            img = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < h; ++y) {
+                QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
+                for (int x = 0; x < w; ++x) {
+                    const size_t i = size_t(y) * w + x;
+                    QRgb c;
+                    if (mode == 3 && planes.size() >= 3 && planes[1].size() == n && planes[2].size() == n)
+                        c = qRgb(planes[0][i], planes[1][i], planes[2][i]);
+                    else if (mode == 2 && !palette.empty())
+                        c = palette[planes[0][i]];
+                    else
+                        c = qRgb(planes[0][i], planes[0][i], planes[0][i]);
+                    // A user mask (alpha) channel follows the colour channels when there is one.
+                    const size_t alphaIndex = mode == 3 ? 3 : 1;
+                    int a = 255;
+                    if (planes.size() > alphaIndex && planes[alphaIndex].size() == n && nch > int(alphaIndex))
+                        a = planes[alphaIndex][i];
+                    o[x] = qPremultiply(qRgba(qRed(c), qGreen(c), qBlue(c), a));
+                }
+            }
+        }
+        if (!img.isNull()) {
+            t_patterns.insert("id:" + id, img);
+            t_patterns.insert("name:" + name, img);
+        }
+        r.ok = true;
+        r.pos = start + len;
+        while (r.pos % 4)
+            ++r.pos;
+    }
+}
+
+QImage findPattern(const QString& id, const QString& name)
+{
+    if (!id.isEmpty() && t_patterns.contains("id:" + id))
+        return t_patterns.value("id:" + id);
+    return t_patterns.value("name:" + name);
+}
+
+QColor descColor(const QVariantMap& c)
+{
+    return QColor(std::clamp(int(c.value("Rd  ").toDouble()), 0, 255), std::clamp(int(c.value("Grn ").toDouble()), 0, 255),
+                  std::clamp(int(c.value("Bl  ").toDouble()), 0, 255));
+}
+
+// Photoshop shape layer: vector mask + fill content (+ stroke) into editable shape data.
+bool shapeFromPsd(const LayerRecord& L, Layer* layer)
+{
+    if (L.vmsk.size() < 8 + 26 || (L.vscg.size() < 12 && !layer->fill))
+        return false;
+    ShapeData sd;
+    sd.path = VectorPath::fromPsdRecords(L.vmsk, 8, t_docSize);
+    if (sd.path.isEmpty())
+        return false;
+    if (L.vscg.size() < 12) {
+        // An older-style fill layer shaped by a vector mask.
+        sd.fill = *layer->fill;
+    } else {
+        PsdDescReader dr{L.vscg, 0};
+        const QByteArray key = dr.bytes(4);
+        dr.u32();
+        const QVariantMap m = dr.descriptor();
+        if (key == "SoCo") {
+            sd.fill.type = FillData::Solid;
+            sd.fill.color = descColor(m.value("Clr ").toMap());
+        } else if (key == "GdFl") {
+            const QVariantList clrs = m.value("Grad").toMap().value("Clrs").toList();
+            sd.fill.type = FillData::Gradient;
+            if (!clrs.isEmpty()) {
+                sd.fill.stops.clear();
+                for (const QVariant& cv : clrs) {
+                    const QVariantMap cm = cv.toMap();
+                    sd.fill.stops.append({std::clamp(cm.value("Lctn").toDouble() / 4096.0, 0.0, 1.0), descColor(cm.value("Clr ").toMap())});
+                }
+                std::sort(sd.fill.stops.begin(), sd.fill.stops.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            }
+            sd.fill.angle = m.value("Angl", 90).toDouble();
+        } else {
+            sd.fill.type = FillData::Solid;
+            sd.fill.color = Qt::gray;
+        }
+    }
+    if (L.vstk.size() > 8) {
+        PsdDescReader dr{L.vstk, 4};
+        const QVariantMap m = dr.descriptor();
+        sd.stroke.enabled = m.value("strokeEnabled").toBool();
+        sd.fillEnabled = m.value("fillEnabled", true).toBool();
+        sd.stroke.width = m.value("strokeStyleLineWidth", 1.0).toDouble();
+        const QString align = m.value("strokeStyleLineAlignment").toString();
+        sd.stroke.align = align.contains("Inside") ? 0 : align.contains("Outside") ? 2 : 1;
+        const QString cap = m.value("strokeStyleLineCapType").toString();
+        sd.stroke.cap = cap.contains("Round") ? 1 : cap.contains("Square") ? 2 : 0;
+        const QString join = m.value("strokeStyleLineJoinType").toString();
+        sd.stroke.join = join.contains("Round") ? 1 : join.contains("Bevel") ? 2 : 0;
+        for (const QVariant& v : m.value("strokeStyleLineDashSet").toList())
+            sd.stroke.dash << v.toDouble();
+        const QVariantMap content = m.value("strokeStyleContent").toMap();
+        if (content.contains("Clr "))
+            sd.stroke.color = descColor(content.value("Clr ").toMap());
+    }
+    sd.rasterOffset = layer->offset;
+    layer->shape = std::make_shared<ShapeData>(sd);
+    if (layer->image.isNull() || layer->image.width() <= 1)
+        Shapes::render(layer, sd, t_docSize); // fill layers shaped by a vector mask have no pixels of their own
+    return true;
+}
+
+// Photoshop path resource (saved paths 2000-2997, work path 1025) from our paths.
+QByteArray pathRecords(const VectorPath& vp, const QSize& docSize)
+{
+    QByteArray out;
+    auto u16 = [&](int v) { char b[2]; qToBigEndian<quint16>(quint16(v), b); out.append(b, 2); };
+    auto i32 = [&](qint32 v) { char b[4]; qToBigEndian<qint32>(v, b); out.append(b, 4); };
+    auto fix = [&](double v, int size) { return qint32(std::lround(v / std::max(1, size) * double(1 << 24))); };
+    u16(6);
+    out.append(QByteArray(24, '\0'));
+    int index = 0;
+    for (const SubPath& sp : vp.subs) {
+        u16(sp.closed ? 0 : 3);
+        u16(int(sp.pts.size()));
+        u16(sp.op == 1 ? 2 : sp.op == 2 ? 3 : sp.op == 3 ? 0 : 1);
+        u16(1);
+        i32(0);
+        i32(index++);
+        out.append(QByteArray(10, '\0'));
+        for (const PathPoint& p : sp.pts) {
+            u16(sp.closed ? (p.smooth ? 1 : 2) : (p.smooth ? 4 : 5));
+            for (const QPointF& q : {p.in, p.p, p.out}) {
+                i32(fix(q.y(), docSize.height()));
+                i32(fix(q.x(), docSize.width()));
+            }
+        }
+    }
+    return out;
+}
 
 // Replaces keys named "layers" objects' keys (layer ids) using `remap`.
 QJsonObject remapLayerIds(const QJsonObject& o, const QHash<QString, QString>& remap)
@@ -603,6 +819,15 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         QJsonObject wrap{{"colorOverlay", QJsonObject{{"fill", fo}}}};
         fill = LayerStyle::fromJson(wrap).colorOverlay.fill;
         haveFill = true;
+    } else if (L.fillKey == "PtFl") {
+        PsdDescReader dr{L.fillData, 4};
+        const QVariantMap m = dr.descriptor();
+        const QVariantMap pt = m.value("Ptrn").toMap();
+        fill.type = FillData::Pattern;
+        fill.patternName = pt.value("Nm  ").toString();
+        fill.pattern = findPattern(pt.value("Idnt").toString(), fill.patternName);
+        fill.scale = m.value("Scl ", 100).toDouble();
+        haveFill = !fill.pattern.isNull();
     } else if (L.fillKey == "SoCo" || L.fillKey == "GdFl") {
         PsdDescReader dr{L.fillData, 4};
         const QVariantMap m = dr.descriptor();
@@ -669,10 +894,23 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
                                  : QColor(Qt::white);
         }
     }
+    if (own.contains("shape")) {
+        ShapeData sd = ShapeData::fromJson(own.value("shape").toObject());
+        sd.rasterOffset = layer->offset;
+        layer->shape = std::make_shared<ShapeData>(sd);
+        left.removeAll("vector");
+        left.removeAll("fill");
+    } else if ((!L.vscg.isEmpty() || (layer->fill && !L.vmsk.isEmpty())) && shapeFromPsd(L, layer)) {
+        left.removeAll("vector");
+        left.removeAll("fill");
+        layer->fill.reset();
+        layer->mask = LayerMask(); // Photoshop's vector mask pixels: the shape already has them
+    }
     if (own.contains("pid"))
         t_pidMap.insert(own.value("pid").toString().toLongLong(), layer);
     if (own.contains("smart")) {
         if (auto sd = SmartObjects::fromJson(own.value("smart").toObject())) {
+            sd->renderedOffset = layer->offset;
             layer->smart = sd;
             left.removeAll("smart object");
         }
@@ -685,6 +923,8 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
     } else if (!L.lfx2.isEmpty()) {
         LayerStyle st;
         if (LayerStyles::fromPsd(L.lfx2, st)) {
+            if (st.patternOverlay.fill.pattern.isNull())
+                st.patternOverlay.fill.pattern = findPattern(QString(), st.patternOverlay.fill.patternName);
             layer->style = std::make_shared<LayerStyle>(st);
             left.removeAll("layer effects");
         }
@@ -1012,9 +1252,15 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 }
                 o.fillData = dw.d;
             }
-            if (l.smart)
-                own["smart"] = SmartObjects::toJson(*l.smart);
+            if (l.smart) {
+                // Saved in document coordinates: the pixels may be trimmed on save, moving the layer offset.
+                SmartObjectData sd = *l.smart;
+                sd.quad = sd.currentQuad(l);
+                own["smart"] = SmartObjects::toJson(sd);
+            }
             own["pid"] = QString::number(l.id()); // lets layer comps find the layer again
+            if (l.shape)
+                own["shape"] = Shapes::current(l).toJson();
             if (l.isArtboard()) {
                 own["artboard"] = QJsonArray{l.artboard.x(), l.artboard.y(), l.artboard.width(), l.artboard.height()};
                 own["artboardColor"] = l.artboardColor.name(QColor::HexArgb);
@@ -1115,9 +1361,13 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         QHash<QString, LinkedFile> saved;
         QString savedFolder;
         QHash<qint64, Layer*> savedPids;
-        LinkedScope(const QString& folder) : saved(t_linked), savedFolder(t_psdFolder), savedPids(t_pidMap)
+        QHash<QString, QImage> savedPatterns;
+        QSize savedSize;
+        LinkedScope(const QString& folder)
+            : saved(t_linked), savedFolder(t_psdFolder), savedPids(t_pidMap), savedPatterns(t_patterns), savedSize(t_docSize)
         {
             t_linked.clear();
+            t_patterns.clear();
             t_psdFolder = folder;
         }
         ~LinkedScope()
@@ -1125,6 +1375,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             t_linked = saved;
             t_psdFolder = savedFolder;
             t_pidMap = savedPids;
+            t_patterns = savedPatterns;
+            t_docSize = savedSize;
         }
     } linkedScope(QFileInfo(path).absolutePath());
     QFile file(path);
@@ -1180,6 +1432,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         // Image resources (the resolution, and our own document data)
         double dpi = 72.0;
         QJsonObject ownMeta;
+        std::vector<std::pair<int, std::pair<QString, QByteArray>>> psdPaths;
         const quint32 resLen = r.u32();
         const qint64 resEnd = r.pos() + resLen;
         while (r.pos() + 12 <= resEnd) {
@@ -1187,7 +1440,9 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 break;
             const int id = r.u16();
             const int nameLen = r.u8();
-            r.skip(nameLen + ((nameLen + 1) % 2));
+            const QString resName = QString::fromLatin1(r.bytes(nameLen));
+            if ((nameLen + 1) % 2)
+                r.skip(1);
             const quint32 size = r.u32();
             const qint64 dataEnd = r.pos() + size;
             if (id == 0x03ED && size >= 16) {
@@ -1195,6 +1450,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 dpi = hRes / 65536.0;
                 if (dpi < 1)
                     dpi = 72.0;
+            } else if ((id == 1025 || (id >= 2000 && id <= 2997)) && size >= 26) {
+                psdPaths.push_back({id, {resName, r.bytes(size)}});
             } else if (id == kOwnResourceId && size > 4) {
                 ownMeta = QJsonDocument::fromJson(r.bytes(size)).object();
             }
@@ -1234,6 +1491,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                     parseLayerInfo(r, ctx, blockEnd, records, mergedAlpha);
                 else if (key == "lnk2" || key == "lnkD" || key == "lnk3" || key == "lnkE")
                     parseLinkedBlock(r.bytes(int(len)));
+                else if (key == "Patt" || key == "Pat2" || key == "Pat3")
+                    parsePatterns(r.bytes(int(len)));
                 r.seek(blockEnd);
             }
         }
@@ -1242,6 +1501,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         auto* doc = new Document(QSize(h.width, h.height), parent);
         doc->setDpi(dpi);
         t_pidMap.clear();
+        t_docSize = QSize(h.width, h.height);
 
         if (records.empty()) {
             // No layers: use the flattened image.
@@ -1329,6 +1589,23 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             for (auto it = t_pidMap.begin(); it != t_pidMap.end(); ++it)
                 remap.insert(QString::number(it.key()), QString::number(it.value()->id()));
             doc->meta() = remapLayerIds(ownMeta, remap);
+            if (doc->meta().contains("paths")) {
+                doc->root()->paths = std::make_shared<PathList>(PathList::fromJson(doc->meta().value("paths").toObject()));
+                doc->meta().remove("paths");
+            }
+        }
+        if (!doc->root()->paths && !psdPaths.empty()) {
+            PathList pl;
+            for (const auto& [id, np] : psdPaths) {
+                VectorPath vp = VectorPath::fromPsdRecords(np.second, 0, QSize(h.width, h.height));
+                if (vp.isEmpty())
+                    continue;
+                pl.paths.push_back({np.first.isEmpty() ? QString("Path %1").arg(pl.paths.size() + 1) : np.first, vp});
+                if (id == 1025)
+                    pl.work = int(pl.paths.size()) - 1;
+            }
+            if (!pl.paths.empty())
+                doc->root()->paths = std::make_shared<PathList>(pl);
         }
         return doc;
     } catch (const std::exception& e) {
@@ -1437,8 +1714,28 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         const quint32 fixedDpi = quint32(std::lround(doc.dpi() * 65536.0));
         res.u32(fixedDpi); res.u16(1); res.u16(1);
         res.u32(fixedDpi); res.u16(1); res.u16(1);
-        if (!doc.meta().isEmpty()) {
-            const QByteArray json = QJsonDocument(doc.meta()).toJson(QJsonDocument::Compact);
+        QJsonObject meta = doc.meta();
+        if (doc.root()->paths && !doc.root()->paths->paths.empty()) {
+            const PathList& pl = *doc.root()->paths;
+            meta["paths"] = pl.toJson();
+            // Photoshop's own path resources too, so the paths show up there.
+            int next = 2000;
+            for (int i = 0; i < int(pl.paths.size()) && next <= 2997; ++i) {
+                const QByteArray data = pathRecords(pl.paths[size_t(i)].path, doc.size());
+                const QByteArray name = i == pl.work ? QByteArray() : pl.paths[size_t(i)].name.toLatin1().left(255);
+                res.raw("8BIM", 4);
+                res.u16(i == pl.work ? 1025 : next++);
+                const int nl = name.size();
+                res.raw(QByteArray(1, char(nl)));
+                res.raw(name);
+                if ((nl + 1) % 2)
+                    res.raw(QByteArray(1, '\0'));
+                res.u32(quint32(data.size()));
+                res.raw(data);
+            }
+        }
+        if (!meta.isEmpty()) {
+            const QByteArray json = QJsonDocument(meta).toJson(QJsonDocument::Compact);
             res.raw("8BIM", 4);
             res.u16(kOwnResourceId);
             res.u16(0);

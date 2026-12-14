@@ -40,6 +40,17 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
         emit view->statusMessage("The selected layer is hidden. Show it first to edit it.");
         return nullptr;
     }
+    if (l->shape) {
+        const auto answer = QMessageBox::question(view, "Rasterize Shape",
+            "This shape layer must be rasterized before you can paint on it. It will no longer be an editable shape.\n\n"
+            "Rasterize the shape?", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok);
+        if (answer == QMessageBox::Ok) {
+            l->shape.reset();
+            doc->commit("Rasterize Shape");
+            emit view->statusMessage("The shape layer is now a normal pixel layer.");
+        }
+        return nullptr;
+    }
     if (l->text) {
         const auto answer = QMessageBox::question(view, "Rasterize Type",
             "This type layer must be rasterized before you can paint on it. Its text will no longer be editable.\n\n"

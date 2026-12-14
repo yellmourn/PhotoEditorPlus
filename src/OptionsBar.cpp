@@ -5,6 +5,7 @@
 #include "Patterns.h"
 #include "tools/PaintTool.h"
 #include "ToolSettings.h"
+#include "VectorPath.h"
 
 #include <QTimer>
 #include <QPainter>
@@ -514,6 +515,117 @@ QWidget* OptionsBar::buildMovePage()
     return w;
 }
 
+// Fill / stroke swatch: click to pick a colour. `color` invalid means "foreground colour".
+static QToolButton* swatchButton(QWidget* parent, const QString& tip, QColor* color, const QColor* fallback,
+                                 std::vector<std::function<void()>>& refreshers, const std::function<void()>& changed)
+{
+    auto* b = new QToolButton(parent);
+    b->setToolTip(tip);
+    b->setFixedSize(26, 20);
+    b->setFocusPolicy(Qt::NoFocus);
+    auto paint = [b, color, fallback] {
+        const QColor c = color->isValid() ? *color : *fallback;
+        b->setStyleSheet(QString("QToolButton { background: %1; border: 1px solid #777; border-radius: 2px; }").arg(c.name()));
+    };
+    paint();
+    QObject::connect(b, &QToolButton::clicked, parent, [b, color, fallback, paint, changed] {
+        const QColor c = ColorPickerDialog::getColor(color->isValid() ? *color : *fallback, b, b->toolTip());
+        if (c.isValid()) {
+            *color = c;
+            paint();
+            changed();
+        }
+    });
+    refreshers.push_back(paint);
+    return b;
+}
+
+QWidget* OptionsBar::buildPenPage(bool shapeTool)
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(8);
+    auto edited = [this] { emit shapeStyleEdited(); };
+    lay->addWidget(comboControl(w, "", {"Shape", "Path", "Pixels"}, &m_settings->shapeMode, m_refreshers));
+    if (!shapeTool) {
+        // The pen can't fill pixels directly.
+        auto* combo = w->findChildren<QComboBox*>().last();
+        combo->removeItem(2);
+        combo->setToolTip("Shape: draw a new shape layer. Path: draw a path (see the Paths panel).");
+    } else {
+        w->findChildren<QComboBox*>().last()->setToolTip(
+            "Shape: a new shape layer. Path: add to the Work Path. Pixels: fill the shape on the current layer.");
+    }
+    lay->addWidget(new QLabel("Fill:", w));
+    auto* fillOn = boolControl(w, "", &m_settings->shapeFillEnabled, m_refreshers);
+    fillOn->setToolTip("Fill the shape");
+    connect(fillOn, &QCheckBox::toggled, this, edited);
+    lay->addWidget(fillOn);
+    lay->addWidget(swatchButton(w, "Fill color", &m_settings->shapeFill, &m_settings->foreground, m_refreshers, edited));
+    lay->addWidget(new QLabel("Stroke:", w));
+    auto* strokeOn = boolControl(w, "", &m_settings->shapeStrokeEnabled, m_refreshers);
+    strokeOn->setToolTip("Outline the shape");
+    connect(strokeOn, &QCheckBox::toggled, this, edited);
+    lay->addWidget(strokeOn);
+    static const QColor black(Qt::black);
+    lay->addWidget(swatchButton(w, "Stroke color", &m_settings->shapeStroke, &black, m_refreshers, edited));
+    auto* sw = intControl(w, "", 0, 500, " px", &m_settings->shapeStrokeWidth, true, m_refreshers);
+    sw->setToolTip("Stroke width");
+    connect(static_cast<ScrubField*>(sw), &ScrubField::valueChanged, this, edited);
+    lay->addWidget(sw);
+    auto* align = comboControl(w, "", {"Inside", "Center", "Outside"}, &m_settings->shapeStrokeAlign, m_refreshers);
+    align->setToolTip("Where the stroke sits on the edge");
+    connect(align->findChild<QComboBox*>(), &QComboBox::currentIndexChanged, this, edited);
+    lay->addWidget(align);
+    lay->addWidget(vline(w));
+    lay->addWidget(comboControl(w, "", {"New Layer / Combine", "Subtract Front Shape", "Intersect Shape Areas",
+                                        "Exclude Overlapping"}, &m_settings->pathOp, m_refreshers));
+    w->findChildren<QComboBox*>().last()->setToolTip(
+        "Path operation for the next shape: the first item makes a new shape layer (or adds to the path); "
+        "the others combine with the selected shape layer.");
+    if (shapeTool) {
+        auto* radius = intControl(w, "Radius:", 0, 2000, " px", &m_settings->shapeRadius, true, m_refreshers);
+        auto* sides = intControl(w, "Sides:", 3, 100, "", &m_settings->polygonSides, false, m_refreshers);
+        auto* star = intControl(w, "Star:", 1, 100, "%", &m_settings->starRatio, true, m_refreshers);
+        star->setToolTip("Star ratio: 100% is a plain polygon, lower values make the points sharper");
+        auto* weight = intControl(w, "Weight:", 1, 1000, " px", &m_settings->lineWeight, true, m_refreshers);
+        auto* custom = comboControl(w, "Shape:", Shapes::customNames(), &m_settings->customShape, m_refreshers);
+        for (QWidget* x : {radius, sides, star, weight, custom})
+            lay->addWidget(x);
+        m_refreshers.push_back([this, radius, sides, star, weight, custom] {
+            const int k = m_settings->shapeKind;
+            radius->setVisible(k == 1);
+            sides->setVisible(k == 4);
+            star->setVisible(k == 4);
+            weight->setVisible(k == 5);
+            custom->setVisible(k == 6);
+        });
+        lay->addWidget(hintLabel("Drag to draw. Shift: square / circle / 45°. Alt: from the centre.", w));
+    } else {
+        lay->addWidget(boolControl(w, "Rubber Band", &m_settings->penRubberBand, m_refreshers));
+        lay->addWidget(hintLabel("Click: corner, drag: curve, click the first point to close. Ctrl: move points, "
+                                 "Alt: convert point. Enter ends the path.", w));
+    }
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildPathSelectPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(8);
+    auto* combine = smallButton("Combine Shapes", w);
+    combine->setToolTip("Merge the overlapping parts of the selected shape or path into one outline");
+    connect(combine, &QPushButton::clicked, this, [this] { emit pathOperationRequested(0); });
+    lay->addWidget(combine);
+    lay->addWidget(hintLabel("Path Selection: click a path or shape to select it, drag to move, Alt+drag to copy, "
+                             "Delete removes it. Direct Selection: drag anchor points and handles; drag empty space "
+                             "to select several points.", w));
+    lay->addStretch();
+    return w;
+}
+
 QWidget* OptionsBar::buildCropPage()
 {
     auto* w = new QWidget(this);
@@ -781,6 +893,9 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Gradient: w = buildGradientPage(); break;
     case ToolId::Transform: w = buildTransformPage(); break;
     case ToolId::Type: w = buildTypePage(); break;
+    case ToolId::Pen: w = buildPenPage(false); break;
+    case ToolId::Shape: w = buildPenPage(true); break;
+    case ToolId::PathSelect: w = buildPathSelectPage(); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
     }
     if (auto* box = qobject_cast<QBoxLayout*>(w->layout()))

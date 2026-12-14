@@ -1,5 +1,6 @@
 #include "ImageOps.h"
 #include "SmartObject.h"
+#include "VectorPath.h"
 
 #include "Document.h"
 #include "Layer.h"
@@ -269,7 +270,25 @@ struct SmartRemap {
     std::vector<std::pair<Layer*, QPolygonF>> items;
     SmartRemap(Document* doc, const std::function<QPointF(const QPointF&)>& map)
     {
+        auto mapPath = [&](VectorPath& vp) {
+            for (SubPath& sp : vp.subs)
+                for (PathPoint& pt : sp.pts) {
+                    pt.p = map(pt.p);
+                    pt.in = map(pt.in);
+                    pt.out = map(pt.out);
+                }
+        };
         forEachLayer(doc->root(), [&](Layer* l) {
+            if (l->shape) {
+                ShapeData sd = Shapes::current(*l);
+                mapPath(sd.path);
+                const QPolygonF box = QPolygonF(sd.box);
+                QRectF nb;
+                for (const QPointF& p : box)
+                    nb |= QRectF(map(p), QSizeF(0, 0));
+                sd.box = nb;
+                shapes.push_back({l, sd});
+            }
             if (!l->smart)
                 return;
             QPolygonF q = l->smart->currentQuad(*l);
@@ -277,7 +296,14 @@ struct SmartRemap {
                 p = map(p);
             items.push_back({l, q});
         });
+        if (doc->root()->paths) {
+            PathList pl = *doc->root()->paths;
+            for (NamedPath& np : pl.paths)
+                mapPath(np.path);
+            doc->root()->paths = std::make_shared<PathList>(pl);
+        }
     }
+    std::vector<std::pair<Layer*, ShapeData>> shapes;
     void apply(Document* doc)
     {
         for (auto& [l, q] : items) {
@@ -285,6 +311,8 @@ struct SmartRemap {
             d->quad = q;
             SmartObjects::apply(l, d, doc->size());
         }
+        for (auto& [l, sd] : shapes)
+            Shapes::render(l, sd, doc->size());
     }
 };
 

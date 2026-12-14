@@ -1,6 +1,19 @@
 <RCC>
     <qresource prefix="/">
         <file>icons/move.svg</file>
+        <file>icons/pen.svg</file>
+        <file>icons/pen-freeform.svg</file>
+        <file>icons/anchor-add.svg</file>
+        <file>icons/anchor-delete.svg</file>
+        <file>icons/anchor-convert.svg</file>
+        <file>icons/path-select.svg</file>
+        <file>icons/direct-select.svg</file>
+        <file>icons/shape-rect.svg</file>
+        <file>icons/shape-ellipse.svg</file>
+        <file>icons/shape-triangle.svg</file>
+        <file>icons/shape-polygon.svg</file>
+        <file>icons/shape-line.svg</file>
+        <file>icons/shape-custom.svg</file>
         <file>icons/marquee.svg</file>
         <file>icons/lasso.svg</file>
         <file>icons/crop.svg</file>

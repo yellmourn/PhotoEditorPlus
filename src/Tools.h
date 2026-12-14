@@ -42,6 +42,9 @@ enum class ToolId {
     Dodge,
     Burn,
     Sponge,
+    Pen,
+    PathSelect,
+    Shape,
 };
 
 struct ToolInfo {
@@ -91,6 +94,9 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::Dodge,       "Dodge Tool",               ":/icons/dodge.svg",      QKeySequence("O"), true, false},
         {ToolId::Burn,        "Burn Tool",                ":/icons/burn.svg",       QKeySequence("O"), true, false},
         {ToolId::Sponge,      "Sponge Tool",              ":/icons/sponge.svg",     QKeySequence("O"), true, false},
+        {ToolId::Pen,         "Pen Tool",                 ":/icons/pen.svg",        QKeySequence("P"), true, false},
+        {ToolId::PathSelect,  "Path Selection Tool",      ":/icons/path-select.svg", QKeySequence("A"), true, false},
+        {ToolId::Shape,       "Rectangle Tool",           ":/icons/shape-rect.svg", QKeySequence("U"), true, false},
     };
     return tools;
 }
@@ -167,6 +173,19 @@ inline const std::vector<ToolGroup>& toolGroups()
           {"Vertical Type Tool", ":/icons/type-vertical.svg", "T", ToolId::Type, 1, true},
           {"Vertical Type Mask Tool", ":/icons/type-vertical-mask.svg", "T", ToolId::Type, 2, true},
           {"Horizontal Type Mask Tool", ":/icons/type-mask.svg", "T", ToolId::Type, 3, true}}, true},
+        {{{"Pen Tool", ":/icons/pen.svg", "P", ToolId::Pen, 0, true},
+          {"Freeform Pen Tool", ":/icons/pen-freeform.svg", "P", ToolId::Pen, 1, true},
+          {"Add Anchor Point Tool", ":/icons/anchor-add.svg", "", ToolId::Pen, 2, true},
+          {"Delete Anchor Point Tool", ":/icons/anchor-delete.svg", "", ToolId::Pen, 3, true},
+          {"Convert Point Tool", ":/icons/anchor-convert.svg", "", ToolId::Pen, 4, true}}, false},
+        {{{"Path Selection Tool", ":/icons/path-select.svg", "A", ToolId::PathSelect, 0, true},
+          {"Direct Selection Tool", ":/icons/direct-select.svg", "A", ToolId::PathSelect, 1, true}}, false},
+        {{{"Rectangle Tool", ":/icons/shape-rect.svg", "U", ToolId::Shape, 1, true},
+          {"Ellipse Tool", ":/icons/shape-ellipse.svg", "U", ToolId::Shape, 2, true},
+          {"Triangle Tool", ":/icons/shape-triangle.svg", "U", ToolId::Shape, 3, true},
+          {"Polygon Tool", ":/icons/shape-polygon.svg", "U", ToolId::Shape, 4, true},
+          {"Line Tool", ":/icons/shape-line.svg", "U", ToolId::Shape, 5, true},
+          {"Custom Shape Tool", ":/icons/shape-custom.svg", "U", ToolId::Shape, 6, true}}, false},
         {{{"Hand Tool", ":/icons/hand.svg", "H", ToolId::Hand, 0, true},
           {"Rotate View Tool", ":/icons/rotate-view.svg", "R", ToolId::Hand, 1, false}}, true},
         {{{"Zoom Tool", ":/icons/zoom.svg", "Z", ToolId::Zoom, 0, true}}, false},

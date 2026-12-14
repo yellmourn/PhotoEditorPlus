@@ -5,6 +5,7 @@
 #include "Document.h"
 #include "Layer.h"
 #include "SmartObject.h"
+#include "VectorPath.h"
 
 #include <QKeyEvent>
 #include <QPainter>
@@ -327,6 +328,24 @@ void TransformTool::commit()
                 m_layer->text = std::make_shared<TextData>(data);
             } else {
                 m_layer->text.reset();
+            }
+        }
+        if (m_layer && m_layer->shape) {
+            // Shapes stay vectors: transform the path and draw it again.
+            QTransform t;
+            const QRectF sr = m_srcRect;
+            const QPolygonF srcPoly({QPointF(0, 0), QPointF(sr.width(), 0), QPointF(sr.width(), sr.height()), QPointF(0, sr.height())});
+            if (m_selectionBefore.isNull() && QTransform::quadToQuad(srcPoly, m_quad, t)) {
+                ShapeData sd = *m_layer->shape;
+                // The path as it was when the transform started (the Move tool may have shifted it).
+                const QPoint delta = m_layerOffsetBefore - sd.rasterOffset;
+                sd.path.translate(delta);
+                sd.path.transform(QTransform::fromTranslate(-sr.left(), -sr.top()) * t);
+                sd.kind = 0;
+                Shapes::render(m_layer, sd, d->size());
+                d->refresh();
+            } else {
+                m_layer->shape.reset();
             }
         }
         d->commit("Free Transform");

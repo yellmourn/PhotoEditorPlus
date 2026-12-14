@@ -78,7 +78,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 6;
+constexpr int kStateVersion = 7;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -131,8 +131,16 @@ MainWindow::MainWindow(QWidget* parent)
             m_settings.marqueeShape = MarqueeShape(variant);
         if (id == ToolId::Type)
             m_settings.typeVariant = variant;
+        if (id == ToolId::Pen)
+            m_settings.penVariant = variant;
+        if (id == ToolId::PathSelect)
+            m_settings.pathSelectVariant = variant;
+        if (id == ToolId::Shape)
+            m_settings.shapeKind = variant;
     });
     connect(m_optionsBar, &OptionsBar::alignRequested, this, [this](int what) { alignLayers(what); });
+    connect(m_optionsBar, &OptionsBar::shapeStyleEdited, this, [this] { applyShapeOptions(); });
+    connect(m_optionsBar, &OptionsBar::pathOperationRequested, this, [this](int) { combineShapes(); });
     connect(m_optionsBar, &OptionsBar::homeRequested, this, [this] {
         // Toggle between the home screen and the open documents.
         showHome(m_central->currentWidget() == m_tabs);
@@ -279,7 +287,7 @@ QList<QWidget*> MainWindow::workspaceWidgets() const
 QList<QDockWidget*> MainWindow::allDocks() const
 {
     return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
-            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock};
+            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock};
 }
 
 void MainWindow::createDocks()
@@ -351,10 +359,12 @@ void MainWindow::resetWorkspace()
     tabifyDockWidget(m_historyDock, m_infoDock);
     tabifyDockWidget(m_historyDock, m_brushesDock);
     tabifyDockWidget(m_historyDock, m_compsDock);
+    tabifyDockWidget(m_layersDock, m_pathsDock);
     for (QDockWidget* d : docks)
         d->show();
     m_compsDock->hide(); // Window > Layer Comps
     m_historyDock->raise();
+    m_layersDock->raise();
     // Brush Settings opens as a floating panel (F5 or the button next to the brush picker).
     addDockWidget(Qt::RightDockWidgetArea, m_brushSettingsDock);
     m_brushSettingsDock->setFloating(true);

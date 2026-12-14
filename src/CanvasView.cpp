@@ -7,6 +7,7 @@
 #include "tools/RetouchTools.h"
 #include "tools/TransformTool.h"
 #include "tools/TextTool.h"
+#include "tools/PathTools.h"
 #include "tools/CropTool.h"
 #include "tools/FillTools.h"
 #include "tools/MoveTool.h"
@@ -344,6 +345,8 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     connect(doc, &Document::imageChanged, viewport(), qOverload<>(&QWidget::update));
     connect(doc, &Document::selectionChanged, this, &CanvasView::rebuildSelectionPath);
     connect(doc, &Document::guidesChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(doc, &Document::pathsChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(doc, &Document::activeLayerChanged, viewport(), qOverload<>(&QWidget::update));
     m_hRuler = new Ruler(this, true);
     m_vRuler = new Ruler(this, false);
     m_rulerCorner = new QWidget(this);
@@ -418,6 +421,9 @@ Tool* CanvasView::currentTool()
     case ToolId::MagicWand: t = std::make_unique<MagicWandTool>(this, m_settings); break;
     case ToolId::QuickSelect: t = std::make_unique<QuickSelectTool>(this, m_settings); break;
     case ToolId::Type: t = std::make_unique<TextTool>(this, m_settings); break;
+    case ToolId::Pen: t = std::make_unique<PenTool>(this, m_settings); break;
+    case ToolId::PathSelect: t = std::make_unique<PathSelectTool>(this, m_settings); break;
+    case ToolId::Shape: t = std::make_unique<ShapeTool>(this, m_settings); break;
     default: return nullptr;
     }
     Tool* raw = t.get();
@@ -810,6 +816,13 @@ void CanvasView::paintEvent(QPaintEvent* event)
         dash.setDashOffset(m_antsOffset);
         p.setPen(dash);
         p.drawPath(vp);
+    }
+
+    // The selected path (Paths panel) or the active shape layer's outline, thin, with any tool.
+    if (m_tool != ToolId::Pen && m_tool != ToolId::PathSelect && m_tool != ToolId::Shape) {
+        const PathEdit::Target t = PathEdit::current(m_doc);
+        if (t.valid())
+            PathEdit::draw(p, this, t.path, {}, false);
     }
 
     if (Tool* tool = const_cast<CanvasView*>(this)->currentTool()) {

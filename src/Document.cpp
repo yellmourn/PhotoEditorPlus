@@ -488,6 +488,7 @@ Layer* Document::mergeDown(Layer* layer)
     // The result is plain pixels: effects, type, smart object and fill content are baked in.
     below->text.reset();
     below->smart.reset();
+    below->shape.reset();
     below->style.reset();
     below->adjustment.reset();
     below->fill.reset();

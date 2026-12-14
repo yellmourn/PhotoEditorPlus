@@ -1,3 +1,6 @@
+#include "tools/PathTools.h"
+#include "VectorPath.h"
+#include "panels/PathsPanel.h"
 #include "ToolBox.h"
 #include "ColorSwatches.h"
 #include <QVBoxLayout>
@@ -70,6 +73,8 @@ void MainWindow::createLayerDocks(const std::function<QDockWidget*(const QString
     m_propertiesDock = makeDock("Properties", "PropertiesDock", m_properties);
     m_comps = new LayerCompsPanel(this);
     m_compsDock = makeDock("Layer Comps", "LayerCompsDock", m_comps);
+    m_paths = new PathsPanel(&m_settings, this);
+    m_pathsDock = makeDock("Paths", "PathsDock", m_paths);
     connect(m_properties, &PropertiesPanel::layerStyleRequested, this, [this] { openLayerStyle(0); });
     connect(m_layers, &LayersPanel::layerStyleRequested, this, [this] { openLayerStyle(0); });
     connect(m_layers, &LayersPanel::addMaskRequested, this, [this] {
@@ -90,6 +95,8 @@ void MainWindow::setLayerPanelsDocument(Document* doc)
         m_properties->setDocument(doc);
     if (m_comps)
         m_comps->setDocument(doc);
+    if (m_paths)
+        m_paths->setDocument(doc);
 }
 
 void MainWindow::createAdjustmentsMenu(QMenu* adj)
@@ -289,6 +296,9 @@ void MainWindow::rasterizeLayer(int what)
     if (what == 3 && l->text) {
         l->text.reset();
     }
+    if ((what == 3 || what == 4) && l->shape) {
+        l->shape.reset();
+    }
     if ((what == 1 || what == 3) && l->style && !l->image.isNull()) {
         // Bake the effects (and the mask) into pixels.
         Layer root;
@@ -305,8 +315,9 @@ void MainWindow::rasterizeLayer(int what)
         l->fillOpacity = 255;
         l->mask = LayerMask();
     }
-    static const char* names[4] = {"Rasterize Fill Content", "Rasterize Layer Style", "Rasterize Smart Object", "Rasterize Layer"};
-    d->commit(names[std::clamp(what, 0, 3)]);
+    static const char* names[5] = {"Rasterize Fill Content", "Rasterize Layer Style", "Rasterize Smart Object",
+                                   "Rasterize Layer", "Rasterize Shape"};
+    d->commit(names[std::clamp(what, 0, 4)]);
 }
 
 void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* rasterize)
@@ -455,6 +466,7 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     rasterize->addAction("Fill Content", this, [this] { rasterizeLayer(0); });
     rasterize->addAction("Layer Style", this, [this] { rasterizeLayer(1); });
     rasterize->addAction("Smart Object", this, [this] { rasterizeLayer(2); });
+    rasterize->addAction("Shape", this, [this] { rasterizeLayer(4); });
     rasterize->addSeparator();
     rasterize->addAction("Layer", this, [this] { rasterizeLayer(3); });
 }
@@ -778,4 +790,42 @@ void MainWindow::newArtboard(bool fromLayers)
     }
     d->setActiveLayer(group);
     d->commit(fromLayers ? "Artboard from Layers" : "New Artboard");
+}
+
+// ------------------------------------------------------------------ shapes
+
+void MainWindow::applyShapeOptions()
+{
+    CanvasView* v = currentView();
+    Layer* l = v ? v->document()->activeLayer() : nullptr;
+    if (!l || !l->shape)
+        return;
+    ShapeData d = Shapes::current(*l);
+    d.fillEnabled = m_settings.shapeFillEnabled;
+    if (m_settings.shapeFill.isValid()) {
+        d.fill.type = FillData::Solid;
+        d.fill.color = m_settings.shapeFill;
+    }
+    d.stroke.enabled = m_settings.shapeStrokeEnabled;
+    d.stroke.color = m_settings.shapeStroke;
+    d.stroke.width = m_settings.shapeStrokeWidth;
+    d.stroke.align = m_settings.shapeStrokeAlign;
+    Shapes::render(l, d, v->document()->size());
+    v->document()->refresh();
+    v->document()->commit("Modify Shape");
+}
+
+void MainWindow::combineShapes()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    PathEdit::Target t = PathEdit::current(d);
+    if (!t.valid() || t.path.subs.size() < 2) {
+        statusBar()->showMessage("Select a shape or path made of several parts to combine them.", 4000);
+        return;
+    }
+    VectorPath merged = VectorPath::fromPainterPath(t.path.toPainterPath().simplified());
+    PathEdit::store(d, t, merged, "Combine Shapes");
 }

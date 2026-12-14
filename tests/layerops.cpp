@@ -13,6 +13,7 @@
 #include "SmartObject.h"
 #include "LayerAlign.h"
 #include "LayerComps.h"
+#include "VectorPath.h"
 #include "SmartGuides.h"
 #include <algorithm>
 #include "tools/Tool.h"
@@ -720,6 +721,48 @@ int main(int argc, char* argv[])
         if (d2)
             ImageOps::forEachLayer(d2->root(), [&](Layer* x) { if (x->isArtboard() && x->artboard == QRect(10, 10, 20, 20)) found = true; });
         CHECK(found);
+        delete d2;
+        delete d;
+    }
+
+    // Shapes and paths: draw, move, save/load, path to selection.
+    {
+        Document* d = Document::createBlank(100, 100, Qt::white, 72, "sh");
+        auto layer = Layer::createPixelLayer("Rect", QImage());
+        ShapeData sd;
+        sd.fill.color = Qt::red;
+        sd.path = Shapes::rectangle(QRectF(10, 10, 30, 20), 0);
+        sd.kind = 1;
+        sd.box = QRectF(10, 10, 30, 20);
+        Shapes::render(layer.get(), sd, d->size());
+        Layer* l = d->insertLayer(layer);
+        d->commit("Rect");
+        d->refresh();
+        CHECK(qRed(d->image().pixel(20, 20)) == 255 && qGreen(d->image().pixel(20, 20)) == 0);
+        CHECK(qGreen(d->image().pixel(45, 20)) == 255);
+        l->offset += QPoint(20, 0); // Move tool
+        d->refresh();
+        CHECK(std::abs(Shapes::current(*l).path.bounds().left() - 30) < 0.01);
+        PathList pl;
+        pl.paths.push_back({"Path 1", Shapes::ellipse(QRectF(50, 50, 40, 40))});
+        pl.selected = 0;
+        d->root()->paths = std::make_shared<PathList>(pl);
+        QString why;
+        const QString path = tmp.filePath("sh.psd");
+        CHECK(d->save(path, 90, &why));
+        Document* d2 = Document::load(path, &why);
+        Layer* s2 = nullptr;
+        if (d2)
+            ImageOps::forEachLayer(d2->root(), [&](Layer* x) { if (x->shape) s2 = x; });
+        CHECK(s2 && std::abs(Shapes::current(*s2).path.bounds().left() - 30) < 0.01);
+        CHECK(d2 && d2->root()->paths && d2->root()->paths->paths.size() == 1);
+        if (d2) {
+            d2->refresh();
+            CHECK(qRed(d2->image().pixel(40, 20)) == 255 && qGreen(d2->image().pixel(40, 20)) == 0);
+        }
+        const QImage sel = Shapes::toSelection(pl.paths[0].path.toPainterPath(), d->size());
+        CHECK(sel.constScanLine(70)[70] == 255 && sel.constScanLine(52)[52] == 0);
+        // Photoshop path records round trip.
         delete d2;
         delete d;
     }

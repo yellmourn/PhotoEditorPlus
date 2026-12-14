@@ -11,6 +11,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
+#include "VectorPath.h"
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -22,7 +23,7 @@
 #include <QVBoxLayout>
 
 namespace {
-enum Shown { None = -1, Info = 1000, FillShown = 1001 };
+enum Shown { None = -1, Info = 1000, FillShown = 1001, ShapeShown = 1002 };
 
 QToolButton* colorButton(QWidget* parent, const QColor& c)
 {
@@ -126,6 +127,8 @@ void PropertiesPanel::rebuild()
         kind = int(l->adjustment->kind);
     else if (l->fill)
         kind = FillShown;
+    else if (l->shape)
+        kind = ShapeShown;
     // Same layer, same kind: keep the controls (the user may be dragging a slider).
     if (l->id() == m_layerId && kind == m_shownKind && (m_committing || m_commitTimer->isActive())) {
         return;
@@ -146,6 +149,8 @@ void PropertiesPanel::rebuild()
         buildAdjustment(l);
     else if (l->fill)
         buildFill(l);
+    else if (l->shape)
+        buildShape(l);
     else
         buildLayerInfo(l);
     if (!l->isGroup)
@@ -285,6 +290,138 @@ void PropertiesPanel::buildFill(Layer* l)
         form->addRow("Scale:", scale);
         connect(scale, &QSpinBox::valueChanged, this, [apply](int v) { apply([v](FillData& d) { d.scale = v; }); });
     }
+}
+
+void PropertiesPanel::buildShape(Layer* l)
+{
+    const quint64 id = l->id();
+    const ShapeData sd = Shapes::current(*l);
+    static const char* titles[] = {"Shape", "Rectangle", "Ellipse", "Triangle", "Polygon", "Line"};
+    m_title->setText(QString("%1 Properties").arg(titles[std::clamp(sd.kind, 0, 5)]));
+    auto apply = [this, id](const std::function<void(ShapeData&)>& fn) {
+        Layer* layer = m_doc ? m_doc->findLayer(id) : nullptr;
+        if (!layer || !layer->shape)
+            return;
+        ShapeData d = Shapes::current(*layer);
+        fn(d);
+        const QRect before = layer->bounds();
+        Shapes::render(layer, d, m_doc->size());
+        m_doc->refresh(before.united(layer->bounds()).intersected(QRect(QPoint(0, 0), m_doc->size())));
+        scheduleCommit("Modify Shape");
+    };
+    // Size and position: live shapes are rebuilt from their box, other paths are scaled.
+    const QRectF b = sd.kind ? sd.box : sd.path.bounds();
+    auto* form = new QFormLayout;
+    m_bodyLayout->addLayout(form);
+    auto num = [this](double v, int min, int max) {
+        auto* sb = new QSpinBox(m_body);
+        sb->setRange(min, max);
+        sb->setSuffix(" px");
+        sb->setValue(int(std::lround(v)));
+        sb->setKeyboardTracking(false);
+        return sb;
+    };
+    auto* w = num(b.width(), 1, 30000);
+    auto* h = num(b.height(), 1, 30000);
+    auto* x = num(b.left(), -30000, 30000);
+    auto* y = num(b.top(), -30000, 30000);
+    form->addRow("W:", w);
+    form->addRow("H:", h);
+    form->addRow("X:", x);
+    form->addRow("Y:", y);
+    auto geometry = [apply, w, h, x, y] {
+        apply([&](ShapeData& d) {
+            const QRectF nb(x->value(), y->value(), w->value(), h->value());
+            if (d.kind >= 1 && d.kind <= 4) {
+                d.box = nb;
+                d.path = d.kind == 1 ? Shapes::rectangle(nb, d.radius)
+                       : d.kind == 2 ? Shapes::ellipse(nb)
+                       : d.kind == 3 ? Shapes::triangle(nb)
+                                     : Shapes::polygon(nb, d.sides, d.starRatio);
+                return;
+            }
+            const QRectF ob = d.kind ? d.box : d.path.bounds();
+            if (ob.width() < 1e-6 || ob.height() < 1e-6)
+                return;
+            QTransform t;
+            t.translate(nb.left(), nb.top());
+            t.scale(nb.width() / ob.width(), nb.height() / ob.height());
+            t.translate(-ob.left(), -ob.top());
+            d.path.transform(t);
+            d.box = nb;
+        });
+    };
+    for (QSpinBox* sb : {w, h, x, y})
+        connect(sb, &QSpinBox::valueChanged, this, geometry);
+    if (sd.kind == 1) {
+        auto* r = num(sd.radius, 0, 10000);
+        form->addRow("Corner radius:", r);
+        connect(r, &QSpinBox::valueChanged, this, [apply](int v) {
+            apply([v](ShapeData& d) { d.radius = v; d.path = Shapes::rectangle(d.box, v); });
+        });
+    } else if (sd.kind == 4) {
+        auto* sides = new QSpinBox(m_body);
+        sides->setRange(3, 100);
+        sides->setValue(sd.sides);
+        form->addRow("Sides:", sides);
+        connect(sides, &QSpinBox::valueChanged, this, [apply](int v) {
+            apply([v](ShapeData& d) { d.sides = v; d.path = Shapes::polygon(d.box, v, d.starRatio); });
+        });
+    }
+    // Appearance.
+    auto* head = new QLabel("<b>Appearance</b>", m_body);
+    head->setContentsMargins(0, 8, 0, 0);
+    m_bodyLayout->addWidget(head);
+    auto* app = new QFormLayout;
+    m_bodyLayout->addLayout(app);
+    auto colorRow = [this, app, apply](const QString& label, bool on, const QColor& c,
+                                       const std::function<void(ShapeData&, bool)>& setOn,
+                                       const std::function<void(ShapeData&, QColor)>& setColor) {
+        auto* row = new QHBoxLayout;
+        auto* check = new QCheckBox(m_body);
+        check->setChecked(on);
+        auto* b = colorButton(m_body, c);
+        row->addWidget(check);
+        row->addWidget(b, 1);
+        app->addRow(label, row);
+        connect(check, &QCheckBox::toggled, this, [apply, setOn](bool v) { apply([&](ShapeData& d) { setOn(d, v); }); });
+        connect(b, &QToolButton::clicked, this, [this, b, c, apply, setColor] {
+            const QColor nc = ColorPickerDialog::getColor(c, this, "Choose a Color");
+            if (!nc.isValid())
+                return;
+            QPixmap pm(50, 14);
+            pm.fill(nc);
+            b->setIcon(pm);
+            apply([&](ShapeData& d) { setColor(d, nc); });
+        });
+    };
+    colorRow("Fill:", sd.fillEnabled, sd.fill.type == FillData::Solid ? sd.fill.color : QColor(Qt::gray),
+             [](ShapeData& d, bool v) { d.fillEnabled = v; },
+             [](ShapeData& d, QColor c) { d.fill.type = FillData::Solid; d.fill.color = c; });
+    colorRow("Stroke:", sd.stroke.enabled, sd.stroke.color, [](ShapeData& d, bool v) { d.stroke.enabled = v; },
+             [](ShapeData& d, QColor c) { d.stroke.color = c; d.stroke.enabled = true; });
+    auto* sw = new QSpinBox(m_body);
+    sw->setRange(0, 1000);
+    sw->setSuffix(" px");
+    sw->setValue(int(std::lround(sd.stroke.width)));
+    app->addRow("Stroke width:", sw);
+    connect(sw, &QSpinBox::valueChanged, this, [apply](int v) { apply([v](ShapeData& d) { d.stroke.width = v; }); });
+    auto* align = new QComboBox(m_body);
+    align->addItems({"Inside", "Center", "Outside"});
+    align->setCurrentIndex(sd.stroke.align);
+    app->addRow("Stroke align:", align);
+    connect(align, &QComboBox::currentIndexChanged, this, [apply](int v) { apply([v](ShapeData& d) { d.stroke.align = v; }); });
+    auto* dash = new QComboBox(m_body);
+    dash->addItems({"Solid", "Dashed", "Dotted"});
+    dash->setCurrentIndex(sd.stroke.dash.isEmpty() ? 0 : sd.stroke.dash.size() >= 2 && sd.stroke.dash[0] < 1 ? 2 : 1);
+    app->addRow("Stroke type:", dash);
+    connect(dash, &QComboBox::currentIndexChanged, this, [apply](int v) {
+        apply([v](ShapeData& d) {
+            d.stroke.dash = v == 0 ? QVector<qreal>() : v == 1 ? QVector<qreal>{4, 2} : QVector<qreal>{0.01, 2};
+            if (v == 2)
+                d.stroke.cap = 1;
+        });
+    });
 }
 
 void PropertiesPanel::buildLayerInfo(Layer* l)

@@ -25,7 +25,9 @@ public:
 
 signals:
     void homeRequested();
-    void alignRequested(int what); // 0-5 align, 6-13 distribute (see LayerAlign)
+    void alignRequested(int what);
+    void shapeStyleEdited();      // fill/stroke options changed: apply to the selected shape layer
+    void pathOperationRequested(int what); // 0 combine shapes, 1 align left .. (path selection) // 0-5 align, 6-13 distribute (see LayerAlign)
     void actualPixelsRequested();
     void fitScreenRequested();
     void fillScreenRequested();
@@ -59,6 +61,8 @@ private:
     QWidget* buildPlaceholderPage(const QString& text);
     QWidget* buildTransformPage();
     QWidget* buildTypePage();
+    QWidget* buildPenPage(bool shapeTool);
+    QWidget* buildPathSelectPage();
     struct TypeControls {
         class QFontComboBox* family = nullptr;
         class QComboBox* style = nullptr;

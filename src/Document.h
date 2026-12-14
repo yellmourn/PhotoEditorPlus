@@ -45,6 +45,8 @@ public:
     bool isModified() const { return m_modified; }
     void setModified(bool modified);
 
+    // Paths panel contents live on the root layer (so undo covers them); this tells views to redraw.
+    void notifyPathsChanged() { emit pathsChanged(); }
     // Document-wide extras saved in the PSD (layer comps, ...). Not part of undo.
     QJsonObject& meta() { return m_meta; }
     const QJsonObject& meta() const { return m_meta; }
@@ -167,6 +169,7 @@ signals:
     void layersChanged();
     void activeLayerChanged(Layer* layer);
     void layerSelectionChanged();
+    void pathsChanged();
     void selectionChanged();
     void selectionPixelsChanged(const QRect& rect);
     void quickMaskChanged(bool on);

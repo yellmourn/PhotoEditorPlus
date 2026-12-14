@@ -127,7 +127,25 @@ struct ToolSettings {
     bool patternAligned = true;
 
     bool cropDeletePixels = true;
-    bool moveAutoSelect = false;   // Move tool: click picks the layer under the cursor (Ctrl flips it)
+    bool moveAutoSelect = false;
+    // Pen / shapes
+    int penVariant = 0;          // 0 pen, 1 freeform pen, 2 add anchor, 3 delete anchor, 4 convert point
+    int pathSelectVariant = 0;   // 0 path selection, 1 direct selection
+    int shapeKind = 1;           // 1 rectangle, 2 ellipse, 3 triangle, 4 polygon, 5 line, 6 custom shape
+    int shapeMode = 0;           // 0 shape layer, 1 path, 2 pixels
+    int pathOp = 0;              // new sub-paths: 0 add, 1 subtract, 2 intersect, 3 exclude (0 = new shape layer in shape mode)
+    bool shapeFillEnabled = true;
+    QColor shapeFill;            // invalid = use the foreground colour
+    bool shapeStrokeEnabled = false;
+    QColor shapeStroke = Qt::black;
+    int shapeStrokeWidth = 3;
+    int shapeStrokeAlign = 0;    // 0 inside, 1 center, 2 outside
+    int shapeRadius = 0;
+    int polygonSides = 5;
+    int starRatio = 100;
+    int lineWeight = 3;
+    int customShape = 0;
+    bool penRubberBand = true;   // Move tool: click picks the layer under the cursor (Ctrl flips it)
     bool moveShowTransform = false;
     int sampleRadius = 0;
 };
