@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "Video.h"
 #include <QJsonObject>
 #include "Actions.h"
 #include "FileFormats.h"
@@ -98,8 +99,13 @@ QString openFilter()
     for (const QByteArray& f : QImageReader::supportedImageFormats())
         patterns << "*." + QString::fromLatin1(f);
     patterns << "*.psd" << "*.psb";
-    return QString("All Supported Images (%1);;Photoshop (*.psd *.psb);;PNG (*.png);;JPEG (*.jpg *.jpeg);;All Files (*)")
-        .arg(patterns.join(' '));
+    QStringList video;
+    if (VideoIO::supported())
+        for (const QString& v : VideoIO::readableSuffixes())
+            video << "*." + v;
+    patterns << video;
+    return QString("All Supported Files (%1);;Photoshop (*.psd *.psb);;PNG (*.png);;JPEG (*.jpg *.jpeg);;%2All Files (*)")
+        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;");
 }
 } // namespace
 
@@ -474,6 +480,8 @@ void MainWindow::createMenus()
     m_recentMenu = file->addMenu("Open &Recent");
     file->addSeparator();
     docAction(file->addAction("Place Em&bedded…", this, [this] { placeEmbedded(); }));
+    QMenu* importMenu = file->addMenu("&Import");
+    importMenu->addAction("Video Frames to Layers…", this, [this] { importVideo(); });
     file->addSeparator();
     docAction(file->addAction("&Close", QKeySequence("Ctrl+W"), this, [this] { closeTab(m_tabs->currentIndex()); }));
     docAction(file->addAction("Close A&ll", QKeySequence("Alt+Ctrl+W"), this, [this] { closeAll(); }));
@@ -1059,6 +1067,10 @@ void MainWindow::addDocument(Document* doc, bool isNew)
         }
     });
     view->setPixelGridVisible(m_pixelGridAction->isChecked());
+    if (Video::has(doc)) {
+        m_timelineDock->show();
+        m_timelineDock->raise();
+    }
 
     connect(view, &CanvasView::zoomChanged, this, [this, view] {
         updateTabTitle(view);

@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "Video.h"
 
 #include "Animation.h"
 #include "GifWriter.h"
@@ -70,6 +71,23 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
         doc = Psd::read(path, errorMessage, parent);
     } else if (suffix == "gif" && (doc = Anim::loadAnimatedGif(path, errorMessage, parent))) {
         // animated GIF: one layer and one Timeline frame per GIF frame
+    } else if (VideoIO::readableSuffixes().contains(suffix)) {
+        // video: a video layer on a video timeline
+        std::vector<QImage> frames;
+        double fps = 30;
+        if (!VideoIO::read(path, 900, 0, &frames, &fps, errorMessage))
+            return nullptr;
+        doc = new Document(frames.front(), parent);
+        Layer* bg = doc->m_root->children.front().get();
+        Video::addVideoLayer(doc, QFileInfo(path).completeBaseName(), frames, fps);
+        doc->m_root->takeChild(bg);
+        doc->setActiveLayer(doc->m_root->children.back().get());
+        QJsonObject anim = *doc->m_root->anim;
+        QJsonObject video = anim.value("video").toObject();
+        video["dur"] = double(frames.size()) / fps;
+        anim["video"] = video;
+        doc->m_root->anim = std::make_shared<const QJsonObject>(anim);
+        Video::apply(doc);
     } else {
         QImageReader reader(path);
         reader.setAutoTransform(true); // respect camera EXIF orientation

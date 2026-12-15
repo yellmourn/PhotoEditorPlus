@@ -6,6 +6,7 @@
 #include <QImageReader>
 #include "Liquify.h"
 #include "Puppet.h"
+#include "Video.h"
 #include "tools/TextTool.h"
 #include <QKeyEvent>
 #include <QDir>
@@ -1403,6 +1404,75 @@ int main(int argc, char* argv[])
         CHECK(back && Channels::setup(back).mode == ColorMode::Duotone && Channels::setup(back).inks.size() == 2);
         if (back) {
             CHECK(Channels::setup(back).inks[1].color == QColor(255, 128, 0));
+            delete back;
+        }
+        delete doc;
+    }
+
+    // Video timeline: clips show at their times, fades, video layers, split, undo and PSD.
+    {
+        QTemporaryDir tmp;
+        Document* doc = Document::createBlank(32, 16, Qt::white, 72, "vid", nullptr);
+        Video::create(doc);
+        CHECK(Video::has(doc) && Video::frameCount(doc) == 150);
+        Layer* red = doc->addLayer("Red");
+        red->image = QImage(32, 16, QImage::Format_ARGB32_Premultiplied);
+        red->image.fill(Qt::red);
+        doc->commit("red");
+        Video::Clip c;
+        c.start = 1;
+        c.length = 1;
+        c.fadeIn = 0.5;
+        Video::setClip(doc, doc->activeLayer(), c);
+        Video::setTime(doc, 0.5);
+        CHECK(qRed(doc->image().pixel(5, 5)) == 255 && qGreen(doc->image().pixel(5, 5)) == 255);
+        Video::setTime(doc, 1.5);
+        CHECK(qRgb(255, 0, 0) == (doc->image().pixel(5, 5) | 0xff000000));
+        Video::setTime(doc, 1.3); // 60% into the fade in
+        CHECK(std::abs(qGreen(doc->image().pixel(5, 5)) - 102) < 4);
+        // A video layer: three frames at 10 fps starting at 0.
+        Video::setTime(doc, 0);
+        std::vector<QImage> frames;
+        for (QColor col : {QColor(Qt::blue), QColor(Qt::green), QColor(Qt::black)}) {
+            QImage f(32, 16, QImage::Format_ARGB32_Premultiplied);
+            f.fill(col);
+            frames.push_back(f);
+        }
+        Layer* v = Video::addVideoLayer(doc, "clip", frames, 10);
+        CHECK(v && v->isGroup && v->children.size() == 3 && Video::clip(doc, v).sequence);
+        CHECK(std::abs(Video::fps(doc) - 30) < 1e-9); // the timeline keeps its own frame rate
+        Video::setTime(doc, 0.0);
+        CHECK(doc->image().pixel(5, 5) == qRgb(0, 0, 255));
+        Video::setTime(doc, 0.1);
+        CHECK(doc->image().pixel(5, 5) == qRgb(0, 255, 0));
+        Video::setTime(doc, 0.2);
+        CHECK(doc->image().pixel(5, 5) == qRgb(0, 0, 0));
+        Video::setTime(doc, 0.4); // after the video: the white background again
+        CHECK(doc->image().pixel(5, 5) == qRgb(255, 255, 255));
+        // Split at 0.1: the copy starts on the second frame.
+        const size_t before = doc->root()->children.size();
+        CHECK(Video::splitAt(doc, doc->findLayer(v->id()), 0.1));
+        CHECK(doc->root()->children.size() == before + 1);
+        Layer* second = doc->activeLayer();
+        CHECK(std::abs(Video::clip(doc, second).start - 0.1) < 1e-9 && std::abs(Video::clip(doc, second).inPoint - 0.1) < 1e-9);
+        Video::setTime(doc, 0.2);
+        CHECK(doc->image().pixel(5, 5) == qRgb(0, 0, 0));
+        doc->undo();
+        CHECK(doc->root()->children.size() == before);
+        Video::apply(doc);
+        CHECK(doc->image().pixel(5, 5) == qRgb(0, 0, 0));
+        const std::vector<QImage> out = Video::render(doc, 0, 2);
+        CHECK(out.size() == 3 && out[0].pixel(5, 5) == qRgb(0, 0, 255));
+        // Saved and opened again: clips come back on the new layers.
+        const QString psd = tmp.filePath("vid.psd");
+        QString err;
+        CHECK(doc->save(psd, 90, &err, true));
+        Document* back = Document::load(psd, &err, nullptr);
+        CHECK(back && Video::has(back));
+        if (back) {
+            Layer* r2 = nullptr;
+            ImageOps::forEachLayer(back->root(), [&](Layer* l) { if (l->name == "Red") r2 = l; });
+            CHECK(r2 && std::abs(Video::clip(back, r2).start - 1) < 1e-9 && std::abs(Video::clip(back, r2).fadeIn - 0.5) < 1e-9);
             delete back;
         }
         delete doc;

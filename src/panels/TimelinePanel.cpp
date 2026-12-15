@@ -2,6 +2,8 @@
 
 #include "Animation.h"
 #include "Document.h"
+#include "Video.h"
+#include "panels/VideoTimeline.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -17,6 +19,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTimer>
@@ -101,14 +104,23 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     m_stack = new QStackedWidget(this);
     auto* empty = new QWidget(this);
     auto* el = new QVBoxLayout(empty);
+    m_createVideo = new QPushButton("Create Video Timeline", empty);
+    m_createVideo->setToolTip("Every layer becomes a clip on a time line: move and trim clips, add fades, import video "
+                              "and render the result as MP4, GIF or PNG pictures.");
     m_create = new QPushButton("Create Frame Animation", empty);
     m_create->setToolTip("Start an animation: each frame remembers which layers are visible, where they are and their opacity.");
-    auto* hint = new QLabel("Make one layer per picture, then use frames to show them one after another.\n"
-                            "Opening an animated GIF brings its frames in automatically.", empty);
+    auto* hint = new QLabel("Video timeline: each layer is a clip you can move, trim and fade.\n"
+                            "Frame animation: make one layer per picture, then show them one after another.\n"
+                            "Opening an animated GIF or a video brings its frames in automatically.", empty);
     hint->setStyleSheet("color: #999;");
     hint->setAlignment(Qt::AlignCenter);
     el->addStretch();
-    el->addWidget(m_create, 0, Qt::AlignCenter);
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    buttons->addWidget(m_createVideo);
+    buttons->addWidget(m_create);
+    buttons->addStretch();
+    el->addLayout(buttons);
     el->addWidget(hint);
     el->addStretch();
     m_stack->addWidget(empty);
@@ -129,6 +141,8 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     m_list->setStyleSheet("QListWidget { background: #262626; border: none; } QListWidget::item { color: #ccc; }"
                           "QListWidget::item:selected { background: #3d5a80; }");
     m_stack->addWidget(m_list);
+    m_video = new VideoTimeline(this);
+    m_stack->addWidget(m_video);
 
     auto mk = [this](const QString& text, const QString& tip) {
         auto* b = new QToolButton(this);
@@ -150,6 +164,19 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     m_menu = mk("☰", "Timeline menu");
     m_menu->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(m_menu);
+    menu->addAction("Create Video Timeline", this, [this] {
+        if (!m_doc)
+            return;
+        stop();
+        if (Anim::has(m_doc)
+            && QMessageBox::question(this, "Timeline", "Replace the frame animation with a video timeline?") != QMessageBox::Yes)
+            return;
+        Video::create(m_doc);
+    });
+    menu->addAction("Import Video…", this, [this] { emit importVideoRequested(); });
+    menu->addAction("Render Video…", this, [this] { emit renderVideoRequested(); });
+    menu->addAction("Delete Timeline", this, [this] { if (m_doc) { stop(); Video::remove(m_doc); } });
+    menu->addSeparator();
     menu->addAction("New Frame", this, [this] { if (m_doc) Anim::newFrame(m_doc); });
     menu->addAction("Delete Frames", this, [this] { if (m_doc) Anim::deleteFrames(m_doc, selectedFrames()); });
     menu->addAction("Delete Animation", this, [this] { if (m_doc) { stop(); Anim::remove(m_doc); } });
@@ -168,6 +195,18 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     for (QToolButton* b : {m_first, m_prev, m_play, m_next})
         bottom->addWidget(b);
     bottom->addWidget(m_tween);
+    m_fps = new QComboBox(this);
+    m_fps->addItems({"12 fps", "15 fps", "23.976 fps", "24 fps", "25 fps", "29.97 fps", "30 fps", "50 fps", "60 fps"});
+    m_fps->setToolTip("Frame rate of the timeline");
+    m_duration = mk("Duration…", "How long the timeline is");
+    m_zoom = new QSlider(Qt::Horizontal, this);
+    m_zoom->setRange(0, 60);
+    m_zoom->setFixedWidth(110);
+    m_zoom->setToolTip("Zoom the timeline (Ctrl+scroll also zooms)");
+    bottom->addSpacing(8);
+    bottom->addWidget(m_fps);
+    bottom->addWidget(m_duration);
+    bottom->addWidget(m_zoom);
     bottom->addStretch();
     bottom->addWidget(m_new);
     bottom->addWidget(m_delete);
@@ -186,6 +225,30 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     connect(m_thumbTimer, &QTimer::timeout, this, [this] { refreshCurrentThumb(); });
 
     connect(m_create, &QPushButton::clicked, this, [this] { if (m_doc) Anim::create(m_doc); });
+    connect(m_createVideo, &QPushButton::clicked, this, [this] { if (m_doc) Video::create(m_doc); });
+    m_videoTimer = new QTimer(this);
+    connect(m_videoTimer, &QTimer::timeout, this, [this] {
+        if (!m_doc || !Video::has(m_doc)) {
+            stop();
+            return;
+        }
+        videoStep(1);
+    });
+    connect(m_video, &VideoTimeline::timeScrubbed, this, [this] { m_videoTimer->stop(); m_play->setText("▶"); });
+    connect(m_fps, &QComboBox::activated, this, [this](int i) {
+        static const double rates[] = {12, 15, 23.976, 24, 25, 29.97, 30, 50, 60};
+        if (m_doc && Video::has(m_doc))
+            Video::setFps(m_doc, rates[std::clamp(i, 0, 8)]);
+    });
+    connect(m_duration, &QToolButton::clicked, this, [this] {
+        if (!m_doc || !Video::has(m_doc))
+            return;
+        bool ok = false;
+        const double s = QInputDialog::getDouble(this, "Timeline Duration", "Length (seconds):", Video::duration(m_doc), 0.1, 3600, 2, &ok);
+        if (ok)
+            Video::setDuration(m_doc, s);
+    });
+    connect(m_zoom, &QSlider::valueChanged, this, [this](int v) { m_video->setZoom(std::pow(2.0, v / 10.0)); });
     connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem* it) {
         if (!m_doc || m_updating || m_timer->isActive())
             return;
@@ -217,10 +280,34 @@ TimelinePanel::TimelinePanel(QWidget* parent)
         }
         Anim::setLoops(m_doc, n);
     });
-    connect(m_first, &QToolButton::clicked, this, [this] { step(0); });
-    connect(m_prev, &QToolButton::clicked, this, [this] { if (m_doc) step(Anim::current(m_doc) - 1); });
-    connect(m_next, &QToolButton::clicked, this, [this] { if (m_doc) step(Anim::current(m_doc) + 1); });
-    connect(m_play, &QToolButton::clicked, this, [this] { togglePlay(); });
+    connect(m_first, &QToolButton::clicked, this, [this] {
+        if (m_doc && Video::has(m_doc)) {
+            m_videoTimer->stop();
+            m_play->setText("▶");
+            Video::setTime(m_doc, 0);
+            m_video->update();
+            return;
+        }
+        step(0);
+    });
+    connect(m_prev, &QToolButton::clicked, this, [this] {
+        if (m_doc && Video::has(m_doc))
+            videoStep(-1);
+        else if (m_doc)
+            step(Anim::current(m_doc) - 1);
+    });
+    connect(m_next, &QToolButton::clicked, this, [this] {
+        if (m_doc && Video::has(m_doc))
+            videoStep(1);
+        else if (m_doc)
+            step(Anim::current(m_doc) + 1);
+    });
+    connect(m_play, &QToolButton::clicked, this, [this] {
+        if (m_doc && Video::has(m_doc))
+            toggleVideoPlay();
+        else
+            togglePlay();
+    });
     connect(m_tween, &QToolButton::clicked, this, [this] { tweenDialog(); });
     connect(m_new, &QToolButton::clicked, this, [this] { if (m_doc) Anim::newFrame(m_doc); });
     connect(m_delete, &QToolButton::clicked, this, [this] { if (m_doc) Anim::deleteFrames(m_doc, selectedFrames()); });
@@ -260,18 +347,53 @@ void TimelinePanel::setDocument(Document* doc)
         connect(m_doc, &Document::historyChanged, this, [this] {
             if (m_timer->isActive())
                 stop();
+            if (m_doc && Video::has(m_doc))
+                Video::apply(m_doc); // undo rebuilds the layers: show the playhead time again
             rebuild();
         });
+        connect(m_doc, &Document::layersChanged, m_video, qOverload<>(&QWidget::update));
+        connect(m_doc, &Document::activeLayerChanged, m_video, qOverload<>(&QWidget::update));
+        Video::apply(m_doc);
         connect(m_doc, &Document::imageChanged, this, [this] {
             if (!m_timer->isActive())
                 m_thumbTimer->start();
         });
     }
+    m_video->setDocument(m_doc);
     rebuild();
+}
+
+void TimelinePanel::videoStep(int frames)
+{
+    if (!m_doc || !Video::has(m_doc))
+        return;
+    const double fps = Video::fps(m_doc);
+    double t = Video::time(m_doc) + frames / fps;
+    if (m_videoTimer->isActive() && t > Video::duration(m_doc) - 0.5 / fps)
+        t = 0; // playback loops
+    Video::setTime(m_doc, std::clamp(t, 0.0, Video::duration(m_doc)));
+    m_video->update();
+}
+
+void TimelinePanel::toggleVideoPlay()
+{
+    if (m_videoTimer->isActive()) {
+        m_videoTimer->stop();
+        m_play->setText("▶");
+        m_play->setToolTip("Play");
+        return;
+    }
+    m_videoTimer->start(std::max(8, int(std::lround(1000.0 / Video::fps(m_doc)))));
+    m_play->setText("■");
+    m_play->setToolTip("Stop");
 }
 
 void TimelinePanel::stop()
 {
+    if (m_videoTimer && m_videoTimer->isActive()) {
+        m_videoTimer->stop();
+        m_play->setText("▶");
+    }
     if (!m_timer->isActive() && m_playFrame < 0)
         return;
     m_timer->stop();
@@ -322,10 +444,27 @@ void TimelinePanel::rebuild()
 {
     m_updating = true;
     const bool has = m_doc && Anim::has(m_doc);
-    m_stack->setCurrentIndex(has ? 1 : 0);
+    const bool video = m_doc && Video::has(m_doc);
+    m_stack->setCurrentIndex(video ? 2 : has ? 1 : 0);
     m_create->setEnabled(m_doc);
+    m_createVideo->setEnabled(m_doc);
     for (QWidget* w : std::initializer_list<QWidget*>{m_loops, m_first, m_prev, m_play, m_next, m_tween, m_new, m_delete})
-        w->setEnabled(has);
+        w->setEnabled(has || video);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_loops, m_tween, m_new, m_delete})
+        w->setVisible(!video);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_fps, m_duration, m_zoom})
+        w->setVisible(video);
+    if (video) {
+        static const double rates[] = {12, 15, 23.976, 24, 25, 29.97, 30, 50, 60};
+        const double f = Video::fps(m_doc);
+        int best = 6;
+        for (int i = 0; i < 9; ++i)
+            if (std::abs(rates[i] - f) < std::abs(rates[best] - f))
+                best = i;
+        m_fps->setCurrentIndex(best);
+        m_duration->setText(QString("%1 s").arg(Video::duration(m_doc), 0, 'g', 4));
+        m_video->update();
+    }
     m_menu->setEnabled(m_doc);
     const std::vector<int> keepSel = selectedFrames();
     m_list->clear();

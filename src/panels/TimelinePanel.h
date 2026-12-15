@@ -5,6 +5,8 @@
 
 class Document;
 class QComboBox;
+class QSlider;
+class VideoTimeline;
 class QListWidget;
 class QPushButton;
 class QStackedWidget;
@@ -23,6 +25,8 @@ public:
 
 signals:
     void exportRequested();
+    void importVideoRequested();
+    void renderVideoRequested();
 
 private:
     void rebuild();
@@ -40,6 +44,14 @@ private:
     QComboBox* m_loops = nullptr;
     QToolButton *m_first = nullptr, *m_prev = nullptr, *m_play = nullptr, *m_next = nullptr, *m_tween = nullptr,
                 *m_new = nullptr, *m_delete = nullptr, *m_menu = nullptr;
+    QPushButton* m_createVideo = nullptr;
+    VideoTimeline* m_video = nullptr;
+    QComboBox* m_fps = nullptr;
+    QToolButton* m_duration = nullptr;
+    QSlider* m_zoom = nullptr;
+    QTimer* m_videoTimer = nullptr;
+    void videoStep(int frames);
+    void toggleVideoPlay();
     QTimer* m_timer = nullptr;
     QTimer* m_thumbTimer = nullptr;
     int m_playFrame = -1;

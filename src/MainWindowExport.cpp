@@ -231,6 +231,7 @@ void MainWindow::createExportMenu(QMenu* file)
     doc(exp->addAction("Layers to Files…", this, [this] { exportToFiles(2); }));
     exp->addSeparator();
     doc(exp->addAction("Save for &Web (Legacy)…", QKeySequence("Alt+Shift+Ctrl+S"), this, [this] { saveForWeb(); }));
+    doc(exp->addAction("&Render Video…", this, [this] { renderVideo(); }));
 }
 
 void MainWindow::createPrintMenu(QMenu* file)

@@ -241,6 +241,8 @@ private:
     void createExportMenu(QMenu* file);
     void createPrintMenu(QMenu* file);
     void quickExport();
+    void importVideo();
+    void renderVideo();
     void saveForWeb();
     void exportToFiles(int what); // 0 artboards, 1 layer comps, 2 layers
     void printDocument(bool oneCopy);

@@ -731,7 +731,7 @@ QJsonObject remapLayerIds(const QJsonObject& o, const QHash<QString, QString>& r
 {
     QJsonObject out;
     for (auto it = o.begin(); it != o.end(); ++it) {
-        if (it.key() == "layers" && it->isObject()) {
+        if ((it.key() == "layers" || it.key() == "clips") && it->isObject()) {
             QJsonObject m, src = it->toObject();
             for (auto j = src.begin(); j != src.end(); ++j)
                 if (remap.contains(j.key()))

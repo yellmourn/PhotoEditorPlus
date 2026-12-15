@@ -114,6 +114,9 @@ public:
     std::shared_ptr<const ChannelList> channels;      // root layer only: alpha channels (Channels panel)
     std::shared_ptr<const ColorSetup> colorSetup;     // root layer only: colour mode / depth / profile
     std::shared_ptr<const QJsonObject> anim;          // root layer only: frame animation (Timeline panel)
+    // Video timeline: how much of the layer shows at the playhead (0 hidden, <1 fading). Set by
+    // Video::apply, not saved and not part of the layer's own settings.
+    float timeOpacity = 1.f;
     // Prepared adjustment (built by the compositor before drawing; not part of the document).
     mutable std::shared_ptr<const Adjustments::Processor> adjProc;
     mutable const AdjustmentData* adjProcFor = nullptr;

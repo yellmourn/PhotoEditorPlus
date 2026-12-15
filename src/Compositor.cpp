@@ -236,7 +236,7 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
     std::fill(out.begin(), out.end(), Px{0, 0, 0, 0});
     if (layer.fill) {
         // Fill layers cover the whole canvas; the mask gives them their shape.
-        const float op = extraOpacity * (useOpacity ? layer.opacity / 255.f : 1.f) * (layer.fillOpacity / 255.f);
+        const float op = extraOpacity * (useOpacity ? (layer.opacity / 255.f * layer.timeOpacity) : 1.f) * (layer.fillOpacity / 255.f);
         const bool useMask = hasMask(layer);
         const FillData& f = *layer.fill;
         for (int y = 0; y < h; ++y)
@@ -253,7 +253,7 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
     const QRect area = layer.bounds().intersected(tile);
     if (area.isEmpty())
         return;
-    const float op = extraOpacity * (useOpacity ? layer.opacity / 255.f : 1.f) * (layer.fillOpacity / 255.f);
+    const float op = extraOpacity * (useOpacity ? (layer.opacity / 255.f * layer.timeOpacity) : 1.f) * (layer.fillOpacity / 255.f);
     const bool useMask = hasMask(layer);
     for (int y = area.top(); y <= area.bottom(); ++y) {
         const QRgb* line = reinterpret_cast<const QRgb*>(layer.image.constScanLine(y - layer.offset.y()));
@@ -279,7 +279,7 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
 
 void applyMaskAndOpacity(const Layer& layer, const QRect& tile, Buffer& buf, bool useOpacity = true)
 {
-    const float op = (useOpacity ? layer.opacity / 255.f : 1.f) * (layer.fillOpacity / 255.f);
+    const float op = (useOpacity ? (layer.opacity / 255.f * layer.timeOpacity) : 1.f) * (layer.fillOpacity / 255.f);
     const bool useMask = hasMask(layer);
     const int w = tile.width();
     for (size_t i = 0; i < buf.size(); ++i) {
@@ -300,7 +300,7 @@ void applyAdjustmentLayer(const Layer& layer, const QRect& tile, Buffer& dst, co
     const Adjustments::Processor* proc = layer.adjProc.get();
     if (!proc)
         return;
-    const float op = (layer.opacity / 255.f) * (layer.fillOpacity / 255.f);
+    const float op = ((layer.opacity / 255.f * layer.timeOpacity)) * (layer.fillOpacity / 255.f);
     const bool useMask = hasMask(layer);
     const BlendMode mode = layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend;
     const int w = tile.width();
@@ -400,10 +400,10 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         const bool isClipped = layer.clipped && i > 0;
 
         if (!isClipped) {
-            baseVisible = layer.visible;
+            baseVisible = layer.visible && layer.timeOpacity > 0.f;
             clipBase.clear();
         }
-        if (!layer.visible || (isClipped && !baseVisible))
+        if (!layer.visible || layer.timeOpacity <= 0.f || (isClipped && !baseVisible))
             continue;
         if (layer.adjustment) {
             applyAdjustmentLayer(layer, tile, dst, isClipped ? &clipBase : nullptr);
@@ -426,7 +426,7 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         }
 
         const bool passThrough = layer.isGroup && !layer.isArtboard() && layer.blend == BlendMode::PassThrough
-                                 && layer.opacity == 255 && layer.fillOpacity == 255 && !hasMask(layer);
+                                 && layer.opacity == 255 && layer.timeOpacity >= 1.f && layer.fillOpacity == 255 && !hasMask(layer);
         if (passThrough && !isClipped) {
             // Children blend straight onto what's below.
             compositeChildren(layer, tile, dst);
@@ -440,7 +440,7 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         if (styled) {
             // Effects behind the layer (drop shadow, outer glow) blend straight onto what's below.
             Buffer fxBuf(n);
-            const float op = layer.opacity / 255.f;
+            const float op = (layer.opacity / 255.f * layer.timeOpacity);
             for (const auto& e : fx->effects) {
                 if (!e.behind)
                     continue;
