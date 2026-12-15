@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "ExtraFormats.h"
 #include "Video.h"
 #include "HighBit.h"
 
@@ -90,12 +91,24 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
         doc->m_root->anim = std::make_shared<const QJsonObject>(anim);
         Video::apply(doc);
     } else {
-        QImageReader reader(path);
-        reader.setAutoTransform(true); // respect camera EXIF orientation
-        const QImage img = reader.read();
+        QImage img;
+        QString why;
+        if (ExtraFormats::handles(suffix)) {
+            // TGA, DDS, BLP, camera RAW, HEIC/AVIF, JPEG XR, SVG
+            img = ExtraFormats::read(path, &why);
+        } else {
+            QImageReader reader(path);
+            reader.setAutoTransform(true); // respect camera EXIF orientation
+            img = reader.read();
+            if (img.isNull()) {
+                why = reader.errorString();
+                QString why2;
+                img = ExtraFormats::read(path, &why2); // e.g. Windows' own decoders
+            }
+        }
         if (img.isNull()) {
             if (errorMessage)
-                *errorMessage = reader.errorString();
+                *errorMessage = why;
             return nullptr;
         }
         doc = new Document(img, parent);

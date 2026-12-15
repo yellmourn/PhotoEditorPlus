@@ -1,0 +1,28 @@
+CODECS BUNDLED WITH PHOTOEDITORPLUS
+===================================
+
+These open-source libraries let PhotoEditorPlus open WebP, AVIF and HEIC pictures without
+installing extensions from the Microsoft Store. They are unmodified binaries, loaded at runtime.
+You may replace them with your own builds of the same libraries.
+
+libvips-42.dll  (WebP and AVIF)
+  From the "pyvips-binary" 8.18.8 package (https://github.com/kleisauke/pyvips-binary), built with
+  https://github.com/libvips/build-win64-mxe. libvips is LGPL-2.1-or-later; the build statically
+  includes, among others: GLib (LGPL-2.1+), libwebp (BSD-3-Clause), libaom AV1 decoder (BSD-2-Clause,
+  plus the AOMedia Patent License 1.0), libheif (LGPL-3.0), libjpeg-turbo, libpng, zlib, libtiff,
+  lcms2, librsvg, cairo, pango, harfbuzz, freetype and fontconfig, each under its own open-source
+  license. Full list and sources: https://github.com/libvips/build-win64-mxe
+  Source code: https://github.com/libvips/libvips
+
+libheif-*.dll, libde265-*.dll  (HEIC / HEIF)
+  From the "pi-heif" 1.4.0 package (https://github.com/bigcat88/pillow_heif).
+  libheif 1.18.1 - LGPL-3.0 - https://github.com/strukturag/libheif
+  libde265 1.0.15 - LGPL-3.0 - https://github.com/strukturag/libde265
+  Details: licenses/libheif-libde265-LICENSES.txt
+
+libstdc++-6-*.dll, libgcc_s_seh-1-*.dll, libwinpthread-1-*.dll
+  MinGW-w64 / GCC runtime libraries needed by libheif and libde265.
+  libstdc++ and libgcc: GPL-3.0 with the GCC Runtime Library Exception.
+  winpthreads: MIT / BSD-style (https://www.mingw-w64.org).
+
+Note: HEVC (used by HEIC) and AV1 may be covered by patents in some countries.

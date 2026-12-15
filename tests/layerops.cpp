@@ -50,6 +50,7 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include "PhotoMerge.h"
+#include "ExtraFormats.h"
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { QTextStream(stdout) << "FAIL line " << __LINE__ << ": " #cond "\n"; ++failures; } } while (0)
@@ -1670,6 +1671,30 @@ int main(int argc, char* argv[])
         CHECK(fm.size() == 2 && fm[0].size() == base.size());
         const QImage med = PhotoMerge::stack({dark, base, bright}, PhotoMerge::StackMode::Median);
         CHECK(med.size() == base.size() && qAbs(qRed(med.pixel(50, 50)) - qRed(base.pixel(50, 50))) <= 2);
+    }
+
+    {
+        // Extra formats: a 2x2 RLE TGA and a 4x4 DXT1 DDS decode to the expected colours.
+        QByteArray tga(18, 0);
+        tga[2] = 10; // RLE true colour
+        tga[12] = 2;
+        tga[14] = 2;
+        tga[16] = 32;
+        tga[17] = 0x28; // top-left, 8 alpha bits
+        tga.append(char(0x83)); // run of 4
+        tga.append(QByteArray::fromHex("ff0000ff")); // BGRA: blue
+        QString why;
+        const QImage t = ExtraFormats::decodeTga(tga, &why);
+        CHECK(t.size() == QSize(2, 2) && t.pixel(1, 1) == qRgb(0, 0, 255));
+        QByteArray dds(128, 0);
+        memcpy(dds.data(), "DDS ", 4);
+        dds[12] = 4; // height
+        dds[16] = 4; // width
+        dds[80] = 4; // fourcc flag
+        memcpy(dds.data() + 84, "DXT1", 4);
+        dds.append(QByteArray::fromHex("00f8000000000000")); // c0 = pure red, all indices 0
+        const QImage dd = ExtraFormats::decodeDds(dds, &why);
+        CHECK(dd.size() == QSize(4, 4) && dd.pixel(3, 3) == qRgb(255, 0, 0));
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

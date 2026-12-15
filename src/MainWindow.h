@@ -156,6 +156,7 @@ private:
     HomePage* m_home = nullptr;
     QList<QPointer<QWidget>> m_hiddenForHome;
     bool m_homeHiding = false;
+    int m_quietOpen = 0; // > 0 while batch tools open files (no Camera Raw window for RAW files)
     ToolBox* m_toolBox = nullptr;
     OptionsBar* m_optionsBar = nullptr;
 

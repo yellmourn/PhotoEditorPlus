@@ -1,5 +1,6 @@
 // Actions panel: recording and playing commands, and File > Automate > Batch.
 #include "MainWindow.h"
+#include "ExtraFormats.h"
 #include "HighBit.h"
 #include "Actions.h"
 #include "Adjustments.h"
@@ -277,7 +278,9 @@ void MainWindow::batchDialog()
         return;
     }
     QStringList files;
-    const QStringList filters = {"*.psd", "*.psb", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.webp"};
+    QStringList filters = {"*.psd", "*.psb", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.webp"};
+    for (const QString& e : ExtraFormats::readableSuffixes())
+        filters << "*." + e;
     QDirIterator it(srcEdit->text(), filters, QDir::Files,
                     subfolders->isChecked() ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
     while (it.hasNext())
@@ -298,6 +301,11 @@ void MainWindow::batchDialog()
     QProgressDialog progress("Processing images…", "Stop", 0, int(files.size()), this);
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(0);
+    ++m_quietOpen;
+    struct QuietGuard {
+        int& n;
+        ~QuietGuard() { --n; }
+    } quietGuard{m_quietOpen};
     for (int i = 0; i < files.size(); ++i) {
         progress.setValue(i);
         progress.setLabelText(QString("Processing %1 of %2: %3").arg(i + 1).arg(files.size()).arg(QFileInfo(files[i]).fileName()));

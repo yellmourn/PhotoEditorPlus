@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "ExtraFormats.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
@@ -103,13 +104,20 @@ QString openFilter()
     for (const QByteArray& f : QImageReader::supportedImageFormats())
         patterns << "*." + QString::fromLatin1(f);
     patterns << "*.psd" << "*.psb";
+    for (const QString& e : ExtraFormats::readableSuffixes())
+        if (!patterns.contains("*." + e))
+            patterns << "*." + e;
+    QStringList raw;
+    for (const QString& e : ExtraFormats::rawSuffixes())
+        raw << "*." + e;
     QStringList video;
     if (VideoIO::supported())
         for (const QString& v : VideoIO::readableSuffixes())
             video << "*." + v;
     patterns << video;
-    return QString("All Supported Files (%1);;Photoshop (*.psd *.psb);;PNG (*.png);;JPEG (*.jpg *.jpeg);;%2All Files (*)")
-        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;");
+    return QString("All Supported Files (%1);;Photoshop (*.psd *.psb);;PNG (*.png);;JPEG (*.jpg *.jpeg);;"
+                   "Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;%2All Files (*)")
+        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '));
 }
 } // namespace
 
@@ -1049,6 +1057,10 @@ bool MainWindow::openFile(const QString& path)
     }
     addDocument(doc, false);
     addRecentFile(abs);
+    if (ExtraFormats::isRaw(QFileInfo(path).suffix()) && m_quietOpen == 0 && !ActionManager::get().playing()) {
+        // Camera RAW files open in the Camera Raw window first, like the reference app.
+        runFilter("cameraRaw", true);
+    }
     if (!doc->loadWarnings().isEmpty())
         QMessageBox::information(this, "Open", QString("\"%1\" opened with some notes:\n\n• %2")
                                      .arg(doc->displayName(), doc->loadWarnings().join("\n• ")));

@@ -450,6 +450,11 @@ void MainWindow::imageProcessor()
     QProgressDialog progress("Processing images…", "Stop", 0, total, this);
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(0);
+    ++m_quietOpen;
+    struct QuietGuard {
+        int& n;
+        ~QuietGuard() { --n; }
+    } quietGuard{m_quietOpen};
     for (int i = 0; i < total; ++i) {
         progress.setValue(i);
         QApplication::processEvents();

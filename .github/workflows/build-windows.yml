@@ -57,6 +57,7 @@ jobs:
           Copy-Item build\PhotoEditorPlus.exe $out
           Copy-Item build\pep8bf.exe $out
           New-Item -ItemType Directory -Force -Path "$out\Plug-ins" | Out-Null
+          Copy-Item -Recurse codecs "$out\codecs"
           windeployqt --release --no-translations --no-compiler-runtime "$out\PhotoEditorPlus.exe"
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
