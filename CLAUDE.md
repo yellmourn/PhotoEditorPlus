@@ -34,3 +34,20 @@
   text. `TextTool::currentData` applies Move-tool offsets (rasterOffset). Tools that paint ask to rasterize
   (`ToolUtil::paintableLayer`). PSD: our data in a `pepT` JSON block; Photoshop `TySh` is parsed into editable text.
   While typing, `Tool::capturesKeyboard()` makes CanvasView take every shortcut.
+- Color (Step 10): `Channels` (modes, alpha channels, palettes, proofing), `panels/ChannelsPanel`, `dialogs/ModeDialogs`,
+  `MainWindowColor`. Ctrl+Y = Proof Colors (redo is Shift+Ctrl+Z only); Ctrl+2.. = channels.
+- Filters: one `Filters::Def` per filter (`Filters.cpp` built-ins, `FilterGallery.cpp` "Gallery/<group>" effects,
+  `FilterCorrections.cpp` lens correction/liquify/puppet). Helpers in `FilterUtil.h` (use `util::kPi`, never M_PI).
+  Menu wiring and `runFilter` (dialogs, smart filters, Last Filter, action recording) in `MainWindowFilters.cpp`.
+  Smart filters store `{id, name, params, enabled, opacity}` on `SmartObjectData::filters`. Alt+Ctrl+V = Vanishing Point.
+  `layerops` env: `PEP_FILTER_SHEET=<img>` writes every filter to /tmp/fs, `PEP_BENCH=1` times them.
+- .8bf plug-ins: `Plugins` scans the app's `Plug-ins` folder + Preferences folder through the Windows-only helper
+  `plughost/pep8bf.cpp` (no Qt, separate process, built only on Windows), registered via `Filters::registerExternal`
+  as ids "8bf:<category>/<name>", params {"data": base64 plug-in settings}. Untested with real plug-ins.
+- Actions: `ActionManager` (QSettings, JSON import/export), `panels/ActionsPanel`, `MainWindowActions.cpp`
+  (generic menu recorder, playback, File > Automate > Batch). Menu actions that record themselves set `pepSelfRecord`.
+- Animation: `Anim` (Animation.h) frames on `Layer::anim` of the root (undo covers it, PSD meta "anim"),
+  `panels/TimelinePanel` (bottom dock), animated GIF read via QImageReader, written by `GifWriter`.
+- Export/print (`MainWindowExport.cpp`): Quick Export, Save for Web (`dialogs/SaveForWebDialog`), artboards/layer comps/
+  layers to files, Print (Qt PrintSupport). `FileFormats` lists writable formats (PSB, Targa, PDF, ICO...). PSB writing
+  uses `t_writePsb` in PsdFormat (64-bit lengths, 32-bit RLE counts). kStateVersion is 10.

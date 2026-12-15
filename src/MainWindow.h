@@ -229,6 +229,12 @@ private:
     void playAction(int set, int action, int fromStep);
     void applyAdjustmentStep(int kind, const QJsonObject& params, bool dialog);
     void batchDialog();
+    void createExportMenu(QMenu* file);
+    void createPrintMenu(QMenu* file);
+    void quickExport();
+    void saveForWeb();
+    void exportToFiles(int what); // 0 artboards, 1 layer comps, 2 layers
+    void printDocument(bool oneCopy);
     class ActionsPanel* m_actions = nullptr;
     QDockWidget* m_actionsDock = nullptr;
     class TimelinePanel* m_timeline = nullptr;

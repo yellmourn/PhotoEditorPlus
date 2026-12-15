@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent PrintSupport)
 
 # Everything except main.cpp goes into one object library shared by the app and the dev tools.
 file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
@@ -16,7 +16,7 @@ list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(pepcore OBJECT ${PEP_ALL_SOURCES})
 target_include_directories(pepcore PUBLIC src)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(pepcore PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent)
+target_link_libraries(pepcore PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport)
 
 if(WIN32)
     set(PLATFORM_RESOURCES resources/app.rc)

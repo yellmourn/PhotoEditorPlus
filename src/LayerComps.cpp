@@ -1,5 +1,6 @@
 #include "LayerComps.h"
 
+#include "Compositor.h"
 #include "Document.h"
 #include "ImageOps.h"
 #include "Layer.h"
@@ -105,17 +106,14 @@ void remove(Document* doc, int index)
 
 int lastApplied(const Document* doc) { return doc->meta().value("lastComp").toInt(-1); }
 
-bool apply(Document* doc, int index)
+namespace {
+void applyTo(Layer* root, const QJsonObject& c)
 {
-    const QJsonArray a = comps(doc);
-    if (index < 0 || index >= a.size())
-        return false;
-    const QJsonObject c = a[index].toObject();
     const int flags = c.value("flags").toInt(7);
     const QJsonObject layers = c.value("layers").toObject();
     // Parents first, so a moved group doesn't move its children twice.
     std::vector<Layer*> all;
-    ImageOps::forEachLayer(doc->root(), [&](Layer* l) { all.push_back(l); });
+    ImageOps::forEachLayer(root, [&](Layer* l) { all.push_back(l); });
     for (Layer* l : all) {
         const QJsonObject s = layers.value(QString::number(l->id())).toObject();
         if (s.isEmpty())
@@ -136,10 +134,29 @@ bool apply(Document* doc, int index)
                 l->style.reset();
         }
     }
+}
+} // namespace
+
+bool apply(Document* doc, int index)
+{
+    const QJsonArray a = comps(doc);
+    if (index < 0 || index >= a.size())
+        return false;
+    applyTo(doc->root(), a[index].toObject());
     doc->meta()["lastComp"] = index;
     doc->refresh();
     doc->commit("Apply Layer Comp");
     return true;
+}
+
+QImage render(const Document* doc, int index)
+{
+    const QJsonArray a = comps(doc);
+    if (index < 0 || index >= a.size())
+        return {};
+    LayerPtr tree = doc->root()->shallowClone();
+    applyTo(tree.get(), a[index].toObject());
+    return Compositor::render(*tree, doc->size());
 }
 
 } // namespace LayerComps

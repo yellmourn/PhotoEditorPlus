@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QImage>
 #include <QJsonObject>
 #include <QString>
 
@@ -19,5 +20,6 @@ void setInfo(Document* doc, int index, const QString& name, const QString& comme
 void remove(Document* doc, int index);
 bool apply(Document* doc, int index);            // one undo step
 int lastApplied(const Document* doc);
+QImage render(const Document* doc, int index);   // the comp's look, without changing the document
 
 } // namespace LayerComps

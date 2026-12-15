@@ -25,6 +25,7 @@
 #include "Adjustments.h"
 #include <cstring>
 #include <QFile>
+#include <QFileInfo>
 #include "SmartGuides.h"
 #include <algorithm>
 #include "tools/Tool.h"
@@ -1140,6 +1141,34 @@ int main(int argc, char* argv[])
                         ++diff;
             CHECK(diff == 0);
         }
+        delete doc;
+    }
+
+    // More formats: PSB round trip, Targa, PDF.
+    {
+        QTemporaryDir tmp;
+        Document* doc = Document::createBlank(40, 30, Qt::white, 72, "fmt", nullptr);
+        QImage blk(10, 10, QImage::Format_ARGB32_Premultiplied);
+        blk.fill(Qt::blue);
+        doc->insertLayer(Layer::createPixelLayer("Blue", blk, QPoint(5, 5)));
+        doc->commit("blue");
+        QString err;
+        const QString psb = tmp.filePath("t.psb");
+        CHECK(doc->save(psb, 90, &err, true));
+        Document* back = Document::load(psb, &err, nullptr);
+        CHECK(back && back->root()->children.size() == 2);
+        if (back) {
+            CHECK(back->image().pixel(8, 8) == qRgb(0, 0, 255));
+            CHECK(back->image().pixel(30, 20) == qRgb(255, 255, 255));
+            delete back;
+        }
+        const QString tga = tmp.filePath("t.tga");
+        CHECK(doc->save(tga, 90, &err, true));
+        const QImage t(tga);
+        CHECK(!t.isNull() && t.pixel(8, 8) == qRgb(0, 0, 255) && t.pixel(30, 20) == qRgb(255, 255, 255));
+        const QString pdf = tmp.filePath("t.pdf");
+        CHECK(doc->save(pdf, 90, &err, true));
+        CHECK(QFileInfo(pdf).size() > 500);
         delete doc;
     }
 

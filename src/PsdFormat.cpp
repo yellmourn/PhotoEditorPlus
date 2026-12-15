@@ -1097,6 +1097,8 @@ public:
     void zeros(int n) { data.append(QByteArray(n, '\0')); }
     int pos() const { return int(data.size()); }
     void patch32(int at, quint32 v) { qToBigEndian<quint32>(v, reinterpret_cast<uchar*>(data.data() + at)); }
+    void patch64(int at, quint64 v) { qToBigEndian<quint64>(v, reinterpret_cast<uchar*>(data.data() + at)); }
+    void u64(quint64 v) { u32(quint32(v >> 32)); u32(quint32(v & 0xffffffffu)); }
     void padTo(int multiple, int from = 0)
     {
         while ((pos() - from) % multiple)
@@ -1131,15 +1133,17 @@ void packBits(const uchar* src, int len, QByteArray& out)
     }
 }
 
+thread_local bool t_writePsb = false; // writing the large document format (.psb)
+
 // Encodes a w*h plane with RLE. rowCounts receives the byte count of each row.
-QByteArray rlePlane(const std::vector<uchar>& plane, int w, int h, std::vector<quint16>& rowCounts)
+QByteArray rlePlane(const std::vector<uchar>& plane, int w, int h, std::vector<quint32>& rowCounts)
 {
     QByteArray out;
     rowCounts.resize(size_t(h));
     for (int y = 0; y < h; ++y) {
         const int before = int(out.size());
         packBits(plane.data() + size_t(y) * w, w, out);
-        rowCounts[size_t(y)] = quint16(out.size() - before);
+        rowCounts[size_t(y)] = quint32(out.size() - before);
     }
     return out;
 }
@@ -1149,10 +1153,10 @@ QByteArray encodeLayerChannel(const std::vector<uchar>& plane, int w, int h)
     Writer cw;
     cw.u16(1); // RLE
     if (w > 0 && h > 0) {
-        std::vector<quint16> counts;
+        std::vector<quint32> counts;
         const QByteArray body = rlePlane(plane, w, h, counts);
-        for (quint16 c : counts)
-            cw.u16(c);
+        for (quint32 c : counts)
+            t_writePsb ? cw.u32(c) : cw.u16(int(c));
         cw.raw(body);
     }
     return cw.data;
@@ -1398,7 +1402,10 @@ void writeTaggedBlock(Writer& w, const char* key, const QByteArray& payload)
     QByteArray p = payload;
     while (p.size() % 4)
         p.append('\0');
-    w.u32(quint32(p.size()));
+    if (t_writePsb && isBigKey(QByteArray(key, 4)))
+        w.u64(quint64(p.size()));
+    else
+        w.u32(quint32(p.size()));
     w.raw(p);
 }
 
@@ -1843,11 +1850,13 @@ QImage readThumbnail(const QString& path)
 
 bool write(const Document& doc, const QString& path, QString* errorMessage)
 {
-    if (doc.width() > 30000 || doc.height() > 30000) {
+    const bool psb = QFileInfo(path).suffix().compare("psb", Qt::CaseInsensitive) == 0;
+    if (!psb && (doc.width() > 30000 || doc.height() > 30000)) {
         if (errorMessage)
-            *errorMessage = "Images larger than 30,000 pixels on a side can't be saved as .psd.";
+            *errorMessage = "Images larger than 30,000 pixels on a side can't be saved as .psd. Save as Large Document Format (.psb) instead.";
         return false;
     }
+    t_writePsb = psb;
 
     const QImage composite = doc.image().convertToFormat(QImage::Format_ARGB32);
     const ColorSetup& cs = Channels::setup(&doc);
@@ -1873,7 +1882,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     Writer w;
     // Header
     w.raw("8BPS", 4);
-    w.u16(1);
+    w.u16(psb ? 2 : 1);
     w.zeros(6);
     w.u16(nChannels);
     w.u32(quint32(doc.height()));
@@ -1979,9 +1988,9 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         collectLayers(*doc.root(), layers);
 
     const int lmLenAt = w.pos();
-    w.u32(0);
+    psb ? w.u64(0) : w.u32(0);
     const int liLenAt = w.pos();
-    w.u32(0);
+    psb ? w.u64(0) : w.u32(0);
     const int liStart = w.pos();
     w.i16(alpha ? -int(layers.size()) : int(layers.size()));
 
@@ -1994,7 +2003,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         w.u16(int(L.channels.size()));
         for (const auto& [id, data] : L.channels) {
             w.i16(id);
-            w.u32(quint32(data.size()));
+            psb ? w.u64(quint64(data.size())) : w.u32(quint32(data.size()));
         }
         w.raw("8BIM", 4);
         w.raw(L.blendKey.leftJustified(4, ' ', true));
@@ -2078,13 +2087,18 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         for (const auto& ch : L.channels)
             w.raw(ch.second);
     w.padTo(2, liStart);
-    w.patch32(liLenAt, quint32(w.pos() - liStart));
     w.u32(0); // global mask info
-    w.patch32(lmLenAt, quint32(w.pos() - lmLenAt - 4));
+    if (psb) {
+        w.patch64(liLenAt, quint64(liStart <= 0 ? 0 : w.pos() - 4 - liStart));
+        w.patch64(lmLenAt, quint64(w.pos() - lmLenAt - 8));
+    } else {
+        w.patch32(liLenAt, quint32(w.pos() - 4 - liStart));
+        w.patch32(lmLenAt, quint32(w.pos() - lmLenAt - 4));
+    }
     if (!layered) {
         // Indexed and bitmap files have no layer section.
         w.data.truncate(lmLenAt);
-        w.u32(0);
+        psb ? w.u64(0) : w.u32(0);
     }
 
     // Flattened image (colours matted against white where transparent), then the alpha channels.
@@ -2157,12 +2171,12 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         }
         w.u16(1); // RLE
         std::vector<QByteArray> bodies;
-        std::vector<std::vector<quint16>> counts(static_cast<size_t>(nChannels));
+        std::vector<std::vector<quint32>> counts(static_cast<size_t>(nChannels));
         for (int c = 0; c < nChannels; ++c)
             bodies.push_back(rlePlane(planes[size_t(c)], rowBytes, height, counts[size_t(c)]));
         for (int c = 0; c < nChannels; ++c)
-            for (quint16 n : counts[size_t(c)])
-                w.u16(n);
+            for (quint32 n : counts[size_t(c)])
+                psb ? w.u32(n) : w.u16(int(n));
         for (const QByteArray& b : bodies)
             w.raw(b);
     }

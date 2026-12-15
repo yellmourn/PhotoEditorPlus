@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "FileFormats.h"
 #include "Channels.h"
 #include "LayerAlign.h"
 
@@ -445,10 +446,14 @@ void MainWindow::createMenus()
     file->addSeparator();
     docAction(file->addAction("&Save", QKeySequence::Save, this, [this] { saveDocument(currentView()); }));
     docAction(file->addAction("Save &As…", QKeySequence("Shift+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), false); }));
-    docAction(file->addAction("&Export As…", QKeySequence("Alt+Shift+Ctrl+W"), this, [this] { saveDocumentAs(currentView(), true); }));
+    docAction(file->addAction("Save a Cop&y…", QKeySequence("Alt+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), true); }));
+    file->addSeparator();
+    createExportMenu(file);
     file->addSeparator();
     QMenu* automate = file->addMenu("A&utomate");
     automate->addAction("&Batch…", this, &MainWindow::batchDialog);
+    file->addSeparator();
+    createPrintMenu(file);
     file->addSeparator();
     file->addAction("E&xit", QKeySequence("Ctrl+Q"), this, &QWidget::close);
 
@@ -1021,9 +1026,9 @@ bool MainWindow::saveDocument(CanvasView* view)
     if (doc->isUntitled())
         return saveDocumentAs(view, false);
     const QString suffix = QFileInfo(doc->filePath()).suffix().toLower();
-    const bool writable = suffix == "psd" || QImageWriter::supportedImageFormats().contains(suffix.toLatin1());
+    const bool writable = FileFormats::canWrite(suffix);
     // Saving layers over a flat file would lose them: ask where to save instead.
-    if (!writable || (suffix != "psd" && doc->layerCount() > 1))
+    if (!writable || (!FileFormats::keepsLayers(suffix) && doc->layerCount() > 1))
         return saveDocumentAs(view, false);
     int quality = 92;
     if (suffix == "jpg" || suffix == "jpeg")
@@ -1054,27 +1059,22 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
         : doc->filePath();
     base = QFileInfo(base).path() + "/" + QFileInfo(base).completeBaseName();
 
-    const QString psdFilter = "Photoshop (*.psd)";
-    const QString pngFilter = "PNG (*.png)";
-    const QString jpgFilter = "JPEG (*.jpg *.jpeg)";
-    const QString bmpFilter = "BMP (*.bmp)";
-    const QString tifFilter = "TIFF (*.tif *.tiff)";
-    const QString webpFilter = "WebP (*.webp)";
-    const QString gifFilter = "GIF (*.gif)";
-    QStringList filters = {psdFilter, pngFilter, jpgFilter, gifFilter, bmpFilter};
-    if (QImageWriter::supportedImageFormats().contains("tiff"))
-        filters << tifFilter;
-    if (QImageWriter::supportedImageFormats().contains("webp"))
-        filters << webpFilter;
-    auto extFor = [&](const QString& f) {
-        return f == psdFilter ? ".psd" : f == jpgFilter ? ".jpg" : f == bmpFilter ? ".bmp"
-             : f == tifFilter ? ".tif" : f == webpFilter ? ".webp" : f == gifFilter ? ".gif" : ".png";
+    QStringList filters;
+    for (const FileFormats::Format& f : FileFormats::writable())
+        filters << f.filter();
+    const QString psdFilter = FileFormats::bySuffix("psd")->filter();
+    const QString pngFilter = FileFormats::bySuffix("png")->filter();
+    auto extFor = [](const QString& f) {
+        const FileFormats::Format* fmt = FileFormats::byFilter(f);
+        return "." + (fmt ? fmt->ext : QString("png"));
     };
 
     QString selected;
     if (asCopy)
         selected = s.value("lastExportFilter", pngFilter).toString();
-    else if (doc->layerCount() > 1 || doc->isPsd())
+    else if (doc->isPsd())
+        selected = FileFormats::bySuffix(QFileInfo(doc->filePath()).suffix())->filter();
+    else if (doc->layerCount() > 1)
         selected = psdFilter;
     else
         selected = doc->hasAlpha() ? pngFilter : s.value("lastSaveFilter", pngFilter).toString();
@@ -1091,7 +1091,7 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
     s.setValue(asCopy ? "lastExportFilter" : "lastSaveFilter", selected);
 
     const QString suffix = QFileInfo(path).suffix().toLower();
-    if (suffix != "psd" && doc->layerCount() > 1 && !asCopy) {
+    if (!FileFormats::keepsLayers(suffix) && doc->layerCount() > 1 && !asCopy) {
         const auto answer = QMessageBox::question(this, "Save As",
             "This format can't store layers, so the saved file will be flattened into one image.\n\n"
             "Your layers stay intact here, but to keep them in a file, save as Photoshop (.psd).\n\nContinue?",

@@ -2,6 +2,7 @@
 
 #include "Animation.h"
 #include "GifWriter.h"
+#include "FileFormats.h"
 #include "Preferences.h"
 
 #include "Channels.h"
@@ -99,7 +100,7 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
     const QString suffix = QFileInfo(path).suffix().toLower();
     bool ok = false;
 
-    if (suffix == "psd") {
+    if (suffix == "psd" || suffix == "psb") {
         ok = Psd::write(*this, path, errorMessage);
     } else if (suffix == "gif") {
         // Every Timeline frame when there is an animation.
@@ -108,6 +109,10 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         Gif::Options opt;
         opt.loops = Anim::loops(this);
         ok = Gif::write(path, frames, delays, opt, errorMessage);
+    } else if (suffix == "tga") {
+        ok = FileFormats::writeTga(m_composite, path, errorMessage);
+    } else if (suffix == "pdf") {
+        ok = FileFormats::writePdf(m_composite, m_dpi, path, errorMessage);
     } else {
         QImageWriter writer(path);
         QImage out;
@@ -134,6 +139,8 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         const int dpm = qRound(m_dpi / 0.0254);
         out.setDotsPerMeterX(dpm);
         out.setDotsPerMeterY(dpm);
+        if (suffix == "ico")
+            out = FileFormats::forIcon(out);
         ok = writer.write(out);
         if (!ok && errorMessage)
             *errorMessage = writer.errorString();
