@@ -21,6 +21,7 @@ public:
     void setToolIcon(const QString& iconPath, const QString& name);
     void refresh(); // re-read the settings (e.g. after [ or ] changed the brush size)
     void setTransformValues(double x, double y, double w, double h, double angle);
+    void setWarpState(bool warping, const TextWarp& preset);
     void setTypeState(const CharStyle& s, const ParaStyle& p, int antiAlias, bool editing);
 
 signals:
@@ -36,6 +37,8 @@ signals:
     void transformValuesEdited(double x, double y, double w, double h, double angle);
     void transformCommitRequested();
     void transformCancelRequested();
+    void warpToggled(bool on);
+    void warpPresetEdited(const TextWarp& w);
     void selectAndMaskRequested();
     void brushSettingsRequested();
     void typeCharEdited(int field, const QVariant& value);
@@ -75,6 +78,15 @@ private:
         CharStyle state;
     } m_type;
     class ScrubField* m_tf[5] = {};
+    QWidget* m_tfBox = nullptr;
+    QWidget* m_warpBox = nullptr;
+    class QToolButton* m_warpButton = nullptr;
+    class QComboBox* m_warpStyle = nullptr;
+    class QToolButton* m_warpVertical = nullptr;
+    class ScrubField* m_warpField[3] = {};
+    QLabel* m_tfHint = nullptr;
+    bool m_warpUpdating = false;
+    void emitWarpPreset();
 
     ToolSettings* m_settings;
     QLabel* m_toolIcon = nullptr;

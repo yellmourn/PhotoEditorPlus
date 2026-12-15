@@ -85,9 +85,11 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
     if (m_active)
         return true;
     Document* d = doc();
-    m_mode = mode;
+    m_mode = mode == Mode::Warp ? Mode::Free : mode;
     m_selectionOnly = selectionOnly;
     m_layer = nullptr;
+    m_hasSrcMesh = false;
+    m_preset = TextWarp();
     m_base = QImage();
     m_selectionBefore = d->hasSelection() ? d->selection() : QImage();
 
@@ -135,8 +137,15 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
             m_quadInitial = m_quad;
             m_ref = (m_quad[0] + m_quad[1] + m_quad[2] + m_quad[3]) / 4.0;
             m_lastDirty = QRect(l->offset, l->image.size());
+            m_hasSrcMesh = l->smart->mesh.size() == 16;
+            for (int i = 0; m_hasSrcMesh && i < 16; ++i)
+                m_srcMesh[size_t(i)] = l->smart->mesh[i];
             m_active = true;
             m_drag = None;
+            if (mode == Mode::Warp) {
+                setWarp(true);
+                return true;
+            }
             updateView();
             emit m_view->transformChanged();
             status("Transforming a smart object: its original pixels are kept, so you can scale it back up later. "
@@ -200,6 +209,10 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
     m_lastDirty = m_layer ? QRect(m_layer->offset, m_layer->image.size()) : QRect();
     m_active = true;
     m_drag = None;
+    if (mode == Mode::Warp) {
+        setWarp(true);
+        return true;
+    }
     updateView();
     emit m_view->transformChanged();
     status("Drag the handles to transform. Enter applies, Esc cancels. Ctrl+drag a corner to distort, Ctrl+Shift+drag a corner to skew just that point.");
@@ -218,13 +231,129 @@ QTransform TransformTool::localFrame(const QPolygonF& q) const
     return QTransform(u.x(), u.y(), v.x(), v.y(), q[0].x(), q[0].y());
 }
 
+QTransform TransformTool::srcToQuad(const QPolygonF& quad) const
+{
+    const QPolygonF srcPoly({QPointF(0, 0), QPointF(m_src.width(), 0), QPointF(m_src.width(), m_src.height()),
+                             QPointF(0, m_src.height())});
+    QTransform t;
+    QTransform::quadToQuad(srcPoly, quad, t);
+    return t;
+}
+
+QPointF TransformTool::warpMap(const QPointF& docPos) const
+{
+    const double u = m_srcRect.width() > 0 ? (docPos.x() - m_srcRect.left()) / m_srcRect.width() : 0;
+    const double v = m_srcRect.height() > 0 ? (docPos.y() - m_srcRect.top()) / m_srcRect.height() : 0;
+    return WarpMesh::eval(m_mesh, u, v);
+}
+
+bool TransformTool::setWarp(bool on)
+{
+    if (!m_active || on == (m_mode == Mode::Warp))
+        return true;
+    if (!on) {
+        // Back to the box only while the grid is untouched (otherwise the caller applies the warp first).
+        if (m_mesh != m_meshInitial)
+            return false;
+        m_mode = Mode::Free;
+        render(false);
+        updateView();
+        emit m_view->transformChanged();
+        return true;
+    }
+    if (m_layer && m_layer->text)
+        status("Warping turns type into pixels when applied. Use Type > Warp Text to keep it editable.");
+    m_mode = Mode::Warp;
+    m_mesh = m_hasSrcMesh ? WarpMesh::mapped(m_srcMesh, srcToQuad(m_quad)) : WarpMesh::fromQuad(m_quad);
+    m_meshInitial = m_mesh;
+    m_preset = TextWarp();
+    render(false);
+    updateView();
+    emit m_view->transformChanged();
+    if (!(m_layer && m_layer->text))
+        status("Warp: drag the grid, its points or the handles. Pick a style in the options bar. Enter applies, Esc cancels.");
+    return true;
+}
+
+void TransformTool::setWarpPreset(const TextWarp& w)
+{
+    if (!warping())
+        return;
+    m_preset = w;
+    m_mesh = WarpMesh::fromPreset(w, m_quad);
+    render(false);
+    updateView();
+    emit m_view->transformChanged();
+}
+
+int TransformTool::hitMeshPoint(const QPointF& vp) const
+{
+    int best = -1;
+    double bestD = kHandle + 4;
+    for (int i = 0; i < 16; ++i) {
+        const QPointF v = m_view->imageToView(m_mesh[size_t(i)]);
+        const double d = std::max(std::abs(v.x() - vp.x()), std::abs(v.y() - vp.y()));
+        // Corners win over the handles next to them.
+        const bool corner = i == 0 || i == 3 || i == 12 || i == 15;
+        if (d <= bestD - (corner ? 0.5 : 0)) {
+            bestD = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void TransformTool::paintWarpOverlay(QPainter& p)
+{
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setBrush(Qt::NoBrush);
+    auto toView = [this](const QPolygonF& poly) {
+        QPolygonF v;
+        for (const QPointF& q : poly)
+            v << m_view->imageToView(q);
+        return v;
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        p.setPen(pass ? QPen(QColor(255, 255, 255), 1) : QPen(QColor(0, 0, 0, 150), 3));
+        for (int k = 0; k <= 3; ++k) {
+            p.drawPolyline(toView(WarpMesh::isoLine(m_mesh, true, k / 3.0)));
+            p.drawPolyline(toView(WarpMesh::isoLine(m_mesh, false, k / 3.0)));
+        }
+    }
+    // Handle lines from each corner to its two neighbours on the edges.
+    static const int handles[4][3] = {{0, 1, 4}, {3, 2, 7}, {12, 13, 8}, {15, 14, 11}};
+    p.setPen(QPen(QColor(40, 120, 255), 1));
+    for (const auto& h : handles) {
+        const QPointF c = m_view->imageToView(m_mesh[size_t(h[0])]);
+        p.drawLine(c, m_view->imageToView(m_mesh[size_t(h[1])]));
+        p.drawLine(c, m_view->imageToView(m_mesh[size_t(h[2])]));
+    }
+    for (int i = 0; i < 16; ++i) {
+        const QPointF v = m_view->imageToView(m_mesh[size_t(i)]);
+        const bool corner = i == 0 || i == 3 || i == 12 || i == 15;
+        p.setPen(QPen(QColor(30, 30, 30), 1));
+        p.setBrush(corner ? QBrush(Qt::white) : QBrush(QColor(40, 120, 255)));
+        if (corner)
+            p.drawRect(QRectF(v.x() - kHandle, v.y() - kHandle, kHandle * 2, kHandle * 2));
+        else
+            p.drawEllipse(v, kHandle - 1, kHandle - 1);
+    }
+}
+
 void TransformTool::render(bool smooth)
 {
     if (!m_layer)
         return;
     Document* d = doc();
     const QRect baseRect = m_base.isNull() ? QRect() : QRect(m_layerOffsetBefore, m_base.size());
-    QRect out = m_quad.boundingRect().toAlignedRect().adjusted(-1, -1, 1, 1);
+    const bool meshed = m_mode == Mode::Warp || m_hasSrcMesh;
+    WarpMesh::Grid grid{};
+    QRectF shape = m_quad.boundingRect();
+    if (meshed) {
+        grid = m_mode == Mode::Warp ? m_mesh : WarpMesh::mapped(m_srcMesh, srcToQuad(m_quad));
+        shape = QPolygonF(QVector<QPointF>(grid.begin(), grid.end())).boundingRect();
+    }
+    QRect out = shape.toAlignedRect().adjusted(-1, -1, 1, 1);
     // Keep memory sane if a corner is dragged far away.
     const QRect limit = QRect(QPoint(0, 0), d->size()).adjusted(-d->width() * 2, -d->height() * 2, d->width() * 2, d->height() * 2);
     out = out.intersected(limit);
@@ -241,7 +370,12 @@ void TransformTool::render(bool smooth)
     const QPolygonF srcPoly({QPointF(0, 0), QPointF(m_src.width(), 0), QPointF(m_src.width(), m_src.height()),
                              QPointF(0, m_src.height())});
     QPolygonF dst = m_quad.translated(-out.topLeft());
-    if (QTransform::quadToQuad(srcPoly, dst, t)) {
+    if (meshed) {
+        QPoint off;
+        const QImage warped = WarpMesh::render(m_src, grid, out, &off, !smooth);
+        if (!warped.isNull())
+            p.drawImage(off - out.topLeft(), warped);
+    } else if (QTransform::quadToQuad(srcPoly, dst, t)) {
         p.setRenderHint(QPainter::SmoothPixmapTransform, smooth);
         p.setRenderHint(QPainter::Antialiasing, smooth);
         p.setTransform(t);
@@ -259,13 +393,17 @@ void TransformTool::commit()
     if (!m_active)
         return;
     Document* d = doc();
-    const bool changed = m_quad != m_quadInitial;
+    const bool warp = m_mode == Mode::Warp;
+    const bool changed = m_quad != m_quadInitial || (warp && m_mesh != m_meshInitial);
+    const char* stepName = warp ? "Warp" : "Free Transform";
     if (!changed) {
         cancel();
         return;
     }
     QImage newSelection;
-    if (!m_selectionBefore.isNull()) {
+    if (!m_selectionBefore.isNull() && warp) {
+        newSelection = WarpMesh::renderMask(m_selectionBefore, m_srcRect.toRect(), m_mesh, d->size());
+    } else if (!m_selectionBefore.isNull()) {
         // The selection follows the transformed pixels.
         QImage alpha(d->size(), QImage::Format_ARGB32_Premultiplied);
         alpha.fill(Qt::transparent);
@@ -297,19 +435,36 @@ void TransformTool::commit()
     }
     if (m_selectionOnly) {
         m_active = false;
-        d->setSelection(newSelection, "Transform Selection");
+        d->setSelection(newSelection, warp ? "Warp Selection" : "Transform Selection");
     } else if (m_layer && m_layer->smart) {
         m_active = false;
         auto data = std::make_shared<SmartObjectData>(*m_layer->smart);
         data->quad = m_quad;
+        if (warp) {
+            // Kept in the object's own pixels, so later transforms carry the warp along.
+            const QTransform inv = srcToQuad(m_quad).inverted();
+            data->mesh.clear();
+            for (const QPointF& pt : m_mesh)
+                data->mesh << inv.map(pt);
+        }
         SmartObjects::apply(m_layer, data, d->size());
         d->refresh(m_lastDirty.united(m_layer->bounds()).intersected(QRect(QPoint(0, 0), d->size())));
-        d->commit("Free Transform");
+        d->commit(stepName);
     } else {
         render(true);
         if (!newSelection.isNull())
-            d->setSelection(newSelection, "Free Transform", false);
+            d->setSelection(newSelection, stepName, false);
         m_active = false;
+        auto warpPath = [this](VectorPath& vp) {
+            for (SubPath& sp : vp.subs)
+                for (PathPoint& pt : sp.pts) {
+                    pt.p = warpMap(pt.p);
+                    pt.in = warpMap(pt.in);
+                    pt.out = warpMap(pt.out);
+                }
+        };
+        if (warp && m_layer && m_layer->text)
+            m_layer->text.reset(); // warped type becomes pixels
         if (m_layer && m_layer->text) {
             // Type stays editable when it is scaled, rotated or skewed; distortions rasterize it.
             QTransform t;
@@ -340,7 +495,10 @@ void TransformTool::commit()
                 // The path as it was when the transform started (the Move tool may have shifted it).
                 const QPoint delta = m_layerOffsetBefore - sd.rasterOffset;
                 sd.path.translate(delta);
-                sd.path.transform(QTransform::fromTranslate(-sr.left(), -sr.top()) * t);
+                if (warp)
+                    warpPath(sd.path);
+                else
+                    sd.path.transform(QTransform::fromTranslate(-sr.left(), -sr.top()) * t);
                 sd.kind = 0;
                 Shapes::render(m_layer, sd, d->size());
                 d->refresh();
@@ -355,12 +513,15 @@ void TransformTool::commit()
             const QPolygonF srcPoly({QPointF(0, 0), QPointF(sr.width(), 0), QPointF(sr.width(), sr.height()), QPointF(0, sr.height())});
             if (QTransform::quadToQuad(srcPoly, m_quad, t)) {
                 VectorPath vp = m_layer->vmask->path;
-                vp.transform(QTransform::fromTranslate(-sr.left(), -sr.top()) * t);
+                if (warp)
+                    warpPath(vp);
+                else
+                    vp.transform(QTransform::fromTranslate(-sr.left(), -sr.top()) * t);
                 m_layer->vmask = VectorMask::make(vp, m_layer->vmask->invert, m_layer->vmask->enabled);
                 d->refresh();
             }
         }
-        d->commit("Free Transform");
+        d->commit(stepName);
     }
     finish();
 }
@@ -402,6 +563,9 @@ void TransformTool::rotateBy(double degrees)
     for (QPointF& p : m_quad)
         p = rotateAround(p, c, qDegreesToRadians(degrees));
     m_ref = rotateAround(m_ref, c, qDegreesToRadians(degrees));
+    if (m_mode == Mode::Warp)
+        for (QPointF& p : m_mesh)
+            p = rotateAround(p, c, qDegreesToRadians(degrees));
     render(false);
     updateView();
     emit m_view->transformChanged();
@@ -416,6 +580,12 @@ void TransformTool::flip(bool horizontal)
         m_quad = QPolygonF({m_quad[1], m_quad[0], m_quad[3], m_quad[2]});
     else
         m_quad = QPolygonF({m_quad[3], m_quad[2], m_quad[1], m_quad[0]});
+    if (m_mode == Mode::Warp) {
+        const WarpMesh::Grid g = m_mesh;
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 4; ++i)
+                m_mesh[size_t(j * 4 + i)] = horizontal ? g[size_t(j * 4 + 3 - i)] : g[size_t((3 - j) * 4 + i)];
+    }
     render(false);
     updateView();
     emit m_view->transformChanged();
@@ -436,7 +606,7 @@ TransformTool::Values TransformTool::values() const
 
 void TransformTool::setValues(const Values& v)
 {
-    if (!m_active)
+    if (!m_active || m_mode == Mode::Warp)
         return;
     // Rebuild a plain (undistorted) quad from the numbers, around the reference point.
     const double w = m_srcRect.width() * v.w / 100.0, h = m_srcRect.height() * v.h / 100.0;
@@ -471,6 +641,21 @@ void TransformTool::press(const ToolEvent& e)
     m_pressPos = e.pos;
     m_quadStart = m_quad;
     m_refStart = m_ref;
+    if (m_mode == Mode::Warp) {
+        m_meshStart = m_mesh;
+        m_handle = hitMeshPoint(vp);
+        if (m_handle >= 0)
+            m_drag = MeshPoint;
+        else if (WarpMesh::hit(m_mesh, e.pos, 3.0 / m_view->zoom(), &m_dragU, &m_dragV))
+            m_drag = Surface;
+        else
+            m_drag = None;
+        if (m_drag != None && m_preset.style != WarpStyle::None) {
+            m_preset = TextWarp(); // editing by hand makes it a custom warp
+            emit m_view->transformChanged();
+        }
+        return;
+    }
     m_handle = hitHandle(vp);
     const QPointF refView = m_view->imageToView(m_ref);
     if (std::hypot(vp.x() - refView.x(), vp.y() - refView.y()) <= 7 && (e.modifiers & Qt::AltModifier) == 0 && m_handle < 0)
@@ -488,6 +673,37 @@ void TransformTool::move(const ToolEvent& e)
 {
     if (!m_active)
         return;
+    if (m_mode == Mode::Warp) {
+        if (m_drag == None) {
+            const QPointF vp = m_view->imageToView(e.pos);
+            double u, v;
+            QCursor c = Qt::ArrowCursor;
+            if (hitMeshPoint(vp) >= 0)
+                c = Qt::PointingHandCursor;
+            else if (WarpMesh::hit(m_mesh, e.pos, 3.0 / m_view->zoom(), &u, &v))
+                c = Qt::SizeAllCursor;
+            m_view->viewport()->setCursor(c);
+            return;
+        }
+        QPointF delta = e.pos - m_pressPos;
+        if (e.modifiers & Qt::ShiftModifier)
+            std::abs(delta.x()) > std::abs(delta.y()) ? delta.setY(0) : delta.setX(0);
+        if (m_drag == MeshPoint) {
+            m_mesh = m_meshStart;
+            m_mesh[size_t(m_handle)] += delta;
+            // A corner carries its two handles with it.
+            static const int carry[16][2] = {{1, 4}, {-1, -1}, {-1, -1}, {2, 7}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1},
+                                             {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {8, 13}, {-1, -1}, {-1, -1}, {11, 14}};
+            for (int k : carry[m_handle])
+                if (k >= 0)
+                    m_mesh[size_t(k)] += delta;
+        } else if (m_drag == Surface) {
+            WarpMesh::dragSurface(m_mesh, m_meshStart, m_dragU, m_dragV, delta);
+        }
+        render(false);
+        updateView();
+        return;
+    }
     if (m_drag == None) {
         // Hover feedback.
         const QPointF vp = m_view->imageToView(e.pos);
@@ -674,6 +890,8 @@ bool TransformTool::key(QKeyEvent* e)
                   e->key() == Qt::Key_Up ? -s : e->key() == Qt::Key_Down ? s : 0);
         m_quad.translate(d);
         m_ref += d;
+        for (QPointF& p : m_mesh)
+            p += d;
         render(false);
         updateView();
         emit m_view->transformChanged();
@@ -688,6 +906,10 @@ void TransformTool::paintOverlay(QPainter& p)
 {
     if (!m_active)
         return;
+    if (m_mode == Mode::Warp) {
+        paintWarpOverlay(p);
+        return;
+    }
     m_guides.draw(p, m_view);
     p.setRenderHint(QPainter::Antialiasing, true);
     QPolygonF v;

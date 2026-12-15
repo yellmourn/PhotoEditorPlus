@@ -677,21 +677,76 @@ QWidget* OptionsBar::buildTransformPage()
     auto* w = new QWidget(this);
     auto* lay = rowLayout(w);
     lay->setSpacing(10);
+    m_tfBox = new QWidget(w);
+    auto* tfLay = rowLayout(m_tfBox);
+    tfLay->setSpacing(10);
     const char* labels[5] = {"X:", "Y:", "W:", "H:", "Angle:"};
     const char* suffix[5] = {" px", " px", "%", "%", "°"};
     const int mins[5] = {-100000, -100000, -100000, -100000, -180};
     const int maxs[5] = {100000, 100000, 100000, 100000, 180};
     for (int i = 0; i < 5; ++i) {
-        m_tf[i] = new ScrubField(labels[i], mins[i], maxs[i], suffix[i], false, w);
+        m_tf[i] = new ScrubField(labels[i], mins[i], maxs[i], suffix[i], false, m_tfBox);
         m_tf[i]->setFieldWidth(i < 2 ? 62 : 52);
-        lay->addWidget(m_tf[i]);
+        tfLay->addWidget(m_tf[i]);
         if (i == 1 || i == 3)
-            lay->addWidget(vline(w));
+            tfLay->addWidget(vline(m_tfBox));
         connect(m_tf[i], &ScrubField::valueChanged, this, [this] {
             emit transformValuesEdited(m_tf[0]->value(), m_tf[1]->value(), m_tf[2]->value(), m_tf[3]->value(),
                                        m_tf[4]->value());
         });
     }
+    lay->addWidget(m_tfBox);
+
+    // Warp controls (shown while warping).
+    m_warpBox = new QWidget(w);
+    auto* wl = rowLayout(m_warpBox);
+    wl->setSpacing(8);
+    wl->addWidget(new QLabel("Warp:", m_warpBox));
+    m_warpStyle = new QComboBox(m_warpBox);
+    QStringList styles = warpStyleNames();
+    styles[0] = "Custom";
+    m_warpStyle->addItems(styles);
+    m_warpStyle->setToolTip("A ready-made warp shape. Dragging the grid makes it Custom.");
+    wl->addWidget(m_warpStyle);
+    m_warpVertical = new QToolButton(m_warpBox);
+    m_warpVertical->setText("⇅");
+    m_warpVertical->setCheckable(true);
+    m_warpVertical->setToolTip("Bend along the vertical direction");
+    wl->addWidget(m_warpVertical);
+    const char* wlabels[3] = {"Bend:", "H:", "V:"};
+    for (int i = 0; i < 3; ++i) {
+        m_warpField[i] = new ScrubField(wlabels[i], -100, 100, "%", false, m_warpBox);
+        m_warpField[i]->setFieldWidth(44);
+        wl->addWidget(m_warpField[i]);
+        connect(m_warpField[i], &ScrubField::valueChanged, this, [this] { emitWarpPreset(); });
+    }
+    connect(m_warpStyle, &QComboBox::currentIndexChanged, this, [this](int i) {
+        if (m_warpUpdating)
+            return;
+        // A style picked after a custom warp starts with a visible bend.
+        m_warpUpdating = true;
+        for (auto* f : m_warpField)
+            f->setEnabled(i != 0);
+        m_warpVertical->setEnabled(i != 0);
+        if (i != 0 && m_warpField[0]->value() == 0)
+            m_warpField[0]->setValue(50);
+        m_warpUpdating = false;
+        emitWarpPreset();
+    });
+    connect(m_warpVertical, &QToolButton::toggled, this, [this] { emitWarpPreset(); });
+    lay->addWidget(m_warpBox);
+    m_warpBox->hide();
+
+    m_warpButton = new QToolButton(w);
+    m_warpButton->setText("Warp");
+    m_warpButton->setCheckable(true);
+    m_warpButton->setToolTip("Switch between free transform and warp");
+    connect(m_warpButton, &QToolButton::toggled, this, [this](bool on) {
+        if (!m_warpUpdating)
+            emit warpToggled(on);
+    });
+    lay->addWidget(m_warpButton);
+
     lay->addSpacing(12);
     auto* cancel = smallButton("✕ Cancel", w);
     auto* commit = smallButton("✓ Apply", w);
@@ -701,8 +756,9 @@ QWidget* OptionsBar::buildTransformPage()
     connect(commit, &QPushButton::clicked, this, &OptionsBar::transformCommitRequested);
     lay->addWidget(cancel);
     lay->addWidget(commit);
-    lay->addWidget(hintLabel("Drag inside to move, outside to rotate. Shift: free scale. Alt: from the centre. "
-                             "Ctrl: distort. Ctrl+Shift: skew. Ctrl+Alt+Shift: perspective.", w));
+    m_tfHint = hintLabel("Drag inside to move, outside to rotate. Shift: free scale. Alt: from the centre. "
+                         "Ctrl: distort. Ctrl+Shift: skew. Ctrl+Alt+Shift: perspective.", w);
+    lay->addWidget(m_tfHint);
     lay->addStretch();
     return w;
 }
@@ -714,6 +770,44 @@ void OptionsBar::setTransformValues(double x, double y, double w, double h, doub
     const double v[5] = {x, y, w, h, angle};
     for (int i = 0; i < 5; ++i)
         m_tf[i]->setValue(int(std::lround(v[i])));
+}
+
+void OptionsBar::emitWarpPreset()
+{
+    if (m_warpUpdating)
+        return;
+    TextWarp tw;
+    tw.style = WarpStyle(m_warpStyle->currentIndex());
+    tw.vertical = m_warpVertical->isChecked();
+    tw.bend = m_warpField[0]->value();
+    tw.hDistort = m_warpField[1]->value();
+    tw.vDistort = m_warpField[2]->value();
+    emit warpPresetEdited(tw);
+}
+
+void OptionsBar::setWarpState(bool warping, const TextWarp& preset)
+{
+    if (!m_warpBox)
+        return;
+    m_warpUpdating = true;
+    m_warpButton->setChecked(warping);
+    m_warpBox->setVisible(warping);
+    m_tfBox->setVisible(!warping);
+    m_tfHint->setText(warping ? "Drag the grid, its points or the blue handles to bend. Shift keeps the drag straight."
+                              : "Drag inside to move, outside to rotate. Shift: free scale. Alt: from the centre. "
+                                "Ctrl: distort. Ctrl+Shift: skew. Ctrl+Alt+Shift: perspective.");
+    if (warping) {
+        m_warpStyle->setCurrentIndex(int(preset.style));
+        m_warpVertical->setChecked(preset.vertical);
+        const bool custom = preset.style == WarpStyle::None;
+        m_warpField[0]->setValue(custom ? 0 : preset.bend);
+        m_warpField[1]->setValue(preset.hDistort);
+        m_warpField[2]->setValue(preset.vDistort);
+        for (auto* f : m_warpField)
+            f->setEnabled(!custom);
+        m_warpVertical->setEnabled(!custom);
+    }
+    m_warpUpdating = false;
 }
 
 QWidget* OptionsBar::buildPlaceholderPage(const QString& text)

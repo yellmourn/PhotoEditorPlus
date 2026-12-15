@@ -174,6 +174,8 @@ QImage makeDevice(const QSize& size, double dpi);
 // Distorts an image with a warp style; returns the result and where its top-left lands
 // relative to the original image's top-left.
 QImage warpImage(const QImage& src, const TextWarp& warp, QPointF* offset);
+// Where the point (x, y) of a W x H box lands under the warp style.
+QPointF warpPoint(const TextWarp& warp, double W, double H, double x, double y);
 // Parses Photoshop's type layer block (TySh): text, transform and the main style.
 bool parsePsdText(const QByteArray& tysh, TextData& out, double dpi);
 }

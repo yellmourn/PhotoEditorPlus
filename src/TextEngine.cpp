@@ -872,66 +872,69 @@ QRgb sample(const QImage& img, double x, double y)
 }
 } // namespace
 
+QPointF warpPoint(const TextWarp& warp, double W, double H, double x, double y)
+{
+    const double b = warp.bend / 100.0, hd = warp.hDistort / 100.0, vd = warp.vDistort / 100.0;
+    double X = x, Y = y, w = W, h = H;
+    if (warp.vertical) {
+        std::swap(X, Y);
+        std::swap(w, h);
+    }
+    const double u = (X - w / 2) / (w / 2), v = (Y - h / 2) / (h / 2);
+    double nx = X, ny = Y;
+    switch (warp.style) {
+    case WarpStyle::Arc:
+        if (std::abs(b) > 1e-4) {
+            const double R = w / (b * kPi);
+            const double th = u * b * kPi / 2;
+            const double r = R - (Y - h / 2);
+            nx = w / 2 + r * std::sin(th);
+            ny = h / 2 + R - r * std::cos(th);
+        }
+        break;
+    case WarpStyle::ArcLower: ny = Y + b * (1 - u * u) * (v + 1) / 2 * h / 2; break;
+    case WarpStyle::ArcUpper: ny = Y - b * (1 - u * u) * (1 - v) / 2 * h / 2; break;
+    case WarpStyle::Arch: ny = Y - b * (1 - u * u) * h / 2; break;
+    case WarpStyle::Bulge: ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u)); break;
+    case WarpStyle::ShellLower: ny = Y + b * (1 - u * u) * std::max(v, 0.0) * h / 2 - b * u * u * std::max(-v, 0.0) * h / 4; break;
+    case WarpStyle::ShellUpper: ny = Y - b * (1 - u * u) * std::max(-v, 0.0) * h / 2 + b * u * u * std::max(v, 0.0) * h / 4; break;
+    case WarpStyle::Flag: ny = Y - b * std::sin(u * kPi) * h / 4; break;
+    case WarpStyle::Wave: ny = Y - b * std::sin(u * kPi + v * kPi / 2) * h / 4; break;
+    case WarpStyle::Fish: ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u) * (1 - u)); break;
+    case WarpStyle::Rise: ny = Y - b * u * h / 2; break;
+    case WarpStyle::Fisheye: {
+        const double f = 1 + b * std::max(0.0, 1 - (u * u + v * v) / 2) * 0.6;
+        nx = w / 2 + (X - w / 2) * f;
+        ny = h / 2 + (Y - h / 2) * f;
+        break;
+    }
+    case WarpStyle::Inflate:
+        nx = w / 2 + (X - w / 2) * (1 + b * (1 - v * v) * 0.3);
+        ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u) * 0.5);
+        break;
+    case WarpStyle::Squeeze: ny = h / 2 + (Y - h / 2) * (1 - b * (1 - u * u) * 0.5); break;
+    case WarpStyle::Twist: {
+        const double r = std::min(1.0, std::sqrt(u * u + v * v) / std::sqrt(2.0));
+        const double a = b * kPi / 2 * (1 - r);
+        const double dx = X - w / 2, dy = (Y - h / 2);
+        nx = w / 2 + dx * std::cos(a) - dy * std::sin(a);
+        ny = h / 2 + dx * std::sin(a) + dy * std::cos(a);
+        break;
+    }
+    case WarpStyle::None: break;
+    }
+    // Horizontal / vertical distortion: one side bigger than the other.
+    ny = h / 2 + (ny - h / 2) * (1 + hd * u * 0.8);
+    nx = w / 2 + (nx - w / 2) * (1 + vd * v * 0.8);
+    if (warp.vertical)
+        std::swap(nx, ny);
+    return QPointF(nx, ny);
+}
+
 QImage warpImage(const QImage& src, const TextWarp& warp, QPointF* offset)
 {
     const double W = src.width(), H = src.height();
-    const double b = warp.bend / 100.0, hd = warp.hDistort / 100.0, vd = warp.vDistort / 100.0;
-    auto fwd = [&](double x, double y) -> QPointF {
-        double X = x, Y = y, w = W, h = H;
-        if (warp.vertical) {
-            std::swap(X, Y);
-            std::swap(w, h);
-        }
-        const double u = (X - w / 2) / (w / 2), v = (Y - h / 2) / (h / 2);
-        double nx = X, ny = Y;
-        switch (warp.style) {
-        case WarpStyle::Arc:
-            if (std::abs(b) > 1e-4) {
-                const double R = w / (b * kPi);
-                const double th = u * b * kPi / 2;
-                const double r = R - (Y - h / 2);
-                nx = w / 2 + r * std::sin(th);
-                ny = h / 2 + R - r * std::cos(th);
-            }
-            break;
-        case WarpStyle::ArcLower: ny = Y + b * (1 - u * u) * (v + 1) / 2 * h / 2; break;
-        case WarpStyle::ArcUpper: ny = Y - b * (1 - u * u) * (1 - v) / 2 * h / 2; break;
-        case WarpStyle::Arch: ny = Y - b * (1 - u * u) * h / 2; break;
-        case WarpStyle::Bulge: ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u)); break;
-        case WarpStyle::ShellLower: ny = Y + b * (1 - u * u) * std::max(v, 0.0) * h / 2 - b * u * u * std::max(-v, 0.0) * h / 4; break;
-        case WarpStyle::ShellUpper: ny = Y - b * (1 - u * u) * std::max(-v, 0.0) * h / 2 + b * u * u * std::max(v, 0.0) * h / 4; break;
-        case WarpStyle::Flag: ny = Y - b * std::sin(u * kPi) * h / 4; break;
-        case WarpStyle::Wave: ny = Y - b * std::sin(u * kPi + v * kPi / 2) * h / 4; break;
-        case WarpStyle::Fish: ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u) * (1 - u)); break;
-        case WarpStyle::Rise: ny = Y - b * u * h / 2; break;
-        case WarpStyle::Fisheye: {
-            const double f = 1 + b * std::max(0.0, 1 - (u * u + v * v) / 2) * 0.6;
-            nx = w / 2 + (X - w / 2) * f;
-            ny = h / 2 + (Y - h / 2) * f;
-            break;
-        }
-        case WarpStyle::Inflate:
-            nx = w / 2 + (X - w / 2) * (1 + b * (1 - v * v) * 0.3);
-            ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u) * 0.5);
-            break;
-        case WarpStyle::Squeeze: ny = h / 2 + (Y - h / 2) * (1 - b * (1 - u * u) * 0.5); break;
-        case WarpStyle::Twist: {
-            const double r = std::min(1.0, std::sqrt(u * u + v * v) / std::sqrt(2.0));
-            const double a = b * kPi / 2 * (1 - r);
-            const double dx = X - w / 2, dy = (Y - h / 2);
-            nx = w / 2 + dx * std::cos(a) - dy * std::sin(a);
-            ny = h / 2 + dx * std::sin(a) + dy * std::cos(a);
-            break;
-        }
-        case WarpStyle::None: break;
-        }
-        // Horizontal / vertical distortion: one side bigger than the other.
-        ny = h / 2 + (ny - h / 2) * (1 + hd * u * 0.8);
-        nx = w / 2 + (nx - w / 2) * (1 + vd * v * 0.8);
-        if (warp.vertical)
-            std::swap(nx, ny);
-        return QPointF(nx, ny);
-    };
+    auto fwd = [&](double x, double y) { return warpPoint(warp, W, H, x, y); };
 
     const int N = std::clamp(int(std::max(W, H) / 6), 8, 160);
     std::vector<QPointF> grid(size_t((N + 1) * (N + 1)));

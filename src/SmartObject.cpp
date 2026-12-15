@@ -1,4 +1,5 @@
 #include "SmartObject.h"
+#include "WarpMesh.h"
 
 #include "Compositor.h"
 #include "Document.h"
@@ -98,7 +99,27 @@ void renderInto(Layer* layer, const SmartObjectData& data, const QSize& docSize)
     }
     QImage img(out.size(), QImage::Format_ARGB32_Premultiplied);
     img.fill(Qt::transparent);
-    {
+    if (data.mesh.size() == 16) {
+        // The warp lives in the source's own pixels; the quad places it in the document.
+        const QSizeF s = data.source.size();
+        const QPolygonF src({QPointF(0, 0), QPointF(s.width(), 0), QPointF(s.width(), s.height()), QPointF(0, s.height())});
+        QTransform t;
+        QTransform::quadToQuad(src, q, t);
+        WarpMesh::Grid g;
+        for (int i = 0; i < 16; ++i)
+            g[size_t(i)] = t.map(data.mesh[i]);
+        QRectF mb;
+        for (const QPointF& p : g)
+            mb = mb.isNull() ? QRectF(p, QSizeF(0.001, 0.001)) : mb.united(QRectF(p, QSizeF(0.001, 0.001)));
+        out = mb.toAlignedRect().adjusted(-1, -1, 1, 1).intersected(limit);
+        QPoint off;
+        img = WarpMesh::render(data.source, g, out, &off);
+        if (img.isNull()) {
+            layer->image = QImage();
+            return;
+        }
+        out = QRect(off, img.size());
+    } else {
         QPainter p(&img);
         const QSizeF s = data.source.size();
         const QPolygonF src({QPointF(0, 0), QPointF(s.width(), 0), QPointF(s.width(), s.height()), QPointF(0, s.height())});
@@ -406,6 +427,12 @@ std::shared_ptr<SmartObjectData> withContents(const SmartObjectData& old, const 
         const QPointF hx = ux * (img.width() * sx / 2), hy = uy * (img.height() * sy / 2);
         d->quad = QPolygonF({c - hx - hy, c + hx - hy, c + hx + hy, c - hx + hy});
     }
+    if (d->mesh.size() == 16 && !old.source.isNull() && img.size() != old.source.size()) {
+        // Keep the warp's shape on the new contents.
+        const double kx = double(img.width()) / old.source.width(), ky = double(img.height()) / old.source.height();
+        for (QPointF& p : d->mesh)
+            p = QPointF(p.x() * kx, p.y() * ky);
+    }
     d->source = img;
     return d;
 }
@@ -421,6 +448,14 @@ QJsonObject toJson(const SmartObjectData& d, bool withData)
         q.append(p.y());
     }
     o["quad"] = q;
+    if (d.mesh.size() == 16) {
+        QJsonArray m;
+        for (const QPointF& p : d.mesh) {
+            m.append(p.x());
+            m.append(p.y());
+        }
+        o["mesh"] = m;
+    }
     o["rx"] = d.renderedOffset.x();
     o["ry"] = d.renderedOffset.y();
     o["filters"] = d.filters;
@@ -445,6 +480,11 @@ std::shared_ptr<SmartObjectData> fromJson(const QJsonObject& o)
     const QJsonArray q = o.value("quad").toArray();
     for (int i = 0; i + 1 < q.size(); i += 2)
         d->quad << QPointF(q[i].toDouble(), q[i + 1].toDouble());
+    const QJsonArray m = o.value("mesh").toArray();
+    for (int i = 0; i + 1 < m.size(); i += 2)
+        d->mesh << QPointF(m[i].toDouble(), m[i + 1].toDouble());
+    if (d->mesh.size() != 16)
+        d->mesh.clear();
     d->renderedOffset = QPoint(o.value("rx").toInt(), o.value("ry").toInt());
     d->filters = o.value("filters").toArray();
     d->filtersEnabled = o.value("filtersEnabled").toBool(true);

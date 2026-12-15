@@ -22,6 +22,7 @@ struct SmartObjectData {
     QByteArray contents;         // the file itself
     QImage source;               // contents as pixels (ARGB32 premultiplied), cached
     QPolygonF quad;              // where the source's corners sit (TL, TR, BR, BL), document coords
+    QPolygonF mesh;              // optional warp: 16 Bezier control points in source pixel coords, empty = none
     QPoint renderedOffset;       // layer offset when the pixels were last drawn (Move tool shifts it)
     QJsonArray filters;          // smart filters: {id, name, params, enabled, opacity, blend}
     bool filtersEnabled = true;

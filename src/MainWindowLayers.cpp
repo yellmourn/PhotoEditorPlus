@@ -661,6 +661,7 @@ void MainWindow::smartObjectAction(int what)
         const QSizeF s = nd->source.size();
         const QPointF tl = c - QPointF(s.width() / 2, s.height() / 2);
         nd->quad = QPolygonF({tl, tl + QPointF(s.width(), 0), tl + QPointF(s.width(), s.height()), tl + QPointF(0, s.height())});
+        nd->mesh.clear();
         SmartObjects::apply(l, nd, d->size());
         d->commit("Reset Transform");
         break;

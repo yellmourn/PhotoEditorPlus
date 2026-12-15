@@ -159,6 +159,23 @@ MainWindow::MainWindow(QWidget* parent)
         if (auto* v = currentView())
             v->transformTool()->setValues({x, y, w, h, a});
     });
+    connect(m_optionsBar, &OptionsBar::warpToggled, this, [this](bool on) {
+        auto* v = currentView();
+        if (!v)
+            return;
+        TransformTool* t = v->transformTool();
+        if (!t->setWarp(on)) {
+            // The grid was changed: apply the warp, then carry on with a normal transform.
+            const bool sel = t->selectionOnly();
+            t->commit();
+            startTransform(0, sel);
+        }
+    });
+    connect(m_optionsBar, &OptionsBar::warpPresetEdited, this, [this](const TextWarp& w) {
+        if (auto* v = currentView())
+            if (w.style != WarpStyle::None)
+                v->transformTool()->setWarpPreset(w);
+    });
     connect(m_optionsBar, &OptionsBar::transformCommitRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->commit(); });
     connect(m_optionsBar, &OptionsBar::selectAndMaskRequested, this, [this] { selectAndMask(); });
     connect(m_optionsBar, &OptionsBar::transformCancelRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->cancel(); });
@@ -545,8 +562,8 @@ void MainWindow::createMenus()
     docAction(edit->addAction("Puppet Warp", this, [this] { runFilter("puppetWarp", true); }))->setProperty("pepSelfRecord", true);
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
     QMenu* tr = edit->addMenu("Transfor&m");
-    const char* trNames[] = {"Scale", "Rotate", "Skew", "Distort", "Perspective"};
-    for (int i = 0; i < 5; ++i)
+    const char* trNames[] = {"Scale", "Rotate", "Skew", "Distort", "Perspective", "Warp"};
+    for (int i = 0; i < 6; ++i)
         docAction(tr->addAction(trNames[i], this, [this, i] { startTransform(i + 1, false); }));
     tr->addSeparator();
     docAction(tr->addAction("Rotate 180°", this, [this] { quickTransform(180, 0); }));
@@ -969,6 +986,7 @@ void MainWindow::addDocument(Document* doc, bool isNew)
             return;
         const auto val = view->transformTool()->values();
         m_optionsBar->setTransformValues(val.x, val.y, val.w, val.h, val.angle);
+        m_optionsBar->setWarpState(view->transformTool()->warping(), view->transformTool()->warpPreset());
     });
     connect(view, &CanvasView::transformFinished, this, [this, view] {
         // Back to the tool that was in use before Ctrl+T.
@@ -1523,7 +1541,7 @@ void MainWindow::onCursorMoved(const QPoint& pos, bool inside)
     m_statusPos->setText(QString("X: %1  Y: %2").arg(pos.x()).arg(pos.y()));
 }
 
-// mode: 0 free, 1 scale, 2 rotate, 3 skew, 4 distort, 5 perspective
+// mode: 0 free, 1 scale, 2 rotate, 3 skew, 4 distort, 5 perspective, 6 warp
 bool MainWindow::startTransform(int mode, bool selectionOnly)
 {
     CanvasView* v = currentView();
@@ -1539,6 +1557,7 @@ bool MainWindow::startTransform(int mode, bool selectionOnly)
     m_optionsBar->setTool(ToolId::Transform);
     const auto val = t->values();
     m_optionsBar->setTransformValues(val.x, val.y, val.w, val.h, val.angle);
+    m_optionsBar->setWarpState(t->warping(), t->warpPreset());
     return true;
 }
 

@@ -22,6 +22,8 @@
 #include "LayerAlign.h"
 #include "LayerComps.h"
 #include "VectorPath.h"
+#include "WarpMesh.h"
+#include "TextEngine.h"
 #include "Channels.h"
 #include "Adjustments.h"
 #include <cstring>
@@ -336,6 +338,41 @@ int main(int argc, char* argv[])
             tt->commit();
             CHECK(d->selectionBounds().width() <= d->width() / 2 + 2);
             d->deselect();
+
+            // Warp: an unchanged grid is the identity; a preset bends the layer.
+            {
+                const QPolygonF q({QPointF(0, 0), QPointF(30, 0), QPointF(30, 20), QPointF(0, 20)});
+                const WarpMesh::Grid g = WarpMesh::fromQuad(q);
+                const QPointF c = WarpMesh::eval(g, 0.5, 0.5);
+                CHECK(std::abs(c.x() - 15) < 1e-6 && std::abs(c.y() - 10) < 1e-6);
+                TextWarp arch;
+                arch.style = WarpStyle::Arch;
+                arch.bend = 50;
+                const WarpMesh::Grid ga = WarpMesh::fromPreset(arch, q);
+                CHECK(WarpMesh::eval(ga, 0.5, 0.0).y() < -2);
+                CHECK(std::abs(WarpMesh::eval(ga, 0.0, 1.0).y() - 20) < 1.5);
+                WarpMesh::Grid gd = g;
+                WarpMesh::dragSurface(gd, g, 0.3, 0.6, QPointF(4, -2));
+                const QPointF moved = WarpMesh::eval(gd, 0.3, 0.6) - WarpMesh::eval(g, 0.3, 0.6);
+                CHECK(std::abs(moved.x() - 4) < 1e-6 && std::abs(moved.y() + 2) < 1e-6);
+                double hu = 0, hv = 0;
+                CHECK(WarpMesh::hit(g, QPointF(9, 5), 0.5, &hu, &hv) && std::abs(hu - 0.3) < 0.02 && std::abs(hv - 0.25) < 0.02);
+            }
+            tl = d->activeLayer();
+            const QRect before = tl->contentBounds();
+            CHECK(tt->begin(TransformTool::Mode::Warp, false));
+            CHECK(tt->warping());
+            TextWarp arc;
+            arc.style = WarpStyle::Arc;
+            arc.bend = 60;
+            tt->setWarpPreset(arc);
+            tt->commit();
+            CHECK(d->history().back().name == "Warp");
+            tl = d->activeLayer();
+            CHECK(tl->contentBounds().height() > before.height() + 2);
+            d->undo();
+            tl = d->activeLayer();
+            CHECK(tl->contentBounds() == before);
         }
 
         // History is capped
