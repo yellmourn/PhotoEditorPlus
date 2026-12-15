@@ -3,6 +3,8 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QImageReader>
+#include <QUrl>
 #include "dialogs/ColorPickerDialog.h"
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -281,8 +283,15 @@ QIcon presetIcon(const Preset& p, bool recent, qreal dpr)
     const double aspect = p.w / p.h;
 
     if (p.clipboard) {
-        g.drawRoundedRect(QRectF(18, 14, 36, 50), 3, 3);
-        g.drawRoundedRect(QRectF(29, 9, 14, 9), 2, 2);
+        // Clipboard: board, a clip across the top edge and the ring it hangs from.
+        const QRectF board(19, 14, 34, 50);
+        QPainterPath b;
+        b.addRoundedRect(board, 3, 3);
+        QPainterPath clip;
+        clip.addRoundedRect(QRectF(27, 10, 18, 9), 2, 2);
+        g.drawPath(b.subtracted(clip));
+        g.drawPath(clip);
+        g.drawEllipse(QPointF(36, 8), 2.6, 2.6);
         return QIcon(pm);
     }
 
@@ -732,16 +741,30 @@ void NewDocumentDialog::showCategory(int index)
     m_shown.clear();
     if (index == Recent) {
         const QClipboard* cb = QApplication::clipboard();
-        if (const QMimeData* md = cb->mimeData(); md && md->hasImage()) {
-            const QImage img = cb->image();
-            if (!img.isNull()) {
-                Preset p{"Clipboard", double(img.width()), double(img.height()), Pixels, 72};
-                p.clipboard = true;
-                m_shown.push_back(p);
+        QSize clipSize;
+        if (const QMimeData* md = cb->mimeData()) {
+            if (md->hasImage()) {
+                clipSize = cb->image().size();
+            } else if (md->hasUrls()) {
+                // An image file copied in File Explorer: use the file's size.
+                for (const QUrl& u : md->urls()) {
+                    if (!u.isLocalFile())
+                        continue;
+                    QImageReader r(u.toLocalFile());
+                    if (r.canRead() && r.size().isValid()) {
+                        clipSize = r.size();
+                        break;
+                    }
+                }
             }
         }
+        if (clipSize.width() > 0 && clipSize.height() > 0) {
+            Preset p{"Clipboard", double(clipSize.width()), double(clipSize.height()), Pixels, 72};
+            p.clipboard = true;
+            m_shown.push_back(p);
+        }
         m_shown += loadList("newDoc/recent");
-        m_shown.push_back({"Default Size", 1920, 1080, Pixels, 72});
+        m_shown.push_back({"Default Size", 1920, 1080, Pixels, 72, IconPhoto});
     } else if (index == Saved) {
         m_shown = loadList("newDoc/saved");
     } else {
