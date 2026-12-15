@@ -223,6 +223,14 @@ private:
     void manageSmartFilters();
     void smartFilterQuick(int what); // 0 toggle all, 1 clear
     void vanishingPoint();
+    // Actions (MainWindowActions.cpp)
+    void createActionsDock(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
+    void installActionRecorder();
+    void playAction(int set, int action, int fromStep);
+    void applyAdjustmentStep(int kind, const QJsonObject& params, bool dialog);
+    void batchDialog();
+    class ActionsPanel* m_actions = nullptr;
+    QDockWidget* m_actionsDock = nullptr;
     QAction* m_lastFilterAction = nullptr;
     QString m_lastFilterId;
     QJsonObject m_lastFilterParams;

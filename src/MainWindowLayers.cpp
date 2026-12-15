@@ -26,6 +26,7 @@
 // Layer features of the main window: adjustments, adjustment and fill layers, layer
 // styles, masks, rasterizing, and the Properties panel.
 #include "MainWindow.h"
+#include "Actions.h"
 
 #include "Adjustments.h"
 #include "CanvasView.h"
@@ -77,6 +78,7 @@ void MainWindow::createLayerDocks(const std::function<QDockWidget*(const QString
     m_paths = new PathsPanel(&m_settings, this);
     m_pathsDock = makeDock("Paths", "PathsDock", m_paths);
     createChannelsDock(makeDock);
+    createActionsDock(makeDock);
     connect(m_properties, &PropertiesPanel::layerStyleRequested, this, [this] { openLayerStyle(0); });
     connect(m_layers, &LayersPanel::layerStyleRequested, this, [this] { openLayerStyle(0); });
     connect(m_layers, &LayersPanel::addMaskRequested, this, [this] {
@@ -116,6 +118,7 @@ void MainWindow::createAdjustmentsMenu(QMenu* adj)
         if (Adjustments::hasDialog(kind))
             text += "…";
         QAction* a = adj->addAction(text, this, [this, k] { runAdjustmentDialog(k); });
+        a->setProperty("pepSelfRecord", true);
         a->setShortcut(QKeySequence(Adjustments::shortcut(kind)));
         m_docActions << a;
     }
@@ -154,10 +157,12 @@ void MainWindow::runAdjustmentDialog(int k)
         Layer* l = d->activeLayer();
         l->image = Adjustments::apply(l->image, AdjustmentData{kind, Adjustments::defaults(kind)}, l, d);
         d->commit(Adjustments::name(kind));
+        ActionManager::get().record({"adjust", QString::number(k), Adjustments::name(kind), Adjustments::defaults(kind), true, false});
         return;
     }
     AdjustmentEditDialog dlg(d, kind, this);
-    dlg.exec();
+    if (dlg.exec() == QDialog::Accepted)
+        ActionManager::get().record({"adjust", QString::number(k), Adjustments::name(kind), dlg.result().params, true, false});
 }
 
 void MainWindow::newAdjustmentLayer(int k)

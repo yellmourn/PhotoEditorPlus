@@ -1,5 +1,6 @@
 // Filter menu: running filters on pixel layers, layer masks and smart objects (smart filters).
 #include "MainWindow.h"
+#include "Actions.h"
 #include "CanvasView.h"
 #include "Document.h"
 #include "Filters.h"
@@ -162,6 +163,7 @@ void MainWindow::createFilterMenu(QMenu* filter)
             runFilter(m_lastFilterId, false, m_lastFilterParams);
     });
     m_lastFilterAction->setEnabled(false);
+    m_lastFilterAction->setProperty("pepSelfRecord", true);
     m_docActions << m_lastFilterAction;
     filter->addSeparator();
     m_docActions << filter->addAction("Convert for Smart Filters", this, [this] {
@@ -175,12 +177,15 @@ void MainWindow::createFilterMenu(QMenu* filter)
         smartObjectAction(0);
     });
     m_docActions << filter->addAction("Filter &Gallery…", this, [this] { runFilter("filterGallery", true); });
+    m_docActions.last()->setProperty("pepSelfRecord", true);
     for (const Filters::Def& d : Filters::all())
         if (d.menu == "Top") {
             const QString id = d.id;
             m_docActions << filter->addAction(d.name, QKeySequence(d.shortcut), this, [this, id] { runFilter(id, true); });
+            m_docActions.last()->setProperty("pepSelfRecord", true);
         }
     m_docActions << filter->addAction("&Liquify…", QKeySequence("Shift+Ctrl+X"), this, [this] { runFilter("liquify", true); });
+    m_docActions.last()->setProperty("pepSelfRecord", true);
     m_docActions << filter->addAction("&Vanishing Point…", QKeySequence("Alt+Ctrl+V"), this, [this] { vanishingPoint(); });
     QMenu* smart = filter->addMenu("Smart Filters");
     m_docActions << smart->addAction("Edit Smart Filters…", this, [this] { manageSmartFilters(); });
@@ -202,6 +207,7 @@ void MainWindow::createFilterMenu(QMenu* filter)
             const QString id = d.id;
             const bool gallery = d.menu.startsWith("Gallery/");
             QAction* a = sub->addAction(gallery ? d.name + "…" : d.name, this, [this, id] { runFilter(id, true); });
+            a->setProperty("pepSelfRecord", true);
             m_docActions << a;
         }
     }
@@ -360,6 +366,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     m_lastFilterId = def->id;
     m_lastFilterParams = params;
     m_lastFilterAction->setText("Last Filter (" + historyName + ")");
+    ActionManager::get().record({"filter", def->id, historyName, params, true, false});
     m_lastFilterAction->setEnabled(true);
 }
 

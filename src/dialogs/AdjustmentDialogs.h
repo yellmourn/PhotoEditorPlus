@@ -52,6 +52,7 @@ class AdjustmentEditDialog : public AdjustmentDialog
     Q_OBJECT
 public:
     AdjustmentEditDialog(Document* doc, AdjKind kind, QWidget* parent);
+    AdjustmentData result() const;
 protected:
     QImage compute(const QImage& base) override;
     void done(int result) override;

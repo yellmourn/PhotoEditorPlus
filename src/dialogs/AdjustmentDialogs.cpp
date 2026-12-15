@@ -128,6 +128,11 @@ AdjustmentEditDialog::AdjustmentEditDialog(Document* doc, AdjKind kind, QWidget*
     schedulePreview();
 }
 
+AdjustmentData AdjustmentEditDialog::result() const
+{
+    return m_editor->data();
+}
+
 QImage AdjustmentEditDialog::compute(const QImage& b)
 {
     return Adjustments::apply(b, m_editor->data(), layer(), document());

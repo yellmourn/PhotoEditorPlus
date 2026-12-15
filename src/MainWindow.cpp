@@ -79,7 +79,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 8;
+constexpr int kStateVersion = 9;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -216,6 +216,7 @@ MainWindow::MainWindow(QWidget* parent)
     restoreSettings();
     rebuildRecentMenus();
     Shortcuts::registerMenus(menuBar());
+    installActionRecorder();
     connect(Preferences::instance(), &Preferences::changed, this, [this] {
         Theme::apply(*qApp);
         QPixmapCache::clear();
@@ -288,7 +289,7 @@ QList<QWidget*> MainWindow::workspaceWidgets() const
 QList<QDockWidget*> MainWindow::allDocks() const
 {
     return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
-            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock, m_channelsDock};
+            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock, m_channelsDock, m_actionsDock};
 }
 
 void MainWindow::createDocks()
@@ -360,11 +361,13 @@ void MainWindow::resetWorkspace()
     tabifyDockWidget(m_historyDock, m_infoDock);
     tabifyDockWidget(m_historyDock, m_brushesDock);
     tabifyDockWidget(m_historyDock, m_compsDock);
+    tabifyDockWidget(m_historyDock, m_actionsDock);
     tabifyDockWidget(m_layersDock, m_channelsDock);
     tabifyDockWidget(m_channelsDock, m_pathsDock);
     for (QDockWidget* d : docks)
         d->show();
     m_compsDock->hide(); // Window > Layer Comps
+    m_actionsDock->hide(); // Window > Actions (Alt+F9)
     m_historyDock->raise();
     m_layersDock->raise();
     // Brush Settings opens as a floating panel (F5 or the button next to the brush picker).
@@ -449,6 +452,9 @@ void MainWindow::createMenus()
     docAction(file->addAction("&Save", QKeySequence::Save, this, [this] { saveDocument(currentView()); }));
     docAction(file->addAction("Save &As…", QKeySequence("Shift+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), false); }));
     docAction(file->addAction("&Export As…", QKeySequence("Alt+Shift+Ctrl+W"), this, [this] { saveDocumentAs(currentView(), true); }));
+    file->addSeparator();
+    QMenu* automate = file->addMenu("A&utomate");
+    automate->addAction("&Batch…", this, &MainWindow::batchDialog);
     file->addSeparator();
     file->addAction("E&xit", QKeySequence("Ctrl+Q"), this, &QWidget::close);
 
@@ -537,7 +543,7 @@ void MainWindow::createMenus()
             prefs->addSeparator();
     }
     edit->addSeparator();
-    docAction(edit->addAction("Puppet Warp", this, [this] { runFilter("puppetWarp", true); }));
+    docAction(edit->addAction("Puppet Warp", this, [this] { runFilter("puppetWarp", true); }))->setProperty("pepSelfRecord", true);
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
     QMenu* tr = edit->addMenu("Transfor&m");
     const char* trNames[] = {"Scale", "Rotate", "Skew", "Distort", "Perspective"};
@@ -822,6 +828,8 @@ void MainWindow::createMenus()
             a->setShortcut(QKeySequence("F6"));
         else if (d == m_infoDock)
             a->setShortcut(QKeySequence("F8"));
+        else if (d == m_actionsDock)
+            a->setShortcut(QKeySequence("Alt+F9"));
         window->addAction(a);
     }
     window->addSeparator();
