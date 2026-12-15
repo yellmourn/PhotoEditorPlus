@@ -1,4 +1,7 @@
 #include "Document.h"
+
+#include "Animation.h"
+#include "GifWriter.h"
 #include "Preferences.h"
 
 #include "Channels.h"
@@ -64,6 +67,8 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
     const QString suffix = QFileInfo(path).suffix().toLower();
     if (suffix == "psd" || suffix == "psb") {
         doc = Psd::read(path, errorMessage, parent);
+    } else if (suffix == "gif" && (doc = Anim::loadAnimatedGif(path, errorMessage, parent))) {
+        // animated GIF: one layer and one Timeline frame per GIF frame
     } else {
         QImageReader reader(path);
         reader.setAutoTransform(true); // respect camera EXIF orientation
@@ -96,6 +101,13 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
 
     if (suffix == "psd") {
         ok = Psd::write(*this, path, errorMessage);
+    } else if (suffix == "gif") {
+        // Every Timeline frame when there is an animation.
+        std::vector<double> delays;
+        const std::vector<QImage> frames = Anim::renderAll(this, &delays);
+        Gif::Options opt;
+        opt.loops = Anim::loops(this);
+        ok = Gif::write(path, frames, delays, opt, errorMessage);
     } else {
         QImageWriter writer(path);
         QImage out;

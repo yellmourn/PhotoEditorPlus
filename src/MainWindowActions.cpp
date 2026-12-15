@@ -8,6 +8,7 @@
 #include "Shortcuts.h"
 #include "dialogs/AdjustmentDialogs.h"
 #include "panels/ActionsPanel.h"
+#include "panels/TimelinePanel.h"
 
 #include <QAction>
 #include <QApplication>
@@ -42,6 +43,32 @@ void MainWindow::createActionsDock(const std::function<QDockWidget*(const QStrin
     m_actionsDock = makeDock("Actions", "ActionsDock", m_actions);
     connect(m_actions, &ActionsPanel::playRequested, this, &MainWindow::playAction);
     connect(m_actions, &ActionsPanel::batchRequested, this, &MainWindow::batchDialog);
+    m_timeline = new TimelinePanel(this);
+    m_timelineDock = makeDock("Timeline", "TimelineDock", m_timeline);
+    m_timelineDock->setMinimumHeight(150);
+    connect(m_timeline, &TimelinePanel::exportRequested, this, [this] {
+        CanvasView* v = currentView();
+        if (!v)
+            return;
+        QSettings s;
+        const QString base = v->document()->isUntitled() ? s.value("lastSaveDir").toString() + "/" + v->document()->displayName()
+                                                         : v->document()->filePath();
+        QString path = QFileDialog::getSaveFileName(this, "Save as Animated GIF",
+                                                    QFileInfo(base).path() + "/" + QFileInfo(base).completeBaseName() + ".gif",
+                                                    "GIF (*.gif)");
+        if (path.isEmpty())
+            return;
+        if (!path.endsWith(".gif", Qt::CaseInsensitive))
+            path += ".gif";
+        QString why;
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const bool ok = v->document()->save(path, 92, &why, true);
+        QApplication::restoreOverrideCursor();
+        if (!ok)
+            QMessageBox::warning(this, "Save as Animated GIF", "Couldn't save the GIF: " + why);
+        else
+            statusBar()->showMessage("Saved " + QFileInfo(path).fileName(), 5000);
+    });
 }
 
 // Menu commands that don't change a document (or record themselves) are left out.

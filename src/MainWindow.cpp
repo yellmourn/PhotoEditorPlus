@@ -79,7 +79,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 9;
+constexpr int kStateVersion = 10;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -289,7 +289,7 @@ QList<QWidget*> MainWindow::workspaceWidgets() const
 QList<QDockWidget*> MainWindow::allDocks() const
 {
     return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
-            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock, m_channelsDock, m_actionsDock};
+            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock, m_channelsDock, m_actionsDock, m_timelineDock};
 }
 
 void MainWindow::createDocks()
@@ -368,6 +368,8 @@ void MainWindow::resetWorkspace()
         d->show();
     m_compsDock->hide(); // Window > Layer Comps
     m_actionsDock->hide(); // Window > Actions (Alt+F9)
+    addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
+    m_timelineDock->hide(); // Window > Timeline
     m_historyDock->raise();
     m_layersDock->raise();
     // Brush Settings opens as a floating panel (F5 or the button next to the brush picker).
@@ -429,14 +431,6 @@ void MainWindow::createMenus()
 {
     QMenuBar* mb = menuBar();
     auto docAction = [this](QAction* a) { m_docActions << a; return a; };
-    auto placeholder = [](QMenu* m, const QString& text, const QString& step, const QKeySequence& ks = {}) {
-        QAction* a = m->addAction(text);
-        a->setShortcut(ks);
-        a->setEnabled(false);
-        a->setToolTip("Coming in " + step);
-        a->setStatusTip("Coming in " + step);
-        return a;
-    };
 
     // File
     QMenu* file = mb->addMenu("&File");
@@ -1066,14 +1060,15 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
     const QString bmpFilter = "BMP (*.bmp)";
     const QString tifFilter = "TIFF (*.tif *.tiff)";
     const QString webpFilter = "WebP (*.webp)";
-    QStringList filters = {psdFilter, pngFilter, jpgFilter, bmpFilter};
+    const QString gifFilter = "GIF (*.gif)";
+    QStringList filters = {psdFilter, pngFilter, jpgFilter, gifFilter, bmpFilter};
     if (QImageWriter::supportedImageFormats().contains("tiff"))
         filters << tifFilter;
     if (QImageWriter::supportedImageFormats().contains("webp"))
         filters << webpFilter;
     auto extFor = [&](const QString& f) {
         return f == psdFilter ? ".psd" : f == jpgFilter ? ".jpg" : f == bmpFilter ? ".bmp"
-             : f == tifFilter ? ".tif" : f == webpFilter ? ".webp" : ".png";
+             : f == tifFilter ? ".tif" : f == webpFilter ? ".webp" : f == gifFilter ? ".gif" : ".png";
     };
 
     QString selected;

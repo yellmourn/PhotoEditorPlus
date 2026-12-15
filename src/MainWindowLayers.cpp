@@ -13,6 +13,7 @@
 #include <QDialogButtonBox>
 #include <QDialog>
 #include "panels/LayerCompsPanel.h"
+#include "panels/TimelinePanel.h"
 #include "LayerAlign.h"
 #include <QSettings>
 #include <QFileInfo>
@@ -103,6 +104,8 @@ void MainWindow::setLayerPanelsDocument(Document* doc)
         m_paths->setDocument(doc);
     if (m_channels)
         m_channels->setDocument(doc);
+    if (m_timeline)
+        m_timeline->setDocument(doc);
 }
 
 void MainWindow::createAdjustmentsMenu(QMenu* adj)

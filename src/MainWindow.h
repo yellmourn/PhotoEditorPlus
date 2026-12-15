@@ -231,6 +231,8 @@ private:
     void batchDialog();
     class ActionsPanel* m_actions = nullptr;
     QDockWidget* m_actionsDock = nullptr;
+    class TimelinePanel* m_timeline = nullptr;
+    QDockWidget* m_timelineDock = nullptr;
     QAction* m_lastFilterAction = nullptr;
     QString m_lastFilterId;
     QJsonObject m_lastFilterParams;

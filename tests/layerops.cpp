@@ -1,5 +1,8 @@
 // Developer self-check for layer operations and .psd round trips.
 #include "Filters.h"
+#include "Animation.h"
+#include "GifWriter.h"
+#include <QImageReader>
 #include "Liquify.h"
 #include "Puppet.h"
 #include "tools/TextTool.h"
@@ -1060,6 +1063,84 @@ int main(int argc, char* argv[])
         CHECK(qAlpha(w.pixel(104, 88)) == 255);  // dragged end moved down
         CHECK(qAlpha(w.pixel(104, 56)) == 0);
         CHECK(Puppet::pinsFromJson(params).size() == 2);
+    }
+
+    // Frame animation: two frames moving a layer, tween, PSD round trip, animated GIF out and back in.
+    {
+        QTemporaryDir tmp;
+        Document* doc = Document::createBlank(64, 48, Qt::white, 72, "anim", nullptr);
+        QImage dot(8, 8, QImage::Format_ARGB32_Premultiplied);
+        dot.fill(Qt::red);
+        Layer* l = doc->insertLayer(Layer::createPixelLayer("Dot", dot, QPoint(0, 20)));
+        const quint64 dotId = l->id();
+        doc->commit("dot");
+        Anim::create(doc);
+        Anim::newFrame(doc);
+        auto findDot = [&] { Layer* f = nullptr; ImageOps::forEachLayer(doc->root(), [&](Layer* x) { if (x->id() == dotId) f = x; }); return f; };
+        findDot()->offset = QPoint(56, 20);
+        doc->commit("move");
+        CHECK(Anim::count(doc) == 2 && Anim::current(doc) == 1);
+        Anim::select(doc, 0);
+        CHECK(findDot()->offset == QPoint(0, 20));
+        Anim::select(doc, 1);
+        CHECK(findDot()->offset == QPoint(56, 20));
+        Anim::tween(doc, 0, 1, 3, true, true);
+        CHECK(Anim::count(doc) == 5);
+        const QImage mid = Anim::render(doc, 2); // halfway: x = 28
+        CHECK(qRed(mid.pixel(30, 22)) == 255 && qGreen(mid.pixel(30, 22)) == 0);
+        CHECK(qGreen(mid.pixel(2, 22)) == 255);
+        Anim::setDelay(doc, {0, 1, 2, 3, 4}, 0.2);
+        doc->undo();
+        CHECK(Anim::delay(doc, 0) == 0);
+        doc->redo();
+        CHECK(Anim::delay(doc, 0) == 0.2);
+        const QString psd = tmp.filePath("anim.psd");
+        QString err;
+        CHECK(doc->save(psd, 90, &err, true));
+        Document* back = Document::load(psd, &err, nullptr);
+        CHECK(back && Anim::count(back) == 5);
+        if (back) {
+            const QImage m2 = Anim::render(back, 2);
+            CHECK(qRed(m2.pixel(30, 22)) == 255 && qGreen(m2.pixel(30, 22)) == 0);
+            delete back;
+        }
+        const QString gif = tmp.filePath("anim.gif");
+        CHECK(doc->save(gif, 90, &err, true));
+        QImageReader reader(gif);
+        CHECK(reader.imageCount() == 5);
+        Document* g = Document::load(gif, &err, nullptr);
+        CHECK(g && Anim::count(g) == 5 && g->root()->children.size() == 5);
+        if (g) {
+            const QImage f2 = Anim::render(g, 2);
+            CHECK(qRed(f2.pixel(30, 22)) > 200 && qGreen(f2.pixel(30, 22)) < 60);
+            CHECK(qGreen(f2.pixel(2, 22)) > 200);
+            CHECK(std::abs(Anim::delay(g, 1) - 0.2) < 0.01);
+            delete g;
+        }
+        // Single big noisy frame: LZW table resets and code-size growth.
+        QImage noise(300, 200, QImage::Format_ARGB32);
+        quint32 seed = 1;
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 300; ++x) {
+                seed = seed * 1664525u + 1013904223u;
+                noise.setPixel(x, y, qRgb(int(seed >> 24), int((seed >> 16) & 255), x % 256));
+            }
+        const QString ng = tmp.filePath("noise.gif");
+        Gif::Options o;
+        o.dither = false;
+        CHECK(Gif::write(ng, {noise}, {0}, o));
+        const QImage nb(ng);
+        CHECK(!nb.isNull() && nb.size() == noise.size());
+        if (!nb.isNull()) {
+            const QImage expect = Gif::preview(noise, o);
+            int diff = 0;
+            for (int y = 0; y < 200; ++y)
+                for (int x = 0; x < 300; ++x)
+                    if ((nb.pixel(x, y) | 0xff000000u) != (expect.pixel(x, y) | 0xff000000u))
+                        ++diff;
+            CHECK(diff == 0);
+        }
+        delete doc;
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

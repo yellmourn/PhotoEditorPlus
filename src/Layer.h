@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QGradientStops>
 #include <QImage>
+#include <QJsonObject>
 #include <QPoint>
 #include <QRect>
 #include <QString>
@@ -110,6 +111,7 @@ public:
     std::shared_ptr<const PathList> paths;            // root layer only: the document's paths (Paths panel)
     std::shared_ptr<const ChannelList> channels;      // root layer only: alpha channels (Channels panel)
     std::shared_ptr<const ColorSetup> colorSetup;     // root layer only: colour mode / depth / profile
+    std::shared_ptr<const QJsonObject> anim;          // root layer only: frame animation (Timeline panel)
     // Prepared adjustment (built by the compositor before drawing; not part of the document).
     mutable std::shared_ptr<const Adjustments::Processor> adjProc;
     mutable const AdjustmentData* adjProcFor = nullptr;

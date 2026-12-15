@@ -1752,6 +1752,10 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 doc->root()->paths = std::make_shared<PathList>(PathList::fromJson(doc->meta().value("paths").toObject()));
                 doc->meta().remove("paths");
             }
+            if (doc->meta().contains("anim")) {
+                doc->root()->anim = std::make_shared<const QJsonObject>(doc->meta().value("anim").toObject());
+                doc->meta().remove("anim");
+            }
         }
         if (!doc->root()->paths && !psdPaths.empty()) {
             PathList pl;
@@ -1934,6 +1938,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             resource(1077, info.data);
         }
         QJsonObject meta = doc.meta();
+        if (doc.root()->anim)
+            meta["anim"] = *doc.root()->anim;
         if (doc.root()->paths && !doc.root()->paths->paths.empty()) {
             const PathList& pl = *doc.root()->paths;
             meta["paths"] = pl.toJson();
