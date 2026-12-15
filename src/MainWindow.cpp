@@ -566,6 +566,8 @@ void MainWindow::createMenus()
     image->addSeparator();
     createAutoActions(image);
     image->addSeparator();
+    createCalcActions(image);
+    image->addSeparator();
     docAction(image->addAction("Image Size…", QKeySequence("Alt+Ctrl+I"), this, [this] {
         auto* v = currentView();
         if (!v) return;

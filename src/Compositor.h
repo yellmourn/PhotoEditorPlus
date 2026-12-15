@@ -14,4 +14,7 @@ void render(const Layer& root, QImage& target, const QRect& rect);
 // Convenience: renders the whole tree to a new image of the given size.
 QImage render(const Layer& root, const QSize& size);
 
+// One channel of a separable blend mode (values 0..1); non-separable modes return s.
+float blendSeparable(BlendMode m, float base, float src);
+
 } // namespace Compositor

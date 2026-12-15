@@ -1,6 +1,7 @@
 // Developer self-check for layer operations and .psd round trips.
 #include "Filters.h"
 #include "Animation.h"
+#include "ImageCalc.h"
 #include "GifWriter.h"
 #include <QImageReader>
 #include "Liquify.h"
@@ -1170,6 +1171,38 @@ int main(int argc, char* argv[])
         CHECK(doc->save(pdf, 90, &err, true));
         CHECK(QFileInfo(pdf).size() > 500);
         delete doc;
+    }
+
+    // Apply Image (multiply), Calculations, Match Color.
+    {
+        QImage t(4, 4, QImage::Format_ARGB32_Premultiplied);
+        t.fill(qRgb(200, 100, 50));
+        QImage g(4, 4, QImage::Format_Grayscale8);
+        g.fill(128);
+        ImageCalc::Blend b;
+        b.mode = ImageCalc::blendNames().indexOf("Multiply");
+        ImageCalc::applyImage(t, QPoint(), g, true, b, QImage(), true);
+        CHECK(std::abs(qRed(t.pixel(1, 1)) - 100) <= 1 && std::abs(qGreen(t.pixel(1, 1)) - 50) <= 1);
+        b.mode = ImageCalc::blendNames().indexOf("Add");
+        b.offset = 10;
+        QImage g2 = g.copy();
+        const QImage sum = ImageCalc::calculate(g, g2, b, QImage());
+        CHECK(std::abs(qGray(sum.pixel(0, 0)) - 255) <= 1);
+        b.mode = ImageCalc::blendNames().indexOf("Subtract");
+        const QImage diff = ImageCalc::calculate(g, g2, b, QImage());
+        CHECK(std::abs(qGray(diff.pixel(0, 0)) - 10) <= 1);
+        QImage warm(20, 20, QImage::Format_ARGB32_Premultiplied), cool(20, 20, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 20; ++y)
+            for (int x = 0; x < 20; ++x) {
+                warm.setPixel(x, y, qRgb(180 + x, 120 + y, 60));
+                cool.setPixel(x, y, qRgb(60, 110 + y, 190 + x));
+            }
+        const QImage m = ImageCalc::matchColor(warm, QImage(), cool, QImage(), ImageCalc::MatchOptions());
+        CHECK(qBlue(m.pixel(10, 10)) > qRed(m.pixel(10, 10)));
+        ImageCalc::MatchOptions n;
+        n.neutralize = true;
+        const QImage neu = ImageCalc::matchColor(warm, QImage(), QImage(), QImage(), n);
+        CHECK(std::abs(qRed(neu.pixel(10, 10)) - qBlue(neu.pixel(10, 10))) < 40);
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

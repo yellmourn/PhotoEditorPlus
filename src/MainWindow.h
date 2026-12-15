@@ -197,6 +197,11 @@ private:
     void profileCommand(bool convert);
     void createAutoActions(QMenu* image);
     void autoAdjust(int which); // 0 tone, 1 contrast, 2 color
+    std::vector<Document*> openDocuments() const;
+    void createCalcActions(QMenu* image);
+    void applyImageDialog();
+    void calculationsDialog();
+    void matchColorDialog();
     QList<QAction*> m_modeActions;
     QAction* m_colorTableAction = nullptr;
     QAction* m_proofAction = nullptr;

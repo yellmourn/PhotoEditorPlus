@@ -475,6 +475,11 @@ void renderTile(const Layer& root, QImage& target, const QRect& tile)
 
 namespace Compositor {
 
+float blendSeparable(BlendMode m, float base, float src)
+{
+    return blendChannel(m, base, src);
+}
+
 void render(const Layer& root, QImage& target, const QRect& rect)
 {
     const QRect area = rect.intersected(target.rect());

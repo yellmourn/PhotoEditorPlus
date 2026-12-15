@@ -125,6 +125,8 @@ void MainWindow::createAdjustmentsMenu(QMenu* adj)
         a->setShortcut(QKeySequence(Adjustments::shortcut(kind)));
         m_docActions << a;
     }
+    adj->addSeparator();
+    m_docActions << adj->addAction("Match Color…", this, [this] { matchColorDialog(); });
 }
 
 void MainWindow::runAdjustmentDialog(int k)
