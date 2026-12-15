@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QJsonArray>
+#include <QJsonObject>
+
 #include "Tools.h"
 
 #include <QAbstractScrollArea>
@@ -53,6 +56,8 @@ public:
     void setTool(ToolId tool);
     Tool* currentTool();
     void finishTool(); // commit/cancel anything pending in the current tool
+    // Actions: plays back a recorded tool step (pointer events with the tool's settings).
+    bool replayToolStep(ToolId tool, const QJsonObject& params);
     class TransformTool* transformTool(); // created on first use
     class TextTool* textTool();           // created on first use
     void setPixelGridVisible(bool visible);
@@ -126,6 +131,14 @@ private:
     bool initialFit();
     void pickColor(const QPointF& viewPos, bool foreground);
     void rebuildSelectionPath();
+    // Tool events go through these so Actions can record them.
+    void toolPress(Tool* t, const ToolEvent& e);
+    void toolMove(Tool* t, const ToolEvent& e);
+    void toolRelease(Tool* t, const ToolEvent& e);
+    void recordToolEvent(int phase, const ToolEvent& e);
+    bool m_recActive = false;
+    QJsonArray m_recEvents;
+    QJsonObject m_recSettings;
     ToolEvent makeEvent(const QPointF& viewPos, Qt::KeyboardModifiers mods, Qt::MouseButton button,
                         Qt::MouseButtons buttons, qreal pressure) const;
     bool isViewTool(ToolId id) const;

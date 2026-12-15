@@ -117,7 +117,48 @@ struct PsdDescReader {
                 l << f64();
             return l;
         }
-        ok = false; // references and other rare types are not needed for type layers
+        if (type == "obj ") {
+            // A reference (actions): a list of items pointing at a document, layer, channel...
+            QVariantList list;
+            const quint32 n = u32();
+            for (quint32 i = 0; i < n && ok && n < 1000; ++i) {
+                const QByteArray form = bytes(4);
+                QVariantMap item;
+                item["form"] = QString::fromLatin1(form);
+                if (form == "prop") {
+                    unicode();
+                    item["class"] = id();
+                    item["key"] = id();
+                } else if (form == "Clss") {
+                    unicode();
+                    item["class"] = id();
+                } else if (form == "Enmr") {
+                    unicode();
+                    item["class"] = id();
+                    id();
+                    item["value"] = id();
+                } else if (form == "rele") {
+                    unicode();
+                    item["class"] = id();
+                    item["value"] = int(u32());
+                } else if (form == "Idnt" || form == "indx") {
+                    item["value"] = int(u32());
+                } else if (form == "name") {
+                    unicode();
+                    item["class"] = id();
+                    item["value"] = unicode();
+                } else {
+                    ok = false;
+                }
+                list << item;
+            }
+            return list;
+        }
+        if (type == "ObAr") {
+            ok = false; // object arrays (rare in actions)
+            return {};
+        }
+        ok = false; // other rare types are not needed
         return {};
     }
     QVariantMap descriptor()

@@ -77,6 +77,23 @@ int FillDialog::opacity() const { return m_opacity->value(); }
 bool FillDialog::preserveTransparency() const { return m_preserve->isChecked(); }
 bool FillDialog::colorAdaptation() const { return m_adapt->isChecked(); }
 
+QJsonObject FillDialog::values() const
+{
+    return {{"contents", m_contents->currentIndex()}, {"pattern", m_pattern->currentIndex()}, {"opacity", m_opacity->value()},
+            {"preserve", m_preserve->isChecked()}, {"adapt", m_adapt->isChecked()}, {"color", m_custom.name()}};
+}
+
+void FillDialog::setValues(const QJsonObject& o)
+{
+    m_contents->setCurrentIndex(std::clamp(o.value("contents").toInt(), 0, m_contents->count() - 1));
+    m_pattern->setCurrentIndex(std::clamp(o.value("pattern").toInt(), 0, std::max(0, m_pattern->count() - 1)));
+    m_opacity->setValue(o.value("opacity").toInt(100));
+    m_preserve->setChecked(o.value("preserve").toBool());
+    m_adapt->setChecked(o.value("adapt").toBool(true));
+    if (o.contains("color"))
+        m_custom = QColor(o.value("color").toString());
+}
+
 QColor FillDialog::color() const
 {
     switch (contents()) {

@@ -72,6 +72,14 @@ ActionsPanel::ActionsPanel(QWidget* parent)
     auto* menu = new QMenu(m_menu);
     menu->addAction("Batch…", this, &ActionsPanel::batchRequested);
     menu->addSeparator();
+    {
+        QAction* tools = menu->addAction("Allow Tool Recording");
+        tools->setCheckable(true);
+        tools->setChecked(ActionManager::get().toolRecording());
+        tools->setToolTip("Also record brush strokes, clicks and drags made with the tools");
+        connect(tools, &QAction::toggled, this, [](bool on) { ActionManager::get().setToolRecording(on); });
+        menu->addSeparator();
+    }
     menu->addAction("Load Actions…", this, [this] {
         QSettings st;
         const QString path = QFileDialog::getOpenFileName(this, "Load Actions", st.value("lastDir").toString(), "Actions (*.json *.atn)");
@@ -80,6 +88,8 @@ ActionsPanel::ActionsPanel(QWidget* parent)
         QString why;
         if (!ActionManager::get().importFile(path, &why))
             QMessageBox::warning(this, "Load Actions", why);
+        else if (!why.isEmpty())
+            QMessageBox::information(this, "Load Actions", why);
     });
     menu->addAction("Save Actions…", this, [this] {
         int s, a, st;
@@ -194,8 +204,8 @@ ActionsPanel::ActionsPanel(QWidget* parent)
         if (path.size() != 3)
             return;
         ActionStep& st = ActionManager::get().sets[size_t(path[0].toInt())].actions[size_t(path[1].toInt())].steps[size_t(path[2].toInt())];
-        if (st.type == "menu")
-            return; // menu commands always show their window, if they have one
+        if (st.type == "tool" || st.type == "unsupported")
+            return;
         st.dialog = !st.dialog;
         ActionManager::get().notifyChanged();
     });
@@ -293,8 +303,9 @@ void ActionsPanel::rebuild()
                 ti->setCheckState(0, st.enabled ? Qt::Checked : Qt::Unchecked);
                 if (st.dialog)
                     ti->setIcon(1, drawn(3));
-                ti->setToolTip(1, st.type == "menu" ? "This command shows its window if it has one"
-                                                    : "Click to show the settings window when this step plays");
+                ti->setToolTip(1, st.type == "menu" && st.params.isEmpty()
+                                      ? "This command shows its window (if it has one) when it plays"
+                                      : "Click to show the settings window when this step plays");
                 ti->setData(0, Qt::UserRole, QVariantList{int(s), int(a), int(i)});
                 if (int(s) == cs && int(a) == ca && int(i) == cst)
                     m_tree->setCurrentItem(ti);

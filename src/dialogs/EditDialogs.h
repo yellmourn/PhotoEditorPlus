@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QDialog>
+#include <QJsonObject>
 
 class QCheckBox;
 class QComboBox;
@@ -22,6 +23,9 @@ public:
     int opacity() const;
     bool preserveTransparency() const;
     bool colorAdaptation() const;
+    // For actions: the chosen settings, and setting them without showing the window.
+    QJsonObject values() const;
+    void setValues(const QJsonObject& o);
 
 private:
     QComboBox* m_contents;

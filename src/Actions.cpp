@@ -1,4 +1,5 @@
 #include "Actions.h"
+#include "AtnImport.h"
 
 #include "Adjustments.h"
 
@@ -16,6 +17,7 @@ ActionManager& ActionManager::get()
 ActionManager::ActionManager()
 {
     load();
+    m_toolRecording = QSettings().value("actions/allowTools", false).toBool();
 }
 
 QJsonObject ActionManager::toJson(const ActionSet& s)
@@ -108,8 +110,21 @@ bool ActionManager::importFile(const QString& path, QString* why)
     }
     const QByteArray data = f.readAll();
     if (data.startsWith(QByteArray("\x00\x00\x00\x10", 4)) || path.endsWith(".atn", Qt::CaseInsensitive)) {
-        *why = "Photoshop .atn action files can't be read yet. Actions saved from PhotoEditorPlus (.json) can.";
-        return false;
+        ActionSet set;
+        int unsupported = 0;
+        QString note;
+        if (!Atn::read(data, &set, &note, &unsupported)) {
+            *why = note;
+            return false;
+        }
+        sets.push_back(set);
+        notifyChanged();
+        // Not an error: tell what was left out.
+        if (unsupported > 0 || !note.isEmpty())
+            *why = QString("Loaded \"%1\".%2%3").arg(set.name,
+                unsupported ? QString(" %1 step(s) use commands this program doesn't have; they are kept but switched off.").arg(unsupported) : QString(),
+                note.isEmpty() ? QString() : " " + note);
+        return true;
     }
     const QJsonDocument doc = QJsonDocument::fromJson(data);
     if (!doc.isObject() || !doc.object().contains("actions")) {
@@ -156,6 +171,18 @@ void ActionManager::record(const ActionStep& step)
     auto& acts = sets[size_t(m_recSet)].actions;
     if (m_recAction < 0 || m_recAction >= int(acts.size()))
         return;
-    acts[size_t(m_recAction)].steps.push_back(step);
+    ActionStep st = step;
+    if (st.type == "menu" && !m_pending.isEmpty()) {
+        st.params = m_pending; // settings chosen in the command's window
+        st.dialog = false;
+    }
+    m_pending = {};
+    acts[size_t(m_recAction)].steps.push_back(st);
     notifyChanged();
+}
+
+void ActionManager::setToolRecording(bool on)
+{
+    m_toolRecording = on;
+    QSettings().setValue("actions/allowTools", on);
 }

@@ -161,8 +161,17 @@ void MainWindow::playAction(int set, int action, int fromStep)
                 return;
             }
             QApplication::restoreOverrideCursor();
+            m.setPlayback(st.params, st.dialog);
             a->trigger();
+            m.clearPlayback();
             QApplication::setOverrideCursor(Qt::WaitCursor);
+        } else if (st.type == "tool") {
+            if (!currentView()->replayToolStep(ToolId(st.id.toInt()), st.params)) {
+                QApplication::restoreOverrideCursor();
+                QMessageBox::warning(this, "Actions", QString("The step \"%1\" couldn't be played, so the action stopped.").arg(st.name));
+                m.setPlaying(false);
+                return;
+            }
         }
         if (st.dialog)
             QApplication::setOverrideCursor(Qt::WaitCursor);

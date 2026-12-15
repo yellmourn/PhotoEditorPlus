@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+#include <QJsonObject>
+#include "Actions.h"
 #include "FileFormats.h"
 #include "Channels.h"
 #include "LayerAlign.h"
@@ -591,10 +593,23 @@ void MainWindow::createMenus()
         auto* v = currentView();
         if (!v) return;
         v->finishTool();
-        ImageSizeDialog dlg(v->document()->size(), this);
-        if (dlg.exec() == QDialog::Accepted && dlg.newSize() != v->document()->size()) {
+        QSize size;
+        bool smooth = true;
+        QJsonObject rec;
+        if (ActionManager::get().takePlayback(&rec)) {
+            size = QSize(rec.value("w").toInt(), rec.value("h").toInt());
+            smooth = rec.value("smooth").toBool(true);
+        } else {
+            ImageSizeDialog dlg(v->document()->size(), this);
+            if (dlg.exec() != QDialog::Accepted)
+                return;
+            size = dlg.newSize();
+            smooth = dlg.smooth();
+            ActionManager::get().setPendingParams({{"w", size.width()}, {"h", size.height()}, {"smooth", smooth}});
+        }
+        if (!size.isEmpty() && size != v->document()->size()) {
             QApplication::setOverrideCursor(Qt::WaitCursor);
-            ImageOps::resizeImage(v->document(), dlg.newSize(), dlg.smooth());
+            ImageOps::resizeImage(v->document(), size, smooth);
             QApplication::restoreOverrideCursor();
         }
     }));
@@ -602,9 +617,22 @@ void MainWindow::createMenus()
         auto* v = currentView();
         if (!v) return;
         v->finishTool();
-        CanvasSizeDialog dlg(v->document()->size(), this);
-        if (dlg.exec() == QDialog::Accepted && dlg.newSize() != v->document()->size())
-            ImageOps::resizeCanvas(v->document(), dlg.newSize(), dlg.anchor(), m_settings.background);
+        QSize size;
+        QPoint anchor;
+        QJsonObject rec;
+        if (ActionManager::get().takePlayback(&rec)) {
+            size = QSize(rec.value("w").toInt(), rec.value("h").toInt());
+            anchor = QPoint(rec.value("ax").toInt(), rec.value("ay").toInt());
+        } else {
+            CanvasSizeDialog dlg(v->document()->size(), this);
+            if (dlg.exec() != QDialog::Accepted)
+                return;
+            size = dlg.newSize();
+            anchor = dlg.anchor();
+            ActionManager::get().setPendingParams({{"w", size.width()}, {"h", size.height()}, {"ax", anchor.x()}, {"ay", anchor.y()}});
+        }
+        if (!size.isEmpty() && size != v->document()->size())
+            ImageOps::resizeCanvas(v->document(), size, anchor, m_settings.background);
     }));
     QMenu* rotation = image->addMenu("Image Rotation");
     docAction(rotation->addAction("180°", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), 180); } }));
@@ -1221,8 +1249,13 @@ void MainWindow::editFill()
         return;
     }
     FillDialog dlg(m_settings.foreground, m_settings.background, this);
-    if (dlg.exec() != QDialog::Accepted)
+    QJsonObject rec;
+    if (ActionManager::get().takePlayback(&rec))
+        dlg.setValues(rec);
+    else if (dlg.exec() != QDialog::Accepted)
         return;
+    else
+        ActionManager::get().setPendingParams(dlg.values());
     ToolUtil::ensureCoversCanvas(layer, d->size());
     const QImage before = layer->image;
     layer->image = before.copy();

@@ -24,6 +24,9 @@
 #include "VectorPath.h"
 #include "WarpMesh.h"
 #include "ContentAware.h"
+#include "AtnImport.h"
+#include "Adjustments.h"
+#include <QtEndian>
 #include "TextEngine.h"
 #include "Channels.h"
 #include "Adjustments.h"
@@ -256,6 +259,22 @@ int main(int argc, char* argv[])
         d->undo();
         bg = d->root()->children.front().get();
         CHECK(qRed(px(*d, 70, 60)) == 255);
+        // An action's recorded brush stroke plays back with its own colour and size.
+        {
+            QJsonObject p;
+            p["fg"] = "#ff00ff00";
+            p["bg"] = "#ffffffff";
+            p["size"] = 10;
+            p["hardness"] = 100;
+            p["opacity"] = 100;
+            p["flow"] = 100;
+            p["events"] = QJsonArray{0, 60, 60, 1, 0, 1, 70, 60, 1, 0, 1, 80, 60, 1, 0, 2, 80, 60, 1, 0};
+            CHECK(view.replayToolStep(ToolId::Brush, p));
+            CHECK(qGreen(px(*d, 70, 60)) == 255 && qRed(px(*d, 70, 60)) == 0);
+            CHECK(settings.foreground == QColor(Qt::blue) && view.currentTool() == brush);
+            d->undo();
+            bg = d->root()->children.front().get();
+        }
 
         // Eraser on a normal layer makes it transparent
         Layer* top = d->addLayer();
@@ -1273,6 +1292,56 @@ int main(int argc, char* argv[])
         doc->refresh();
         CHECK(doc->image().pixel(5, 5) == qRgb(255, 0, 0));
         delete doc;
+    }
+
+    // Photoshop .atn actions: known steps map to ours, others are kept switched off.
+    {
+        QByteArray b;
+        auto u32 = [&b](quint32 v) { char c[4]; qToBigEndian<quint32>(v, c); b.append(c, 4); };
+        auto u16 = [&b](quint16 v) { char c[2]; qToBigEndian<quint16>(v, c); b.append(c, 2); };
+        auto u8 = [&b](int v) { b.append(char(v)); };
+        auto uni = [&](const QString& t) { u32(quint32(t.size() + 1)); for (QChar ch : t) u16(ch.unicode()); u16(0); };
+        auto ascii = [&](const QByteArray& t) { u32(quint32(t.size())); b.append(t); };
+        auto f64 = [&](double v) { quint64 q; std::memcpy(&q, &v, 8); char c[8]; qToBigEndian<quint64>(q, c); b.append(c, 8); };
+        u32(16);
+        uni("My Set");
+        u8(1);
+        u32(1);
+        u16(0); u8(0); u8(0); u16(0);
+        uni("Soften");
+        u8(1);
+        u32(3);
+        // Gaussian Blur 3 px
+        u8(0); u8(1); u8(1); u8(0);
+        b.append("long"); b.append("GsnB");
+        ascii("Gaussian Blur");
+        u32(0xFFFFFFFF);
+        uni(""); u32(0); b.append("GsnB"); u32(1);
+        u32(0); b.append("Rds "); b.append("UntF"); b.append("#Pxl"); f64(3.0);
+        // Invert, no descriptor
+        u8(0); u8(1); u8(0); u8(0);
+        b.append("TEXT"); ascii("invert");
+        ascii("Invert");
+        u32(0);
+        // Something we don't have
+        u8(0); u8(1); u8(0); u8(0);
+        b.append("long"); b.append("Fake");
+        ascii("Fancy Thing");
+        u32(0);
+        ActionSet set;
+        QString why;
+        int unsupported = 0;
+        CHECK(Atn::read(b, &set, &why, &unsupported));
+        CHECK(set.name == "My Set" && set.actions.size() == 1 && set.actions[0].name == "Soften");
+        if (set.actions.size() == 1 && set.actions[0].steps.size() == 3) {
+            const auto& st = set.actions[0].steps;
+            CHECK(st[0].type == "filter" && st[0].id == "gaussianBlur" && std::abs(st[0].params.value("radius").toDouble() - 3) < 1e-9);
+            CHECK(st[1].type == "adjust" && st[1].id == QString::number(int(AdjKind::Invert)));
+            CHECK(st[2].type == "unsupported" && !st[2].enabled);
+        } else {
+            CHECK(false);
+        }
+        CHECK(unsupported == 1);
     }
 
     // Duotone with two inks: tinted display, inks kept in a PSD.

@@ -9,7 +9,8 @@
 // Recorded actions (Window > Actions): sets of actions, each a list of steps that can be
 // played back on any document, or on a whole folder with File > Automate > Batch.
 struct ActionStep {
-    QString type;        // "filter" (id = filter id), "adjust" (id = adjustment kind number), "menu" (id = menu path)
+    QString type;        // "filter" (id = filter id), "adjust" (id = adjustment kind number), "menu" (id = menu path),
+                         // "tool" (id = tool number, params = settings + pointer events), "unsupported" (from .atn)
     QString id;
     QString name;        // shown in the panel
     QJsonObject params;
@@ -51,6 +52,26 @@ public:
     bool playing() const { return m_playing; }
     void setPlaying(bool on) { m_playing = on; }
 
+    // Record painting and other tool use (Actions panel menu > Allow Tool Recording).
+    bool toolRecording() const { return m_toolRecording; }
+    void setToolRecording(bool on);
+
+    // Menu commands with a settings window: while recording they leave their settings here and
+    // the menu step picks them up; while playing a step whose window is switched off they take
+    // the recorded settings instead of asking.
+    void setPendingParams(const QJsonObject& p) { if (m_recording && !m_playing) m_pending = p; }
+    void setPlayback(const QJsonObject& params, bool dialog) { m_playParams = params; m_playDialog = dialog; m_playArmed = true; }
+    void clearPlayback() { m_playArmed = false; m_playParams = {}; }
+    // For a dialog about to open: true (with the settings) when it should be skipped.
+    bool takePlayback(QJsonObject* params)
+    {
+        if (!m_playing || !m_playArmed || m_playDialog || m_playParams.isEmpty())
+            return false;
+        *params = m_playParams;
+        m_playArmed = false;
+        return true;
+    }
+
     void notifyChanged() { save(); emit changed(); }
 
     static QJsonObject toJson(const ActionSet& s);
@@ -65,5 +86,8 @@ private:
     void load();
     bool m_recording = false;
     bool m_playing = false;
+    bool m_toolRecording = false;
+    QJsonObject m_pending, m_playParams;
+    bool m_playDialog = true, m_playArmed = false;
     int m_recSet = -1, m_recAction = -1;
 };

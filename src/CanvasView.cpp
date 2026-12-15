@@ -1,4 +1,5 @@
 #include "CanvasView.h"
+#include "Actions.h"
 #include "Channels.h"
 #include <functional>
 #include "Preferences.h"
@@ -691,6 +692,144 @@ QRectF CanvasView::visibleImageRect() const
     return r.intersected(QRectF(0, 0, m_doc->width(), m_doc->height()));
 }
 
+// ---------------------------------------------------------------- action recording of tools
+
+namespace {
+bool recordableTool(ToolId t)
+{
+    switch (t) {
+    case ToolId::Hand: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform:
+    case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop:
+        return false;
+    default:
+        return true;
+    }
+}
+} // namespace
+
+void CanvasView::toolPress(Tool* t, const ToolEvent& e)
+{
+    recordToolEvent(0, e);
+    t->press(e);
+}
+
+void CanvasView::toolMove(Tool* t, const ToolEvent& e)
+{
+    if (m_recActive)
+        recordToolEvent(1, e);
+    t->move(e);
+}
+
+void CanvasView::toolRelease(Tool* t, const ToolEvent& e)
+{
+    t->release(e);
+    recordToolEvent(2, e);
+}
+
+void CanvasView::recordToolEvent(int phase, const ToolEvent& e)
+{
+    ActionManager& am = ActionManager::get();
+    if (!am.recording() || am.playing() || !am.toolRecording() || !recordableTool(m_tool)) {
+        m_recActive = false;
+        return;
+    }
+    if (phase == 0) {
+        if (e.button != Qt::LeftButton)
+            return;
+        m_recActive = true;
+        m_recEvents = QJsonArray();
+        // The settings the result depends on.
+        QJsonObject st;
+        st["fg"] = m_settings->foreground.name(QColor::HexArgb);
+        st["bg"] = m_settings->background.name(QColor::HexArgb);
+        if (dynamic_cast<PaintTool*>(currentTool())) {
+            const BrushParams& bp = PaintTool::paramsFor(m_settings, m_tool);
+            st["size"] = bp.size;
+            st["hardness"] = bp.hardness;
+            st["opacity"] = bp.opacity;
+            st["flow"] = bp.flow;
+        }
+        st["selMode"] = int(m_settings->selectionMode);
+        st["marquee"] = int(m_settings->marqueeShape);
+        st["feather"] = m_settings->feather;
+        m_recSettings = st;
+    }
+    if (!m_recActive)
+        return;
+    if (m_recEvents.size() < 5 * 20000) {
+        m_recEvents.append(phase);
+        m_recEvents.append(std::round(e.pos.x() * 100) / 100);
+        m_recEvents.append(std::round(e.pos.y() * 100) / 100);
+        m_recEvents.append(std::round(e.pressure * 1000) / 1000);
+        m_recEvents.append(int(e.modifiers));
+    }
+    if (phase == 2) {
+        m_recActive = false;
+        QJsonObject params = m_recSettings;
+        params["events"] = m_recEvents;
+        const bool click = m_recEvents.size() <= 15;
+        am.record({"tool", QString::number(int(m_tool)), toolInfo(m_tool).name + (click ? " click" : " stroke"), params, true, false});
+        m_recEvents = QJsonArray();
+    }
+}
+
+bool CanvasView::replayToolStep(ToolId tool, const QJsonObject& p)
+{
+    finishTool();
+    const ToolId oldTool = m_tool;
+    const ToolSettings saved = *m_settings;
+    setTool(tool);
+    Tool* t = currentTool();
+    if (!t) {
+        setTool(oldTool);
+        return false;
+    }
+    m_settings->foreground = QColor(p.value("fg").toString());
+    m_settings->background = QColor(p.value("bg").toString());
+    BrushParams* bp = nullptr;
+    BrushParams bpBefore;
+    if (dynamic_cast<PaintTool*>(t) && p.contains("size")) {
+        bp = &PaintTool::paramsFor(m_settings, tool);
+        bpBefore = *bp;
+        bp->size = p.value("size").toInt(bp->size);
+        bp->hardness = p.value("hardness").toInt(bp->hardness);
+        bp->opacity = p.value("opacity").toInt(bp->opacity);
+        bp->flow = p.value("flow").toInt(bp->flow);
+    }
+    m_settings->selectionMode = SelectionMode(p.value("selMode").toInt(int(m_settings->selectionMode)));
+    m_settings->marqueeShape = MarqueeShape(p.value("marquee").toInt(int(m_settings->marqueeShape)));
+    m_settings->feather = p.value("feather").toInt(m_settings->feather);
+    const QJsonArray ev = p.value("events").toArray();
+    for (int i = 0; i + 4 < ev.size(); i += 5) {
+        ToolEvent e;
+        const int phase = ev[i].toInt();
+        e.pos = QPointF(ev[i + 1].toDouble(), ev[i + 2].toDouble());
+        e.pressure = ev[i + 3].toDouble(1.0);
+        e.modifiers = Qt::KeyboardModifiers(ev[i + 4].toInt());
+        e.button = phase == 1 ? Qt::NoButton : Qt::LeftButton;
+        e.buttons = phase == 2 ? Qt::NoButton : Qt::LeftButton;
+        if (phase == 0)
+            t->press(e);
+        else if (phase == 1)
+            t->move(e);
+        else
+            t->release(e);
+    }
+    finishTool();
+    // Put the user's own settings back (the brush entry too).
+    const QColor fg = saved.foreground, bg = saved.background;
+    m_settings->foreground = fg;
+    m_settings->background = bg;
+    if (bp)
+        *bp = bpBefore;
+    m_settings->selectionMode = saved.selectionMode;
+    m_settings->marqueeShape = saved.marqueeShape;
+    m_settings->feather = saved.feather;
+    setTool(oldTool);
+    viewport()->update();
+    return true;
+}
+
 void CanvasView::setTool(ToolId tool)
 {
     if (tool == m_tool)
@@ -949,7 +1088,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
 
     if (Tool* t = currentTool()) {
         if (!m_tabletDown)
-            t->press(makeEvent(event->position(), event->modifiers(), event->button(), event->buttons(), 1.0));
+            toolPress(t, makeEvent(event->position(), event->modifiers(), event->button(), event->buttons(), 1.0));
         return;
     }
 
@@ -1013,7 +1152,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
     } else if (m_picking) {
         pickColor(event->position(), !(event->modifiers() & Qt::AltModifier));
     } else if (Tool* t = currentTool(); t && !m_tabletDown) {
-        t->move(makeEvent(event->position(), event->modifiers(), Qt::NoButton, event->buttons(), 1.0));
+        toolMove(t, makeEvent(event->position(), event->modifiers(), Qt::NoButton, event->buttons(), 1.0));
     }
 
     const QPointF ip = viewToImage(event->position());
@@ -1040,7 +1179,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event)
     m_picking = false;
     if (!wasPanning && !m_tabletDown)
         if (Tool* t = currentTool())
-            t->release(makeEvent(event->position(), event->modifiers(), event->button(), event->buttons(), 1.0));
+            toolRelease(t, makeEvent(event->position(), event->modifiers(), event->button(), event->buttons(), 1.0));
     updateCursor();
 }
 
@@ -1059,15 +1198,15 @@ bool CanvasView::viewportEvent(QEvent* event)
         if (event->type() == QEvent::TabletPress && te->button() == Qt::LeftButton) {
             setFocus();
             m_tabletDown = true;
-            t->press(makeEvent(te->position(), te->modifiers(), Qt::LeftButton, te->buttons(), pressure));
+            toolPress(t, makeEvent(te->position(), te->modifiers(), Qt::LeftButton, te->buttons(), pressure));
         } else if (event->type() == QEvent::TabletMove) {
-            t->move(makeEvent(te->position(), te->modifiers(), Qt::NoButton, te->buttons(), m_tabletDown ? pressure : 1.0));
+            toolMove(t, makeEvent(te->position(), te->modifiers(), Qt::NoButton, te->buttons(), m_tabletDown ? pressure : 1.0));
             const QPointF ip = viewToImage(te->position());
             const QPoint px(int(std::floor(ip.x())), int(std::floor(ip.y())));
             emit cursorMoved(px, QRect(0, 0, m_doc->width(), m_doc->height()).contains(px));
         } else if (event->type() == QEvent::TabletRelease && m_tabletDown) {
             m_tabletDown = false;
-            t->release(makeEvent(te->position(), te->modifiers(), Qt::LeftButton, te->buttons(), pressure));
+            toolRelease(t, makeEvent(te->position(), te->modifiers(), Qt::LeftButton, te->buttons(), pressure));
         }
         event->accept();
         return true;
