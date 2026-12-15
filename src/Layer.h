@@ -101,6 +101,8 @@ public:
     bool isGroup = false;
     bool expanded = true;       // groups: open in the Layers panel
     bool isBackground = false;
+    int colorLabel = 0;         // Layers panel colour tag: 0 none, 1 red, 2 orange, 3 yellow, 4 green, 5 blue, 6 violet, 7 gray
+    quint64 linkId = 0;         // linked layers share a non-zero id and move together
     LayerMask mask;
     QString unsupportedNote;    // e.g. "Adjustment layer" for content we can't edit yet
     std::shared_ptr<const TextData> text; // type layer contents (pixels are the rendered text); null otherwise

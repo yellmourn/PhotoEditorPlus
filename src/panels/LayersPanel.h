@@ -32,7 +32,6 @@ class LayersPanel : public QWidget
 public:
     explicit LayersPanel(QWidget* parent = nullptr);
     void setDocument(Document* doc);
-    void setContextActions(const QList<QAction*>& actions) { m_contextActions = actions; }
     void setAdjustmentMenus(QMenu* fill, QMenu* adjustment);
     void setStyleMenu(QMenu* style);
 
@@ -41,6 +40,10 @@ signals:
     void layerStyleRequested();           // double-click the fx badge
     void propertiesRequested();           // double-click an adjustment or fill layer
     void addMaskRequested();
+    void contextMenuRequested(const QPoint& globalPos, bool labelsOnly);
+
+protected:
+    bool eventFilter(QObject* obj, QEvent* event) override;
 
 private:
     void rebuild();

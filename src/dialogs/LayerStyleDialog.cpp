@@ -36,8 +36,10 @@ LayerStyleDialog::LayerStyleDialog(Document* doc, int page, QWidget* parent)
     m_original = l->style;
     if (l->style)
         m_style = *l->style;
-    m_opacity = m_origOpacity = l->opacity;
-    m_fill = m_origFill = l->fillOpacity;
+    m_origOpacity = l->opacity;
+    m_origFill = l->fillOpacity;
+    m_opacity = qRound(l->opacity / 2.55);
+    m_fill = qRound(l->fillOpacity / 2.55);
     m_blend = m_origBlend = l->blend;
 
     m_timer = new QTimer(this);
@@ -62,8 +64,8 @@ LayerStyleDialog::LayerStyleDialog(Document* doc, int page, QWidget* parent)
             m_blend = BlendMode(blend->currentData().toInt());
             changed();
         });
-        intRow(f, "Opacity:", &m_opacity, 0, 255);
-        intRow(f, "Fill Opacity:", &m_fill, 0, 255);
+        intRow(f, "Opacity:", &m_opacity, 0, 100, "%");
+        intRow(f, "Fill Opacity:", &m_fill, 0, 100, "%");
         f->addRow(new QLabel("<i>Fill Opacity fades the layer's own pixels but keeps its effects.</i>", this));
         doubleRow(f, "Global Light Angle:", &m_style.globalAngle, -180, 180, "°");
         doubleRow(f, "Global Altitude:", &m_style.globalAltitude, 0, 90, "°");
@@ -434,8 +436,8 @@ void LayerStyleDialog::preview()
     if (!l)
         return;
     l->style = std::make_shared<LayerStyle>(m_style);
-    l->opacity = m_opacity;
-    l->fillOpacity = m_fill;
+    l->opacity = qRound(m_opacity * 2.55);
+    l->fillOpacity = qRound(m_fill * 2.55);
     l->blend = m_blend;
     m_doc->refresh();
 }
@@ -452,10 +454,10 @@ void LayerStyleDialog::done(int result)
                 !m_style.bevel.on && !m_style.satin.on && !m_style.colorOverlay.on && !m_style.gradientOverlay.on &&
                 !m_style.patternOverlay.on && !m_style.stroke.on)
                 l->style = nullptr;
-            l->opacity = m_opacity;
-            l->fillOpacity = m_fill;
+            l->opacity = qRound(m_opacity * 2.55);
+            l->fillOpacity = qRound(m_fill * 2.55);
             l->blend = m_blend;
-            if (l->isBackground && (l->style || m_opacity < 255 || m_fill < 255)) {
+            if (l->isBackground && (l->style || m_opacity < 100 || m_fill < 100)) {
                 l->isBackground = false; // effects need a normal layer
                 l->name = "Layer 0";
             }

@@ -213,8 +213,7 @@ MainWindow::MainWindow(QWidget* parent)
     createDocks();
     createMenus();
     createStatusBar();
-    m_layers->setContextActions({m_layerActions.duplicate, m_layerActions.remove, nullptr, m_layerActions.group,
-                                 m_layerActions.clip, nullptr, m_layerActions.mergeDown, m_layerActions.flatten});
+    connect(m_layers, &LayersPanel::contextMenuRequested, this, &MainWindow::showLayerContextMenu);
 
     ColorSwatches* sw = m_toolBox->swatches();
     connect(sw, &ColorSwatches::foregroundChanged, m_colorPanel, &ColorPanel::setColor);

@@ -275,6 +275,7 @@ struct LayerRecord {
     QByteArray fillKey, fillData; // fill layer block (SoCo / GdFl / PtFl)
     QByteArray lfx2;              // layer effects
     QByteArray ownLayerJson;      // our own block (pepL): adjustment, fill, style
+    int colorLabel = 0;           // lclr block
     QByteArray soLd, plLd;        // smart object placement
     QByteArray artboard;          // artb / artd / abdd descriptor
     QByteArray vmsk, vscg, vstk;  // vector mask, shape fill, shape stroke
@@ -420,6 +421,8 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
                 L.artboard = r.bytes(int(len));
             } else if (key == "pepL") {
                 L.ownLayerJson = r.bytes(int(len));
+            } else if (key == "lclr" && len >= 2) {
+                L.colorLabel = r.u16();
             } else if (key == "lfx2") {
                 L.lfx2 = r.bytes(int(len));
                 L.unsupported << "layer effects";
@@ -830,6 +833,12 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
 {
     QStringList left = L.unsupported;
     const QJsonObject own = QJsonDocument::fromJson(L.ownLayerJson).object();
+    if (L.colorLabel > 0 && L.colorLabel < 8)
+        layer->colorLabel = L.colorLabel;
+    if (own.contains("label"))
+        layer->colorLabel = std::clamp(own.value("label").toInt(), 0, 7);
+    if (own.contains("link"))
+        layer->linkId = own.value("link").toString().toULongLong();
     if (own.contains("adjustment")) {
         layer->adjustment = std::make_shared<AdjustmentData>(Adjustments::fromJson(own.value("adjustment").toObject()));
     } else if (!L.adjKey.isEmpty()) {
@@ -1329,6 +1338,7 @@ struct OutLayer {
     QByteArray fillKey, fillData;
     QByteArray lfx2;
     QByteArray ownJson;  // pepL block
+    int colorLabel = 0;  // lclr block
     QByteArray vmsk;     // vector mask
 };
 
@@ -1355,6 +1365,7 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
         o.hidden = !l.visible;
         o.isBackground = l.isBackground;
         o.blendKey = QByteArray(blendModeInfo(l.isGroup ? BlendMode::Normal : l.blend).psdKey, 4);
+        o.colorLabel = l.colorLabel;
         {
             QJsonObject own;
             if (l.adjustment) {
@@ -1411,6 +1422,10 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 own["smart"] = SmartObjects::toJson(sd);
             }
             own["pid"] = QString::number(l.id()); // lets layer comps find the layer again
+            if (l.colorLabel)
+                own["label"] = l.colorLabel;
+            if (l.linkId)
+                own["link"] = QString::number(l.linkId);
             if (l.shape)
                 own["shape"] = Shapes::current(l).toJson();
             if (l.vmask) {
@@ -2224,6 +2239,14 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             writeTaggedBlock(extra, L.fillKey.constData(), L.fillData);
         if (!L.lfx2.isEmpty())
             writeTaggedBlock(extra, "lfx2", L.lfx2);
+        if (L.colorLabel) {
+            Writer f;
+            f.u16(quint16(L.colorLabel));
+            f.u16(0);
+            f.u16(0);
+            f.u16(0);
+            writeTaggedBlock(extra, "lclr", f.data);
+        }
         if (!L.ownJson.isEmpty()) {
             QByteArray payload = L.ownJson;
             while (payload.size() % 4)

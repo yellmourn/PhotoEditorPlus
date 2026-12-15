@@ -178,6 +178,16 @@ private:
     void newAdjustmentLayer(int kind);
     void newFillLayer(int type);
     void openLayerStyle(int page);
+    // Layers panel right-click menu and its own commands (MainWindowLayerMenu.cpp)
+    QAction* findMenuAction(const QString& path) const; // "Layer|Rasterize|Type"
+    void showLayerContextMenu(const QPoint& globalPos, bool labelsOnly);
+    void setLayerColorLabel(int label);
+    void linkLayers();
+    void selectLinkedLayers();
+    void copyLayerCss();
+    void copyLayerSvg();
+    void shapeAttributes(bool copy);
+    std::shared_ptr<struct ShapeData> m_copiedShape;
     void addLayerMask(int how); // 0 reveal all, 1 hide all, 2 reveal selection, 3 hide selection
     void rasterizeLayer(int what); // 0 fill content, 1 layer style, 2 smart object, 3 layer
     class PropertiesPanel* m_properties = nullptr;

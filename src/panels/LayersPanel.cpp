@@ -30,6 +30,15 @@
 namespace {
 constexpr int kThumb = 34;
 constexpr int kVisibleRole = Qt::UserRole + 40;
+constexpr int kLabelRole = Qt::UserRole + 48;
+constexpr int kLinkRole = Qt::UserRole + 49;
+
+QColor labelColor(int label)
+{
+    static const QColor colors[8] = {QColor(), QColor(0x8a, 0x3a, 0x3a), QColor(0x8f, 0x5c, 0x2c), QColor(0x8a, 0x80, 0x34),
+                                     QColor(0x3f, 0x76, 0x3f), QColor(0x3c, 0x5f, 0x8a), QColor(0x6c, 0x4c, 0x88), QColor(0x60, 0x60, 0x60)};
+    return label > 0 && label < 8 ? colors[label] : QColor();
+}
 
 // Paints the visibility column: a small eye (white eyeball, dark pupil) when the
 // layer is shown, an empty square when hidden. Small enough for narrow panels.
@@ -45,6 +54,8 @@ public:
         o.state &= ~QStyle::State_HasFocus;
         QStyle* st = o.widget ? o.widget->style() : QApplication::style();
         st->drawPrimitive(QStyle::PE_PanelItemViewItem, &o, p, o.widget);
+        if (const QColor lc = labelColor(idx.data(kLabelRole).toInt()); lc.isValid())
+            p->fillRect(opt.rect.adjusted(0, 0, 0, -1), lc);
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
         const QPointF c = QRectF(opt.rect).center();
@@ -89,6 +100,14 @@ public:
     static QRect thumbRect(const QRect& cell) { return QRect(cell.left() + 2, cell.center().y() - kThumb / 2, kThumb, kThumb); }
     static QRect maskRect(const QRect& cell) { return thumbRect(cell).translated(kThumb + 4, 0); }
     static QRect fxRect(const QRect& cell) { return QRect(cell.right() - 22, cell.center().y() - 8, 20, 16); }
+    // Where the name starts (after the thumbnails), as paint() lays it out.
+    static int textLeft(const QRect& cell, bool hasMask, bool hasVMask)
+    {
+        int x = (hasMask ? maskRect(cell) : thumbRect(cell)).right() + 6;
+        if (hasVMask)
+            x += kThumb + 4;
+        return x;
+    }
     void paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& idx) const override
     {
         QStyleOptionViewItem o(opt);
@@ -140,7 +159,17 @@ public:
             textLeft = vr.right() + 6;
         }
         const bool fx = idx.data(kFxRole).toBool();
-        QRect textRect(textLeft, cell.top(), cell.right() - textLeft - (fx ? 26 : 2), cell.height());
+        const bool linked = idx.data(kLinkRole).toBool();
+        QRect textRect(textLeft, cell.top(), cell.right() - textLeft - (fx ? 26 : 2) - (linked ? 18 : 0), cell.height());
+        if (linked) {
+            // Chain link, left of the fx badge.
+            const QPointF c(cell.right() - (fx ? 26 : 2) - 9, cell.center().y());
+            p->setRenderHint(QPainter::Antialiasing);
+            p->setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.4));
+            p->setBrush(Qt::NoBrush);
+            p->drawRoundedRect(QRectF(c.x() - 6.5, c.y() - 2.5, 7, 5), 2.5, 2.5);
+            p->drawRoundedRect(QRectF(c.x() - 0.5, c.y() - 2.5, 7, 5), 2.5, 2.5);
+        }
         p->setPen(o.palette.color(selected ? QPalette::HighlightedText : QPalette::Text));
         const QVariant fg = idx.data(Qt::ForegroundRole);
         if (fg.isValid())
@@ -328,6 +357,10 @@ LayersPanel::LayersPanel(QWidget* parent)
     connect(m_maskButton, &QToolButton::clicked, this, &LayersPanel::addMaskRequested);
     connect(m_newGroup, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->addGroup(); });
     connect(m_duplicate, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->duplicateLayer(m_doc->activeLayer()); });
+    for (QToolButton* b : {m_delete, m_newLayer, m_newGroup, m_maskButton, m_duplicate, m_fx}) {
+        b->setAcceptDrops(true);
+        b->installEventFilter(this);
+    }
     connect(m_delete, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->deleteLayer(m_doc->activeLayer()); });
 
     connect(m_blend, &QComboBox::currentIndexChanged, this, [this] {
@@ -439,36 +472,35 @@ LayersPanel::LayersPanel(QWidget* parent)
         }
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
-        // Double-clicking a type layer's thumbnail edits its text.
-        if (column == 1 && m_doc) {
-            Layer* l = layerFor(item);
-            const int x = m_tree->viewport()->mapFromGlobal(QCursor::pos()).x() - m_tree->header()->sectionPosition(1);
-            Q_UNUSED(x);
-            const int part = hitPart(item, m_tree->viewport()->mapFromGlobal(QCursor::pos()));
-            if (l && l->text && part == 0) {
-                emit editTextRequested(l);
-                return;
-            }
-            if (l && l->isSpecial() && (part == 0 || part == 1)) {
-                emit propertiesRequested();
-                return;
-            }
-            if (l && part == 2) {
-                emit layerStyleRequested();
-                return;
-            }
-            if (l && l->isBackground) {
-                // Double-click the Background: make it a normal layer.
-                l->isBackground = false;
-                l->name = "Layer 0";
-                m_doc->commit("Layer From Background");
-                return;
-            }
-        }
-        if (column == 1) {
+        if (column != 1 || !m_doc)
+            return;
+        Layer* l = layerFor(item);
+        if (!l)
+            return;
+        const int part = hitPart(item, m_tree->viewport()->mapFromGlobal(QCursor::pos()));
+        if (part == 3) {
+            // Double-click the name: rename the layer.
             item->setFlags(item->flags() | Qt::ItemIsEditable);
             m_tree->editItem(item, 1);
+            return;
         }
+        if (l->text && part == 0) {
+            emit editTextRequested(l); // type layer thumbnail: edit the text
+            return;
+        }
+        if (l->isSpecial() && (part == 0 || part == 1)) {
+            emit propertiesRequested();
+            return;
+        }
+        if (l->isBackground) {
+            // Double-click the Background: make it a normal layer.
+            l->isBackground = false;
+            l->name = "Layer 0";
+            m_doc->commit("Layer From Background");
+            return;
+        }
+        // Thumbnail, fx badge or the empty part of the row: Layer Style.
+        emit layerStyleRequested();
     });
     connect(m_tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
         if (m_updating || column != 1 || !m_doc)
@@ -487,14 +519,17 @@ LayersPanel::LayersPanel(QWidget* parent)
         if (!m_updating) if (Layer* l = layerFor(item)) l->expanded = false;
     });
     connect(m_tree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
-        if (!m_doc || m_contextActions.isEmpty())
+        if (!m_doc)
             return;
-        if (QTreeWidgetItem* item = m_tree->itemAt(pos))
-            m_doc->setActiveLayer(layerFor(item));
-        QMenu menu(this);
-        for (QAction* a : m_contextActions)
-            a ? (void)menu.addAction(a) : (void)menu.addSeparator();
-        menu.exec(m_tree->viewport()->mapToGlobal(pos));
+        if (QTreeWidgetItem* item = m_tree->itemAt(pos)) {
+            Layer* l = layerFor(item);
+            if (!m_doc->isLayerSelected(l))
+                m_doc->setActiveLayer(l);
+            // Right-click on the eye column: colour labels only, like the familiar editor.
+            emit contextMenuRequested(m_tree->viewport()->mapToGlobal(pos), m_tree->columnAt(pos.x()) == 0);
+            return;
+        }
+        emit contextMenuRequested(m_tree->viewport()->mapToGlobal(pos), false);
     });
     m_tree->onMove = [this](Layer* layer, Layer* parent, int index) {
         if (m_doc)
@@ -687,6 +722,16 @@ int LayersPanel::hitPart(QTreeWidgetItem* item, const QPoint& pos) const
         return 1;
     if (item->data(1, kFxRole).toBool() && LayerRowDelegate::fxRect(cell).contains(pos))
         return 2;
+    if (cell.contains(pos)) {
+        const int left = LayerRowDelegate::textLeft(cell, !item->data(1, kMaskRole).value<QPixmap>().isNull(),
+                                                    !item->data(1, kVMaskRole).value<QPixmap>().isNull());
+        QFont f = item->font(1);
+        const int w = QFontMetrics(f).horizontalAdvance(item->text(1));
+        if (pos.x() >= left - 2 && pos.x() <= left + w + 4)
+            return 3; // on the name
+        if (pos.x() > left + w + 4)
+            return 4; // empty space right of the name
+    }
     return -1;
 }
 
@@ -740,6 +785,8 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         item->setData(1, kVMaskOffRole, l->vmask && !l->vmask->enabled);
         item->setData(1, kTargetRole, (l == m_doc->activeLayer() && m_doc->maskEditing()) ? 1 : 0);
         item->setData(1, kFxRole, l->style && (l->style->any() || !l->style->activeNames().isEmpty()));
+        item->setData(0, kLabelRole, l->colorLabel);
+        item->setData(1, kLinkRole, l->linkId != 0);
         Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
         if (l->isGroup)
             flags |= Qt::ItemIsDropEnabled;
@@ -839,4 +886,73 @@ void LayersPanel::syncControls()
     m_opacity->setValue(qRound(l->opacity / 2.55));
     m_fill->setValue(qRound(l->fillOpacity / 2.55));
     m_updating = false;
+}
+
+// Layers dragged from the list onto the buttons at the bottom: trash deletes, new layer or
+// duplicate copies, folder puts it in a new group, mask adds a layer mask, fx opens Layer Style.
+bool LayersPanel::eventFilter(QObject* obj, QEvent* event)
+{
+    auto* button = qobject_cast<QToolButton*>(obj);
+    if (!button || !m_doc)
+        return QWidget::eventFilter(obj, event);
+    switch (event->type()) {
+    case QEvent::DragEnter:
+    case QEvent::DragMove: {
+        auto* e = static_cast<QDropEvent*>(event);
+        if (e->source() == m_tree && layerFor(m_tree->currentItem())) {
+            e->setDropAction(Qt::CopyAction);
+            e->accept();
+            button->setDown(true);
+            return true;
+        }
+        return false;
+    }
+    case QEvent::DragLeave:
+        button->setDown(false);
+        return false;
+    case QEvent::Drop: {
+        auto* e = static_cast<QDropEvent*>(event);
+        button->setDown(false);
+        Layer* l = layerFor(m_tree->currentItem());
+        if (e->source() != m_tree || !l)
+            return false;
+        // Copy, not move: the list must not remove the row itself.
+        e->setDropAction(Qt::CopyAction);
+        e->accept();
+        QPointer<Document> doc = m_doc;
+        QMetaObject::invokeMethod(this, [this, doc, l, button] {
+            if (!doc || doc != m_doc)
+                return;
+            // The layer may be gone if the document changed meanwhile.
+            bool found = false;
+            std::function<void(Layer*)> scan = [&](Layer* g) {
+                for (const auto& c : g->children) {
+                    if (c.get() == l)
+                        found = true;
+                    scan(c.get());
+                }
+            };
+            scan(doc->root());
+            if (!found)
+                return;
+            doc->setActiveLayer(l);
+            if (button == m_delete) {
+                if (doc->layerCount() > 1)
+                    doc->deleteLayer(l);
+            } else if (button == m_newLayer || button == m_duplicate) {
+                doc->duplicateLayer(l);
+            } else if (button == m_newGroup) {
+                if (!l->isBackground)
+                    doc->groupLayers(l);
+            } else if (button == m_maskButton) {
+                emit addMaskRequested();
+            } else if (button == m_fx) {
+                emit layerStyleRequested();
+            }
+        }, Qt::QueuedConnection);
+        return true;
+    }
+    default:
+        return QWidget::eventFilter(obj, event);
+    }
 }

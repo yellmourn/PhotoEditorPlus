@@ -53,7 +53,27 @@ bool MoveTool::begin()
     m_others.clear();
     if (!d->hasSelection()) {
         // Other selected layers move along (not ones inside a moving group, not the Background).
-        const std::vector<Layer*> sel = d->selectedLayers();
+        std::vector<Layer*> sel = d->selectedLayers();
+        // Linked layers move along with the ones being moved.
+        {
+            std::vector<quint64> links;
+            for (Layer* o : sel)
+                if (o->linkId)
+                    links.push_back(o->linkId);
+            if (m_layer->linkId)
+                links.push_back(m_layer->linkId);
+            if (!links.empty()) {
+                std::function<void(Layer*)> scan = [&](Layer* g) {
+                    for (const auto& c : g->children) {
+                        if (c->linkId && std::find(links.begin(), links.end(), c->linkId) != links.end()
+                            && std::find(sel.begin(), sel.end(), c.get()) == sel.end())
+                            sel.push_back(c.get());
+                        scan(c.get());
+                    }
+                };
+                scan(d->root());
+            }
+        }
         for (Layer* o : sel) {
             if (o == m_layer || o->isBackground || o->isAncestorOf(m_layer) || m_layer->isAncestorOf(o))
                 continue;
