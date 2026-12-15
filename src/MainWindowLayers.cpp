@@ -92,8 +92,7 @@ void MainWindow::createLayerDocks(const std::function<QDockWidget*(const QString
     });
     connect(m_properties, &PropertiesPanel::smartObjectEditRequested, this, [this] { editSmartContents(); });
     connect(m_layers, &LayersPanel::propertiesRequested, this, [this] {
-        m_propertiesDock->show();
-        m_propertiesDock->raise();
+        showPanel(m_propertiesDock);
     });
 }
 
@@ -191,8 +190,7 @@ void MainWindow::newAdjustmentLayer(int k)
     d->insertLayer(layer);
     d->setMaskEditing(true);
     d->commit("New " + Adjustments::name(kind) + " Layer");
-    m_propertiesDock->show();
-    m_propertiesDock->raise();
+    showPanel(m_propertiesDock);
 }
 
 void MainWindow::newFillLayer(int type)
@@ -226,8 +224,7 @@ void MainWindow::newFillLayer(int type)
     d->insertLayer(layer);
     d->setMaskEditing(true);
     d->commit("New Fill Layer");
-    m_propertiesDock->show();
-    m_propertiesDock->raise();
+    showPanel(m_propertiesDock);
 }
 
 void MainWindow::openLayerStyle(int page)

@@ -298,12 +298,11 @@ private:
     QDockWidget* m_timelineDock = nullptr;
     // 2023-style workspace (MainWindowWorkspace.cpp)
     void createWorkspaceDocks(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
-    void fillPanelStrip();
-    void setStripExpanded(bool expand);
-    void setMainPanelsCollapsed(bool collapse);
-    bool m_stripExpanded = false;
-    bool m_mainCollapsed = false;
-    QByteArray m_beforeCollapse;
+    void registerPanels();
+    void showPanel(QDockWidget* d);
+    void hidePanel(QDockWidget* d);
+    bool isPanelShown(QDockWidget* d) const;
+    bool m_applyingLayout = false;
     void applyWorkspace(int which);
     void applyAdjustmentPreset(int index);
     void showCommandSearch();
@@ -311,8 +310,8 @@ private:
     void attachTaskBar(class CanvasView* view);
     class AdjustmentsPanel* m_adjustments = nullptr;
     QDockWidget* m_adjustmentsDock = nullptr;
-    class PanelStrip* m_strip = nullptr;
-    QDockWidget* m_stripDock = nullptr;
+    class PanelArea* m_panelArea = nullptr;
+    QDockWidget* m_panelAreaDock = nullptr;
     int m_screenMode = 0;
     QAction* m_lastFilterAction = nullptr;
     QString m_lastFilterId;

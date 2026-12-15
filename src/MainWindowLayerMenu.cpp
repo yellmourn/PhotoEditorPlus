@@ -102,8 +102,7 @@ void MainWindow::showLayerContextMenu(const QPoint& globalPos, bool labelsOnly)
 
     menu.addAction("Blending Options...", this, [this] { openLayerStyle(0); })->setEnabled(!l->isAdjustment());
     menu.addAction("Edit Adjustment...", this, [this] {
-        m_propertiesDock->show();
-        m_propertiesDock->raise();
+        showPanel(m_propertiesDock);
     })->setEnabled(l->isSpecial());
     menu.addSeparator();
     menu.addAction("Copy CSS", this, [this] { copyLayerCss(); });

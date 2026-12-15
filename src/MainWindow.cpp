@@ -1,10 +1,13 @@
 #include "MainWindow.h"
+#include "PanelArea.h"
 #include "ExtraFormats.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
 #include "Video.h"
 #include "ContextTaskBar.h"
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include "Actions.h"
 #include "FileFormats.h"
@@ -89,7 +92,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 13;
+constexpr int kStateVersion = 14;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -267,15 +270,14 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_optionsBar, &OptionsBar::typeCommitRequested, this, [this] { if (auto* t = editingTextTool()) t->commit(); });
     connect(m_optionsBar, &OptionsBar::typeCancelRequested, this, [this] { if (auto* t = editingTextTool()) t->cancel(); });
     connect(m_optionsBar, &OptionsBar::brushSettingsRequested, this, [this] {
-        m_brushSettingsDock->show();
-        m_brushSettingsDock->raise();
+        showPanel(m_brushSettingsDock);
     });
     auto* swapShortcut = new QShortcut(QKeySequence("X"), this);
     connect(swapShortcut, &QShortcut::activated, sw, &ColorSwatches::swap);
     auto* resetShortcut = new QShortcut(QKeySequence("D"), this);
     connect(resetShortcut, &QShortcut::activated, sw, &ColorSwatches::reset);
 
-    fillPanelStrip();
+    registerPanels();
     resetWorkspace();
     restoreSettings();
     connect(m_optionsBar, &OptionsBar::searchRequested, this, &MainWindow::showCommandSearch);
@@ -339,6 +341,8 @@ void MainWindow::showHome(bool on)
                 w->hide();
             }
         statusBar()->hide();
+        if (m_panelArea)
+            m_panelArea->setSuspended(true);
         m_homeHiding = true;
     } else {
         m_central->setCurrentWidget(m_tabs);
@@ -349,17 +353,15 @@ void MainWindow::showHome(bool on)
                 w->show();
         m_hiddenForHome.clear();
         statusBar()->show();
+        if (m_panelArea)
+            m_panelArea->setSuspended(false);
         m_homeHiding = false;
-        QTimer::singleShot(0, this, &MainWindow::updateDockTitles);
     }
 }
 
 QList<QWidget*> MainWindow::workspaceWidgets() const
 {
-    QList<QWidget*> list = {m_toolBox, m_optionsBar, m_stripDock};
-    for (QDockWidget* d : allDocks())
-        list << d;
-    return list;
+    return {m_toolBox, m_optionsBar, m_panelAreaDock, m_timelineDock};
 }
 
 QList<QDockWidget*> MainWindow::allDocks() const
@@ -450,6 +452,11 @@ void MainWindow::restoreSettings()
     if (!restoreGeometry(s.value("window/geometry").toByteArray()))
         resize(1400, 860);
     restoreState(s.value("window/state").toByteArray(), kStateVersion);
+    const QJsonDocument panels = QJsonDocument::fromJson(s.value("panels/layout").toByteArray());
+    if (panels.isObject() && s.value("panels/version").toInt() == kStateVersion && !panels.object()["columns"].toArray().isEmpty())
+        m_panelArea->setLayoutJson(panels.object());
+    s.setValue("panels/version", kStateVersion);
+    m_panelAreaDock->show();
     updateDockTitles();
 }
 
@@ -926,7 +933,15 @@ void MainWindow::createMenus()
     QList<QDockWidget*> sorted = allDocks();
     std::sort(sorted.begin(), sorted.end(), [](QDockWidget* a, QDockWidget* b) { return a->windowTitle() < b->windowTitle(); });
     for (QDockWidget* d : sorted) {
-        QAction* a = d->toggleViewAction();
+        QAction* a = new QAction(d->windowTitle(), window);
+        a->setCheckable(true);
+        connect(window, &QMenu::aboutToShow, a, [this, a, d] { a->setChecked(isPanelShown(d)); });
+        connect(a, &QAction::triggered, this, [this, d] {
+            if (d == m_timelineDock)
+                d->setVisible(!d->isVisible());
+            else
+                m_panelArea->togglePanel(d->windowTitle());
+        });
         if (d == m_brushSettingsDock)
             a->setShortcut(QKeySequence("F5"));
         else if (d == m_layersDock)
@@ -1808,6 +1823,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
     QSettings s;
     s.setValue("window/geometry", saveGeometry());
     s.setValue("window/state", saveState(kStateVersion));
+    s.setValue("panels/layout", QJsonDocument(m_panelArea->layoutJson()).toJson(QJsonDocument::Compact));
+    m_panelArea->closeFlyout();
     event->accept();
 }
 

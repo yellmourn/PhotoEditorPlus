@@ -20,8 +20,7 @@
 - Don't use `QKeySequence::Undo` (on Windows it includes Alt+Backspace, which is Fill with Foreground).
 - UI pieces: `HomePage` (start screen, hides panels via `MainWindow::showHome`), `ScrubField` (compact number field:
   scrub label, typed value, pop-out slider; use it for option/panel numbers), `BrushPicker` (size/hardness popup),
-  `NewDocumentDialog` (preset gallery; recent/saved presets in QSettings `newDoc/*`). Tabbed docks hide their title bar
-  (`MainWindow::updateDockTitles`). Bump `kStateVersion` when the default dock layout changes.
+  `NewDocumentDialog` (preset gallery; recent/saved presets in QSettings `newDoc/*`). Bump `kStateVersion` when the default dock layout changes.
 - Build: CMake object library `pepcore` globs `src/**/*.cpp` (all but main.cpp); app and dev tools link it, so new files
   only need `cmake .` again.
 - Brush tools: one engine `tools/PaintTool` (dynamics, sampled tips, retouch kinds); presets in `BrushLibrary`
@@ -71,4 +70,9 @@
 - Formats: `ExtraFormats` reads TGA/DDS (BC1-5, BC7)/BLP/RAW embedded preview/SVG; on Windows also HEIC (bundled
   libheif) and AVIF (bundled libvips) from the `codecs/` folder (copied next to the exe by CI) and anything WIC
   decodes (JPEG XR...). RAW files open in the Camera Raw filter unless `m_quietOpen` (batch tools) is set.
-- kStateVersion is 13.
+- Panels: `PanelArea` (right-side QDockWidget `m_panelAreaDock`) holds every panel except the Timeline: columns of tab
+  groups, folded icon columns (« / ») with one flyout at a time, grip bars, ≡ menus, tab/group drag to dock or float.
+  Layout JSON in QSettings `panels/layout`; workspaces in `workspaceLayout()` (MainWindowWorkspace.cpp). The old
+  QDockWidgets stay as hidden handles (title = panel name): use `showPanel(dock)` / `isPanelShown` / `hidePanel`,
+  never dock->show().
+- kStateVersion is 14.

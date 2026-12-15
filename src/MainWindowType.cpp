@@ -185,12 +185,14 @@ void MainWindow::rasterizeType()
 
 void MainWindow::showTypePanels()
 {
-    const bool show = !(m_characterDock->isVisible() && m_paragraphDock->isVisible());
-    m_characterDock->setVisible(show);
-    m_paragraphDock->setVisible(show);
+    const bool show = !(isPanelShown(m_characterDock) && isPanelShown(m_paragraphDock));
     if (show) {
-        m_characterDock->raise();
+        showPanel(m_paragraphDock);
+        showPanel(m_characterDock);
         refreshTypeUi();
+    } else {
+        hidePanel(m_characterDock);
+        hidePanel(m_paragraphDock);
     }
 }
 
@@ -234,13 +236,11 @@ void MainWindow::createTypeMenu(QMenuBar* mb)
     QMenu* type = mb->addMenu("&Type");
     QMenu* panels = type->addMenu("Panels");
     panels->addAction("Character Panel", this, [this] {
-        m_characterDock->show();
-        m_characterDock->raise();
+        showPanel(m_characterDock);
         refreshTypeUi();
     });
     panels->addAction("Paragraph Panel", this, [this] {
-        m_paragraphDock->show();
-        m_paragraphDock->raise();
+        showPanel(m_paragraphDock);
         refreshTypeUi();
     });
     QMenu* aa = type->addMenu("Anti-Alias");

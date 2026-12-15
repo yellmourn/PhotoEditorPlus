@@ -463,8 +463,7 @@ void MainWindow::showPanelByName(const QString& name)
 {
     for (QDockWidget* d : allDocks())
         if (d->windowTitle() == name) {
-            d->show();
-            d->raise();
+            showPanel(d);
             return;
         }
 }

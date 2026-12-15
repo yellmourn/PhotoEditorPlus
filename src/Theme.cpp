@@ -151,6 +151,20 @@ void apply(QApplication& app)
         QWidget#PanelStripHeader { background: #252525; }
         QToolButton#PanelStripArrow { font-size: 11px; color: #b8b8b8; border: none; padding: 0; }
         QToolButton#PanelStripArrow:hover { color: white; }
+        QWidget#PanelColumnEdge { background: #1e1e1e; }
+        QWidget#PanelColumn, QWidget#PanelIconColumn { background: #262626; }
+        QWidget#PanelGroup { background: #323232; }
+        QWidget#PanelGroupHeader { background: #282828; }
+        QScrollArea#PanelScroll, QScrollArea#PanelScroll > QWidget { background: #323232; border: none; }
+        QTabBar#PanelTabs::tab { padding: 4px 7px; border: none; margin-right: 0; background: transparent; color: #a0a0a0; }
+        QTabBar#PanelTabs::tab:selected { background: #323232; color: #f0f0f0; }
+        QTabBar#PanelTabs::tab:hover:!selected { color: #dcdcdc; }
+        QToolButton#PanelHeaderButton { border: none; color: #b0b0b0; font-size: 13px; padding: 0; }
+        QToolButton#PanelHeaderButton:hover { color: white; background: #3a3a3a; }
+        QToolButton#PanelIconButton { border: none; border-radius: 2px; padding: 3px; color: #c8c8c8; text-align: left; }
+        QToolButton#PanelIconButton:hover { background: #3a3a3a; }
+        QToolButton#PanelIconButton:checked { background: #474747; color: white; }
+        QWidget#PanelFlyout { background: #323232; border: 1px solid #141414; }
         QToolBar#ToolBox { border-right: 1px solid #1e1e1e; padding: 0px 1px; }
         QToolBar#ToolBox QToolButton#ToolBoxHeader { font-size: 11px; color: #b8b8b8; padding: 0px 4px; border: none; border-radius: 0; background: #252525; text-align: left; }
         QToolBar#ToolBox QToolButton#ToolBoxHeader:hover { color: white; background: #303030; }
