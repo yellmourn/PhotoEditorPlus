@@ -50,4 +50,11 @@
   `panels/TimelinePanel` (bottom dock), animated GIF read via QImageReader, written by `GifWriter`.
 - Export/print (`MainWindowExport.cpp`): Quick Export, Save for Web (`dialogs/SaveForWebDialog`), artboards/layer comps/
   layers to files, Print (Qt PrintSupport). `FileFormats` lists writable formats (PSB, Targa, PDF, ICO...). PSB writing
-  uses `t_writePsb` in PsdFormat (64-bit lengths, 32-bit RLE counts). kStateVersion is 10.
+  uses `t_writePsb` in PsdFormat (64-bit lengths, 32-bit RLE counts).
+- Batch C modules: `WarpMesh` (Edit > Transform > Warp), `ContentAware` + `MainWindowContentAware` (fill/move/scale),
+  `AtnImport` (.atn), `tools/PuppetTool` (on-canvas Puppet Warp, falls back to the filter dialog), `Video`/`VideoIO`
+  (clips on the root anim JSON "video", Media Foundation read/write on Windows only, `panels/VideoTimeline`,
+  `MainWindowVideo`), `HighBit` (16-bit: `Layer::hi` RGBA64 beside 8-bit pixels, `Compositor::render16`, PSD depth 16).
+- 2023-style workspace: `MainWindowWorkspace.cpp` (Essentials/Painting/Photography/Motion layouts, `PanelStrip` icon
+  column, command search Ctrl+F, screen modes F), `panels/AdjustmentsPanel` (icons + presets), `ContextTaskBar`
+  (floating bar on CanvasView, QSettings ctb/*), `Theme::darkTitleBar`. kStateVersion is 11.
