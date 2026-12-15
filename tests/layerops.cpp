@@ -1,5 +1,6 @@
 // Developer self-check for layer operations and .psd round trips.
 #include "Filters.h"
+#include "Liquify.h"
 #include "tools/TextTool.h"
 #include <QKeyEvent>
 #include <QDir>
@@ -1022,6 +1023,28 @@ int main(int argc, char* argv[])
             delete d2;
         }
         delete d;
+    }
+
+    // Liquify: a forward warp drag moves pixels along the drag; the field survives JSON.
+    {
+        QImage img(100, 100, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::white);
+        { QPainter p(&img); p.fillRect(40, 40, 20, 20, Qt::black); }
+        LiquifyField f;
+        f.init(QRect(0, 0, 100, 100), 1);
+        Liquify::Brush b;
+        b.size = 60;
+        for (int i = 0; i < 10; ++i)
+            Liquify::dab(f, Liquify::Tool::ForwardWarp, b, QPointF(50 + i, 50), QPointF(1, 0));
+        QImage out = img.copy();
+        Liquify::render(img, QPoint(), f, out, QRect(0, 0, 100, 100));
+        CHECK(qRed(out.pixel(62, 50)) < 100);   // black pushed right
+        CHECK(qRed(img.pixel(62, 50)) == 255);
+        const LiquifyField g = LiquifyField::fromJson(f.toJson());
+        CHECK(g.w == f.w && std::abs(g.at(55, 50).x() - f.at(55, 50).x()) < 0.1);
+        QImage viaFilter = img.copy();
+        Filters::run("liquify", viaFilter, QJsonObject{{"field", f.toJson()}}, Filters::Context{QSize(100, 100), {}, Qt::black, Qt::white});
+        CHECK(qRed(viaFilter.pixel(62, 50)) < 100);
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

@@ -8,6 +8,7 @@
 #include "SmartObject.h"
 #include "dialogs/FilterDialog.h"
 #include "dialogs/FilterGalleryDialog.h"
+#include "dialogs/LiquifyDialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -177,6 +178,7 @@ void MainWindow::createFilterMenu(QMenu* filter)
             const QString id = d.id;
             m_docActions << filter->addAction(d.name, QKeySequence(d.shortcut), this, [this, id] { runFilter(id, true); });
         }
+    m_docActions << filter->addAction("&Liquify…", QKeySequence("Shift+Ctrl+X"), this, [this] { runFilter("liquify", true); });
     QMenu* smart = filter->addMenu("Smart Filters");
     m_docActions << smart->addAction("Edit Smart Filters…", this, [this] { manageSmartFilters(); });
     m_docActions << smart->addAction("Disable / Enable Smart Filters", this, [this] { smartFilterQuick(0); });
@@ -268,12 +270,12 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     }
     const QString key = "filters/" + def->id;
     QJsonObject params = given;
-    if (params.isEmpty())
+    if (params.isEmpty() && def->id != "liquify")
         params = QJsonDocument::fromJson(s.value(key).toByteArray()).object();
 
-    if (showDialog && def->id == "filterGallery") {
+    // The pixels the big filter windows (gallery, liquify) show.
+    auto sourcePixels = [&](QPoint* off) {
         QImage src;
-        QPoint off;
         if (job.kind == FilterJob::Mask) {
             src = QImage(l->mask.image.size(), QImage::Format_ARGB32_Premultiplied);
             for (int y = 0; y < src.height(); ++y) {
@@ -282,16 +284,30 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
                 for (int x = 0; x < src.width(); ++x)
                     o[x] = qRgb(m[x], m[x], m[x]);
             }
-            off = l->mask.offset;
+            *off = l->mask.offset;
         } else {
             src = l->image;
-            off = l->offset;
+            *off = l->offset;
         }
         if (src.isNull()) {
             src = QImage(d->size(), QImage::Format_ARGB32_Premultiplied);
             src.fill(Qt::transparent);
-            off = QPoint();
+            *off = QPoint();
         }
+        return src;
+    };
+    if (showDialog && def->id == "liquify") {
+        QPoint off;
+        const QImage src = sourcePixels(&off);
+        LiquifyDialog lq(src, off, given, this);
+        if (lq.exec() != QDialog::Accepted)
+            return;
+        params = lq.params();
+        showDialog = false;
+    }
+    if (showDialog && def->id == "filterGallery") {
+        QPoint off;
+        const QImage src = sourcePixels(&off);
         FilterGalleryDialog g(src, off, job.ctx, params.value("stack").toArray(), id, this);
         if (g.exec() != QDialog::Accepted)
             return;
@@ -327,7 +343,8 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     job.apply(*def, params);
     QApplication::restoreOverrideCursor();
     d->commit(job.kind == FilterJob::Smart ? "Smart Filter: " + historyName : historyName);
-    s.setValue(key, QJsonDocument(params).toJson(QJsonDocument::Compact));
+    if (def->id != "liquify")
+        s.setValue(key, QJsonDocument(params).toJson(QJsonDocument::Compact));
     m_lastFilterId = def->id;
     m_lastFilterParams = params;
     m_lastFilterAction->setText("Last Filter (" + historyName + ")");
@@ -483,6 +500,20 @@ void MainWindow::manageSmartFilters()
             return;
         }
         const QJsonObject oldParams = f.value("params").toObject();
+        if (def->id == "liquify") {
+            auto plain = std::make_shared<SmartObjectData>(*work);
+            plain->filtersEnabled = false;
+            Layer tmp;
+            tmp.offset = l->offset;
+            SmartObjects::renderInto(&tmp, *plain, d->size());
+            LiquifyDialog lq(tmp.image, tmp.offset, oldParams, &dlg);
+            if (lq.exec() == QDialog::Accepted) {
+                QJsonObject np = lq.params();
+                changeFilter(row, [&np](QJsonObject& ff) { ff["params"] = np; });
+                refreshLayer();
+            }
+            return;
+        }
         if (def->id == "filterGallery") {
             Filters::Context gc;
             gc.docSize = d->size();

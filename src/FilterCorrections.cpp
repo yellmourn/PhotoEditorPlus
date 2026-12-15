@@ -1,5 +1,6 @@
 // Lens Correction (and other correction filters that sit at the top of the Filter menu).
 #include "FilterUtil.h"
+#include "Liquify.h"
 
 #include <algorithm>
 #include <cmath>
@@ -79,6 +80,20 @@ void addCorrectionFilters(std::vector<Def>& v)
         fromF(dst, img);
     };
     v.push_back(d);
+
+    // Liquify result (the dialog makes the field; this redraws it, also as a smart filter).
+    Def lq;
+    lq.menu = "Hidden";
+    lq.id = "liquify";
+    lq.name = "Liquify…";
+    lq.run = [](QImage& img, const QJsonObject& p, const Context& c) {
+        const LiquifyField f = LiquifyField::fromJson(p.value("field").toObject());
+        if (f.isEmpty())
+            return;
+        const QImage src = img.copy();
+        Liquify::render(src, c.offset, f, img, QRect(c.offset, img.size()));
+    };
+    v.push_back(lq);
 }
 
 } // namespace Filters
