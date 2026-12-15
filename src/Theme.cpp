@@ -138,7 +138,7 @@ void apply(QApplication& app)
     app.setStyleSheet(shadeSheet(R"(
         QMainWindow::separator { background: #1e1e1e; width: 3px; height: 3px; }
         QMenuBar { background: #2b2b2b; border-bottom: 1px solid #1e1e1e; }
-        QMenuBar::item { padding: 4px 9px; background: transparent; }
+        QMenuBar::item { padding: 7px 9px; background: transparent; }
         QMenuBar::item:selected { background: #454545; }
         QMenu { background: #2b2b2b; border: 1px solid #1a1a1a; padding: 4px 0; }
         QMenu::item { padding: 4px 28px 4px 22px; }

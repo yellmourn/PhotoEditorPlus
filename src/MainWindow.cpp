@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "WindowFrame.h"
 #include "Video.h"
 #include "ContextTaskBar.h"
 #include <QJsonObject>
@@ -212,6 +213,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     createDocks();
     createMenus();
+    WindowFrame::install(this);
     createStatusBar();
     connect(m_layers, &LayersPanel::contextMenuRequested, this, &MainWindow::showLayerContextMenu);
 
@@ -1686,6 +1688,20 @@ void MainWindow::updateBrushTargets(ToolId id)
 }
 
 // ---------------------------------------------------------------- events
+
+bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr* result)
+{
+    if (WindowFrame::nativeEvent(this, eventType, message, result))
+        return true;
+    return QMainWindow::nativeEvent(eventType, message, result);
+}
+
+void MainWindow::changeEvent(QEvent* event)
+{
+    if (event->type() == QEvent::WindowStateChange)
+        WindowFrame::stateChanged(this);
+    QMainWindow::changeEvent(event);
+}
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
