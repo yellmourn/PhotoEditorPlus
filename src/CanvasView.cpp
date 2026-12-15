@@ -1071,7 +1071,28 @@ void CanvasView::wheelEvent(QWheelEvent* event)
 void CanvasView::pickColor(const QPointF& viewPos, bool foreground)
 {
     const QPointF ip = viewToImage(viewPos);
-    const QColor c = m_doc->sampleColor(int(std::floor(ip.x())), int(std::floor(ip.y())), m_settings ? m_settings->sampleRadius : 0);
+    const int px = int(std::floor(ip.x())), py = int(std::floor(ip.y()));
+    const int radius = m_settings ? m_settings->sampleRadius : 0;
+    QColor c;
+    const Layer* l = m_doc->activeLayer();
+    if (m_settings && m_settings->sampleLayers == 1 && l && !l->isGroup && !l->image.isNull()) {
+        // Current Layer: average of the active layer's own pixels.
+        double r = 0, g = 0, b = 0, a = 0;
+        int n = 0;
+        for (int y = py - radius; y <= py + radius; ++y)
+            for (int x = px - radius; x <= px + radius; ++x) {
+                const QPoint lp(x - l->offset.x(), y - l->offset.y());
+                if (!QRect(QPoint(), m_doc->size()).contains(x, y))
+                    continue;
+                const QRgb p = l->image.rect().contains(lp) ? qUnpremultiply(l->image.pixel(lp)) : 0;
+                r += qRed(p); g += qGreen(p); b += qBlue(p); a += qAlpha(p);
+                ++n;
+            }
+        if (n)
+            c = QColor(int(r / n), int(g / n), int(b / n), int(a / n));
+    } else {
+        c = m_doc->sampleColor(px, py, radius);
+    }
     if (c.isValid())
         emit colorPicked(c, foreground);
 }
@@ -1110,7 +1131,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
 
     switch (m_tool) {
     case ToolId::Zoom: {
-        const bool out = event->modifiers() & Qt::AltModifier;
+        const bool out = bool(event->modifiers() & Qt::AltModifier) != m_settings->zoomOut;
         setZoom(m_zoom * (out ? 1.0 / 1.5 : 1.5), event->position());
         break;
     }

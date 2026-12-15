@@ -118,5 +118,7 @@
         <file>icons/panel-swatches.svg</file>
         <file>icons/panel-timeline.svg</file>
         <file>icons/panel-tool-presets.svg</file>
+        <file>icons/symmetry.svg</file>
+        <file>icons/airbrush.svg</file>
     </qresource>
 </RCC>

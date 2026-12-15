@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QGradient>
 #include <QImage>
 #include <QString>
 
@@ -155,4 +156,38 @@ struct ToolSettings {
     bool penRubberBand = true;   // Move tool: click picks the layer under the cursor (Ctrl flips it)
     bool moveShowTransform = false;
     int sampleRadius = 0;
+    // Brush / Pencil blend mode (BlendMode value; Behind and Clear are painting-only, see PaintModes).
+    int paintMode = 1;
+    // Paint Symmetry: 0 off, 1 vertical, 2 horizontal, 3 dual axis, 4 diagonal, 5 wavy (vertical),
+    // 6 circle, 7 spiral, 8 parallel lines, 9 radial, 10 mandala. Axis through the canvas centre.
+    int symmetry = 0;
+    int symmetrySegments = 6;  // radial / mandala
+    // Marquee style: 0 normal, 1 fixed ratio, 2 fixed size.
+    int marqueeStyle = 0;
+    double marqueeW = 1, marqueeH = 1;  // ratio parts, or pixels for a fixed size
+    // Eyedropper: 0 all layers, 1 current layer.
+    int sampleLayers = 0;
+    // Gradient: 0 linear, 1 radial, 2 angle, 3 reflected, 4 diamond; dither.
+    int gradientStyle = 0;
+    bool gradientDither = true;
+    int gradientMode = 1;           // BlendMode for the Gradient tool
+    int gradientIndex = 0;          // GradientLibrary preset (0 = foreground to background)
+    // Paint bucket: 0 foreground, 1 pattern; blend mode (BlendMode value).
+    int bucketSource = 0;
+    int bucketMode = 1;
+    bool bucketAntiAlias = true;
+    // Move tool: auto-select 0 layer, 1 group.
+    int moveAutoSelectGroup = 0;
+    // Crop: 0 ratio, 1 W x H x resolution; values (0 = free); content-aware fill of new areas.
+    int cropRatioMode = 0;
+    double cropW = 0, cropH = 0;
+    bool cropContentAware = false;
+    // Zoom tool: zoom out by default.
+    bool zoomOut = false;
 };
+
+// Painting-only blend modes for the Brush/Pencil Mode menu (after the layer modes).
+namespace PaintModes {
+constexpr int Behind = 1000;
+constexpr int Clear = 1001;
+}

@@ -18,6 +18,7 @@ class PaintTool : public Tool
 {
 public:
     PaintTool(CanvasView* view, ToolSettings* settings, ToolId kind);
+    ~PaintTool() override;
     void press(const ToolEvent& e) override;
     void move(const ToolEvent& e) override;
     void release(const ToolEvent& e) override;
@@ -50,6 +51,7 @@ private:
 
     ToolId m_kind;
     bool m_painting = false;
+    std::unique_ptr<class QTimer> m_airbrush;
     Layer* m_layer = nullptr;
     Layer* m_maskTarget = nullptr;             // layer whose mask is painted (or nullptr)
     int m_alphaTarget = -1;                    // alpha channel being painted (or -1)

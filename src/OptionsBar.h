@@ -51,11 +51,14 @@ signals:
     void typePanelsRequested();
     void typeCommitRequested();
     void typeCancelRequested();
+    void toolPresetsChanged();      // saved / deleted: the Tool Presets panel lists them again
+    void toolSettingsReplaced();    // a preset was applied: panels that show tool options refresh
 
 public:
     void setWorkspaceMenu(class QMenu* menu);
 
 private:
+    int m_zoomOutIndex = 0;
     class QToolButton* m_workspaceButton = nullptr;
     QWidget* page(ToolId id);
     QWidget* buildZoomPage(bool zoomTool);
@@ -96,7 +99,13 @@ private:
     void emitWarpPreset();
 
     ToolSettings* m_settings;
-    QLabel* m_toolIcon = nullptr;
+    class QToolButton* m_toolIcon = nullptr;
+    ToolId m_tool = ToolId::Hand;
+    void fillPresetMenu(class QMenu* menu);
+    class QToolButton* symmetryButton(QWidget* parent);
+public:
+    void applyToolPreset(const QString& name, ToolId tool);
+private:
     QStackedWidget* m_stack = nullptr;
     std::vector<std::pair<int, QWidget*>> m_pages;
     std::vector<std::function<void()>> m_refreshers;

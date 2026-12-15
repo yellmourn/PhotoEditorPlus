@@ -1014,6 +1014,7 @@ void MainWindow::addDocument(Document* doc, bool isNew)
         m_optionsBar->setTransformValues(val.x, val.y, val.w, val.h, val.angle);
         m_optionsBar->setWarpState(view->transformTool()->warping(), view->transformTool()->warpPreset());
     });
+    connect(view, &CanvasView::transformRequested, this, [this] { startTransform(0, false); });
     connect(view, &CanvasView::transformFinished, this, [this, view] {
         // Back to the tool that was in use before Ctrl+T.
         view->setTool(m_toolBox->currentTool());

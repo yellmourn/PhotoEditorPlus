@@ -1,5 +1,7 @@
+#include "../Compositor.h"
 #include "tools/PaintTool.h"
 #include "Channels.h"
+#include <QTimer>
 
 #include <QGuiApplication>
 #include <QMessageBox>
@@ -237,6 +239,20 @@ void PaintTool::beginStroke(const ToolEvent& e)
         m_colorBuf.fill(m_settings->foreground);
     }
     m_painting = true;
+    if (m_settings->dyn.buildup && (m_kind == ToolId::Brush || m_kind == ToolId::Eraser)) {
+        // Airbrush: while the button is held, paint keeps building up even when the pen is still.
+        if (!m_airbrush) {
+            m_airbrush = std::make_unique<QTimer>();
+            m_airbrush->setInterval(70);
+            QObject::connect(m_airbrush.get(), &QTimer::timeout, m_view, [this] {
+                if (!m_painting || !m_layer)
+                    return;
+                dab(m_last, m_lastPressure);
+                composite(m_dirty);
+            });
+        }
+        m_airbrush->start();
+    }
     m_carry = 0;
     m_dabIndex = 0;
     m_dirty = QRect();
@@ -490,10 +506,51 @@ void PaintTool::dab(const QPointF& center, qreal pressure)
             if (dyn.bothAxes)
                 c += dir * ((rnd() * 2 - 1) * amount);
         }
-        if (smudgeLike())
+        if (smudgeLike()) {
             smudgeDab(c, radius, bp.opacity / 100.f);
-        else
-            stamp(c, radius, angle, roundness, flow, color);
+            continue;
+        }
+        // Paint Symmetry: the same dab mirrored / rotated around the canvas centre.
+        const QSizeF ds = doc()->size();
+        const QPointF mid(ds.width() / 2.0, ds.height() / 2.0);
+        const int sym = m_settings->symmetry;
+        std::vector<std::pair<QPointF, double>> dabs{{c, angle}};
+        const QPointF v = c - mid;
+        switch (sym) {
+        case 1: case 5: dabs.push_back({QPointF(mid.x() - v.x(), c.y()), 180 - angle}); break;
+        case 2: dabs.push_back({QPointF(c.x(), mid.y() - v.y()), -angle}); break;
+        case 3:
+            dabs.push_back({QPointF(mid.x() - v.x(), c.y()), 180 - angle});
+            dabs.push_back({QPointF(c.x(), mid.y() - v.y()), -angle});
+            dabs.push_back({mid - v, angle + 180});
+            break;
+        case 4: dabs.push_back({mid + QPointF(v.y(), v.x()), 90 - angle}); break;
+        case 6: case 9: case 10: {
+            const int n = std::clamp(m_settings->symmetrySegments, 2, 12);
+            for (int k = 1; k < n; ++k) {
+                const double t = 2 * kPi * k / n;
+                const QPointF r(v.x() * std::cos(t) - v.y() * std::sin(t), v.x() * std::sin(t) + v.y() * std::cos(t));
+                dabs.push_back({mid + r, angle + t * 180 / kPi});
+                if (sym == 10) // mandala: each segment mirrored too
+                    dabs.push_back({mid + QPointF(r.x(), -r.y()), -(angle + t * 180 / kPi)});
+            }
+            if (sym == 10)
+                dabs.push_back({mid + QPointF(v.x(), -v.y()), -angle});
+            break;
+        }
+        case 7: { // spiral: rotated copies that also shrink towards the centre
+            for (int k = 1; k < 6; ++k) {
+                const double t = 2 * kPi * k / 6, f = 1.0 - k * 0.12;
+                dabs.push_back({mid + QPointF((v.x() * std::cos(t) - v.y() * std::sin(t)) * f,
+                                              (v.x() * std::sin(t) + v.y() * std::cos(t)) * f), angle + t * 180 / kPi});
+            }
+            break;
+        }
+        case 8: dabs.push_back({c + QPointF(ds.width() / 4.0 * (v.x() < 0 ? 1 : -1), 0), angle}); break;
+        default: break;
+        }
+        for (const auto& dd : dabs)
+            stamp(dd.first, radius, dd.second, roundness, flow, color);
     }
 }
 
@@ -773,6 +830,52 @@ void PaintTool::composite(QRect layerRect)
                     g = qGreen(colorRow[x]);
                     bl = qBlue(colorRow[x]);
                 }
+                const int mode = m_kind == ToolId::Eraser ? int(BlendMode::Normal) : m_settings->paintMode;
+                if (mode == PaintModes::Clear) {
+                    const float k = 1.f - a;
+                    o[x] = qRgba(int(qRed(p) * k + 0.5f), int(qGreen(p) * k + 0.5f), int(qBlue(p) * k + 0.5f),
+                                 int(qAlpha(p) * k + 0.5f));
+                    break;
+                }
+                if (mode == PaintModes::Behind) {
+                    // Paint only shows where the layer is transparent.
+                    const float k = a * (1.f - qAlpha(p) / 255.f);
+                    o[x] = qRgba(int(qRed(p) + r * k + 0.5f), int(qGreen(p) + g * k + 0.5f), int(qBlue(p) + bl * k + 0.5f),
+                                 int(qAlpha(p) + 255 * k + 0.5f));
+                    break;
+                }
+                if (mode != int(BlendMode::Normal) && qAlpha(p) > 0) {
+                    // Blend the paint with the layer's colour, then lay it on as normal paint.
+                    const float ba = qAlpha(p) / 255.f;
+                    const float br = qRed(p) / 255.f / ba, bg = qGreen(p) / 255.f / ba, bb = qBlue(p) / 255.f / ba;
+                    float sr = r / 255.f, sg = g / 255.f, sb = bl / 255.f;
+                    const BlendMode bm = BlendMode(mode);
+                    if (bm == BlendMode::Hue || bm == BlendMode::Saturation || bm == BlendMode::Color || bm == BlendMode::Luminosity) {
+                        float bh, bs, bv, ph, ps, pv;
+                        QColor::fromRgbF(br, bg, bb).getHslF(&bh, &bs, &bv);
+                        QColor::fromRgbF(sr, sg, sb).getHslF(&ph, &ps, &pv);
+                        if (bh < 0) bh = 0;
+                        if (ph < 0) ph = 0;
+                        QColor out = bm == BlendMode::Hue ? QColor::fromHslF(ph, bs, bv)
+                                   : bm == BlendMode::Saturation ? QColor::fromHslF(bh, ps, bv)
+                                   : bm == BlendMode::Color ? QColor::fromHslF(ph, ps, bv)
+                                                            : QColor::fromHslF(bh, bs, pv);
+                        sr = out.redF(); sg = out.greenF(); sb = out.blueF();
+                    } else if (bm == BlendMode::Dissolve) {
+                        if (hashNoise(x, y) > a)
+                            a = 0.f;
+                        else
+                            a = 1.f;
+                    } else {
+                        sr = Compositor::blendSeparable(bm, br, sr);
+                        sg = Compositor::blendSeparable(bm, bg, sg);
+                        sb = Compositor::blendSeparable(bm, bb, sb);
+                    }
+                    // Where the layer is partly transparent, the plain paint colour shows through.
+                    r = int(std::clamp((sr * ba + r / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f));
+                    g = int(std::clamp((sg * ba + g / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f));
+                    bl = int(std::clamp((sb * ba + bl / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f));
+                }
                 const float k = 1.f - a;
                 o[x] = qRgba(int(r * a + qRed(p) * k + 0.5f), int(g * a + qGreen(p) * k + 0.5f),
                              int(bl * a + qBlue(p) * k + 0.5f), int(255 * a + qAlpha(p) * k + 0.5f));
@@ -956,6 +1059,8 @@ void PaintTool::endStroke()
     if (!m_painting)
         return;
     m_painting = false;
+    if (m_airbrush)
+        m_airbrush->stop();
     Document* d = doc();
     const QRect layerBounds = m_strokeBounds.translated(-m_layer->offset) & m_base.rect();
     if (!layerBounds.isEmpty() && (m_kind == ToolId::Heal || m_kind == ToolId::SpotHeal)) {
@@ -1136,3 +1241,4 @@ void PaintTool::paintOverlay(QPainter& p)
     p.drawEllipse(QPointF(0, 0), r - 0.5, std::max(0.5, ry - 0.5));
     p.restore();
 }
+PaintTool::~PaintTool() = default;

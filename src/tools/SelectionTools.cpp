@@ -79,6 +79,17 @@ QRectF MarqueeTool::currentRect() const
         return QRectF(std::floor(m_end.x()), 0, 1, doc()->height());
     QPointF a = m_start, b = m_end;
     QPointF d = b - a;
+    if (m_settings->marqueeStyle == 2) {
+        // Fixed size: the box hangs from the pointer.
+        const QRectF canvas(0, 0, doc()->width(), doc()->height());
+        return QRectF(m_end, QSizeF(std::max(1.0, m_settings->marqueeW), std::max(1.0, m_settings->marqueeH))).intersected(canvas);
+    }
+    if (m_settings->marqueeStyle == 1) {
+        // Fixed ratio: width : height as set in the options bar.
+        const double rw = std::max(0.001, m_settings->marqueeW), rh = std::max(0.001, m_settings->marqueeH);
+        const double s = std::max(std::fabs(d.x()) / rw, std::fabs(d.y()) / rh);
+        d = QPointF(d.x() < 0 ? -s * rw : s * rw, d.y() < 0 ? -s * rh : s * rh);
+    }
     // Shift (pressed after starting) makes a square / circle.
     if ((m_mods & Qt::ShiftModifier) && !m_startedWithShift) {
         const double s = std::max(std::fabs(d.x()), std::fabs(d.y()));

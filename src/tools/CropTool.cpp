@@ -1,4 +1,7 @@
 #include "tools/CropTool.h"
+#include "ToolSettings.h"
+#include "Layer.h"
+#include "ContentAware.h"
 
 #include "CanvasView.h"
 #include "Document.h"
@@ -75,6 +78,28 @@ void CropTool::move(const ToolEvent& e)
         if (m_handle & Right) r.setRight(r.right() + d.x());
         if (m_handle & Top) r.setTop(r.top() + d.y());
         if (m_handle & Bottom) r.setBottom(r.bottom() + d.y());
+        // Fixed ratio (or exact size's ratio) from the options bar; Shift keeps the current ratio.
+        double ratio = 0;
+        if (m_settings->cropRatioMode == 2)
+            ratio = double(doc()->width()) / doc()->height();
+        else if (m_settings->cropW > 0 && m_settings->cropH > 0)
+            ratio = m_settings->cropW / m_settings->cropH;
+        else if ((e.modifiers & Qt::ShiftModifier) && m_startRect.height() != 0 && m_startRect.width() != 0)
+            ratio = std::fabs(m_startRect.width() / m_startRect.height());
+        if (ratio > 0) {
+            const bool horiz = (m_handle & (Left | Right)) != 0, vert = (m_handle & (Top | Bottom)) != 0;
+            const double sw = r.width() < 0 ? -1 : 1, sh = r.height() < 0 ? -1 : 1;
+            double w = std::fabs(r.width()), h = std::fabs(r.height());
+            if (horiz && vert) {
+                if (w / ratio > h) h = w / ratio; else w = h * ratio;
+            } else if (horiz) {
+                h = w / ratio;
+            } else {
+                w = h * ratio;
+            }
+            if (m_handle & Left) r.setLeft(r.right() - sw * w); else r.setRight(r.left() + sw * w);
+            if (m_handle & Top) r.setTop(r.bottom() - sh * h); else r.setBottom(r.top() + sh * h);
+        }
     }
     m_rect = r;
     updateView();
@@ -118,8 +143,42 @@ void CropTool::commit()
                   QPoint(int(std::round(n.right())) - 1, int(std::round(n.bottom())) - 1));
     m_active = false;
     m_dragging = false;
-    if (r.width() >= 1 && r.height() >= 1)
-        ImageOps::crop(doc(), r, m_settings->cropDeletePixels, m_settings->background);
+    if (r.width() < 1 || r.height() < 1) {
+        updateView();
+        return;
+    }
+    Document* d = doc();
+    const QRect oldCanvas = QRect(QPoint(0, 0), d->size()).translated(-r.topLeft());
+    const bool grows = !oldCanvas.contains(QRect(QPoint(0, 0), r.size()));
+    ImageOps::crop(d, r, m_settings->cropDeletePixels, m_settings->background);
+    if (grows && m_settings->cropContentAware) {
+        // Content-Aware crop: fill the new edges of the bottom (or current) layer to match the picture.
+        Layer* target = nullptr;
+        if (!d->root()->children.empty() && d->root()->children.front()->isBackground)
+            target = d->root()->children.front().get();
+        else
+            target = d->activeLayer();
+        if (target && !target->isGroup && !target->image.isNull()) {
+            ToolUtil::ensureCoversCanvas(target, d->size());
+            QImage hole(target->image.size(), QImage::Format_Grayscale8);
+            const QRect keep = oldCanvas.translated(-target->offset);
+            for (int y = 0; y < hole.height(); ++y) {
+                uchar* h = hole.scanLine(y);
+                const QRgb* px = reinterpret_cast<const QRgb*>(target->image.constScanLine(y));
+                for (int x = 0; x < hole.width(); ++x)
+                    h[x] = (!keep.contains(x, y) || (!target->isBackground && qAlpha(px[x]) == 0)) ? 255 : 0;
+            }
+            ContentAware::FillOptions o;
+            o.wholeLayer = true;
+            const QImage filled = ContentAware::fill(target->image, hole, QImage(), o);
+            if (!filled.isNull()) {
+                target->image = filled;
+                d->commit("Content-Aware Crop");
+            }
+        }
+    }
+    if (m_settings->cropRatioMode == 1 && m_settings->cropW >= 1 && m_settings->cropH >= 1)
+        ImageOps::resizeImage(d, QSize(int(m_settings->cropW), int(m_settings->cropH)), true);
     updateView();
 }
 

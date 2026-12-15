@@ -20,7 +20,15 @@ void forEachLayer(Layer* l, const std::function<void(Layer*)>& fn);
 
 // ---- painting helpers (layer must cover the canvas)
 void fillLayer(Layer* layer, const QImage& docMask, const QColor& color, double opacity, Document* doc);
+// Paint `src` (plain RGB) with coverage `a` onto premultiplied `dst` using a blend mode (BlendMode
+// value, or PaintModes::Behind / Clear). Shared by the brush, bucket and fills.
+QRgb blendPaint(QRgb dst, QRgb src, float a, int mode, int x = 0, int y = 0);
+// Fill with a colour from `colorAt(docX, docY)` (plain RGB), a blend mode and the selection.
+void fillLayerWith(Layer* layer, const QImage& docMask, const std::function<QRgb(int, int)>& colorAt, double opacity,
+                   int mode, Document* doc);
 void drawOverLayer(Layer* layer, const QImage& docImage, double opacity, Document* doc);
+// Same with a blend mode (BlendMode value or PaintModes::Behind/Clear).
+void drawOverLayerMode(Layer* layer, const QImage& docImage, double opacity, int mode, Document* doc);
 // Like fillLayer, but the mask alone decides where paint goes (the selection is ignored).
 void fillLayerMasked(Layer* layer, const QImage& docMask, const QColor& color, double opacity, const QSize& docSize);
 

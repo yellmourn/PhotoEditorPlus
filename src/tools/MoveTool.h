@@ -20,6 +20,10 @@ public:
     void paintOverlay(QPainter& p) override;
 
 private:
+    QRect transformBox(); // the current layer's visible pixels, for Show Transform Controls
+    QRect m_boxCache;
+    qint64 m_boxKey = 0;
+    quint64 m_boxLayer = 0;
     bool begin();
     void applyDelta(const QPoint& delta);
     void finish(const QString& name);

@@ -1,4 +1,6 @@
 #include "ImageOps.h"
+#include "ToolSettings.h"
+#include "Compositor.h"
 #include "Channels.h"
 #include "SmartObject.h"
 #include "VectorPath.h"
@@ -115,6 +117,100 @@ void fillLayer(Layer* layer, const QImage& docMask, const QColor& color, double 
             const float k = 1.f - a;
             o[lx] = qRgba(int(cr * a + qRed(p) * k + 0.5f), int(cg * a + qGreen(p) * k + 0.5f),
                           int(cb * a + qBlue(p) * k + 0.5f), int(255 * a + qAlpha(p) * k + 0.5f));
+        }
+    }
+}
+
+QRgb blendPaint(QRgb p, QRgb src, float a, int mode, int x, int y)
+{
+    int r = qRed(src), g = qGreen(src), bl = qBlue(src);
+    if (mode == PaintModes::Clear) {
+        const float k = 1.f - a;
+        return qRgba(int(qRed(p) * k + 0.5f), int(qGreen(p) * k + 0.5f), int(qBlue(p) * k + 0.5f), int(qAlpha(p) * k + 0.5f));
+    }
+    if (mode == PaintModes::Behind) {
+        const float k = a * (1.f - qAlpha(p) / 255.f);
+        return qRgba(int(qRed(p) + r * k + 0.5f), int(qGreen(p) + g * k + 0.5f), int(qBlue(p) + bl * k + 0.5f),
+                     int(qAlpha(p) + 255 * k + 0.5f));
+    }
+    if (mode == int(BlendMode::Dissolve)) {
+        const quint32 h = quint32(x) * 73856093u ^ quint32(y) * 19349663u;
+        a = (h % 1000) / 1000.f < a ? 1.f : 0.f;
+    } else if (mode != int(BlendMode::Normal) && qAlpha(p) > 0) {
+        const float ba = qAlpha(p) / 255.f;
+        const float br = qRed(p) / 255.f / ba, bg = qGreen(p) / 255.f / ba, bb = qBlue(p) / 255.f / ba;
+        float sr = r / 255.f, sg = g / 255.f, sb = bl / 255.f;
+        const BlendMode bm = BlendMode(mode);
+        if (bm == BlendMode::Hue || bm == BlendMode::Saturation || bm == BlendMode::Color || bm == BlendMode::Luminosity) {
+            float bh, bs, bv, ph, ps, pv;
+            QColor::fromRgbF(br, bg, bb).getHslF(&bh, &bs, &bv);
+            QColor::fromRgbF(sr, sg, sb).getHslF(&ph, &ps, &pv);
+            if (bh < 0) bh = 0;
+            if (ph < 0) ph = 0;
+            const QColor out = bm == BlendMode::Hue ? QColor::fromHslF(ph, bs, bv)
+                             : bm == BlendMode::Saturation ? QColor::fromHslF(bh, ps, bv)
+                             : bm == BlendMode::Color ? QColor::fromHslF(ph, ps, bv)
+                                                      : QColor::fromHslF(bh, bs, pv);
+            sr = out.redF(); sg = out.greenF(); sb = out.blueF();
+        } else {
+            sr = Compositor::blendSeparable(bm, br, sr);
+            sg = Compositor::blendSeparable(bm, bg, sg);
+            sb = Compositor::blendSeparable(bm, bb, sb);
+        }
+        r = int(std::clamp((sr * ba + r / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f));
+        g = int(std::clamp((sg * ba + g / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f));
+        bl = int(std::clamp((sb * ba + bl / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f));
+    }
+    const float k = 1.f - a;
+    return qRgba(int(r * a + qRed(p) * k + 0.5f), int(g * a + qGreen(p) * k + 0.5f), int(bl * a + qBlue(p) * k + 0.5f),
+                 int(255 * a + qAlpha(p) * k + 0.5f));
+}
+
+void fillLayerWith(Layer* layer, const QImage& docMask, const std::function<QRgb(int, int)>& colorAt, double opacity,
+                   int mode, Document* doc)
+{
+    const QPoint off = layer->offset;
+    for (int dy = 0; dy < doc->height(); ++dy) {
+        const int ly = dy - off.y();
+        if (ly < 0 || ly >= layer->image.height())
+            continue;
+        const uchar* m = docMask.constScanLine(dy);
+        QRgb* o = reinterpret_cast<QRgb*>(layer->image.scanLine(ly));
+        for (int dx = 0; dx < doc->width(); ++dx) {
+            if (!m[dx])
+                continue;
+            const int lx = dx - off.x();
+            if (lx < 0 || lx >= layer->image.width())
+                continue;
+            const float a = float(m[dx] / 255.0 * opacity * selectionAt(doc, dx, dy));
+            if (a <= 0.f)
+                continue;
+            o[lx] = blendPaint(o[lx], colorAt(dx, dy), a, mode, dx, dy);
+        }
+    }
+}
+
+void drawOverLayerMode(Layer* layer, const QImage& docImage, double opacity, int mode, Document* doc)
+{
+    if (mode == int(BlendMode::Normal)) {
+        drawOverLayer(layer, docImage, opacity, doc);
+        return;
+    }
+    const QPoint off = layer->offset;
+    for (int dy = 0; dy < docImage.height(); ++dy) {
+        const int ly = dy - off.y();
+        if (ly < 0 || ly >= layer->image.height())
+            continue;
+        const QRgb* src = reinterpret_cast<const QRgb*>(docImage.constScanLine(dy));
+        QRgb* o = reinterpret_cast<QRgb*>(layer->image.scanLine(ly));
+        for (int dx = 0; dx < docImage.width(); ++dx) {
+            const int lx = dx - off.x();
+            if (lx < 0 || lx >= layer->image.width() || qAlpha(src[dx]) == 0)
+                continue;
+            const float a = float(qAlpha(src[dx]) / 255.0 * opacity * selectionAt(doc, dx, dy));
+            if (a <= 0.f)
+                continue;
+            o[lx] = blendPaint(o[lx], qUnpremultiply(src[dx]) | 0xff000000u, a, mode, dx, dy);
         }
     }
 }

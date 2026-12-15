@@ -178,10 +178,49 @@ void MoveTool::finish(const QString& name)
     m_base = m_float = m_selectionStart = QImage();
 }
 
+QRect MoveTool::transformBox()
+{
+    Layer* l = doc()->activeLayer();
+    if (!l || l->isGroup || l->image.isNull())
+        return l && l->isGroup ? l->contentBounds() : QRect();
+    if (l->id() == m_boxLayer && l->image.cacheKey() == m_boxKey)
+        return m_boxCache;
+    m_boxLayer = l->id();
+    m_boxKey = l->image.cacheKey();
+    int x0 = l->image.width(), y0 = l->image.height(), x1 = -1, y1 = -1;
+    for (int y = 0; y < l->image.height(); ++y) {
+        const QRgb* r = reinterpret_cast<const QRgb*>(l->image.constScanLine(y));
+        for (int x = 0; x < l->image.width(); ++x)
+            if (qAlpha(r[x])) {
+                x0 = std::min(x0, x);
+                x1 = std::max(x1, x);
+                y0 = std::min(y0, y);
+                y1 = std::max(y1, y);
+            }
+    }
+    m_boxCache = x1 < 0 ? QRect() : QRect(QPoint(x0, y0), QPoint(x1, y1)).translated(l->offset);
+    return m_boxCache;
+}
+
 void MoveTool::press(const ToolEvent& e)
 {
     if (e.button != Qt::LeftButton)
         return;
+    if (m_settings->moveShowTransform && !doc()->hasSelection()) {
+        // A click on one of the box's handles starts Free Transform.
+        const QRect b = transformBox();
+        if (!b.isEmpty()) {
+            const QRectF vb(m_view->imageToView(b.topLeft()), m_view->imageToView(b.bottomRight() + QPoint(1, 1)));
+            const QPointF vp = m_view->imageToView(e.pos);
+            for (double x : {vb.left(), vb.center().x(), vb.right()})
+                for (double y : {vb.top(), vb.center().y(), vb.bottom()})
+                    if (!(x == vb.center().x() && y == vb.center().y()) && std::fabs(vp.x() - x) <= 6 &&
+                        std::fabs(vp.y() - y) <= 6) {
+                        emit m_view->transformRequested();
+                        return;
+                    }
+        }
+    }
     const bool pick = m_settings->moveAutoSelect != bool(e.modifiers & Qt::ControlModifier);
     if (pick && !doc()->hasSelection()) {
         // Auto-select: the top-most visible layer with a pixel under the cursor.
@@ -202,6 +241,13 @@ void MoveTool::press(const ToolEvent& e)
             }
         };
         walk(doc()->root(), true);
+        if (hit && m_settings->moveAutoSelectGroup == 1) {
+            // Auto-Select: Group picks the outermost group holding the layer.
+            Layer* top = hit;
+            for (Layer* p = hit->parent; p && p != doc()->root(); p = p->parent)
+                top = p;
+            hit = top;
+        }
         if (hit && hit != doc()->activeLayer() && !doc()->isLayerSelected(hit))
             doc()->setActiveLayer(hit);
     }
@@ -250,6 +296,25 @@ void MoveTool::move(const ToolEvent& e)
 
 void MoveTool::paintOverlay(QPainter& p)
 {
+    if (m_settings->moveShowTransform && !doc()->hasSelection()) {
+        const QRect b = transformBox();
+        if (!b.isEmpty()) {
+            const QRectF vb(CanvasView::pixelAlign(m_view->imageToView(b.topLeft())),
+                            CanvasView::pixelAlign(m_view->imageToView(b.bottomRight() + QPoint(1, 1))));
+            p.save();
+            p.setRenderHint(QPainter::Antialiasing, false);
+            p.setPen(QPen(QColor(0x2d, 0x8c, 0xeb), 1));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(vb);
+            p.setPen(QPen(QColor(0x2d, 0x8c, 0xeb), 1));
+            p.setBrush(Qt::white);
+            for (double x : {vb.left(), vb.center().x(), vb.right()})
+                for (double y : {vb.top(), vb.center().y(), vb.bottom()})
+                    if (!(x == vb.center().x() && y == vb.center().y()))
+                        p.drawRect(QRectF(std::round(x) - 3.5, std::round(y) - 3.5, 7, 7));
+            p.restore();
+        }
+    }
     if (!m_dragging)
         return;
     m_guides.draw(p, m_view);
