@@ -29,7 +29,8 @@ bool CharStyle::operator==(const CharStyle& o) const
            tracking == o.tracking && hScale == o.hScale && vScale == o.vScale && baselineShift == o.baselineShift &&
            color == o.color && fauxBold == o.fauxBold && fauxItalic == o.fauxItalic && allCaps == o.allCaps &&
            smallCaps == o.smallCaps && superscript == o.superscript && subscript == o.subscript &&
-           underline == o.underline && strike == o.strike;
+           underline == o.underline && strike == o.strike && openType == o.openType && stylisticSet == o.stylisticSet &&
+           axes == o.axes;
 }
 
 QJsonObject CharStyle::toJson() const
@@ -51,6 +52,12 @@ QJsonObject CharStyle::toJson() const
         if (f[i])
             flags |= 1 << i;
     o["flags"] = flags;
+    if (openType != 3)
+        o["ot"] = openType;
+    if (stylisticSet)
+        o["ss"] = stylisticSet;
+    if (!axes.isEmpty())
+        o["axes"] = axes;
     return o;
 }
 
@@ -71,6 +78,9 @@ CharStyle CharStyle::fromJson(const QJsonObject& o)
     bool* f[] = {&s.fauxBold, &s.fauxItalic, &s.allCaps, &s.smallCaps, &s.superscript, &s.subscript, &s.underline, &s.strike};
     for (int i = 0; i < 8; ++i)
         *f[i] = flags & (1 << i);
+    s.openType = o["ot"].toInt(3);
+    s.stylisticSet = std::clamp(o["ss"].toInt(0), 0, 20);
+    s.axes = o["axes"].toString();
     return s;
 }
 
@@ -95,7 +105,42 @@ void applyCharField(CharStyle& s, CharField f, const QVariant& v)
     case CharField::Subscript: s.subscript = v.toBool(); if (s.subscript) s.superscript = false; break;
     case CharField::Underline: s.underline = v.toBool(); break;
     case CharField::Strike: s.strike = v.toBool(); break;
+    case CharField::OpenType: s.openType = v.toInt(); break;
+    case CharField::StylisticSet: s.stylisticSet = std::clamp(v.toInt(), 0, 20); break;
+    case CharField::Axes: s.axes = v.toString(); break;
     }
+}
+
+bool openTypeSupported()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    return true;
+#else
+    return false;
+#endif
+}
+
+QMap<QString, double> parseAxes(const QString& s)
+{
+    QMap<QString, double> m;
+    for (const QString& part : s.split(';', Qt::SkipEmptyParts)) {
+        const int eq = part.indexOf('=');
+        if (eq != 4)
+            continue;
+        bool ok = false;
+        const double v = part.mid(eq + 1).toDouble(&ok);
+        if (ok)
+            m.insert(part.left(4), v);
+    }
+    return m;
+}
+
+QString formatAxes(const QMap<QString, double>& m)
+{
+    QStringList parts;
+    for (auto it = m.begin(); it != m.end(); ++it)
+        parts << it.key() + "=" + QString::number(it.value(), 'g', 6);
+    return parts.join(';');
 }
 
 bool ParaStyle::operator==(const ParaStyle& o) const
@@ -573,6 +618,25 @@ QFont TextLayout::fontFor(const CharStyle& s) const
     if (s.tracking != 0)
         f.setLetterSpacing(QFont::AbsoluteSpacing, s.tracking / 1000.0 * pointsToPixels(s.size));
     f.setCapitalization(s.allCaps ? QFont::AllUppercase : s.smallCaps ? QFont::SmallCaps : QFont::MixedCase);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    {
+        static const char* names[] = {"liga", "calt", "dlig", "swsh", "salt", "titl", "ordn", "frac", "onum"};
+        for (int i = 0; i < 9; ++i) {
+            const bool on = s.openType & (1 << i);
+            const bool defOn = i < 2;
+            if (on != defOn)
+                if (const auto tag = QFont::Tag::fromString(QLatin1String(names[i])))
+                    f.setFeature(*tag, on ? 1 : 0);
+        }
+        if (s.stylisticSet > 0)
+            if (const auto tag = QFont::Tag::fromString(QString("ss%1").arg(s.stylisticSet, 2, 10, QChar('0'))))
+                f.setFeature(*tag, 1);
+        const QMap<QString, double> ax = parseAxes(s.axes);
+        for (auto it = ax.begin(); it != ax.end(); ++it)
+            if (const auto tag = QFont::Tag::fromString(it.key()))
+                f.setVariableAxis(*tag, float(it.value()));
+    }
+#endif
     switch (m_data.antiAlias) {
     case 0: f.setStyleStrategy(QFont::NoAntialias); break;
     case 1: f.setHintingPreference(QFont::PreferFullHinting); break;

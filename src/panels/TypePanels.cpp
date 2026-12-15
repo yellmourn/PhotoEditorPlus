@@ -8,6 +8,7 @@
 #include <QDoubleSpinBox>
 #include <QFontComboBox>
 #include <QFontDatabase>
+#include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -18,6 +19,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <memory>
 
 namespace TypeUi {
 
@@ -201,8 +203,53 @@ CharacterPanel::CharacterPanel(QWidget* parent) : QWidget(parent)
     }
     flagRow->addStretch();
     grid->addLayout(flagRow, 6, 0, 1, 4);
-    grid->addWidget(label("Anti-aliasing", "How smooth the letter edges are", this), 7, 0, 1, 2);
-    grid->addWidget(m_aa, 7, 2, 1, 2);
+
+    // OpenType buttons (the font must have the feature for it to change anything).
+    struct Ot {
+        const char* text;
+        const char* tip;
+    };
+    const Ot ots[9] = {{"ﬁ", "Standard Ligatures"}, {"ơ", "Contextual Alternates"}, {"st", "Discretionary Ligatures"},
+                       {"𝒜", "Swash"}, {"aa", "Stylistic Alternates"}, {"T", "Titling Alternates"},
+                       {"1ˢᵗ", "Ordinals"}, {"½", "Fractions"}, {"123", "Oldstyle Figures"}};
+    auto* otRow = new QHBoxLayout;
+    otRow->setSpacing(2);
+    for (int i = 0; i < 9; ++i) {
+        auto* b = flatButton(this);
+        b->setText(QString::fromUtf8(ots[i].text));
+        b->setToolTip(QString("OpenType: %1").arg(ots[i].tip));
+        connect(b, &QToolButton::toggled, this, [this, i](bool on) {
+            int bits = m_state.openType;
+            bits = on ? (bits | (1 << i)) : (bits & ~(1 << i));
+            m_state.openType = bits;
+            emit charEdited(int(CharField::OpenType), bits);
+        });
+        otRow->addWidget(b);
+        m_ot[i] = b;
+    }
+    otRow->addStretch();
+    grid->addLayout(otRow, 7, 0, 1, 4);
+    m_ss = new QComboBox(this);
+    m_ss->addItem("No Stylistic Set");
+    for (int i = 1; i <= 20; ++i)
+        m_ss->addItem(QString("Stylistic Set %1").arg(i));
+    m_ss->setToolTip("OpenType stylistic set (ss01–ss20), if the font has them");
+    connect(m_ss, &QComboBox::activated, this, [this](int i) { emit charEdited(int(CharField::StylisticSet), i); });
+    m_axesBtn = new QToolButton(this);
+    m_axesBtn->setText("Variable Font…");
+    m_axesBtn->setToolTip("Weight, width, slant and other axes of variable fonts");
+    connect(m_axesBtn, &QToolButton::clicked, this, [this] { showAxesPopup(); });
+    grid->addWidget(m_ss, 8, 0, 1, 2);
+    grid->addWidget(m_axesBtn, 8, 2, 1, 2, Qt::AlignLeft);
+    if (!openTypeSupported()) {
+        for (QToolButton* b : m_ot)
+            b->setEnabled(false);
+        m_ss->setEnabled(false);
+        m_axesBtn->setEnabled(false);
+        m_axesBtn->setToolTip("Needs a newer build of the app");
+    }
+    grid->addWidget(label("Anti-aliasing", "How smooth the letter edges are", this), 9, 0, 1, 2);
+    grid->addWidget(m_aa, 9, 2, 1, 2);
     grid->setColumnStretch(1, 1);
     grid->setColumnStretch(3, 1);
 
@@ -282,8 +329,78 @@ void CharacterPanel::setState(const CharStyle& s, int antiAlias)
         QSignalBlocker b(m_flags[i]);
         m_flags[i]->setChecked(flags[i]);
     }
+    for (int i = 0; i < 9; ++i) {
+        QSignalBlocker b(m_ot[i]);
+        m_ot[i]->setChecked(s.openType & (1 << i));
+    }
+    {
+        QSignalBlocker b(m_ss);
+        m_ss->setCurrentIndex(std::clamp(s.stylisticSet, 0, 20));
+    }
+    m_axesBtn->setText(s.axes.isEmpty() ? QString("Variable Font…") : QString("Variable Font ✓"));
     QSignalBlocker b(m_aa);
     m_aa->setCurrentIndex(std::clamp(antiAlias, 0, 4));
+}
+
+void CharacterPanel::showAxesPopup()
+{
+    // Registered axes of variable fonts. A font that lacks an axis ignores it.
+    struct Axis {
+        const char* tag;
+        const char* name;
+        double lo, hi, def;
+    };
+    static const Axis axes[] = {{"wght", "Weight", 1, 1000, 400}, {"wdth", "Width", 25, 200, 100},
+                                {"slnt", "Slant", -90, 90, 0},     {"ital", "Italic", 0, 1, 0},
+                                {"opsz", "Optical Size", 6, 144, 12}};
+    auto* pop = new QFrame(this, Qt::Popup);
+    pop->setAttribute(Qt::WA_DeleteOnClose);
+    pop->setFrameShape(QFrame::StyledPanel);
+    auto* g = new QGridLayout(pop);
+    g->setContentsMargins(10, 10, 10, 10);
+    g->addWidget(new QLabel("<b>Variable font axes</b> (tick to set)", pop), 0, 0, 1, 3);
+    const QMap<QString, double> cur = parseAxes(m_state.axes);
+    struct Row {
+        QString tag;
+        QCheckBox* on;
+        QDoubleSpinBox* v;
+    };
+    auto rows = std::make_shared<std::vector<Row>>();
+    int r = 1;
+    for (const Axis& a : axes) {
+        auto* on = new QCheckBox(a.name, pop);
+        auto* v = new QDoubleSpinBox(pop);
+        v->setRange(a.lo, a.hi);
+        v->setDecimals(a.hi - a.lo > 10 ? 0 : 2);
+        v->setValue(cur.value(a.tag, a.def));
+        on->setChecked(cur.contains(a.tag));
+        g->addWidget(on, r, 0);
+        g->addWidget(v, r, 1);
+        g->addWidget(new QLabel(QString("(%1)").arg(a.tag), pop), r, 2);
+        rows->push_back({a.tag, on, v});
+        ++r;
+    }
+    auto emitAxes = [this, rows] {
+        QMap<QString, double> m;
+        for (const Row& row : *rows)
+            if (row.on->isChecked())
+                m.insert(row.tag, row.v->value());
+        m_state.axes = formatAxes(m);
+        emit charEdited(int(CharField::Axes), m_state.axes);
+    };
+    for (const Row& row : *rows) {
+        QCheckBox* on = row.on;
+        connect(row.on, &QCheckBox::toggled, pop, [emitAxes](bool) { emitAxes(); });
+        connect(row.v, &QDoubleSpinBox::valueChanged, pop, [emitAxes, on](double) {
+            if (!on->isChecked())
+                on->setChecked(true); // toggled() emits
+            else
+                emitAxes();
+        });
+    }
+    pop->adjustSize();
+    pop->move(m_axesBtn->mapToGlobal(QPoint(0, m_axesBtn->height())));
+    pop->show();
 }
 
 // ================================================================ Paragraph

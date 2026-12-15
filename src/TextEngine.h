@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QMap>
+
 #include <QColor>
 #include <QFont>
 #include <QImage>
@@ -34,6 +36,11 @@ struct CharStyle {
     QColor color = Qt::black;
     bool fauxBold = false, fauxItalic = false, allCaps = false, smallCaps = false;
     bool superscript = false, subscript = false, underline = false, strike = false;
+    // OpenType features (bits of OpenTypeBit; standard ligatures + contextual alternates on by default),
+    // stylistic set 1..20 (0 = none) and variable-font axes ("wght=700;wdth=90"; empty = font default).
+    int openType = 3;
+    int stylisticSet = 0;
+    QString axes;
 
     bool operator==(const CharStyle& o) const;
     bool operator!=(const CharStyle& o) const { return !(*this == o); }
@@ -43,8 +50,18 @@ struct CharStyle {
 
 enum class CharField {
     Family, Style, Size, Leading, Kerning, Tracking, HScale, VScale, Baseline, Color,
-    FauxBold, FauxItalic, AllCaps, SmallCaps, Superscript, Subscript, Underline, Strike
+    FauxBold, FauxItalic, AllCaps, SmallCaps, Superscript, Subscript, Underline, Strike,
+    OpenType, StylisticSet, Axes
 };
+enum OpenTypeBit {
+    OtLigatures = 1, OtContextual = 2, OtDiscretionary = 4, OtSwash = 8, OtStylistic = 16, OtTitling = 32,
+    OtOrdinals = 64, OtFractions = 128, OtOldstyle = 256
+};
+// True when this build can show OpenType features and variable font axes (Qt 6.7 or newer).
+bool openTypeSupported();
+// "wght=700;wdth=90" <-> map
+QMap<QString, double> parseAxes(const QString& s);
+QString formatAxes(const QMap<QString, double>& m);
 void applyCharField(CharStyle& s, CharField f, const QVariant& v);
 
 // Paragraph panel settings.

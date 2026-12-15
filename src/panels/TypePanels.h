@@ -45,8 +45,12 @@ private:
     QDoubleSpinBox* m_baseline;
     QToolButton* m_color;
     QToolButton* m_flags[8];
+    QToolButton* m_ot[9];
+    QComboBox* m_ss;
+    QToolButton* m_axesBtn;
     QComboBox* m_aa;
     CharStyle m_state;
+    void showAxesPopup();
 };
 
 // Window > Paragraph: alignment, indents and spacing.
