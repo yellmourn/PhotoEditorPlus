@@ -132,5 +132,7 @@ Param S();
 void addGalleryFilters(std::vector<Def>& v);
 // Registered by FilterCorrections.cpp (Lens Correction; menu "Top").
 void addCorrectionFilters(std::vector<Def>& v);
+// Registered by FilterMore.cpp (Blur Gallery, Lighting Effects, Flame/Tree/Frame, Video...).
+void addMoreFilters(std::vector<Def>& v);
 
 } // namespace Filters

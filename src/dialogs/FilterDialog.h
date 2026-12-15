@@ -24,6 +24,7 @@ signals:
     void changed(); // immediately, on every change
 
 private:
+    class QGridLayout* m_kernelGrid = nullptr;
     void set(const QString& key, const QJsonValue& v);
     void buildRow(class QGridLayout* grid, int row, const Filters::Param& p);
 

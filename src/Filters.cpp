@@ -1121,6 +1121,52 @@ std::vector<Def> build()
                 }
             }
         });
+    // Filter > 3D: turn a picture into texture maps for 3D programs and games.
+    add("3D", "generateBumpMap", "Generate Bump (Height) Map…",
+        {P("blur", "Blur", 0, 20, 1, " px", 1), P("detail", "Detail Scale", 0, 100, 50, " %"),
+         P("contrast", "Contrast", -100, 100, 0, " %"), B("invert", "Invert Height", false)},
+        [](QImage& img, const QJsonObject& p, const Context&) {
+            std::vector<float> h = heights(img);
+            const int w = img.width(), hh = img.height();
+            FImg f = toF(img);
+            for (size_t i = 0; i < h.size(); ++i)
+                { f.d[i * 4] = f.d[i * 4 + 1] = f.d[i * 4 + 2] = h[i]; f.d[i * 4 + 3] = 1.f; }
+            FImg smooth = f;
+            if (num(p, "blur") > 0)
+                blurF(smooth, num(p, "blur"));
+            // Detail: bring back fine structure lost to the blur and to large-scale shading.
+            FImg broad = f;
+            blurF(broad, std::max(2.0, std::min(w, hh) / 40.0));
+            const float detail = float(num(p, "detail", 50) / 100.0);
+            const float contrast = float(1.0 + num(p, "contrast") / 100.0);
+            const bool inv = p.value("invert").toBool();
+            for (int y = 0; y < hh; ++y) {
+                QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
+                for (int x = 0; x < w; ++x) {
+                    const size_t i = (size_t(y) * w + x) * 4;
+                    float v = smooth.d[i] + (f.d[i] - broad.d[i]) * detail;
+                    v = (v - 0.5f) * contrast + 0.5f;
+                    if (inv)
+                        v = 1 - v;
+                    const int a = qAlpha(o[x]);
+                    if (!a)
+                        continue;
+                    const int g = to8(v);
+                    o[x] = qRgb(g, g, g);
+                }
+            }
+        });
+    add("3D", "generateNormalMap", "Generate Normal Map…",
+        {P("blur", "Blur", 0, 20, 1, " px", 1), P("detail", "Detail Scale", 1, 100, 50, " %"),
+         C("format", "Format", {"OpenGL (Y+)", "DirectX (Y-)"}), B("invert", "Invert Height", false)},
+        [](QImage& img, const QJsonObject& p, const Context& c) {
+            QJsonObject q;
+            q["strength"] = num(p, "detail", 50) / 10.0;
+            q["blur"] = num(p, "blur", 1);
+            q["format"] = num(p, "format");
+            q["invert"] = p.value("invert").toBool();
+            Filters::run("normalMap", img, q, c);
+        });
     add("Render", "bumpMap", "Bump Map Lighting…", {A("angle", "Light Angle", 135), P("elevation", "Light Elevation", 5, 90, 45, "°"),
                                                    P("depth", "Depth", 1, 50, 8), P("blur", "Blur Height", 0, 20, 1, " px", 1),
                                                    P("ambient", "Ambient", 0, 100, 40, " %")},
@@ -1419,6 +1465,7 @@ std::vector<Def> build()
             }
         });
     addGalleryFilters(v);
+    addMoreFilters(v);
     addCorrectionFilters(v);
     return v;
 }
@@ -1462,7 +1509,7 @@ const Def* find(const QString& id)
 
 QStringList menus()
 {
-    return {"Blur", "Distort", "Noise", "Pixelate", "Render", "Sharpen", "Stylize", "Other"};
+    return {"3D", "Blur", "Blur Gallery", "Distort", "Noise", "Pixelate", "Render", "Sharpen", "Stylize", "Video", "Other"};
 }
 
 QJsonObject defaults(const Def& d)
@@ -1471,6 +1518,8 @@ QJsonObject defaults(const Def& d)
     for (const Param& p : d.params) {
         if (p.type == Param::Bool)
             o[p.key] = p.def != 0;
+        else if (p.type == Param::Color)
+            o[p.key] = QColor::fromRgba(quint32(p.def)).name();
         else
             o[p.key] = p.def;
     }

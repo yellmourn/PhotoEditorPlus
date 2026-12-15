@@ -1,7 +1,9 @@
 #include "dialogs/FilterDialog.h"
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
+#include <QSpinBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
@@ -50,8 +52,35 @@ FilterParamPanel::FilterParamPanel(const Filters::Def& def, const QJsonObject& s
     grid->setColumnStretch(1, 1);
     grid->setHorizontalSpacing(10);
     int row = 0;
-    for (const Filters::Param& p : def.params)
+    for (const Filters::Param& p : def.params) {
+        if (def.id == "custom" && p.key.startsWith('k') && p.key.size() <= 3) {
+            // Custom: a 5 x 5 grid of small number boxes, like the familiar dialog.
+            const int i = p.key.mid(1).toInt();
+            if (i == 0) {
+                auto* box = new QWidget(this);
+                m_kernelGrid = new QGridLayout(box);
+                m_kernelGrid->setContentsMargins(0, 0, 0, 0);
+                m_kernelGrid->setSpacing(3);
+                grid->addWidget(box, row++, 0, 1, 3, Qt::AlignHCenter);
+            }
+            auto* spin = new QSpinBox(this);
+            spin->setRange(-999, 999);
+            spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+            spin->setFixedWidth(46);
+            spin->setAlignment(Qt::AlignCenter);
+            const QString key = p.key;
+            auto sync = [this, spin, key, p] {
+                const QSignalBlocker b(spin);
+                spin->setValue(int(m_params.value(key).toDouble(p.def)));
+            };
+            sync();
+            m_resetters.push_back(sync);
+            connect(spin, &QSpinBox::valueChanged, this, [this, key](int v) { set(key, v); });
+            m_kernelGrid->addWidget(spin, i / 5, i % 5);
+            continue;
+        }
         buildRow(grid, row++, p);
+    }
     if (def.params.empty())
         grid->addWidget(new QLabel("This filter has no settings.", this), 0, 0, 1, 3);
     if (def.usesColors)
@@ -134,6 +163,26 @@ void FilterParamPanel::buildRow(QGridLayout* grid, int row, const Filters::Param
             box->setChecked(m_params.value(key).toBool());
         });
         grid->addWidget(box, row, 1, 1, 2);
+        break;
+    }
+    case Filters::Param::Color: {
+        grid->addWidget(new QLabel(p.label + ":", this), row, 0);
+        auto* btn = new QPushButton(this);
+        btn->setFixedSize(56, 22);
+        auto paint = [this, btn, key] {
+            btn->setStyleSheet(QString("QPushButton { background: %1; border: 1px solid #777; }")
+                                   .arg(QColor(m_params.value(key).toString()).name()));
+        };
+        paint();
+        m_resetters.push_back(paint);
+        connect(btn, &QPushButton::clicked, this, [this, key, paint] {
+            const QColor c = QColorDialog::getColor(QColor(m_params.value(key).toString()), this, "Choose a color");
+            if (!c.isValid())
+                return;
+            set(key, c.name());
+            paint();
+        });
+        grid->addWidget(btn, row, 1, Qt::AlignLeft);
         break;
     }
     case Filters::Param::Seed: {

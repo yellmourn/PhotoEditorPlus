@@ -505,6 +505,12 @@ void MainWindow::createMenus()
         m_pasteSize = img.size();
     }));
     edit->addAction("&Paste", QKeySequence::Paste, this, &MainWindow::editPaste);
+    {
+        QMenu* special = edit->addMenu("Paste Special");
+        docAction(special->addAction("Paste in Place", QKeySequence("Shift+Ctrl+V"), this, [this] { pasteSpecial(0); }));
+        docAction(special->addAction("Paste Into", QKeySequence("Alt+Shift+Ctrl+V"), this, [this] { pasteSpecial(1); }));
+        docAction(special->addAction("Paste Outside", this, [this] { pasteSpecial(2); }));
+    }
     edit->addAction("Paste as &New Document", this, &MainWindow::pasteAsNewDocument);
     edit->addSeparator();
     docAction(edit->addAction("&Fill…", QKeySequence("Shift+F5"), this, &MainWindow::editFill));
@@ -550,6 +556,7 @@ void MainWindow::createMenus()
     edit->addSeparator();
     docAction(edit->addAction("Content-Aware Scale…", QKeySequence("Alt+Shift+Ctrl+C"), this, [this] { contentAwareScaleDialog(); }));
     docAction(edit->addAction("Puppet Warp", this, [this] { startPuppetWarp(); }))->setProperty("pepSelfRecord", true);
+    docAction(edit->addAction("Perspective Warp", this, [this] { perspectiveWarp(); }));
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
     QMenu* tr = edit->addMenu("Transfor&m");
     const char* trNames[] = {"Scale", "Rotate", "Skew", "Distort", "Perspective", "Warp"};
@@ -703,6 +710,13 @@ void MainWindow::createMenus()
     layerAction(layer, "Merge Visible", QKeySequence("Shift+Ctrl+E"), [](Document* d) { d->mergeVisible(); });
     m_layerActions.flatten = layerAction(layer, "Flatten Image", QKeySequence(), [](Document* d) { d->flatten(); });
     layer->addSeparator();
+    {
+        QMenu* matting = layer->addMenu("Matting");
+        docAction(matting->addAction("Color Decontaminate…", this, [this] { layerMatting(3); }));
+        docAction(matting->addAction("Defringe…", this, [this] { layerMatting(0); }));
+        docAction(matting->addAction("Remove Black Matte", this, [this] { layerMatting(1); }));
+        docAction(matting->addAction("Remove White Matte", this, [this] { layerMatting(2); }));
+    }
     QMenu* raster = layer->addMenu("Rasteri&ze");
     raster->addAction("Type", this, &MainWindow::rasterizeType);
     createLayerExtrasMenus(layer, newMenu, raster);

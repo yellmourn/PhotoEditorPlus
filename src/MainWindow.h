@@ -85,6 +85,9 @@ private:
     QPoint m_pasteOrigin;
     QSize m_pasteSize;
     void pasteAsNewDocument();
+    void pasteSpecial(int kind);
+    void perspectiveWarp();   // 0 in place, 1 into selection, 2 outside selection
+    void layerMatting(int kind);   // 0 defringe, 1 remove black matte, 2 remove white matte, 3 colour decontaminate
 
     // state
     CanvasView* currentView() const;
