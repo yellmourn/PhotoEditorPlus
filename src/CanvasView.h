@@ -59,6 +59,7 @@ public:
     // Actions: plays back a recorded tool step (pointer events with the tool's settings).
     bool replayToolStep(ToolId tool, const QJsonObject& params);
     class TransformTool* transformTool(); // created on first use
+    class PuppetTool* puppetTool();
     class TextTool* textTool();           // created on first use
     void setPixelGridVisible(bool visible);
 
@@ -91,6 +92,7 @@ signals:
     void toolSettingsChanged();
     void transformChanged();  // the Free Transform box moved
     void transformFinished(); // applied or cancelled
+    void puppetFinished(bool applied, const QJsonObject& params); // on-canvas Puppet Warp ended
     void typeStateChanged();  // type tool: editing started/ended, cursor or style changed
 
 protected:

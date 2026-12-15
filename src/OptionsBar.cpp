@@ -769,6 +769,47 @@ QWidget* OptionsBar::buildTransformPage()
     return w;
 }
 
+QWidget* OptionsBar::buildPuppetPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(10);
+    auto changed = [this] { emit puppetRequested(0); };
+    QWidget* mode = comboControl(w, "Mode:", {"Rigid", "Normal", "Distort"}, &m_settings->puppetMode, m_refreshers);
+    QWidget* density = comboControl(w, "Density:", {"Fewer Points", "Normal", "More Points"}, &m_settings->puppetDensity, m_refreshers);
+    for (QWidget* c : {mode, density})
+        connect(c->findChild<QComboBox*>(), &QComboBox::currentIndexChanged, this, changed);
+    auto* exp = new ScrubField("Expansion:", -50, 100, " px", false, w);
+    exp->setValue(m_settings->puppetExpansion);
+    connect(exp, &ScrubField::valueChanged, this, [this, changed](int v) {
+        m_settings->puppetExpansion = v;
+        changed();
+    });
+    m_refreshers.push_back([this, exp] { QSignalBlocker b(exp); exp->setValue(m_settings->puppetExpansion); });
+    QCheckBox* mesh = boolControl(w, "Show Mesh", &m_settings->puppetShowMesh, m_refreshers);
+    connect(mesh, &QCheckBox::toggled, this, changed);
+    lay->addWidget(mode);
+    lay->addWidget(density);
+    lay->addWidget(exp);
+    lay->addWidget(mesh);
+    lay->addWidget(vline(w));
+    auto* clear = smallButton("Remove All Pins", w);
+    connect(clear, &QPushButton::clicked, this, [this] { emit puppetRequested(1); });
+    lay->addWidget(clear);
+    lay->addSpacing(12);
+    auto* cancel = smallButton("✕ Cancel", w);
+    auto* commit = smallButton("✓ Apply", w);
+    cancel->setToolTip("Cancel Puppet Warp (Esc)");
+    commit->setToolTip("Apply Puppet Warp (Enter)");
+    connect(cancel, &QPushButton::clicked, this, [this] { emit puppetRequested(2); });
+    connect(commit, &QPushButton::clicked, this, [this] { emit puppetRequested(3); });
+    lay->addWidget(cancel);
+    lay->addWidget(commit);
+    lay->addWidget(hintLabel("Click to add a pin, drag a pin to bend. Alt+click or Delete removes a pin.", w));
+    lay->addStretch();
+    return w;
+}
+
 void OptionsBar::setTransformValues(double x, double y, double w, double h, double angle)
 {
     if (!m_tf[0])
@@ -993,6 +1034,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::PaintBucket: w = buildBucketPage(); break;
     case ToolId::Gradient: w = buildGradientPage(); break;
     case ToolId::Transform: w = buildTransformPage(); break;
+    case ToolId::PuppetWarp: w = buildPuppetPage(); break;
     case ToolId::Type: w = buildTypePage(); break;
     case ToolId::Pen: w = buildPenPage(false); break;
     case ToolId::Shape: w = buildPenPage(true); break;

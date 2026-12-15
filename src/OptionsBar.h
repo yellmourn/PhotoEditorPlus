@@ -37,6 +37,7 @@ signals:
     void transformValuesEdited(double x, double y, double w, double h, double angle);
     void transformCommitRequested();
     void transformCancelRequested();
+    void puppetRequested(int what); // 0 options changed, 1 remove all pins, 2 cancel, 3 apply
     void warpToggled(bool on);
     void warpPresetEdited(const TextWarp& w);
     void selectAndMaskRequested();
@@ -63,6 +64,7 @@ private:
     QWidget* buildGradientPage();
     QWidget* buildPlaceholderPage(const QString& text);
     QWidget* buildTransformPage();
+    QWidget* buildPuppetPage();
     QWidget* buildTypePage();
     QWidget* buildPenPage(bool shapeTool);
     QWidget* buildPathSelectPage();

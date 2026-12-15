@@ -18,6 +18,7 @@
 
 #include "HomePage.h"
 #include "tools/TransformTool.h"
+#include "tools/PuppetTool.h"
 #include "SelectOps.h"
 #include "dialogs/SelectDialogs.h"
 #include "dialogs/EditDialogs.h"
@@ -180,6 +181,20 @@ MainWindow::MainWindow(QWidget* parent)
     });
     connect(m_optionsBar, &OptionsBar::transformCommitRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->commit(); });
     connect(m_optionsBar, &OptionsBar::selectAndMaskRequested, this, [this] { selectAndMask(); });
+    connect(m_optionsBar, &OptionsBar::puppetRequested, this, [this](int what) {
+        CanvasView* v = currentView();
+        if (!v)
+            return;
+        PuppetTool* t = v->puppetTool();
+        if (what == 0)
+            t->optionsChanged();
+        else if (what == 1)
+            t->removeAllPins();
+        else if (what == 2)
+            t->cancel();
+        else
+            t->apply();
+    });
     connect(m_optionsBar, &OptionsBar::transformCancelRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->cancel(); });
     connect(m_optionsBar, &OptionsBar::cropCancelRequested, this, [this] {
         if (auto* v = currentView())
@@ -563,7 +578,7 @@ void MainWindow::createMenus()
     }
     edit->addSeparator();
     docAction(edit->addAction("Content-Aware Scale…", QKeySequence("Alt+Shift+Ctrl+C"), this, [this] { contentAwareScaleDialog(); }));
-    docAction(edit->addAction("Puppet Warp", this, [this] { runFilter("puppetWarp", true); }))->setProperty("pepSelfRecord", true);
+    docAction(edit->addAction("Puppet Warp", this, [this] { startPuppetWarp(); }))->setProperty("pepSelfRecord", true);
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
     QMenu* tr = edit->addMenu("Transfor&m");
     const char* trNames[] = {"Scale", "Rotate", "Skew", "Distort", "Perspective", "Warp"};
@@ -1023,6 +1038,13 @@ void MainWindow::addDocument(Document* doc, bool isNew)
         view->setTool(m_toolBox->currentTool());
         if (view == currentView())
             onToolChanged(m_toolBox->currentTool());
+    });
+    connect(view, &CanvasView::puppetFinished, this, [this, view](bool applied, const QJsonObject& params) {
+        view->setTool(m_toolBox->currentTool());
+        if (view == currentView())
+            onToolChanged(m_toolBox->currentTool());
+        if (applied && view == currentView())
+            runFilter("puppetWarp", false, params);
     });
     connect(view, &CanvasView::toolSettingsChanged, m_optionsBar, &OptionsBar::refresh);
     connect(view, &CanvasView::toolSettingsChanged, this, [this] {
@@ -1600,6 +1622,31 @@ bool MainWindow::startTransform(int mode, bool selectionOnly)
     m_optionsBar->setTransformValues(val.x, val.y, val.w, val.h, val.angle);
     m_optionsBar->setWarpState(t->warping(), t->warpPreset());
     return true;
+}
+
+// Edit > Puppet Warp: pins and bending right on the canvas. Layer masks (and alpha
+// channels) still use the Puppet Warp window.
+void MainWindow::startPuppetWarp()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    const bool onMask = l && d->maskEditing() && !l->mask.isNull();
+    if (!l || onMask || d->editingAlpha() >= 0 || l->text || l->shape || l->isGroup || l->isSpecial()) {
+        runFilter("puppetWarp", true);
+        return;
+    }
+    PuppetTool* t = v->puppetTool();
+    if (t->active())
+        return;
+    v->finishTool();
+    if (!t->begin({}))
+        return;
+    v->setTool(ToolId::PuppetWarp);
+    m_optionsBar->setTool(ToolId::PuppetWarp);
+    m_optionsBar->refresh();
 }
 
 // Rotate/flip straight from the menu: in a running transform it changes the box,

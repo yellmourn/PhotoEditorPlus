@@ -8,6 +8,7 @@
 #include "tools/PaintTool.h"
 #include "tools/RetouchTools.h"
 #include "tools/TransformTool.h"
+#include "tools/PuppetTool.h"
 #include "tools/TextTool.h"
 #include "tools/PathTools.h"
 #include "tools/CropTool.h"
@@ -420,6 +421,7 @@ Tool* CanvasView::currentTool()
     case ToolId::PaintBucket: t = std::make_unique<BucketTool>(this, m_settings); break;
     case ToolId::Gradient: t = std::make_unique<GradientTool>(this, m_settings); break;
     case ToolId::Transform: t = std::make_unique<TransformTool>(this, m_settings); break;
+    case ToolId::PuppetWarp: t = std::make_unique<PuppetTool>(this, m_settings); break;
     case ToolId::PolyLasso: t = std::make_unique<PolygonLassoTool>(this, m_settings, false); break;
     case ToolId::MagneticLasso: t = std::make_unique<PolygonLassoTool>(this, m_settings, true); break;
     case ToolId::MagicWand: t = std::make_unique<MagicWandTool>(this, m_settings); break;
@@ -442,6 +444,15 @@ TransformTool* CanvasView::transformTool()
     Tool* t = currentTool();
     m_tool = saved;
     return static_cast<TransformTool*>(t);
+}
+
+PuppetTool* CanvasView::puppetTool()
+{
+    const ToolId saved = m_tool;
+    m_tool = ToolId::PuppetWarp;
+    Tool* t = currentTool();
+    m_tool = saved;
+    return static_cast<PuppetTool*>(t);
 }
 
 TextTool* CanvasView::textTool()
@@ -698,7 +709,7 @@ namespace {
 bool recordableTool(ToolId t)
 {
     switch (t) {
-    case ToolId::Hand: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform:
+    case ToolId::Hand: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform: case ToolId::PuppetWarp:
     case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop:
         return false;
     default:

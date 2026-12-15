@@ -46,6 +46,7 @@ enum class ToolId {
     PathSelect,
     Shape,
     ContentAwareMove,
+    PuppetWarp, // Edit > Puppet Warp on the canvas; not shown in the tool bar
 };
 
 struct ToolInfo {
@@ -99,6 +100,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::Pen,         "Pen Tool",                 ":/icons/pen.svg",        QKeySequence("P"), true, false},
         {ToolId::PathSelect,  "Path Selection Tool",      ":/icons/path-select.svg", QKeySequence("A"), true, false},
         {ToolId::Shape,       "Rectangle Tool",           ":/icons/shape-rect.svg", QKeySequence("U"), true, false},
+        {ToolId::PuppetWarp,  "Puppet Warp",              ":/icons/move.svg",       QKeySequence(), true, false},
     };
     return tools;
 }

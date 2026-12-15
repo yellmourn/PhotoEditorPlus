@@ -17,6 +17,8 @@
 #include "ImageOps.h"
 #include "ToolSettings.h"
 #include "tools/TransformTool.h"
+#include "tools/PuppetTool.h"
+#include "Puppet.h"
 #include "SelectOps.h"
 #include "SmartObject.h"
 #include "LayerAlign.h"
@@ -393,6 +395,35 @@ int main(int argc, char* argv[])
             d->undo();
             tl = d->activeLayer();
             CHECK(tl->contentBounds() == before);
+
+            // Puppet Warp on the canvas: pins bend a live preview, cancel puts the layer back,
+            // apply hands the pins on (MainWindow runs the filter with them).
+            {
+                tl = d->activeLayer();
+                const QImage orig = tl->image;
+                const QPoint origOff = tl->offset;
+                PuppetTool* pt = view.puppetTool();
+                bool applied = false;
+                QJsonObject got;
+                QObject::connect(&view, &CanvasView::puppetFinished, &view, [&](bool a, const QJsonObject& p) {
+                    applied = a;
+                    got = p;
+                });
+                CHECK(pt->begin({}));
+                pt->addPinAt(QPointF(origOff) + QPointF(1, 5));
+                pt->addPinAt(QPointF(origOff) + QPointF(19, 5));
+                pt->dragPin(1, QPointF(origOff) + QPointF(19, 0), true);
+                CHECK(d->activeLayer()->image != orig);
+                pt->cancel();
+                CHECK(!applied && d->activeLayer()->image == orig && d->activeLayer()->offset == origOff);
+                CHECK(pt->begin({}));
+                pt->addPinAt(QPointF(origOff) + QPointF(1, 5));
+                pt->addPinAt(QPointF(origOff) + QPointF(19, 5));
+                pt->dragPin(1, QPointF(origOff) + QPointF(19, 0), true);
+                pt->apply();
+                CHECK(applied && Puppet::pinsFromJson(got).size() == 2 && !pt->active());
+                CHECK(d->activeLayer()->image == orig);
+            }
         }
 
         // History is capped

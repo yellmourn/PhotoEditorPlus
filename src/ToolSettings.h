@@ -125,6 +125,10 @@ struct ToolSettings {
     int caMoveMode = 0;          // content-aware move: 0 move, 1 extend
     int caMoveStructure = 4;     // 1..7, how strictly the shape is kept
     int caMoveColor = 3;         // 0..10 colour adaptation
+    int puppetMode = 1;          // Puppet Warp: 0 rigid, 1 normal, 2 distort
+    int puppetDensity = 1;       // 0 fewer points, 1 normal, 2 more points
+    int puppetExpansion = 2;     // px
+    bool puppetShowMesh = true;
     int redEyePupil = 50, redEyeDarken = 50;
     int pattern = 0;             // pattern stamp / fill
     bool patternAligned = true;
