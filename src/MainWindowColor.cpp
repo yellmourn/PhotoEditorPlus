@@ -141,6 +141,20 @@ void MainWindow::changeMode(int target)
     Document* d = v->document();
     const ColorMode to = ColorMode(target);
     const ColorMode from = Channels::setup(d).mode;
+    if (to == from && to == ColorMode::Duotone) {
+        // Already duotone: edit the inks.
+        ColorSetup s = Channels::setup(d);
+        std::vector<DuotoneInk> inks = Channels::duotoneInks(s);
+        if (ModeDialogs::duotone(this, inks)) {
+            s.inks = inks;
+            s.duotone = inks.empty() ? QColor(Qt::black) : inks.front().color;
+            d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+            d->refresh();
+            d->commit("Duotone Options");
+        }
+        updateColorActions();
+        return;
+    }
     if (to == from) {
         updateColorActions();
         return;
@@ -203,17 +217,20 @@ void MainWindow::changeMode(int target)
         break;
     }
     case ColorMode::Duotone: {
-        ColorSetup s = Channels::setup(d);
-        QColor ink = s.duotone;
-        if (!ModeDialogs::duotone(this, ink))
+        std::vector<DuotoneInk> inks;
+        if (!ModeDialogs::duotone(this, inks))
             break;
+        // The inks go in first so the conversion's history step includes them.
+        ColorSetup s = Channels::setup(d);
+        s.inks = inks;
+        s.duotone = inks.empty() ? QColor(Qt::black) : inks.front().color;
+        const auto before = d->root()->colorSetup;
+        d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
         if (!Channels::convertMode(d, ColorMode::Duotone, this, &why)) {
+            d->root()->colorSetup = before;
             QMessageBox::information(this, "PhotoEditorPlus", why);
             break;
         }
-        s = Channels::setup(d);
-        s.duotone = ink;
-        d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
         d->refresh();
         break;
     }

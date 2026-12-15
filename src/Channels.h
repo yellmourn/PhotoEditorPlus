@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QColor>
+#include <QJsonObject>
 #include <QImage>
 #include <QString>
 #include <QStringList>
@@ -30,12 +31,21 @@ struct ChannelList {
 // Colour mode, bit depth and colour profile of a document (root layer only; null = RGB, 8 bit, sRGB).
 enum class ColorMode { Bitmap = 0, Grayscale = 1, Indexed = 2, RGB = 3, CMYK = 4, Multichannel = 7, Duotone = 8, Lab = 9 };
 
+// One ink of a Duotone image. `curve` gives the ink percentage for the 13 standard inputs
+// (0, 5, 10, 20 .. 90, 95, 100 % grey); -1 = no point there (interpolated).
+struct DuotoneInk {
+    QString name;
+    QColor color = QColor(0, 0, 0);
+    std::vector<double> curve; // empty = straight line
+};
+
 struct ColorSetup {
     ColorMode mode = ColorMode::RGB;
     int depth = 8;                // 8, 16 or 32: kept for saving (editing works at 8 bits)
     QByteArray icc;               // embedded RGB profile; empty = working space (sRGB)
     std::vector<QRgb> palette;    // indexed colour table
     QColor duotone = QColor(0, 0, 0); // ink colour for Duotone (monotone)
+    std::vector<DuotoneInk> inks;     // Duotone: 1..4 inks (empty = one ink of colour `duotone`)
 };
 
 namespace Channels {
@@ -98,6 +108,14 @@ QString profileName(const QByteArray& icc); // description of a profile ("sRGB I
 void convertPixels(Document* doc, const QByteArray& fromIcc, const QByteArray& toIcc);
 // What to do with the profile of an opened file (asks nothing; follows the policy).
 void applyOpenPolicy(Document* doc, const QByteArray& embedded);
+
+// Duotone inks.
+const std::vector<double>& duotoneInputs();          // 0, 5, 10, 20 .. 90, 95, 100
+double inkAmount(const DuotoneInk& ink, double t);    // t = darkness 0..1 -> ink 0..1
+std::vector<DuotoneInk> duotoneInks(const ColorSetup& s);
+QJsonObject duotoneToJson(const ColorSetup& s);
+void duotoneFromJson(ColorSetup& s, const QJsonObject& o);
+QRgb duotoneColor(const std::vector<DuotoneInk>& inks, int grey); // for building lookup tables
 
 // Selection <-> channel helpers.
 QImage selectionOrAll(const Document* doc);

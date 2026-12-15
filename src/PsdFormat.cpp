@@ -1784,6 +1784,13 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 doc->root()->paths = std::make_shared<PathList>(PathList::fromJson(doc->meta().value("paths").toObject()));
                 doc->meta().remove("paths");
             }
+            if (doc->meta().contains("duotone")) {
+                ColorSetup cs = Channels::setup(doc);
+                cs.mode = ColorMode::Duotone;
+                Channels::duotoneFromJson(cs, doc->meta().value("duotone").toObject());
+                doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+                doc->meta().remove("duotone");
+            }
             if (doc->meta().contains("anim")) {
                 doc->root()->anim = std::make_shared<const QJsonObject>(doc->meta().value("anim").toObject());
                 doc->meta().remove("anim");
@@ -1974,6 +1981,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             resource(1077, info.data);
         }
         QJsonObject meta = doc.meta();
+        if (cs.mode == ColorMode::Duotone)
+            meta["duotone"] = Channels::duotoneToJson(cs); // saved as Grayscale; our inks come back on open
         if (doc.root()->anim)
             meta["anim"] = *doc.root()->anim;
         if (doc.root()->paths && !doc.root()->paths->paths.empty()) {

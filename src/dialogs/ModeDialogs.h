@@ -9,6 +9,7 @@
 
 class QWidget;
 class Document;
+struct DuotoneInk;
 
 // Small dialogs for Image > Mode, Edit > Color Settings / profiles and Select > Save / Load Selection.
 namespace ModeDialogs {
@@ -22,7 +23,7 @@ bool indexed(QWidget* parent, IndexedOptions& o);
 
 // 0 50% threshold, 1 pattern dither, 2 diffusion dither
 bool bitmap(QWidget* parent, int& method);
-bool duotone(QWidget* parent, QColor& ink);
+bool duotone(QWidget* parent, std::vector<DuotoneInk>& inks);
 bool colorTable(QWidget* parent, std::vector<QRgb>& palette);
 bool colorSettings(QWidget* parent);
 // Assign Profile (convert = false) or Convert to Profile. Returns the chosen profile (empty = sRGB);

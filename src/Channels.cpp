@@ -1,4 +1,5 @@
 #include "Channels.h"
+#include <QJsonArray>
 
 #include "Document.h"
 #include "ImageOps.h"
@@ -352,18 +353,18 @@ void applyModeLook(const ColorSetup& s, QImage& img, const QRect& rect)
         }
         break;
     case ColorMode::Duotone: {
-        const QColor ink = s.duotone;
+        const std::vector<DuotoneInk> inks = duotoneInks(s);
+        QRgb lut[256];
+        for (int g = 0; g < 256; ++g)
+            lut[g] = duotoneColor(inks, g);
         for (int y = r.top(); y <= r.bottom(); ++y) {
             QRgb* l = reinterpret_cast<QRgb*>(img.scanLine(y));
             for (int x = r.left(); x <= r.right(); ++x) {
                 const int a = qAlpha(l[x]);
                 if (!a)
                     continue;
-                const int g = luminance(qUnpremultiply(l[x]));
-                // Monotone: the ink amount is the darkness.
-                const int t = 255 - g;
-                auto mix = [t](int c) { return 255 - (255 - c) * t / 255; };
-                l[x] = qPremultiply(qRgba(mix(ink.red()), mix(ink.green()), mix(ink.blue()), a));
+                const QRgb c = lut[luminance(qUnpremultiply(l[x]))];
+                l[x] = qPremultiply(qRgba(qRed(c), qGreen(c), qBlue(c), a));
             }
         }
         break;
@@ -697,6 +698,97 @@ bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why)
     doc->commit(history);
     doc->notifyChannelsChanged();
     return true;
+}
+
+const std::vector<double>& duotoneInputs()
+{
+    static const std::vector<double> in = {0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100};
+    return in;
+}
+
+double inkAmount(const DuotoneInk& ink, double t)
+{
+    t = std::clamp(t, 0.0, 1.0);
+    const auto& in = duotoneInputs();
+    // Points that are set (0 and 100 always count, as straight-line ends if unset).
+    std::vector<std::pair<double, double>> pts;
+    for (size_t i = 0; i < in.size(); ++i) {
+        double v = i < ink.curve.size() ? ink.curve[i] : -1;
+        if (v < 0 && (i == 0 || i + 1 == in.size()))
+            v = in[i];
+        if (v >= 0)
+            pts.push_back({in[i] / 100.0, std::clamp(v, 0.0, 100.0) / 100.0});
+    }
+    if (pts.size() < 2)
+        return t;
+    for (size_t i = 1; i < pts.size(); ++i)
+        if (t <= pts[i].first) {
+            const double span = pts[i].first - pts[i - 1].first;
+            const double f = span > 0 ? (t - pts[i - 1].first) / span : 0;
+            return pts[i - 1].second + (pts[i].second - pts[i - 1].second) * f;
+        }
+    return pts.back().second;
+}
+
+std::vector<DuotoneInk> duotoneInks(const ColorSetup& s)
+{
+    if (!s.inks.empty())
+        return s.inks;
+    DuotoneInk ink;
+    ink.name = "Ink 1";
+    ink.color = s.duotone;
+    return {ink};
+}
+
+QRgb duotoneColor(const std::vector<DuotoneInk>& inks, int grey)
+{
+    // Inks print on top of each other: each one multiplies the paper colour.
+    const double t = 1.0 - grey / 255.0;
+    double r = 1, g = 1, b = 1;
+    for (const DuotoneInk& ink : inks) {
+        const double a = inkAmount(ink, t);
+        r *= 1 - a * (1 - ink.color.redF());
+        g *= 1 - a * (1 - ink.color.greenF());
+        b *= 1 - a * (1 - ink.color.blueF());
+    }
+    auto c8 = [](double v) { return std::clamp(int(std::lround(v * 255)), 0, 255); };
+    return qRgb(c8(r), c8(g), c8(b));
+}
+
+QJsonObject duotoneToJson(const ColorSetup& s)
+{
+    QJsonArray arr;
+    for (const DuotoneInk& ink : duotoneInks(s)) {
+        QJsonObject o;
+        o["name"] = ink.name;
+        o["color"] = ink.color.name();
+        QJsonArray c;
+        for (double v : ink.curve)
+            c.append(v);
+        o["curve"] = c;
+        arr.append(o);
+    }
+    QJsonObject o;
+    o["inks"] = arr;
+    return o;
+}
+
+void duotoneFromJson(ColorSetup& s, const QJsonObject& o)
+{
+    s.inks.clear();
+    for (const QJsonValue& v : o["inks"].toArray()) {
+        const QJsonObject io = v.toObject();
+        DuotoneInk ink;
+        ink.name = io["name"].toString();
+        ink.color = QColor(io["color"].toString());
+        for (const QJsonValue& c : io["curve"].toArray())
+            ink.curve.push_back(c.toDouble());
+        s.inks.push_back(ink);
+        if (s.inks.size() == 4)
+            break;
+    }
+    if (!s.inks.empty())
+        s.duotone = s.inks.front().color;
 }
 
 } // namespace Channels

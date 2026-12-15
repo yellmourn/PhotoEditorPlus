@@ -1275,6 +1275,39 @@ int main(int argc, char* argv[])
         delete doc;
     }
 
+    // Duotone with two inks: tinted display, inks kept in a PSD.
+    {
+        QTemporaryDir tmp;
+        Document* doc = Document::createBlank(64, 16, Qt::white, 72, "duo", nullptr);
+        Layer* bgl = doc->root()->children[0].get();
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 64; ++x)
+                bgl->image.setPixel(x, y, qRgb(x * 4, x * 4, x * 4));
+        doc->refresh();
+        QString why;
+        CHECK(Channels::convertMode(doc, ColorMode::Grayscale, nullptr, &why));
+        CHECK(Channels::convertMode(doc, ColorMode::Duotone, nullptr, &why));
+        ColorSetup cs = Channels::setup(doc);
+        cs.inks = {{"Black", QColor(0, 0, 0), {}}, {"Orange", QColor(255, 128, 0), {}}};
+        doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+        doc->refresh();
+        const QRgb mid = doc->image().pixel(32, 8);
+        CHECK(qRed(mid) > qBlue(mid) + 20);
+        CHECK(Channels::inkAmount(cs.inks[0], 0.5) == 0.5);
+        DuotoneInk curved{"C", Qt::black, {-1, -1, -1, -1, -1, -1, 20, -1, -1, -1, -1, -1, -1}};
+        CHECK(std::abs(Channels::inkAmount(curved, 0.5) - 0.2) < 1e-9);
+        const QString psd = tmp.filePath("duo.psd");
+        QString err;
+        CHECK(doc->save(psd, 90, &err, true));
+        Document* back = Document::load(psd, &err, nullptr);
+        CHECK(back && Channels::setup(back).mode == ColorMode::Duotone && Channels::setup(back).inks.size() == 2);
+        if (back) {
+            CHECK(Channels::setup(back).inks[1].color == QColor(255, 128, 0));
+            delete back;
+        }
+        delete doc;
+    }
+
     // Type on a path: the letters follow the curve; JSON keeps it.
     {
         TextData td;
