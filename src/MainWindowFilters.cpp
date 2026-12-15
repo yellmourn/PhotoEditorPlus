@@ -10,6 +10,7 @@
 #include "dialogs/FilterGalleryDialog.h"
 #include "dialogs/LiquifyDialog.h"
 #include "dialogs/PuppetWarpDialog.h"
+#include "dialogs/VanishingPointDialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -180,6 +181,7 @@ void MainWindow::createFilterMenu(QMenu* filter)
             m_docActions << filter->addAction(d.name, QKeySequence(d.shortcut), this, [this, id] { runFilter(id, true); });
         }
     m_docActions << filter->addAction("&Liquify…", QKeySequence("Shift+Ctrl+X"), this, [this] { runFilter("liquify", true); });
+    m_docActions << filter->addAction("&Vanishing Point…", QKeySequence("Alt+Ctrl+V"), this, [this] { vanishingPoint(); });
     QMenu* smart = filter->addMenu("Smart Filters");
     m_docActions << smart->addAction("Edit Smart Filters…", this, [this] { manageSmartFilters(); });
     m_docActions << smart->addAction("Disable / Enable Smart Filters", this, [this] { smartFilterQuick(0); });
@@ -606,4 +608,50 @@ void MainWindow::manageSmartFilters()
         SmartObjects::apply(l, std::make_shared<SmartObjectData>(*original), d->size());
         d->refresh(QRect(QPoint(), d->size()).united(l->bounds()));
     }
+}
+
+void MainWindow::vanishingPoint()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    if (!l || l->isGroup || l->isSpecial() || l->smart || l->text || l->shape) {
+        QMessageBox::information(this, "Vanishing Point", "Select a pixel layer. Tip: add a new empty layer first to keep "
+                                                          "the original untouched (Stamp then copies from the layer itself).");
+        return;
+    }
+    // Work on the whole canvas area of the layer.
+    const QRect area = l->bounds().united(QRect(QPoint(), d->size()));
+    QImage img(area.size(), QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    {
+        QPainter p(&img);
+        p.drawImage(l->offset - area.topLeft(), l->image);
+    }
+    VanishingPointDialog dlg(img, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    QImage out = dlg.result();
+    if (d->hasSelection()) {
+        // Keep changes inside the selection only.
+        for (int y = 0; y < out.height(); ++y) {
+            QRgb* o = reinterpret_cast<QRgb*>(out.scanLine(y));
+            const QRgb* b = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+            for (int x = 0; x < out.width(); ++x) {
+                const int dx = x + area.left(), dy = y + area.top();
+                const int m = (dx >= 0 && dy >= 0 && dx < d->size().width() && dy < d->size().height()) ? d->selectionAt(dx, dy) : 0;
+                if (m == 255)
+                    continue;
+                const int im = 255 - m;
+                o[x] = qRgba((qRed(o[x]) * m + qRed(b[x]) * im) / 255, (qGreen(o[x]) * m + qGreen(b[x]) * im) / 255,
+                             (qBlue(o[x]) * m + qBlue(b[x]) * im) / 255, (qAlpha(o[x]) * m + qAlpha(b[x]) * im) / 255);
+            }
+        }
+    }
+    l->image = out;
+    l->offset = area.topLeft();
+    d->commit("Vanishing Point");
 }

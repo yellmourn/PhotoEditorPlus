@@ -222,6 +222,7 @@ private:
     void runFilter(const QString& id, bool showDialog, const QJsonObject& params = {});
     void manageSmartFilters();
     void smartFilterQuick(int what); // 0 toggle all, 1 clear
+    void vanishingPoint();
     QAction* m_lastFilterAction = nullptr;
     QString m_lastFilterId;
     QJsonObject m_lastFilterParams;
