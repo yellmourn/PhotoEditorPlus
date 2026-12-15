@@ -130,18 +130,22 @@ QPointF SmartGuides::snapRect(const QRectF& r, double tol)
     }
     const QRectF moved = r.translated(dx, dy);
     const double eps = snap ? 0.01 : 0.5;
-    for (double f : {moved.left(), moved.center().x(), moved.right()})
+    for (int i = 0; i < 3; ++i) {
+        const double f = i == 0 ? moved.left() : i == 1 ? moved.center().x() : moved.right();
         for (const Target& t : m_x)
             if (std::fabs(t.v - f) < eps)
-                m_lines.push_back({true, t.v, std::min(t.from, moved.top()), std::max(t.to, moved.bottom())});
-    for (double f : {moved.top(), moved.center().y(), moved.bottom()})
+                m_lines.push_back({true, t.v, std::min(t.from, moved.top()), std::max(t.to, moved.bottom()), i == 0 ? 1 : i == 2 ? -1 : 0});
+    }
+    for (int i = 0; i < 3; ++i) {
+        const double f = i == 0 ? moved.top() : i == 1 ? moved.center().y() : moved.bottom();
         for (const Target& t : m_y)
             if (std::fabs(t.v - f) < eps)
-                m_lines.push_back({false, t.v, std::min(t.from, moved.left()), std::max(t.to, moved.right())});
+                m_lines.push_back({false, t.v, std::min(t.from, moved.left()), std::max(t.to, moved.right()), i == 0 ? 1 : i == 2 ? -1 : 0});
+    }
     return QPointF(dx, dy);
 }
 
-QPointF SmartGuides::snapPoint(const QPointF& p, double tol)
+QPointF SmartGuides::snapPoint(const QPointF& p, double tol, const QPointF& towards)
 {
     m_lines.clear();
     if (!enabled())
@@ -163,10 +167,11 @@ QPointF SmartGuides::snapPoint(const QPointF& p, double tol)
             hy = &t;
         }
     const QPointF out = snap ? QPointF(bx, by) : p;
+    auto side = [](double v, double other) { return std::isnan(other) || std::fabs(other - v) < 1e-9 ? 0 : (other > v ? 1 : -1); };
     if (hx && (snap || dx < 0.5))
-        m_lines.push_back({true, hx->v, std::min(hx->from, out.y()), std::max(hx->to, out.y())});
+        m_lines.push_back({true, hx->v, std::min(hx->from, out.y()), std::max(hx->to, out.y()), side(hx->v, towards.x())});
     if (hy && (snap || dy < 0.5))
-        m_lines.push_back({false, hy->v, std::min(hy->from, out.x()), std::max(hy->to, out.x())});
+        m_lines.push_back({false, hy->v, std::min(hy->from, out.x()), std::max(hy->to, out.x()), side(hy->v, towards.y())});
     return out;
 }
 
@@ -180,7 +185,13 @@ void SmartGuides::draw(QPainter& p, const CanvasView* view) const
     for (const Line& l : m_lines) {
         const QPointF a = l.vertical ? QPointF(l.pos, l.from) : QPointF(l.from, l.pos);
         const QPointF b = l.vertical ? QPointF(l.pos, l.to) : QPointF(l.to, l.pos);
-        p.drawLine(view->imageToView(a), view->imageToView(b));
+        const QPointF va = CanvasView::pixelAlign(view->imageToView(a)), vb = CanvasView::pixelAlign(view->imageToView(b));
+        p.drawLine(va, vb);
+        if (l.inside) {
+            // Second pixel on the shape's side; the first one sits on the marching ants.
+            const QPointF step = l.vertical ? QPointF(l.inside, 0) : QPointF(0, l.inside);
+            p.drawLine(va + step, vb + step);
+        }
     }
     p.restore();
 }

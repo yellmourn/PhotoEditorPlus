@@ -14,13 +14,17 @@ public:
     void release(const ToolEvent& e) override;
     void paintOverlay(QPainter& p) override;
     QCursor cursor() const override { return Qt::CrossCursor; }
-    bool isBusy() const override { return m_dragging; }
+    bool isBusy() const override { return m_dragging || m_movingSel; }
+    bool animatesOverlay() const override { return m_dragging; }
 
 private:
     void trackEnd(const ToolEvent& e);
     QRectF currentRect() const;
     SmartGuides m_guides;
     bool m_dragging = false;
+    bool m_movingSel = false;   // dragging inside the selection moves its outline
+    QPointF m_moveStart;
+    QPoint m_moveDelta;
     bool m_startedWithShift = false;
     QPointF m_start, m_end;
     Qt::KeyboardModifiers m_mods;
@@ -37,6 +41,7 @@ public:
     void paintOverlay(QPainter& p) override;
     QCursor cursor() const override { return Qt::CrossCursor; }
     bool isBusy() const override { return m_dragging; }
+    bool animatesOverlay() const override { return m_dragging; }
 
 private:
     bool m_dragging = false;
@@ -60,6 +65,7 @@ public:
     QCursor cursor() const override { return Qt::CrossCursor; }
     void deactivate() override;
     bool isBusy() const override { return m_dragging; }
+    bool animatesOverlay() const override { return m_dragging; }
 
 private:
     void finish();

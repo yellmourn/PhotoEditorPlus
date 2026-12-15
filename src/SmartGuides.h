@@ -20,6 +20,7 @@ public:
         bool vertical;     // a vertical line at x = pos
         double pos;
         double from, to;   // extent along the line
+        int inside = 0;    // +1 / -1: the moving shape lies on that side (the line gets a second pixel there)
     };
 
     bool enabled() const;  // View > Show > Smart Guides (and Extras)
@@ -28,7 +29,8 @@ public:
     // Lines up a moving rectangle; returns the shift to add to it (zero when Snap is off).
     QPointF snapRect(const QRectF& r, double tolerance);
     // Lines up a point (e.g. the corner of a marquee).
-    QPointF snapPoint(const QPointF& p, double tolerance);
+    // `towards`: a point on the shape's side (e.g. the marquee's other corner) for the 2-pixel edge line.
+    QPointF snapPoint(const QPointF& p, double tolerance, const QPointF& towards = QPointF(qQNaN(), qQNaN()));
     void clear() { m_lines.clear(); }
     // Ctrl held: snapping does the opposite of View > Snap (off when on, on when off).
     void setInvertSnap(bool invert) { m_invertSnap = invert; }

@@ -371,8 +371,11 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     m_antsTimer->setInterval(160);
     connect(m_antsTimer, &QTimer::timeout, this, [this] {
         m_antsOffset = (m_antsOffset + 1) % 8;
-        viewport()->update();
+        Tool* t = currentTool();
+        if (!m_selectionPath.isEmpty() || (t && t->animatesOverlay()))
+            viewport()->update();
     });
+    m_antsTimer->start();
     rebuildSelectionPath();
     updateCursor();
 }
@@ -541,7 +544,6 @@ void CanvasView::rebuildSelectionPath()
     m_selectionPath = QPainterPath();
     updateQuickMaskOverlay(QRect());
     if (m_doc && m_doc->quickMask()) {
-        m_antsTimer->stop();
         viewport()->update();
         return;
     }
@@ -563,9 +565,6 @@ void CanvasView::rebuildSelectionPath()
         }
         m_selectionPath.addRegion(region);
         m_selectionPath = m_selectionPath.simplified();
-        m_antsTimer->start();
-    } else {
-        m_antsTimer->stop();
     }
     viewport()->update();
 }
@@ -970,14 +969,20 @@ void CanvasView::paintEvent(QPaintEvent* event)
         t.translate(o.x(), o.y());
         t.scale(m_zoom, m_zoom);
         t.translate(m_selectionShift.x(), m_selectionShift.y());
-        const QPainterPath vp = t.map(m_selectionPath);
+        QPainterPath vp = t.map(m_selectionPath);
+        for (int i = 0; i < vp.elementCount(); ++i) {
+            const QPointF a = pixelAlign(vp.elementAt(i));
+            vp.setElementPositionAt(i, a.x(), a.y());
+        }
         p.setRenderHint(QPainter::Antialiasing, false);
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(Qt::white, 1));
         p.drawPath(vp);
+        // While the outline is being moved, the dashes are twice as long.
+        const bool moving = !m_selectionShift.isNull();
         QPen dash(Qt::black, 1, Qt::CustomDashLine);
-        dash.setDashPattern({4, 4});
-        dash.setDashOffset(m_antsOffset);
+        dash.setDashPattern(moving ? QVector<qreal>{8, 8} : QVector<qreal>{4, 4});
+        dash.setDashOffset(moving ? m_antsOffset * 2 : m_antsOffset);
         p.setPen(dash);
         p.drawPath(vp);
     }

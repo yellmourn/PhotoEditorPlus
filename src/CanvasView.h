@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -39,6 +41,10 @@ class CanvasView : public QAbstractScrollArea
 public:
     // Draws the marching ants shifted while pixels are being dragged (Move tool).
     void setSelectionDisplayOffset(const QPoint& o) { m_selectionShift = o; viewport()->update(); }
+    int antsOffset() const { return m_antsOffset; }
+    // View position snapped to the middle of a screen pixel, so 1-pixel outlines (ants, guides)
+    // land on the same pixels whoever draws them.
+    static QPointF pixelAlign(const QPointF& v) { return QPointF(std::round(v.x()) + 0.5, std::round(v.y()) + 0.5); }
     CanvasView(Document* doc, ToolSettings* settings, QWidget* parent = nullptr);
     ~CanvasView() override;
 

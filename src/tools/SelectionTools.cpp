@@ -31,14 +31,16 @@ void applySelection(Document* doc, const QImage& shape, SelectionMode mode, int 
     doc->setSelection(ToolUtil::combineSelection(doc->selection(), soft, mode), name);
 }
 
-void drawAnts(QPainter& p, const QPainterPath& viewPath)
+// The outline being dragged: 1-pixel ants that march, with dashes twice the normal length.
+void drawAnts(QPainter& p, const QPainterPath& viewPath, const CanvasView* view)
 {
     p.setRenderHint(QPainter::Antialiasing, false);
     p.setBrush(Qt::NoBrush);
     p.setPen(QPen(Qt::white, 1));
     p.drawPath(viewPath);
     QPen dash(Qt::black, 1, Qt::CustomDashLine);
-    dash.setDashPattern({4, 4});
+    dash.setDashPattern({8, 8});
+    dash.setDashOffset(view->antsOffset() * 2);
     p.setPen(dash);
     p.drawPath(viewPath);
 }
@@ -50,9 +52,18 @@ void MarqueeTool::press(const ToolEvent& e)
 {
     if (e.button != Qt::LeftButton)
         return;
-    m_dragging = true;
     m_guides.collect(doc(), nullptr);
     m_guides.setInvertSnap(e.modifiers & Qt::ControlModifier);
+    const Qt::KeyboardModifiers mods = e.modifiers & (Qt::ShiftModifier | Qt::AltModifier);
+    if (!mods && m_settings->selectionMode == SelectionMode::New && doc()->hasSelection()
+        && doc()->selectionAt(int(std::floor(e.pos.x())), int(std::floor(e.pos.y()))) >= 128) {
+        // Drag inside the selection: move its outline (not the pixels).
+        m_movingSel = true;
+        m_moveStart = e.pos;
+        m_moveDelta = QPoint();
+        return;
+    }
+    m_dragging = true;
     m_start = m_end = m_guides.snapPoint(e.pos, 6 / m_view->zoom());
     m_mods = e.modifiers;
     m_startedWithShift = e.modifiers & Qt::ShiftModifier;
@@ -85,7 +96,7 @@ void MarqueeTool::trackEnd(const ToolEvent& e)
 {
     const double tol = 6 / m_view->zoom();
     m_guides.setInvertSnap(e.modifiers & Qt::ControlModifier);
-    m_end = m_guides.snapPoint(e.pos, tol);
+    m_end = m_guides.snapPoint(e.pos, tol, m_start);
     if (!m_guides.enabled() || m_settings->marqueeShape == MarqueeShape::SingleRow ||
         m_settings->marqueeShape == MarqueeShape::SingleColumn)
         return;
@@ -122,6 +133,18 @@ void MarqueeTool::trackEnd(const ToolEvent& e)
 
 void MarqueeTool::move(const ToolEvent& e)
 {
+    if (m_movingSel) {
+        QPointF d = e.pos - m_moveStart;
+        if (e.modifiers & Qt::ShiftModifier)
+            (std::fabs(d.x()) > std::fabs(d.y()) ? d.ry() : d.rx()) = 0; // straight lines
+        const QRect b = doc()->selectionBounds();
+        m_guides.setInvertSnap(e.modifiers & Qt::ControlModifier);
+        d += m_guides.snapRect(QRectF(b).translated(d), 6 / m_view->zoom());
+        m_moveDelta = QPoint(qRound(d.x()), qRound(d.y()));
+        m_view->setSelectionDisplayOffset(m_moveDelta);
+        updateView();
+        return;
+    }
     if (!m_dragging)
         return;
     m_mods = e.modifiers;
@@ -131,6 +154,22 @@ void MarqueeTool::move(const ToolEvent& e)
 
 void MarqueeTool::release(const ToolEvent& e)
 {
+    if (m_movingSel) {
+        m_movingSel = false;
+        m_guides.clear();
+        m_view->setSelectionDisplayOffset(QPoint());
+        if (!m_moveDelta.isNull()) {
+            const QImage& sel = doc()->selection();
+            QImage moved(sel.size(), QImage::Format_Grayscale8);
+            moved.fill(0);
+            QPainter mp(&moved);
+            mp.drawImage(m_moveDelta, sel);
+            mp.end();
+            doc()->setSelection(moved, "Move Selection");
+        }
+        updateView();
+        return;
+    }
     if (!m_dragging)
         return;
     m_dragging = false;
@@ -157,14 +196,26 @@ void MarqueeTool::release(const ToolEvent& e)
 
 void MarqueeTool::paintOverlay(QPainter& p)
 {
+    if (m_movingSel) {
+        m_guides.draw(p, m_view);
+        return;
+    }
     if (!m_dragging)
         return;
     const QRectF r = currentRect();
-    const QRectF vr(m_view->imageToView(r.topLeft()), m_view->imageToView(r.bottomRight()));
+    const QRectF vr(CanvasView::pixelAlign(m_view->imageToView(r.topLeft())), CanvasView::pixelAlign(m_view->imageToView(r.bottomRight())));
     QPainterPath path;
-    m_settings->marqueeShape == MarqueeShape::Ellipse ? path.addEllipse(vr) : path.addRect(vr);
+    if (m_settings->marqueeShape == MarqueeShape::Ellipse) {
+        path.addEllipse(vr);
+    } else {
+        path.moveTo(vr.topLeft());
+        path.lineTo(vr.topRight());
+        path.lineTo(vr.bottomRight());
+        path.lineTo(vr.bottomLeft());
+        path.closeSubpath();
+    }
     m_guides.draw(p, m_view);
-    drawAnts(p, path);
+    drawAnts(p, path, m_view);
     const QString w = QString("W: %1 px").arg(qRound(r.width())), h = QString("H: %1 px").arg(qRound(r.height()));
     ToolUtil::drawReadout(p, m_view->cursorViewPos(), {w, h});
     emit m_view->statusMessage(w + "  " + h);
@@ -220,7 +271,7 @@ void LassoTool::paintOverlay(QPainter& p)
     path.moveTo(m_view->imageToView(m_points.front()));
     for (int i = 1; i < m_points.size(); ++i)
         path.lineTo(m_view->imageToView(m_points[i]));
-    drawAnts(p, path);
+    drawAnts(p, path, m_view);
 }
 
 // ------------------------------------------------------------------ polygonal / magnetic lasso
@@ -402,7 +453,7 @@ void PolygonLassoTool::paintOverlay(QPainter& p)
     for (const QPointF& q : m_live)
         path.lineTo(m_view->imageToView(q));
     path.lineTo(m_view->imageToView(m_cursor));
-    drawAnts(p, path);
+    drawAnts(p, path, m_view);
     if (m_magnetic) {
         // Anchor points as small squares.
         p.setPen(QPen(Qt::black, 1));
