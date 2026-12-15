@@ -148,8 +148,13 @@ void apply(QApplication& app)
 
         QToolBar { background: #323232; border: none; spacing: 2px; padding: 2px; }
         QToolBar#OptionsBar { border-bottom: 1px solid #1e1e1e; padding: 3px 6px; spacing: 6px; }
-        QToolBar#ToolBox { border-right: 1px solid #1e1e1e; padding: 4px 3px; }
-        QToolBar#ToolBox QToolButton { border-radius: 3px; padding: 3px; margin: 0; }
+        QWidget#PanelStripHeader { background: #252525; }
+        QToolButton#PanelStripArrow { font-size: 11px; color: #b8b8b8; border: none; padding: 0; }
+        QToolButton#PanelStripArrow:hover { color: white; }
+        QToolBar#ToolBox { border-right: 1px solid #1e1e1e; padding: 0px 1px; }
+        QToolBar#ToolBox QToolButton#ToolBoxHeader { font-size: 11px; color: #b8b8b8; padding: 0px 4px; border: none; border-radius: 0; background: #252525; text-align: left; }
+        QToolBar#ToolBox QToolButton#ToolBoxHeader:hover { color: white; background: #303030; }
+        QToolBar#ToolBox QToolButton { border-radius: 3px; padding: 2px; margin: 0; }
         QToolBar#ToolBox QToolButton:hover { background: #454545; }
         QToolBar#ToolBox QToolButton:checked { background: #1d1d1d; border: 1px solid #555; }
 

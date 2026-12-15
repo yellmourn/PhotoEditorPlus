@@ -71,4 +71,16 @@ private:
     ColorSwatches* m_swatches = nullptr;
     std::vector<QShortcut*> m_shortcuts;
     QToolButton* m_quickMask = nullptr;
+    QToolButton* m_screenButton = nullptr;
+    QToolButton* m_moreButton = nullptr;
+    QToolButton* m_header = nullptr;
+    QWidget* m_gridHolder = nullptr;
+    QWidget* m_extras = nullptr;
+    class QGridLayout* m_grid = nullptr;
+    class QGridLayout* m_extrasGrid = nullptr;
+    bool m_twoColumns = false;
+
+public:
+    void setTwoColumns(bool two);
+    bool twoColumns() const { return m_twoColumns; }
 };

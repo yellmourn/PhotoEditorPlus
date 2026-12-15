@@ -99,5 +99,24 @@
         <file>icons/type-vertical-mask.svg</file>
         <file>icons/slider-handle.svg</file>
         <file>icons/app.png</file>
+        <file>icons/panel-brush-settings.svg</file>
+        <file>icons/panel-channels.svg</file>
+        <file>icons/panel-char-styles.svg</file>
+        <file>icons/panel-clone-source.svg</file>
+        <file>icons/panel-color.svg</file>
+        <file>icons/panel-glyphs.svg</file>
+        <file>icons/panel-gradients.svg</file>
+        <file>icons/panel-layers.svg</file>
+        <file>icons/panel-measure.svg</file>
+        <file>icons/panel-navigator.svg</file>
+        <file>icons/panel-notes.svg</file>
+        <file>icons/panel-para-styles.svg</file>
+        <file>icons/panel-paths.svg</file>
+        <file>icons/panel-patterns.svg</file>
+        <file>icons/panel-shapes.svg</file>
+        <file>icons/panel-styles.svg</file>
+        <file>icons/panel-swatches.svg</file>
+        <file>icons/panel-timeline.svg</file>
+        <file>icons/panel-tool-presets.svg</file>
     </qresource>
 </RCC>

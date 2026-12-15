@@ -266,6 +266,11 @@ private:
     // 2023-style workspace (MainWindowWorkspace.cpp)
     void createWorkspaceDocks(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
     void fillPanelStrip();
+    void setStripExpanded(bool expand);
+    void setMainPanelsCollapsed(bool collapse);
+    bool m_stripExpanded = false;
+    bool m_mainCollapsed = false;
+    QByteArray m_beforeCollapse;
     void applyWorkspace(int which);
     void applyAdjustmentPreset(int index);
     void showCommandSearch();

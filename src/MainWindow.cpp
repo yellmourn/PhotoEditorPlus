@@ -86,7 +86,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 11;
+constexpr int kStateVersion = 12;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 

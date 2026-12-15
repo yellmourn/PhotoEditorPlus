@@ -12,6 +12,8 @@
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QGridLayout>
+#include <QFrame>
 #include <QWidget>
 
 // ------------------------------------------------------------------ slot button
@@ -23,8 +25,8 @@ ToolSlotButton::ToolSlotButton(int group, QWidget* parent)
     setCheckable(true);
     setAutoRaise(true);
     setFocusPolicy(Qt::NoFocus);
-    setIconSize(QSize(22, 22));
-    setFixedSize(36, 32);
+    setIconSize(QSize(18, 18));
+    setFixedSize(30, 28);
     setContextMenuPolicy(Qt::PreventContextMenu);
     m_hold = new QTimer(this);
     m_hold->setSingleShot(true);
@@ -70,9 +72,9 @@ void ToolSlotButton::paintEvent(QPaintEvent* e)
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(200, 200, 200));
-    const QPointF br(width() - 4, height() - 4);
+    const QPointF br(width() - 2.5, height() - 2.5);
     QPolygonF tri;
-    tri << br << br + QPointF(-4, 0) << br + QPointF(0, -4);
+    tri << br << br + QPointF(-3.5, 0) << br + QPointF(0, -3.5);
     p.drawPolygon(tri);
 }
 
@@ -84,17 +86,36 @@ ToolBox::ToolBox(QWidget* parent)
     setObjectName("ToolBox");
     setOrientation(Qt::Vertical);
     setMovable(false);
-    setIconSize(QSize(22, 22));
+    setIconSize(QSize(18, 18));
+
+    // Everything sits in one widget: a header (grip and the >> button that switches between one
+    // and two columns), the tool grid, then the colours and the extra buttons.
+    auto* body = new QWidget(this);
+    body->setObjectName("ToolBoxBody");
+    auto* outer = new QVBoxLayout(body);
+    outer->setContentsMargins(2, 0, 2, 4);
+    outer->setSpacing(0);
+    auto* header = new QToolButton(body);
+    header->setObjectName("ToolBoxHeader");
+    header->setAutoRaise(true);
+    header->setFocusPolicy(Qt::NoFocus);
+    header->setFixedHeight(14);
+    header->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    header->setToolTip("Show the tools in one or two columns");
+    m_header = header;
+    outer->addWidget(header);
+    m_gridHolder = new QWidget(body);
+    m_grid = new QGridLayout(m_gridHolder);
+    m_grid->setContentsMargins(0, 2, 0, 2);
+    m_grid->setSpacing(1);
+    outer->addWidget(m_gridHolder, 0, Qt::AlignHCenter);
 
     const auto& groups = toolGroups();
     QSettings s;
     for (int g = 0; g < int(groups.size()); ++g) {
-        if (groups[g].separatorBefore)
-            addSeparator();
-        auto* b = new ToolSlotButton(g, this);
+        auto* b = new ToolSlotButton(g, m_gridHolder);
         connect(b, &QToolButton::clicked, this, [this, g] { selectEntry(g, m_chosen[g]); });
         connect(b, &ToolSlotButton::flyoutRequested, this, &ToolBox::showFlyout);
-        addWidget(b);
         m_slots.push_back(b);
         // Remember the last tool picked in each group between sessions.
         int idx = s.value(QString("tools/group%1").arg(g), 0).toInt();
@@ -106,17 +127,19 @@ ToolBox::ToolBox(QWidget* parent)
 
     rebuildShortcuts();
 
-    addSeparator();
-    auto* holder = new QWidget(this);
-    auto* lay = new QVBoxLayout(holder);
-    lay->setContentsMargins(0, 4, 0, 4);
+    auto* holder = new QWidget(body);
+    m_extras = holder;
+    auto* lay = new QGridLayout(holder);
+    m_extrasGrid = lay;
+    lay->setContentsMargins(0, 6, 0, 4);
+    lay->setSpacing(2);
     m_swatches = new ColorSwatches(holder);
-    lay->addWidget(m_swatches, 0, Qt::AlignHCenter);
     // Below the colours: Quick Mask and Screen Mode, and ⋯ for every tool in one list.
     auto small = [holder](const QString& icon, const QString& tip) {
         auto* b = new QToolButton(holder);
         b->setIcon(QIcon(icon));
-        b->setIconSize(QSize(20, 20));
+        b->setIconSize(QSize(18, 18));
+        b->setFixedSize(28, 24);
         b->setToolTip(tip);
         b->setAutoRaise(true);
         b->setFocusPolicy(Qt::NoFocus);
@@ -126,8 +149,10 @@ ToolBox::ToolBox(QWidget* parent)
     m_quickMask->setCheckable(true);
     connect(m_quickMask, &QToolButton::clicked, this, [this] { emit quickMaskRequested(); });
     QToolButton* screen = small(":/icons/screen-mode.svg", "Change Screen Mode (F)");
+    m_screenButton = screen;
     connect(screen, &QToolButton::clicked, this, [this] { emit screenModeRequested(); });
     QToolButton* more = small(":/icons/more.svg", "All tools");
+    m_moreButton = more;
     connect(more, &QToolButton::clicked, this, [this, more] {
         QMenu menu(this);
         const auto& groups = toolGroups();
@@ -146,11 +171,11 @@ ToolBox::ToolBox(QWidget* parent)
         }
         menu.exec(more->mapToGlobal(QPoint(more->width(), 0)));
     });
-    lay->addSpacing(4);
-    lay->addWidget(m_quickMask, 0, Qt::AlignHCenter);
-    lay->addWidget(screen, 0, Qt::AlignHCenter);
-    lay->addWidget(more, 0, Qt::AlignHCenter);
-    addWidget(holder);
+    outer->addWidget(holder, 0, Qt::AlignHCenter);
+    outer->addStretch(1);
+    addWidget(body);
+    connect(header, &QToolButton::clicked, this, [this] { setTwoColumns(!m_twoColumns); });
+    setTwoColumns(s.value("tools/twoColumns", false).toBool());
 
     // Start on the Hand tool.
     for (int g = 0; g < int(groups.size()); ++g)
@@ -298,4 +323,51 @@ void ToolBox::rebuildShortcuts()
 
     for (int g = 0; g < int(m_slots.size()); ++g)
         updateSlot(g);
+}
+
+// One column (the tools in their groups with thin lines between groups) or two (paired up).
+void ToolBox::setTwoColumns(bool two)
+{
+    m_twoColumns = two;
+    QSettings().setValue("tools/twoColumns", two);
+    while (QLayoutItem* it = m_grid->takeAt(0)) {
+        if (it->widget() && it->widget()->objectName() == "ToolGroupLine")
+            delete it->widget();
+        delete it;
+    }
+    const auto& groups = toolGroups();
+    int row = 0, col = 0;
+    for (int g = 0; g < int(groups.size()); ++g) {
+        if (!two && groups[g].separatorBefore && g > 0) {
+            auto* line = new QFrame(m_gridHolder);
+            line->setObjectName("ToolGroupLine");
+            line->setFixedHeight(1);
+            line->setStyleSheet("background: #454545;");
+            m_grid->addWidget(line, row++, 0, 1, 1);
+        }
+        m_grid->addWidget(m_slots[size_t(g)], row, col);
+        if (two && col == 0) {
+            col = 1;
+        } else {
+            col = 0;
+            ++row;
+        }
+    }
+    // The ⋯ button joins the tools in two columns, like the familiar editor.
+    while (QLayoutItem* it = m_extrasGrid->takeAt(0))
+        delete it;
+    if (two) {
+        m_extrasGrid->addWidget(m_swatches, 0, 0, 1, 2, Qt::AlignHCenter);
+        m_extrasGrid->addWidget(m_quickMask, 1, 0, Qt::AlignHCenter);
+        m_extrasGrid->addWidget(m_screenButton, 1, 1, Qt::AlignHCenter);
+        m_grid->addWidget(m_moreButton, row, col, Qt::AlignCenter);
+    } else {
+        m_extrasGrid->addWidget(m_swatches, 0, 0, Qt::AlignHCenter);
+        m_extrasGrid->addWidget(m_quickMask, 1, 0, Qt::AlignHCenter);
+        m_extrasGrid->addWidget(m_screenButton, 2, 0, Qt::AlignHCenter);
+        m_grid->addWidget(m_moreButton, row, 0, Qt::AlignCenter);
+    }
+    m_header->setText(two ? QString::fromUtf8("\u00ab") : QString::fromUtf8("\u00bb"));
+    m_header->update();
+    m_gridHolder->adjustSize();
 }

@@ -24,6 +24,9 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QFrame>
+#include <QResizeEvent>
 
 namespace {
 QImage selectionOrWhite(Document* d)
@@ -39,39 +42,125 @@ QImage selectionOrWhite(Document* d)
 // ---------------------------------------------------------------- panel icon strip
 
 // A narrow column of panel icons next to the main panels. Clicking an icon opens that panel
-// beside the strip (and closes the other strip panels); clicking it again closes it.
+// beside the strip (and closes the other strip panels); clicking it again closes it. The header's
+// arrows expand the strip's panels into a docked column, or collapse the main panels to icons.
+// Made wider (drag its edge), the strip shows the panel names next to the icons.
 class PanelStrip : public QWidget
 {
 public:
     PanelStrip(MainWindow* win, QWidget* parent)
         : QWidget(parent), m_win(win)
     {
-        m_lay = new QVBoxLayout(this);
-        m_lay->setContentsMargins(3, 6, 3, 6);
-        m_lay->setSpacing(4);
+        auto* outer = new QVBoxLayout(this);
+        outer->setContentsMargins(0, 0, 0, 0);
+        outer->setSpacing(0);
+        auto* header = new QWidget(this);
+        header->setObjectName("PanelStripHeader");
+        header->setFixedHeight(14);
+        auto* hl = new QHBoxLayout(header);
+        hl->setContentsMargins(0, 0, 0, 0);
+        hl->setSpacing(0);
+        m_expand = headerButton(header, "Expand panels");
+        m_collapse = headerButton(header, "Collapse the panels to icons");
+        hl->addWidget(m_expand);
+        hl->addStretch();
+        hl->addWidget(m_collapse);
+        outer->addWidget(header);
+        m_lay = new QVBoxLayout;
+        m_lay->setContentsMargins(2, 4, 2, 4);
+        m_lay->setSpacing(2);
         m_lay->addStretch();
-        setFixedWidth(38);
+        outer->addLayout(m_lay, 1);
+        setMinimumWidth(34);
+        setStates(false, false);
     }
-    void add(QDockWidget* dock, const QString& icon)
+    QToolButton* expandButton() const { return m_expand; }
+    QToolButton* collapseButton() const { return m_collapse; }
+    void setStates(bool stripExpanded, bool mainCollapsed)
+    {
+        m_expand->setText(stripExpanded ? QString::fromUtf8("\u00bb") : QString::fromUtf8("\u00ab"));
+        m_expand->setToolTip(stripExpanded ? "Collapse these panels to icons" : "Expand these panels");
+        m_collapse->setText(mainCollapsed ? QString::fromUtf8("\u00ab") : QString::fromUtf8("\u00bb"));
+        m_collapse->setToolTip(mainCollapsed ? "Expand the main panels" : "Collapse the main panels to icons");
+        for (auto& it : m_items)
+            if (it.main)
+                it.button->setVisible(mainCollapsed);
+        for (QFrame* line : m_mainLines)
+            line->setVisible(mainCollapsed);
+    }
+    void addSeparator(bool main = false)
+    {
+        auto* line = new QFrame(this);
+        line->setFixedHeight(1);
+        line->setStyleSheet("background: #444;");
+        m_lay->insertWidget(m_lay->count() - 1, line);
+        if (main)
+            m_mainLines.push_back(line);
+    }
+    // main: a panel of the main column, listed only while that column is collapsed to icons.
+    void add(QDockWidget* dock, const QString& icon, bool main = false)
     {
         auto* b = new QToolButton(this);
         b->setObjectName("BarIconButton");
         b->setIcon(QIcon(icon));
-        b->setIconSize(QSize(20, 20));
+        b->setIconSize(QSize(18, 18));
+        b->setText(dock->windowTitle());
         b->setToolTip(dock->windowTitle());
         b->setCheckable(true);
         b->setFocusPolicy(Qt::NoFocus);
-        b->setStyleSheet("QToolButton:checked { background: #1d1d1d; border: 1px solid #555; }");
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        b->setFixedHeight(26);
+        b->setStyleSheet("QToolButton { text-align: left; padding-left: 4px; } QToolButton:checked { background: #1d1d1d; border: 1px solid #555; }");
         m_lay->insertWidget(m_lay->count() - 1, b);
-        m_items.push_back({dock, b});
+        m_items.push_back({dock, b, main});
+        if (main)
+            b->setVisible(false);
         connect(b, &QToolButton::clicked, this, [this, dock, b] { toggle(dock, b); });
         connect(dock, &QDockWidget::visibilityChanged, b, [dock, b] {
             QSignalBlocker block(b);
             b->setChecked(dock->isVisible() && dock->isFloating());
         });
+        updateLabels();
+    }
+    std::vector<QDockWidget*> stripDocks() const
+    {
+        std::vector<QDockWidget*> out;
+        for (const auto& it : m_items)
+            if (!it.main)
+                out.push_back(it.dock);
+        return out;
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* e) override
+    {
+        QWidget::resizeEvent(e);
+        updateLabels();
     }
 
 private:
+    struct Item {
+        QDockWidget* dock;
+        QToolButton* button;
+        bool main;
+    };
+    static QToolButton* headerButton(QWidget* parent, const QString& tip)
+    {
+        auto* b = new QToolButton(parent);
+        b->setObjectName("PanelStripArrow");
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setFixedSize(16, 14);
+        b->setToolTip(tip);
+        return b;
+    }
+    void updateLabels()
+    {
+        // Wide enough for words: icon and name, like the familiar editor.
+        const bool text = width() >= 96;
+        for (auto& it : m_items)
+            it.button->setToolButtonStyle(text ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+    }
     void toggle(QDockWidget* dock, QToolButton* b)
     {
         if (!dock->isFloating() && dock->isVisible()) {
@@ -85,8 +174,8 @@ private:
             return;
         }
         for (const auto& it : m_items)
-            if (it.first != dock && it.first->isFloating())
-                it.first->hide();
+            if (it.dock != dock && it.dock->isFloating())
+                it.dock->hide();
         dock->setFloating(true);
         QSize size = dock->size();
         if (size.width() < 220 || size.height() < 160)
@@ -101,7 +190,10 @@ private:
 
     MainWindow* m_win;
     QVBoxLayout* m_lay;
-    std::vector<std::pair<QDockWidget*, QToolButton*>> m_items;
+    QToolButton* m_expand;
+    QToolButton* m_collapse;
+    std::vector<Item> m_items;
+    std::vector<QFrame*> m_mainLines;
 };
 
 void MainWindow::createWorkspaceDocks(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock)
@@ -117,8 +209,10 @@ void MainWindow::createWorkspaceDocks(const std::function<QDockWidget*(const QSt
     m_stripDock->setWidget(m_strip);
     m_stripDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
     m_stripDock->setTitleBarWidget(new QWidget(m_stripDock));
-    m_stripDock->setMinimumWidth(38);
-    m_stripDock->setMaximumWidth(38);
+    m_stripDock->setMinimumWidth(34);
+    m_stripDock->setMaximumWidth(200);
+    connect(m_strip->expandButton(), &QToolButton::clicked, this, [this] { setStripExpanded(!m_stripExpanded); });
+    connect(m_strip->collapseButton(), &QToolButton::clicked, this, [this] { setMainPanelsCollapsed(!m_mainCollapsed); });
 }
 
 void MainWindow::fillPanelStrip()
@@ -130,10 +224,98 @@ void MainWindow::fillPanelStrip()
     m_strip->add(m_paragraphDock, ":/icons/glyph-para.svg");
     m_strip->add(m_actionsDock, ":/icons/actions.svg");
     m_strip->add(m_compsDock, ":/icons/comps.svg");
+    // The main column's panels, shown here while that column is collapsed to icons.
+    m_strip->addSeparator(true);
+    m_strip->add(m_colorDock, ":/icons/panel-color.svg", true);
+    m_strip->add(m_swatchesDock, ":/icons/panel-swatches.svg", true);
+    m_strip->add(m_navigatorDock, ":/icons/panel-navigator.svg", true);
+    m_strip->addSeparator(true);
+    m_strip->add(m_propertiesDock, ":/icons/properties.svg", true);
+    m_strip->add(m_adjustmentsDock, ":/icons/adjustments.svg", true);
+    m_strip->addSeparator(true);
+    m_strip->add(m_layersDock, ":/icons/panel-layers.svg", true);
+    m_strip->add(m_channelsDock, ":/icons/panel-channels.svg", true);
+    m_strip->add(m_pathsDock, ":/icons/panel-paths.svg", true);
+}
+
+// The strip's own panels (History, Info, Brushes...) as a docked column left of the main panels.
+void MainWindow::setStripExpanded(bool expand)
+{
+    if (expand == m_stripExpanded)
+        return;
+    if (m_mainCollapsed)
+        setMainPanelsCollapsed(false);
+    m_stripExpanded = expand;
+    const std::vector<QDockWidget*> docks = m_strip->stripDocks();
+    if (expand) {
+        // Rebuild the layout with a second column between the icon strip and the main panels,
+        // in three groups like the familiar editor's.
+        resetWorkspace();
+        m_stripExpanded = true;
+        for (QDockWidget* d : docks) {
+            d->setFloating(false);
+            removeDockWidget(d);
+        }
+        QDockWidget* tops[3] = {docks[0], docks[3], docks[5]};
+        splitDockWidget(m_stripDock, tops[0], Qt::Horizontal);
+        splitDockWidget(tops[0], tops[1], Qt::Vertical);
+        splitDockWidget(tops[1], tops[2], Qt::Vertical);
+        for (size_t i = 0; i < docks.size(); ++i) {
+            QDockWidget* d = docks[i];
+            const int group = i < 3 ? 0 : i < 5 ? 1 : 2;
+            if (d != tops[group])
+                tabifyDockWidget(tops[group], d);
+            d->show();
+        }
+        for (QDockWidget* d : tops)
+            d->raise();
+        resizeDocks({tops[0]}, {250}, Qt::Horizontal);
+        resizeDocks({tops[0], tops[1], tops[2]}, {360, 220, 220}, Qt::Vertical);
+    } else {
+        for (QDockWidget* d : docks) {
+            d->setFloating(true);
+            d->hide();
+        }
+    }
+    updateDockTitles();
+    m_strip->setStates(m_stripExpanded, m_mainCollapsed);
+}
+
+// The main column (Color, Adjustments, Layers...) folded into icons on the strip; expanding puts
+// the panels back exactly as they were.
+void MainWindow::setMainPanelsCollapsed(bool collapse)
+{
+    if (collapse == m_mainCollapsed)
+        return;
+    const QList<QDockWidget*> main = {m_colorDock, m_swatchesDock, m_navigatorDock, m_propertiesDock, m_adjustmentsDock,
+                                      m_layersDock, m_channelsDock, m_pathsDock};
+    if (collapse) {
+        m_beforeCollapse = saveState();
+        m_mainCollapsed = true;
+        for (QDockWidget* d : main)
+            if (!d->isFloating())
+                d->hide();
+        resizeDocks({m_stripDock}, {118}, Qt::Horizontal);
+    } else {
+        m_mainCollapsed = false;
+        if (!m_beforeCollapse.isEmpty())
+            restoreState(m_beforeCollapse);
+        for (QDockWidget* d : main)
+            if (d->isFloating() && d->isVisible())
+                d->hide();
+        m_beforeCollapse.clear();
+    }
+    updateDockTitles();
+    m_strip->setStates(m_stripExpanded, m_mainCollapsed);
 }
 
 void MainWindow::resetWorkspace()
 {
+    m_stripExpanded = false;
+    m_mainCollapsed = false;
+    m_beforeCollapse.clear();
+    if (m_strip)
+        m_strip->setStates(false, false);
     const QList<QDockWidget*> docks = allDocks();
     for (QDockWidget* d : docks) {
         removeDockWidget(d);
