@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "Video.h"
+#include "ContextTaskBar.h"
 #include <QJsonObject>
 #include "Actions.h"
 #include "FileFormats.h"
@@ -84,7 +85,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 10;
+constexpr int kStateVersion = 11;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -119,6 +120,7 @@ MainWindow::MainWindow(QWidget* parent)
     setDocumentMode(true);
 
     m_tabs = new QTabWidget(this);
+    m_tabs->setObjectName("DocumentTabs");
     m_tabs->setDocumentMode(true);
     m_tabs->setTabsClosable(true);
     m_tabs->setMovable(true);
@@ -253,8 +255,21 @@ MainWindow::MainWindow(QWidget* parent)
     auto* resetShortcut = new QShortcut(QKeySequence("D"), this);
     connect(resetShortcut, &QShortcut::activated, sw, &ColorSwatches::reset);
 
+    fillPanelStrip();
     resetWorkspace();
     restoreSettings();
+    connect(m_optionsBar, &OptionsBar::searchRequested, this, &MainWindow::showCommandSearch);
+    connect(m_toolBox, &ToolBox::quickMaskRequested, this, [this] {
+        if (m_quickMaskAction && m_quickMaskAction->isEnabled())
+            m_quickMaskAction->trigger();
+        if (CanvasView* v = currentView())
+            m_toolBox->setQuickMaskChecked(v->document()->quickMask());
+    });
+    connect(m_toolBox, &ToolBox::screenModeRequested, this, [this] { setScreenMode(m_screenMode + 1); });
+    auto* searchShortcut = new QShortcut(QKeySequence("Ctrl+F"), this);
+    connect(searchShortcut, &QShortcut::activated, this, &MainWindow::showCommandSearch);
+    auto* screenShortcut = new QShortcut(QKeySequence("F"), this);
+    connect(screenShortcut, &QShortcut::activated, this, [this] { setScreenMode(m_screenMode + 1); });
     rebuildRecentMenus();
     Shortcuts::registerMenus(menuBar());
     installActionRecorder();
@@ -321,7 +336,7 @@ void MainWindow::showHome(bool on)
 
 QList<QWidget*> MainWindow::workspaceWidgets() const
 {
-    QList<QWidget*> list = {m_toolBox, m_optionsBar};
+    QList<QWidget*> list = {m_toolBox, m_optionsBar, m_stripDock};
     for (QDockWidget* d : allDocks())
         list << d;
     return list;
@@ -330,7 +345,8 @@ QList<QWidget*> MainWindow::workspaceWidgets() const
 QList<QDockWidget*> MainWindow::allDocks() const
 {
     return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
-            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock, m_channelsDock, m_actionsDock, m_timelineDock};
+            m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock,
+            m_channelsDock, m_actionsDock, m_timelineDock, m_adjustmentsDock};
 }
 
 void MainWindow::createDocks()
@@ -379,64 +395,10 @@ void MainWindow::createDocks()
         v->setFocus();
     });
     createLayerDocks(makeDock);
+    createWorkspaceDocks(makeDock);
     connect(m_character, &CharacterPanel::charEdited, this, &MainWindow::applyTypeChar);
     connect(m_character, &CharacterPanel::antiAliasEdited, this, &MainWindow::applyTypeAntiAlias);
     connect(m_paragraph, &ParagraphPanel::paraEdited, this, &MainWindow::applyTypePara);
-}
-
-void MainWindow::resetWorkspace()
-{
-    const QList<QDockWidget*> docks = allDocks();
-    for (QDockWidget* d : docks) {
-        removeDockWidget(d);
-        d->setFloating(false);
-    }
-    // Two columns on the right: a narrow one with History/Info, and the main one
-    // with Color/Navigator above Layers.
-    addDockWidget(Qt::RightDockWidgetArea, m_historyDock);
-    splitDockWidget(m_historyDock, m_colorDock, Qt::Horizontal);
-    splitDockWidget(m_colorDock, m_layersDock, Qt::Vertical);
-    tabifyDockWidget(m_colorDock, m_swatchesDock);
-    tabifyDockWidget(m_colorDock, m_navigatorDock);
-    tabifyDockWidget(m_colorDock, m_propertiesDock);
-    tabifyDockWidget(m_historyDock, m_infoDock);
-    tabifyDockWidget(m_historyDock, m_brushesDock);
-    tabifyDockWidget(m_historyDock, m_compsDock);
-    tabifyDockWidget(m_historyDock, m_actionsDock);
-    tabifyDockWidget(m_layersDock, m_channelsDock);
-    tabifyDockWidget(m_channelsDock, m_pathsDock);
-    for (QDockWidget* d : docks)
-        d->show();
-    m_compsDock->hide(); // Window > Layer Comps
-    m_actionsDock->hide(); // Window > Actions (Alt+F9)
-    addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
-    m_timelineDock->hide(); // Window > Timeline
-    m_historyDock->raise();
-    m_layersDock->raise();
-    // Brush Settings opens as a floating panel (F5 or the button next to the brush picker).
-    addDockWidget(Qt::RightDockWidgetArea, m_brushSettingsDock);
-    m_brushSettingsDock->setFloating(true);
-    m_brushSettingsDock->resize(460, 400);
-    m_brushSettingsDock->move(geometry().topLeft() + QPoint(260, 120));
-    m_brushSettingsDock->hide();
-    // Character and Paragraph float together, hidden until needed (Window menu or the options bar).
-    addDockWidget(Qt::RightDockWidgetArea, m_characterDock);
-    m_characterDock->setFloating(true);
-    m_characterDock->resize(300, 330);
-    m_characterDock->move(geometry().topLeft() + QPoint(300, 140));
-    m_characterDock->hide();
-    addDockWidget(Qt::RightDockWidgetArea, m_paragraphDock);
-    m_paragraphDock->setFloating(true);
-    m_paragraphDock->resize(300, 220);
-    m_paragraphDock->move(geometry().topLeft() + QPoint(620, 140));
-    m_paragraphDock->hide();
-    m_colorDock->raise();
-    m_historyDock->raise();
-    resizeDocks({m_historyDock, m_colorDock}, {220, 300}, Qt::Horizontal);
-    resizeDocks({m_colorDock, m_layersDock}, {330, 500}, Qt::Vertical);
-    updateDockTitles();
-    m_toolBox->show();
-    m_optionsBar->show();
 }
 
 // Panels grouped in tabs show only their tabs (no extra title bar), like the familiar
@@ -884,8 +846,18 @@ void MainWindow::createMenus()
 
     // Window
     QMenu* window = mb->addMenu("&Window");
+    QAction* ctb = window->addAction("Contextual Task Bar");
+    ctb->setCheckable(true);
+    connect(window, &QMenu::aboutToShow, ctb, [ctb] { ctb->setChecked(ContextTaskBar::enabled()); });
+    connect(ctb, &QAction::toggled, this, [](bool on) { ContextTaskBar::setEnabled(on); });
     QMenu* workspace = window->addMenu("Workspace");
+    workspace->addAction("Essentials (Default)", this, &MainWindow::resetWorkspace);
+    workspace->addAction("Painting", this, [this] { applyWorkspace(1); });
+    workspace->addAction("Photography", this, [this] { applyWorkspace(2); });
+    workspace->addAction("Motion", this, [this] { applyWorkspace(3); });
+    workspace->addSeparator();
     workspace->addAction("Reset Workspace", this, &MainWindow::resetWorkspace);
+    m_optionsBar->setWorkspaceMenu(workspace);
     window->addSeparator();
     QList<QDockWidget*> sorted = allDocks();
     std::sort(sorted.begin(), sorted.end(), [](QDockWidget* a, QDockWidget* b) { return a->windowTitle() < b->windowTitle(); });
@@ -1067,6 +1039,11 @@ void MainWindow::addDocument(Document* doc, bool isNew)
         }
     });
     view->setPixelGridVisible(m_pixelGridAction->isChecked());
+    attachTaskBar(view);
+    connect(doc, &Document::quickMaskChanged, this, [this, view](bool on) {
+        if (view == currentView())
+            m_toolBox->setQuickMaskChecked(on);
+    });
     if (Video::has(doc)) {
         m_timelineDock->show();
         m_timelineDock->raise();

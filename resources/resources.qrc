@@ -25,6 +25,20 @@
         <file>icons/type.svg</file>
         <file>icons/hand.svg</file>
         <file>icons/zoom.svg</file>
+        <file>icons/search.svg</file>
+        <file>icons/workspace.svg</file>
+        <file>icons/quickmask.svg</file>
+        <file>icons/screen-mode.svg</file>
+        <file>icons/more.svg</file>
+        <file>icons/tab-close.svg</file>
+        <file>icons/tab-close-hover.svg</file>
+        <file>icons/adjustments.svg</file>
+        <file>icons/history.svg</file>
+        <file>icons/info.svg</file>
+        <file>icons/actions.svg</file>
+        <file>icons/properties.svg</file>
+        <file>icons/comps.svg</file>
+        <file>icons/glyph-para.svg</file>
         <file>icons/eye.svg</file>
         <file>icons/folder.svg</file>
         <file>icons/layer-new.svg</file>

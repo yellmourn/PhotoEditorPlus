@@ -26,6 +26,7 @@ public:
 
 signals:
     void homeRequested();
+    void searchRequested();
     void alignRequested(int what);
     void shapeStyleEdited();      // fill/stroke options changed: apply to the selected shape layer
     void pathOperationRequested(int what); // 0 combine shapes, 1 align left .. (path selection) // 0-5 align, 6-13 distribute (see LayerAlign)
@@ -51,7 +52,11 @@ signals:
     void typeCommitRequested();
     void typeCancelRequested();
 
+public:
+    void setWorkspaceMenu(class QMenu* menu);
+
 private:
+    class QToolButton* m_workspaceButton = nullptr;
     QWidget* page(ToolId id);
     QWidget* buildZoomPage(bool zoomTool);
     QWidget* buildEyedropperPage();

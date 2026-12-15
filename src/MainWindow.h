@@ -251,6 +251,19 @@ private:
     QDockWidget* m_actionsDock = nullptr;
     class TimelinePanel* m_timeline = nullptr;
     QDockWidget* m_timelineDock = nullptr;
+    // 2023-style workspace (MainWindowWorkspace.cpp)
+    void createWorkspaceDocks(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
+    void fillPanelStrip();
+    void applyWorkspace(int which);
+    void applyAdjustmentPreset(int index);
+    void showCommandSearch();
+    void setScreenMode(int mode);
+    void attachTaskBar(class CanvasView* view);
+    class AdjustmentsPanel* m_adjustments = nullptr;
+    QDockWidget* m_adjustmentsDock = nullptr;
+    class PanelStrip* m_strip = nullptr;
+    QDockWidget* m_stripDock = nullptr;
+    int m_screenMode = 0;
     QAction* m_lastFilterAction = nullptr;
     QString m_lastFilterId;
     QJsonObject m_lastFilterParams;

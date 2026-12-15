@@ -53,6 +53,11 @@ public:
 signals:
     void toolChanged(ToolId id);
     void variantChosen(ToolId id, int variant); // e.g. elliptical marquee
+    void quickMaskRequested();
+    void screenModeRequested();
+
+public:
+    void setQuickMaskChecked(bool on) { if (m_quickMask) m_quickMask->setChecked(on); }
 
 private:
     void showFlyout(int group);
@@ -65,4 +70,5 @@ private:
     ToolId m_current = ToolId::Hand;
     ColorSwatches* m_swatches = nullptr;
     std::vector<QShortcut*> m_shortcuts;
+    QToolButton* m_quickMask = nullptr;
 };

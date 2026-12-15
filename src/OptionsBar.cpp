@@ -16,6 +16,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QMenu>
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
@@ -84,7 +85,30 @@ OptionsBar::OptionsBar(ToolSettings* settings, QWidget* parent)
     m_stack = new QStackedWidget(this);
     m_stack->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     addWidget(m_stack);
+
+    // Right end: search and workspace, like the familiar editor's application bar.
+    auto iconButton = [this](const QString& icon, const QString& tip) {
+        auto* b = new QToolButton(this);
+        b->setObjectName("BarIconButton");
+        b->setIcon(QIcon(icon));
+        b->setIconSize(QSize(18, 18));
+        b->setToolTip(tip);
+        b->setFocusPolicy(Qt::NoFocus);
+        return b;
+    };
+    QToolButton* search = iconButton(":/icons/search.svg", "Search menu commands, tools and panels (Ctrl+F)");
+    connect(search, &QToolButton::clicked, this, &OptionsBar::searchRequested);
+    m_workspaceButton = iconButton(":/icons/workspace.svg", "Choose a workspace");
+    m_workspaceButton->setPopupMode(QToolButton::InstantPopup);
+    addSeparator();
+    addWidget(search);
+    addWidget(m_workspaceButton);
     setTool(ToolId::Hand);
+}
+
+void OptionsBar::setWorkspaceMenu(QMenu* menu)
+{
+    m_workspaceButton->setMenu(menu);
 }
 
 // A compact number field (scrub the label, type, or pop out a slider) bound to an int setting.

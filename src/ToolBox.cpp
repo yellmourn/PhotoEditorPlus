@@ -112,6 +112,44 @@ ToolBox::ToolBox(QWidget* parent)
     lay->setContentsMargins(0, 4, 0, 4);
     m_swatches = new ColorSwatches(holder);
     lay->addWidget(m_swatches, 0, Qt::AlignHCenter);
+    // Below the colours: Quick Mask and Screen Mode, and ⋯ for every tool in one list.
+    auto small = [holder](const QString& icon, const QString& tip) {
+        auto* b = new QToolButton(holder);
+        b->setIcon(QIcon(icon));
+        b->setIconSize(QSize(20, 20));
+        b->setToolTip(tip);
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        return b;
+    };
+    m_quickMask = small(":/icons/quickmask.svg", "Edit in Quick Mask Mode (Q)");
+    m_quickMask->setCheckable(true);
+    connect(m_quickMask, &QToolButton::clicked, this, [this] { emit quickMaskRequested(); });
+    QToolButton* screen = small(":/icons/screen-mode.svg", "Change Screen Mode (F)");
+    connect(screen, &QToolButton::clicked, this, [this] { emit screenModeRequested(); });
+    QToolButton* more = small(":/icons/more.svg", "All tools");
+    connect(more, &QToolButton::clicked, this, [this, more] {
+        QMenu menu(this);
+        const auto& groups = toolGroups();
+        for (int g = 0; g < int(groups.size()); ++g) {
+            if (g)
+                menu.addSeparator();
+            for (int i = 0; i < int(groups[g].items.size()); ++i) {
+                const ToolVariant& v = groups[g].items[i];
+                if (!v.implemented)
+                    continue;
+                QString text = v.name;
+                if (!Shortcuts::toolKey(v).isEmpty())
+                    text += "\t" + Shortcuts::toolKey(v);
+                menu.addAction(QIcon(v.iconPath), text, this, [this, g, i] { selectEntry(g, i); });
+            }
+        }
+        menu.exec(more->mapToGlobal(QPoint(more->width(), 0)));
+    });
+    lay->addSpacing(4);
+    lay->addWidget(m_quickMask, 0, Qt::AlignHCenter);
+    lay->addWidget(screen, 0, Qt::AlignHCenter);
+    lay->addWidget(more, 0, Qt::AlignHCenter);
     addWidget(holder);
 
     // Start on the Hand tool.

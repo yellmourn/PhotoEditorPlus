@@ -8,6 +8,16 @@
 #include <QPalette>
 #include <QRegularExpression>
 #include <QStyleFactory>
+#include <QEvent>
+#include <QWidget>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 
 #include <algorithm>
 
@@ -45,10 +55,46 @@ QString shadeSheet(QString sheet)
     out += sheet.mid(last);
     return out;
 }
+// Windows: dark title bars on every window (Windows 10 1809 and later; ignored elsewhere).
+class DarkTitleBars : public QObject
+{
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject* o, QEvent* e) override
+    {
+        if (e->type() == QEvent::WinIdChange || e->type() == QEvent::Show) {
+            auto* w = qobject_cast<QWidget*>(o);
+            if (w && w->isWindow())
+                darkTitleBar(w);
+        }
+        return false;
+    }
+};
 } // namespace
+
+void darkTitleBar(QWidget* w)
+{
+#ifdef Q_OS_WIN
+    if (!w || !w->testAttribute(Qt::WA_WState_Created) || w->property("pepDarkTitle").toBool())
+        return;
+    const HWND hwnd = reinterpret_cast<HWND>(w->winId());
+    const BOOL on = Preferences::get().theme < 3 ? TRUE : FALSE; // the light theme keeps a light title bar
+    // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (19 on Windows 10 before 20H1).
+    if (FAILED(DwmSetWindowAttribute(hwnd, 20, &on, sizeof(on))))
+        DwmSetWindowAttribute(hwnd, 19, &on, sizeof(on));
+    w->setProperty("pepDarkTitle", true);
+#else
+    Q_UNUSED(w);
+#endif
+}
 
 void apply(QApplication& app)
 {
+    static DarkTitleBars* filter = nullptr;
+    if (!filter) {
+        filter = new DarkTitleBars(&app);
+        app.installEventFilter(filter);
+    }
     app.setStyle(QStyleFactory::create("Fusion"));
     QFont font = app.font();
     static const double sizes[] = {8.0, 9.0, 10.5};
@@ -115,6 +161,16 @@ void apply(QApplication& app)
         QTabBar::tab:selected { background: #3a3a3a; color: #f0f0f0; }
         QTabBar::tab:hover:!selected { background: #333333; }
         QTabWidget::pane { border: none; }
+        QTabBar::close-button { image: url(:/icons/tab-close.svg); subcontrol-position: right; margin: 1px; }
+        QTabBar::close-button:hover { image: url(:/icons/tab-close-hover.svg); background: #555555; border-radius: 2px; }
+        QTabWidget#DocumentTabs > QTabBar::tab { background: #262626; color: #9a9a9a; padding: 6px 10px 6px 12px;
+                       border: none; border-right: 1px solid #1a1a1a; margin-right: 0; }
+        QTabWidget#DocumentTabs > QTabBar::tab:selected { background: #424242; color: #f2f2f2; }
+        QTabWidget#DocumentTabs > QTabBar::tab:hover:!selected { background: #2f2f2f; }
+        QTabWidget#DocumentTabs > QTabBar { background: #1e1e1e; }
+        QToolButton#BarIconButton { border: none; border-radius: 3px; padding: 3px; }
+        QToolButton#BarIconButton:hover { background: #454545; }
+        QToolButton#BarIconButton::menu-indicator { image: none; }
 
         QStatusBar { background: #2b2b2b; border-top: 1px solid #1e1e1e; color: #b8b8b8; }
         QStatusBar QLabel { padding: 0 8px; }
