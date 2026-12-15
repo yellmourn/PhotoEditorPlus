@@ -34,6 +34,7 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QTemporaryDir>
 #include <QTextStream>
 
@@ -1203,6 +1204,37 @@ int main(int argc, char* argv[])
         n.neutralize = true;
         const QImage neu = ImageCalc::matchColor(warm, QImage(), QImage(), QImage(), n);
         CHECK(std::abs(qRed(neu.pixel(10, 10)) - qBlue(neu.pixel(10, 10))) < 40);
+    }
+
+    // Vector mask on a pixel layer: render, PSD round trip, move with the layer.
+    {
+        QTemporaryDir tmp;
+        Document* doc = Document::createBlank(40, 40, Qt::white, 72, "vm", nullptr);
+        QImage red(40, 40, QImage::Format_ARGB32_Premultiplied);
+        red.fill(Qt::red);
+        Layer* l = doc->insertLayer(Layer::createPixelLayer("Red", red));
+        QPainterPath pp;
+        pp.addRect(10, 10, 20, 20);
+        l->vmask = VectorMask::make(VectorPath::fromPainterPath(pp), false);
+        doc->refresh();
+        doc->commit("vm");
+        CHECK(doc->image().pixel(20, 20) == qRgb(255, 0, 0));
+        CHECK(doc->image().pixel(5, 5) == qRgb(255, 255, 255));
+        QString err;
+        const QString psd = tmp.filePath("vm.psd");
+        CHECK(doc->save(psd, 90, &err, true));
+        Document* back = Document::load(psd, &err, nullptr);
+        CHECK(back && back->root()->children.size() == 2 && back->root()->children[1]->vmask);
+        if (back) {
+            CHECK(back->image().pixel(20, 20) == qRgb(255, 0, 0));
+            CHECK(back->image().pixel(5, 5) == qRgb(255, 255, 255));
+            delete back;
+        }
+        l = doc->root()->children[1].get();
+        l->vmask = VectorMask::make(VectorPath(), true); // Reveal All
+        doc->refresh();
+        CHECK(doc->image().pixel(5, 5) == qRgb(255, 0, 0));
+        delete doc;
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

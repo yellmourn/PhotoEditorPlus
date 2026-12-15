@@ -57,6 +57,7 @@ struct AdjustmentData;
 struct LayerStyle;
 struct SmartObjectData;
 struct ShapeData;
+struct VectorMask;
 struct PathList;
 struct ChannelList;
 struct ColorSetup;
@@ -108,6 +109,7 @@ public:
     std::shared_ptr<const LayerStyle> style;          // layer effects (drop shadow, stroke, ...); null = none
     std::shared_ptr<const SmartObjectData> smart;     // smart object source; null otherwise
     std::shared_ptr<const ShapeData> shape;           // shape layer (vector path + fill/stroke); null otherwise
+    std::shared_ptr<const VectorMask> vmask;          // vector mask (any layer); null = none
     std::shared_ptr<const PathList> paths;            // root layer only: the document's paths (Paths panel)
     std::shared_ptr<const ChannelList> channels;      // root layer only: alpha channels (Channels panel)
     std::shared_ptr<const ColorSetup> colorSetup;     // root layer only: colour mode / depth / profile

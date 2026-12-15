@@ -704,3 +704,34 @@ QImage toSelection(const QPainterPath& path, const QSize& docSize, bool antialia
 }
 
 } // namespace Shapes
+
+std::shared_ptr<const VectorMask> VectorMask::make(const VectorPath& path, bool invert, bool enabled)
+{
+    auto m = std::make_shared<VectorMask>();
+    m->path = path;
+    m->invert = invert;
+    m->enabled = enabled;
+    const QPainterPath pp = path.toPainterPath();
+    QRect r = pp.boundingRect().toAlignedRect().adjusted(-1, -1, 1, 1);
+    // Keep the coverage image a sane size even for paths far off the canvas.
+    r = r.intersected(QRect(-20000, -20000, 40000, 40000));
+    if (!path.isEmpty() && r.isValid()) {
+        m->rect = r;
+        m->raster = QImage(r.size(), QImage::Format_Grayscale8);
+        m->raster.fill(0);
+        QImage argb(r.size(), QImage::Format_ARGB32_Premultiplied);
+        argb.fill(Qt::transparent);
+        QPainter p(&argb);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.translate(-r.topLeft());
+        p.fillPath(pp, Qt::white);
+        p.end();
+        for (int y = 0; y < r.height(); ++y) {
+            const QRgb* l = reinterpret_cast<const QRgb*>(argb.constScanLine(y));
+            uchar* o = m->raster.scanLine(y);
+            for (int x = 0; x < r.width(); ++x)
+                o[x] = uchar(qAlpha(l[x]));
+        }
+    }
+    return m;
+}

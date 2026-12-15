@@ -348,6 +348,18 @@ void TransformTool::commit()
                 m_layer->shape.reset();
             }
         }
+        if (m_layer && m_layer->vmask && !m_layer->vmask->path.isEmpty() && m_selectionBefore.isNull()) {
+            // The vector mask follows the layer.
+            QTransform t;
+            const QRectF sr = m_srcRect;
+            const QPolygonF srcPoly({QPointF(0, 0), QPointF(sr.width(), 0), QPointF(sr.width(), sr.height()), QPointF(0, sr.height())});
+            if (QTransform::quadToQuad(srcPoly, m_quad, t)) {
+                VectorPath vp = m_layer->vmask->path;
+                vp.transform(QTransform::fromTranslate(-sr.left(), -sr.top()) * t);
+                m_layer->vmask = VectorMask::make(vp, m_layer->vmask->invert, m_layer->vmask->enabled);
+                d->refresh();
+            }
+        }
         d->commit("Free Transform");
     }
     finish();

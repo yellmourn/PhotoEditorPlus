@@ -48,6 +48,7 @@ private:
     void addItems(Layer* group, QTreeWidgetItem* parentItem);
     QPixmap thumbnail(const Layer& layer) const;
     QPixmap maskThumbnail(const Layer& layer) const;
+    QPixmap vectorMaskThumbnail(const Layer& layer) const;
     int hitPart(QTreeWidgetItem* item, const QPoint& viewportPos) const; // 0 layer thumb, 1 mask thumb, 2 fx, -1 other
     void selectionFromMask(Layer* l, bool fromMask);
     Layer* layerFor(QTreeWidgetItem* item) const;

@@ -1,4 +1,5 @@
 #include "LayersPanel.h"
+#include "VectorPath.h"
 
 #include "ScrubField.h"
 #include "Document.h"
@@ -78,6 +79,8 @@ constexpr int kMaskRole = Qt::UserRole + 42;
 constexpr int kTargetRole = Qt::UserRole + 43; // 0 pixels, 1 mask
 constexpr int kFxRole = Qt::UserRole + 44;
 constexpr int kMaskOffRole = Qt::UserRole + 45;
+constexpr int kVMaskRole = Qt::UserRole + 46;
+constexpr int kVMaskOffRole = Qt::UserRole + 47;
 
 // Name column: layer thumbnail, mask thumbnail, name, and an "fx" badge for layer effects.
 class LayerRowDelegate : public QStyledItemDelegate {
@@ -124,6 +127,17 @@ public:
             if (selected)
                 frame(target == 1 ? mr : tr);
             textLeft = mr.right() + 6;
+        }
+        const QPixmap vmask = idx.data(kVMaskRole).value<QPixmap>();
+        if (!vmask.isNull()) {
+            const QRect vr(textLeft - 2, tr.top(), kThumb, kThumb);
+            p->drawPixmap(vr, vmask);
+            if (idx.data(kVMaskOffRole).toBool()) {
+                p->setPen(QPen(QColor(0xe0, 0x30, 0x30), 2));
+                p->drawLine(vr.topLeft(), vr.bottomRight());
+                p->drawLine(vr.topRight(), vr.bottomLeft());
+            }
+            textLeft = vr.right() + 6;
         }
         const bool fx = idx.data(kFxRole).toBool();
         QRect textRect(textLeft, cell.top(), cell.right() - textLeft - (fx ? 26 : 2), cell.height());
@@ -613,6 +627,33 @@ QPixmap LayersPanel::thumbnail(const Layer& layer) const
     return pm;
 }
 
+QPixmap LayersPanel::vectorMaskThumbnail(const Layer& layer) const
+{
+    if (!layer.vmask)
+        return QPixmap();
+    const qreal dpr = devicePixelRatioF();
+    QPixmap pm(QSize(kThumb, kThumb) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    const QSize docSize = m_doc->size();
+    const QSize box = docSize.scaled(kThumb - 4, kThumb - 4, Qt::KeepAspectRatio);
+    const QRect r((kThumb - box.width()) / 2, (kThumb - box.height()) / 2, box.width(), box.height());
+    QImage img(box * dpr, QImage::Format_Grayscale8);
+    for (int y = 0; y < img.height(); ++y) {
+        uchar* o = img.scanLine(y);
+        for (int x = 0; x < img.width(); ++x) {
+            // Shown parts white, hidden parts grey (like the familiar editor).
+            const float v = layer.vmask->at(int(x * double(docSize.width()) / img.width()), int(y * double(docSize.height()) / img.height()));
+            o[x] = uchar(128 + 127 * v);
+        }
+    }
+    p.drawImage(r, img);
+    p.setPen(QColor(0x14, 0x14, 0x14));
+    p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
+    return pm;
+}
+
 QPixmap LayersPanel::maskThumbnail(const Layer& layer) const
 {
     if (layer.mask.isNull() && !layer.isSpecial())
@@ -695,6 +736,8 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         item->setData(1, kThumbRole, thumbnail(*l));
         item->setData(1, kMaskRole, maskThumbnail(*l));
         item->setData(1, kMaskOffRole, !l->mask.enabled);
+        item->setData(1, kVMaskRole, vectorMaskThumbnail(*l));
+        item->setData(1, kVMaskOffRole, l->vmask && !l->vmask->enabled);
         item->setData(1, kTargetRole, (l == m_doc->activeLayer() && m_doc->maskEditing()) ? 1 : 0);
         item->setData(1, kFxRole, l->style && (l->style->any() || !l->style->activeNames().isEmpty()));
         Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
@@ -710,6 +753,8 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         if (!l->mask.isNull())
             tip << "Has a layer mask: click its thumbnail to paint on it, Shift-click to turn it off, "
                    "Alt-click to view it, Ctrl-click to load it as a selection";
+        if (l->vmask)
+            tip << "Has a vector mask: edit its path with the Pen and Path Selection tools; Layer › Vector Mask turns it off, deletes or rasterizes it";
         if (l->adjustment)
             tip << QString("Adjustment layer (%1): double-click to edit").arg(Adjustments::name(l->adjustment->kind));
         if (l->fill)

@@ -900,7 +900,22 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
                                  : QColor(Qt::white);
         }
     }
-    if (own.contains("shape")) {
+    auto readVectorMask = [&] {
+        quint32 flags = 0;
+        if (L.vmsk.size() >= 8)
+            flags = qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(L.vmsk.constData() + 4));
+        const VectorPath vp = VectorPath::fromPsdRecords(L.vmsk, 8, t_docSize);
+        // Initial fill rule record (selector 8) = 1: the mask starts out showing everything.
+        bool startsFull = false;
+        for (int at = 8; at + 26 <= L.vmsk.size(); at += 26)
+            if (qFromBigEndian<quint16>(reinterpret_cast<const uchar*>(L.vmsk.constData() + at)) == 8)
+                startsFull = qFromBigEndian<quint16>(reinterpret_cast<const uchar*>(L.vmsk.constData() + at + 2)) == 1;
+        layer->vmask = VectorMask::make(vp, bool(flags & 1) != (startsFull && vp.isEmpty()), !(flags & 4));
+        left.removeAll("vector");
+    };
+    if (own.value("vmask").toBool() && L.vmsk.size() >= 8) {
+        readVectorMask();
+    } else if (own.contains("shape")) {
         ShapeData sd = ShapeData::fromJson(own.value("shape").toObject());
         sd.rasterOffset = layer->offset;
         layer->shape = std::make_shared<ShapeData>(sd);
@@ -911,6 +926,8 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         left.removeAll("fill");
         layer->fill.reset();
         layer->mask = LayerMask(); // Photoshop's vector mask pixels: the shape already has them
+    } else if (L.vmsk.size() >= 8 && !layer->fill && !layer->text && !layer->smart) {
+        readVectorMask();
     }
     if (own.contains("pid"))
         t_pidMap.insert(own.value("pid").toString().toLongLong(), layer);
@@ -1230,6 +1247,7 @@ struct OutLayer {
     QByteArray fillKey, fillData;
     QByteArray lfx2;
     QByteArray ownJson;  // pepL block
+    QByteArray vmsk;     // vector mask
 };
 
 void collectLayers(const Layer& group, std::vector<OutLayer>& out)
@@ -1313,6 +1331,13 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
             own["pid"] = QString::number(l.id()); // lets layer comps find the layer again
             if (l.shape)
                 own["shape"] = Shapes::current(l).toJson();
+            if (l.vmask) {
+                own["vmask"] = true;
+                QByteArray v(8, '\0');
+                qToBigEndian<quint32>(3, reinterpret_cast<uchar*>(v.data()));
+                qToBigEndian<quint32>((l.vmask->invert ? 1u : 0u) | (l.vmask->enabled ? 0u : 4u), reinterpret_cast<uchar*>(v.data() + 4));
+                o.vmsk = v + pathRecords(l.vmask->path, t_docSize);
+            }
             if (l.isArtboard()) {
                 own["artboard"] = QJsonArray{l.artboard.x(), l.artboard.y(), l.artboard.width(), l.artboard.height()};
                 own["artboardColor"] = l.artboardColor.name(QColor::HexArgb);
@@ -1857,6 +1882,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         return false;
     }
     t_writePsb = psb;
+    const QSize savedDocSize = t_docSize;
+    t_docSize = doc.size();
 
     const QImage composite = doc.image().convertToFormat(QImage::Format_ARGB32);
     const ColorSetup& cs = Channels::setup(&doc);
@@ -2057,6 +2084,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             }
             writeTaggedBlock(extra, "lsct", s.data);
         }
+        if (!L.vmsk.isEmpty())
+            writeTaggedBlock(extra, "vmsk", L.vmsk);
         if (L.fillOpacity != 255) {
             Writer f;
             f.u8(L.fillOpacity);
@@ -2181,6 +2210,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             w.raw(b);
     }
 
+    t_docSize = savedDocSize;
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(w.data) != w.data.size() || !file.commit()) {
         if (errorMessage)

@@ -72,6 +72,12 @@ Target current(Document* doc)
         t.path = Shapes::current(*l).path;
         return t;
     }
+    if (l && l->vmask) {
+        t.kind = 3;
+        t.layer = l;
+        t.path = l->vmask->path;
+        return t;
+    }
     return selectedPath(doc);
 }
 
@@ -96,6 +102,11 @@ void store(Document* doc, const Target& t, const VectorPath& path, const QString
         d.kind = 0; // edited by hand: no longer a live rectangle/ellipse
         Shapes::render(t.layer, d, doc->size());
         doc->refresh(before.united(t.layer->bounds()).intersected(QRect(QPoint(0, 0), doc->size())));
+    } else if (t.kind == 3 && t.layer && t.layer->vmask) {
+        // An edited path that isn't empty shows what's inside it (Reveal/Hide All only matter while empty).
+        const bool invert = path.isEmpty() ? t.layer->vmask->invert : (t.layer->vmask->path.isEmpty() ? false : t.layer->vmask->invert);
+        t.layer->vmask = VectorMask::make(path, invert, t.layer->vmask->enabled);
+        doc->refresh();
     } else if (t.kind == 2) {
         PathList pl = paths(doc);
         if (t.index >= 0 && t.index < int(pl.paths.size()))

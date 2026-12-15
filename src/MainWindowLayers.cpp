@@ -464,6 +464,70 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     }));
     layer->insertMenu(before, mask);
 
+    // Vector Mask
+    auto* vmaskMenu = new QMenu("&Vector Mask", layer);
+    auto vmaskOp = [this](const QString& name, bool needMask, const std::function<bool(Document*, Layer*)>& fn) {
+        CanvasView* v = currentView();
+        if (!v)
+            return;
+        v->finishTool();
+        Layer* l = v->document()->activeLayer();
+        if (!l || l == v->document()->root() || (l->isBackground && !needMask)) {
+            statusBar()->showMessage(l && l->isBackground ? "The Background layer can't have a vector mask: double-click it in the Layers panel to make it a normal layer first."
+                                                          : "Select a layer first.", 5000);
+            return;
+        }
+        if (needMask && !l->vmask)
+            return;
+        if (fn(v->document(), l)) {
+            v->document()->refresh();
+            v->document()->commit(name);
+        }
+    };
+    doc(vmaskMenu->addAction("Reveal All", this, [vmaskOp] {
+        vmaskOp("Add Vector Mask", false, [](Document*, Layer* l) { l->vmask = VectorMask::make(VectorPath(), true); return true; });
+    }));
+    doc(vmaskMenu->addAction("Hide All", this, [vmaskOp] {
+        vmaskOp("Add Vector Mask", false, [](Document*, Layer* l) { l->vmask = VectorMask::make(VectorPath(), false); return true; });
+    }));
+    doc(vmaskMenu->addAction("Current Path", this, [this, vmaskOp] {
+        vmaskOp("Add Vector Mask", false, [this](Document* d, Layer* l) {
+            const PathEdit::Target t = PathEdit::selectedPath(d);
+            if (!t.valid() || t.path.isEmpty()) {
+                QMessageBox::information(this, "Vector Mask", "Select a path in the Paths panel first (draw one with the Pen tool in Path mode).");
+                return false;
+            }
+            l->vmask = VectorMask::make(t.path, false);
+            return true;
+        });
+    }));
+    vmaskMenu->addSeparator();
+    doc(vmaskMenu->addAction("Delete", this, [vmaskOp] {
+        vmaskOp("Delete Vector Mask", true, [](Document*, Layer* l) { l->vmask.reset(); return true; });
+    }));
+    doc(vmaskMenu->addAction("Disable / Enable", this, [vmaskOp] {
+        vmaskOp("Disable Vector Mask", true, [](Document*, Layer* l) {
+            l->vmask = VectorMask::make(l->vmask->path, l->vmask->invert, !l->vmask->enabled);
+            return true;
+        });
+    }));
+    doc(vmaskMenu->addAction("Rasterize", this, [vmaskOp] {
+        vmaskOp("Rasterize Vector Mask", true, [](Document* d, Layer* l) {
+            // Into the layer mask (combined with one that is already there).
+            const QRect area(QPoint(0, 0), d->size());
+            l->mask.ensureCovers(area);
+            for (int y = l->mask.offset.y(); y < l->mask.offset.y() + l->mask.image.height(); ++y) {
+                uchar* m = l->mask.image.scanLine(y - l->mask.offset.y());
+                for (int x = l->mask.offset.x(); x < l->mask.offset.x() + l->mask.image.width(); ++x)
+                    m[x - l->mask.offset.x()] = uchar(std::lround(m[x - l->mask.offset.x()] * l->vmask->at(x, y)));
+            }
+            l->mask.defaultColor = l->vmask->invert ? l->mask.defaultColor : 0;
+            l->vmask.reset();
+            return true;
+        });
+    }));
+    layer->insertMenu(before, vmaskMenu);
+
     // Smart Objects
     auto* smart = new QMenu("Smart Objects", layer);
     doc(smart->addAction("Convert to Smart Object", this, [this] { smartObjectAction(0); }));

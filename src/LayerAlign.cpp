@@ -2,6 +2,7 @@
 
 #include "Document.h"
 #include "Layer.h"
+#include "VectorPath.h"
 #include "SmartGuides.h"
 
 #include <algorithm>
@@ -14,6 +15,11 @@ void shiftLayer(Layer* l, const QPoint& d)
 {
     l->offset += d;
     l->mask.offset += d;
+    if (l->vmask) {
+        VectorPath vp = l->vmask->path;
+        vp.translate(QPointF(d));
+        l->vmask = VectorMask::make(vp, l->vmask->invert, l->vmask->enabled);
+    }
     for (auto& c : l->children)
         shiftLayer(c.get(), d);
 }

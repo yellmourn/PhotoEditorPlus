@@ -12,7 +12,7 @@
 namespace PathEdit {
 
 struct Target {
-    int kind = 0;            // 0 nothing, 1 shape layer, 2 document path
+    int kind = 0;            // 0 nothing, 1 shape layer, 2 document path, 3 layer vector mask
     Layer* layer = nullptr;
     int index = -1;
     VectorPath path;

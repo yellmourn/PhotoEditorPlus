@@ -291,6 +291,11 @@ struct SmartRemap {
                 sd.box = nb;
                 shapes.push_back({l, sd});
             }
+            if (l->vmask) {
+                VectorPath vp = l->vmask->path;
+                mapPath(vp);
+                vmasks.push_back({l, vp});
+            }
             if (!l->smart)
                 return;
             QPolygonF q = l->smart->currentQuad(*l);
@@ -306,8 +311,11 @@ struct SmartRemap {
         }
     }
     std::vector<std::pair<Layer*, ShapeData>> shapes;
+    std::vector<std::pair<Layer*, VectorPath>> vmasks;
     void apply(Document* doc)
     {
+        for (auto& [l, vp] : vmasks)
+            l->vmask = VectorMask::make(vp, l->vmask->invert, l->vmask->enabled);
         for (auto& [l, q] : items) {
             auto d = std::make_shared<SmartObjectData>(*l->smart);
             d->quad = q;

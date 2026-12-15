@@ -1,4 +1,5 @@
 #include "Compositor.h"
+#include "VectorPath.h"
 #include "Preferences.h"
 #include "Adjustments.h"
 #include "LayerStyle.h"
@@ -203,6 +204,30 @@ void blendBuffer(Buffer& dst, const Buffer& src, BlendMode m, const QRect& tile)
     }
 }
 
+// Fill and adjustment layers have no pixel bounds: groups holding them can't be skipped by area.
+bool unbounded(const Layer& l)
+{
+    if (l.fill || l.adjustment || l.style)
+        return true;
+    for (const auto& c : l.children)
+        if (unbounded(*c))
+            return true;
+    return false;
+}
+
+// Layer mask and vector mask together.
+inline bool hasMask(const Layer& l)
+{
+    return (l.mask.enabled && !l.mask.isNull()) || (l.vmask && l.vmask->enabled);
+}
+inline float maskAt(const Layer& l, int x, int y)
+{
+    float v = l.mask.enabled ? l.mask.valueAt(x, y) / 255.f : 1.f;
+    if (l.vmask && l.vmask->enabled)
+        v *= l.vmask->at(x, y);
+    return v;
+}
+
 // Read a pixel layer into a tile buffer (non-premultiplied floats), alpha
 // already scaled by opacity, fill opacity and mask.
 void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOpacity, bool useOpacity = true)
@@ -212,7 +237,7 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
     if (layer.fill) {
         // Fill layers cover the whole canvas; the mask gives them their shape.
         const float op = extraOpacity * (useOpacity ? layer.opacity / 255.f : 1.f) * (layer.fillOpacity / 255.f);
-        const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+        const bool useMask = hasMask(layer);
         const FillData& f = *layer.fill;
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
@@ -220,7 +245,7 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
                 const QRgb c = f.colorAt(dx + 0.5, dy + 0.5, s_docSize);
                 float a = qAlpha(c) / 255.f * op;
                 if (useMask)
-                    a *= layer.mask.valueAt(dx, dy) / 255.f;
+                    a *= maskAt(layer, dx, dy);
                 out[size_t(y) * w + x] = Px{qRed(c) / 255.f, qGreen(c) / 255.f, qBlue(c) / 255.f, a};
             }
         return;
@@ -229,7 +254,7 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
     if (area.isEmpty())
         return;
     const float op = extraOpacity * (useOpacity ? layer.opacity / 255.f : 1.f) * (layer.fillOpacity / 255.f);
-    const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+    const bool useMask = hasMask(layer);
     for (int y = area.top(); y <= area.bottom(); ++y) {
         const QRgb* line = reinterpret_cast<const QRgb*>(layer.image.constScanLine(y - layer.offset.y()));
         Px* o = &out[size_t(y - tile.top()) * w];
@@ -240,7 +265,7 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
                 continue;
             float alpha = a / 255.f * op;
             if (useMask)
-                alpha *= layer.mask.valueAt(x, y) / 255.f;
+                alpha *= maskAt(layer, x, y);
             const float inv = 1.f / a; // un-premultiply
             Px& px = o[x - tile.left()];
             px.r = std::min(1.f, qRed(p) * inv);
@@ -255,14 +280,14 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
 void applyMaskAndOpacity(const Layer& layer, const QRect& tile, Buffer& buf, bool useOpacity = true)
 {
     const float op = (useOpacity ? layer.opacity / 255.f : 1.f) * (layer.fillOpacity / 255.f);
-    const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+    const bool useMask = hasMask(layer);
     const int w = tile.width();
     for (size_t i = 0; i < buf.size(); ++i) {
         if (buf[i].a <= 0.f)
             continue;
         float a = buf[i].a * op;
         if (useMask)
-            a *= layer.mask.valueAt(tile.left() + int(i) % w, tile.top() + int(i) / w) / 255.f;
+            a *= maskAt(layer, tile.left() + int(i) % w, tile.top() + int(i) / w);
         buf[i].a = a;
     }
 }
@@ -276,7 +301,7 @@ void applyAdjustmentLayer(const Layer& layer, const QRect& tile, Buffer& dst, co
     if (!proc)
         return;
     const float op = (layer.opacity / 255.f) * (layer.fillOpacity / 255.f);
-    const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+    const bool useMask = hasMask(layer);
     const BlendMode mode = layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend;
     const int w = tile.width();
     for (size_t i = 0; i < dst.size(); ++i) {
@@ -285,7 +310,7 @@ void applyAdjustmentLayer(const Layer& layer, const QRect& tile, Buffer& dst, co
             continue;
         float k = op;
         if (useMask)
-            k *= layer.mask.valueAt(tile.left() + int(i) % w, tile.top() + int(i) / w) / 255.f;
+            k *= maskAt(layer, tile.left() + int(i) % w, tile.top() + int(i) / w);
         if (clip)
             k *= (*clip)[i].a;
         if (k <= 0.f)
@@ -385,22 +410,23 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
             if (!isClipped) {
                 // Clipped layers above an adjustment layer use its mask as their shape.
                 clipBase.assign(n, Px{0, 0, 0, 1.f});
-                if (layer.mask.enabled && !layer.mask.isNull())
+                if (hasMask(layer))
                     for (size_t k = 0; k < n; ++k)
-                        clipBase[k].a = layer.mask.valueAt(tile.left() + int(k) % tile.width(),
-                                                           tile.top() + int(k) / tile.width()) / 255.f;
+                        clipBase[k].a = maskAt(layer, tile.left() + int(k) % tile.width(),
+                                                           tile.top() + int(k) / tile.width());
             }
             continue;
         }
         if (!layer.isGroup && !layer.fill && layer.image.isNull())
             continue;
-        if (!layer.fill && !layer.style && !layer.isArtboard() && !layer.contentBounds().intersects(tile) && !isClipped) {
+        if (!layer.fill && !layer.style && !layer.isArtboard() && !layer.contentBounds().intersects(tile) && !isClipped
+            && !(layer.isGroup && unbounded(layer))) {
             // Still need an empty base so clipped layers above are hidden.
             continue;
         }
 
         const bool passThrough = layer.isGroup && !layer.isArtboard() && layer.blend == BlendMode::PassThrough
-                                 && layer.opacity == 255 && layer.fillOpacity == 255 && layer.mask.isNull();
+                                 && layer.opacity == 255 && layer.fillOpacity == 255 && !hasMask(layer);
         if (passThrough && !isClipped) {
             // Children blend straight onto what's below.
             compositeChildren(layer, tile, dst);

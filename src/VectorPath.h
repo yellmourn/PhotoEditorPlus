@@ -44,6 +44,25 @@ struct VectorPath {
     static VectorPath fromPsdRecords(const QByteArray& data, int offset, const QSize& docSize);
 };
 
+// A vector mask on any layer: inside the path shows the layer, outside hides it (or the other way
+// round when inverted). An empty path hides everything ("Hide All"), or shows everything when inverted
+// ("Reveal All"). The anti-aliased coverage is rendered once when made (the data never changes).
+struct VectorMask {
+    VectorPath path;
+    bool invert = false;
+    bool enabled = true;
+    QImage raster;      // Format_Grayscale8 coverage of the path over `rect` (document coordinates)
+    QRect rect;
+    static std::shared_ptr<const VectorMask> make(const VectorPath& path, bool invert, bool enabled = true);
+    float at(int x, int y) const
+    {
+        float v = 0.f;
+        if (rect.contains(x, y))
+            v = raster.constScanLine(y - rect.top())[x - rect.left()] / 255.f;
+        return invert ? 1.f - v : v;
+    }
+};
+
 struct StrokeStyle {
     bool enabled = false;
     QColor color = Qt::black;
