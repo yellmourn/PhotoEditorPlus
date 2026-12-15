@@ -117,6 +117,9 @@ public:
     // Video timeline: how much of the layer shows at the playhead (0 hidden, <1 fading). Set by
     // Video::apply, not saved and not part of the layer's own settings.
     float timeOpacity = 1.f;
+    // 16-bit documents: the pixels at 16 bits per channel (see HighBit.h); null otherwise.
+    QImage hi;
+    QPoint hiOffset;
     // Prepared adjustment (built by the compositor before drawing; not part of the document).
     mutable std::shared_ptr<const Adjustments::Processor> adjProc;
     mutable const AdjustmentData* adjProcFor = nullptr;

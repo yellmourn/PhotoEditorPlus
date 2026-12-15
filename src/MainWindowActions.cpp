@@ -1,5 +1,6 @@
 // Actions panel: recording and playing commands, and File > Automate > Batch.
 #include "MainWindow.h"
+#include "HighBit.h"
 #include "Actions.h"
 #include "Adjustments.h"
 #include "CanvasView.h"
@@ -119,6 +120,7 @@ void MainWindow::applyAdjustmentStep(int k, const QJsonObject& params, bool dial
         return;
     Layer* l = d->activeLayer();
     l->image = Adjustments::apply(l->image, AdjustmentData{kind, params.isEmpty() ? Adjustments::defaults(kind) : params}, l, d);
+    HighBit::adopt(l);
     d->commit(Adjustments::name(kind));
 }
 

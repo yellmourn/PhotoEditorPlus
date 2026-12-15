@@ -1,4 +1,5 @@
 #include "dialogs/AdjustmentDialogs.h"
+#include "HighBit.h"
 #include "dialogs/AdjustmentWidgets.h"
 #include "panels/AdjustmentEditor.h"
 
@@ -97,6 +98,7 @@ void AdjustmentDialog::done(int result)
     m_timer->stop();
     if (result == QDialog::Accepted) {
         m_layer->image = compute(m_base);
+        HighBit::adopt(m_layer);
         m_doc->commit(m_title);
     } else {
         m_layer->image = m_base;

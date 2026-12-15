@@ -207,6 +207,7 @@ private:
     void contentAwareScaleDialog();
     bool contentAwareFillLayer(Document* d, Layer* layer, double opacity, bool adapt);
     QList<QAction*> m_modeActions;
+    QList<QAction*> m_bitsActions;
     QAction* m_colorTableAction = nullptr;
     QAction* m_proofAction = nullptr;
     QAction* m_gamutAction = nullptr;

@@ -7,6 +7,9 @@
 #include "Liquify.h"
 #include "Puppet.h"
 #include "Video.h"
+#include "HighBit.h"
+#include "Compositor.h"
+#include <set>
 #include "tools/TextTool.h"
 #include <QKeyEvent>
 #include <QDir>
@@ -1406,6 +1409,79 @@ int main(int argc, char* argv[])
             CHECK(Channels::setup(back).inks[1].color == QColor(255, 128, 0));
             delete back;
         }
+        delete doc;
+    }
+
+    // 16 bits per channel: a dark gradient survives a strong Levels without banding, and
+    // PSD / PNG keep 16 bits.
+    {
+        QTemporaryDir tmp;
+        Document* doc = Document::createBlank(256, 2, Qt::white, 72, "deep", nullptr);
+        Layer* bg = doc->root()->children[0].get();
+        QImage g(256, 2, QImage::Format_RGBA64);
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 256; ++x) {
+                const quint16 v = quint16(x * 8); // 0..2040 of 65535: only 8 levels at 8 bits
+                reinterpret_cast<QRgba64*>(g.scanLine(y))[x] = qRgba64(v, v, v, 65535);
+            }
+        HighBit::convert(doc, 16);
+        HighBit::set16(bg, g);
+        doc->refresh();
+        CHECK(HighBit::isDeep(doc) && HighBit::has(*bg));
+        auto distinct16 = [](const QImage& img) {
+            std::set<quint16> vals;
+            const QImage c = img.convertToFormat(QImage::Format_RGBA64);
+            for (int x = 0; x < c.width(); ++x)
+                vals.insert(reinterpret_cast<const QRgba64*>(c.constScanLine(0))[x].red());
+            return vals.size();
+        };
+        CHECK(distinct16(Compositor::render16(*doc->root(), doc->size())) > 200);
+        // Levels: white input point at 8 (of 255) stretches the dark range over everything.
+        QJsonObject lv = Adjustments::defaults(AdjKind::Levels);
+        lv["rgb"] = QJsonArray({0, 8, 1.0, 0, 255});
+        bg->image = Adjustments::apply(bg->image, AdjustmentData{AdjKind::Levels, lv}, bg, doc);
+        HighBit::adopt(bg);
+        doc->commit("Levels");
+        bg = doc->root()->children[0].get();
+        const QImage after = Compositor::render16(*doc->root(), doc->size());
+        CHECK(distinct16(after) > 200);
+        std::set<int> eight;
+        for (int x = 0; x < 256; ++x)
+            eight.insert(qRed(doc->image().pixel(x, 0)));
+        CHECK(eight.size() > 200); // the 8-bit view shows the smooth result too
+        // A pixel changed at 8 bits uses its new value.
+        bg->image.setPixel(10, 0, qRgb(255, 0, 0));
+        doc->refresh();
+        CHECK(doc->image().pixel(10, 0) == qRgb(255, 0, 0));
+        bg->image.setPixel(10, 0, HighBit::to8(reinterpret_cast<const QRgba64*>(bg->hi.constScanLine(0))[10]));
+        doc->refresh();
+        // PSD at 16 bits.
+        QString err;
+        const QString psd = tmp.filePath("deep.psd");
+        CHECK(doc->save(psd, 90, &err, true));
+        {
+            QFile f(psd);
+            CHECK(f.open(QIODevice::ReadOnly));
+            const QByteArray head = f.read(26);
+            CHECK(head.size() == 26 && uchar(head[22]) == 0 && uchar(head[23]) == 16);
+        }
+        Document* back = Document::load(psd, &err, nullptr);
+        CHECK(back && HighBit::isDeep(back));
+        if (back) {
+            CHECK(HighBit::has(*back->root()->children[0]));
+            CHECK(distinct16(Compositor::render16(*back->root(), back->size())) > 200);
+            delete back;
+        }
+        // PNG at 16 bits.
+        const QString png = tmp.filePath("deep.png");
+        CHECK(doc->save(png, 90, &err, true));
+        CHECK(QImageReader(png).read().depth() == 64);
+        Document* backPng = Document::load(png, &err, nullptr);
+        CHECK(backPng && HighBit::isDeep(backPng) && distinct16(Compositor::render16(*backPng->root(), backPng->size())) > 200);
+        delete backPng;
+        // Back to 8 bits.
+        HighBit::convert(doc, 8);
+        CHECK(!HighBit::isDeep(doc) && !HighBit::has(*doc->root()->children[0]));
         delete doc;
     }
 

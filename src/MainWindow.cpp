@@ -1504,9 +1504,10 @@ void MainWindow::updateTabTitle(CanvasView* view)
     Document* d = view->document();
     const QString layerName = d->activeLayer() ? d->activeLayer()->name + ", " : QString();
     const ColorMode m = Channels::setup(d).mode;
-    const QString mode = m == ColorMode::Grayscale ? "Gray/8" : m == ColorMode::Indexed ? "Index"
-                       : m == ColorMode::Bitmap ? "Bitmap" : m == ColorMode::Duotone ? "Duotone/8"
-                       : Channels::modeName(m) + "/8";
+    const QString bits = "/" + QString::number(Channels::setup(d).depth == 16 ? 16 : 8);
+    const QString mode = m == ColorMode::Grayscale ? "Gray" + bits : m == ColorMode::Indexed ? "Index"
+                       : m == ColorMode::Bitmap ? "Bitmap" : m == ColorMode::Duotone ? "Duotone" + bits
+                       : Channels::modeName(m) + bits;
     m_tabs->setTabText(i, QString("%1 @ %2 (%3%4)%5").arg(d->displayName(), zoomText(view->zoom()), layerName, mode,
                                                            d->isModified() ? "*" : ""));
 }

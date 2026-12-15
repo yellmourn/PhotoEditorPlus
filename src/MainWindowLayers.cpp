@@ -27,6 +27,7 @@
 // Layer features of the main window: adjustments, adjustment and fill layers, layer
 // styles, masks, rasterizing, and the Properties panel.
 #include "MainWindow.h"
+#include "HighBit.h"
 #include "Actions.h"
 
 #include "Adjustments.h"
@@ -161,6 +162,7 @@ void MainWindow::runAdjustmentDialog(int k)
     if (!Adjustments::hasDialog(kind)) {
         Layer* l = d->activeLayer();
         l->image = Adjustments::apply(l->image, AdjustmentData{kind, Adjustments::defaults(kind)}, l, d);
+        HighBit::adopt(l);
         d->commit(Adjustments::name(kind));
         ActionManager::get().record({"adjust", QString::number(k), Adjustments::name(kind), Adjustments::defaults(kind), true, false});
         return;

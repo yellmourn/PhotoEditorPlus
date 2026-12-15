@@ -1,4 +1,5 @@
 #include "Adjustments.h"
+#include "HighBit.h"
 
 #include "Document.h"
 #include "Layer.h"
@@ -978,8 +979,12 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
     }
     const double shAmt = num(d.params, "shadows", 35) / 100.0, hiAmt = num(d.params, "highlights", 0) / 100.0;
 
+    // 16-bit layers: work from (and keep) the 16-bit values.
+    const bool deep = layer && HighBit::has(*layer) && base.size() == layer->image.size();
+    QImage out16 = deep ? HighBit::merged16(*layer, base) : QImage();
     for (int y = 0; y < h; ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(out.scanLine(y));
+        QRgba64* line16 = deep ? reinterpret_cast<QRgba64*>(out16.scanLine(y)) : nullptr;
         for (int x = 0; x < w; ++x) {
             const QRgb px = line[x];
             const int a = qAlpha(px);
@@ -988,7 +993,13 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
             const float sw = selectionWeight(doc, x + off.x(), y + off.y());
             if (sw <= 0.f)
                 continue;
-            const float r0 = qRed(px) / float(a), g0 = qGreen(px) / float(a), b0 = qBlue(px) / float(a);
+            float r0 = qRed(px) / float(a), g0 = qGreen(px) / float(a), b0 = qBlue(px) / float(a);
+            if (deep && line16[x].alpha()) {
+                const float a16 = line16[x].alpha();
+                r0 = std::min(1.f, line16[x].red() / a16);
+                g0 = std::min(1.f, line16[x].green() / a16);
+                b0 = std::min(1.f, line16[x].blue() / a16);
+            }
             float r = r0, g = g0, b = b0;
             if (d.kind == AdjKind::ShadowsHighlights) {
                 const float bl = blurLum[size_t(y) * w + x];
@@ -1038,9 +1049,18 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
             r = r0 + (r - r0) * sw;
             g = g0 + (g - g0) * sw;
             b = b0 + (b - b0) * sw;
+            if (deep) {
+                const quint16 a16 = line16[x].alpha();
+                line16[x] = qRgba64(quint16(clamp01(r) * a16 + 0.5f), quint16(clamp01(g) * a16 + 0.5f),
+                                    quint16(clamp01(b) * a16 + 0.5f), a16);
+                line[x] = HighBit::to8(line16[x]);
+                continue;
+            }
             line[x] = qRgba(int(clamp01(r) * a + 0.5f), int(clamp01(g) * a + 0.5f), int(clamp01(b) * a + 0.5f), a);
         }
     }
+    if (deep)
+        HighBit::remember(out, out16);
     return out;
 }
 

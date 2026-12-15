@@ -1,6 +1,7 @@
 // Image > Mode, Edit > Color Settings / profiles, View > Proof Colors, Select > Save / Load Selection,
 // and the Channels panel.
 #include "MainWindow.h"
+#include "HighBit.h"
 
 #include "CanvasView.h"
 #include "Channels.h"
@@ -76,8 +77,30 @@ void MainWindow::createModeMenu(QMenu* mode)
         QAction* a = mode->addAction(QString("%1 Bits/Channel").arg(bits));
         a->setCheckable(true);
         a->setChecked(bits == 8);
-        a->setEnabled(false);
-        a->setToolTip("Images are edited at 8 bits per channel. 16 and 32-bit files open converted to 8 bits.");
+        a->setData(bits);
+        if (bits == 32) {
+            a->setEnabled(false);
+            a->setToolTip("32-bit (HDR) files open converted to 16 bits.");
+        } else {
+            a->setToolTip(bits == 16 ? "Smoother gradients and adjustments without banding; files save at 16 bits."
+                                     : "Standard 8 bits per channel.");
+            connect(a, &QAction::triggered, this, [this, bits] {
+                CanvasView* v = currentView();
+                if (!v)
+                    return;
+                v->finishTool();
+                Document* d = v->document();
+                if (Channels::setup(d).depth == bits) {
+                    updateColorActions();
+                    return;
+                }
+                HighBit::convert(d, bits);
+                d->commit(QString("%1 Bits/Channel").arg(bits));
+                updateColorActions();
+            });
+            m_docActions << a;
+        }
+        m_bitsActions << a;
     }
     mode->setToolTipsVisible(true);
     mode->addSeparator();
@@ -126,6 +149,9 @@ void MainWindow::updateColorActions()
     }
     if (m_colorTableAction)
         m_colorTableAction->setEnabled(v && m == ColorMode::Indexed);
+    const int depth = v ? Channels::setup(v->document()).depth : 8;
+    for (QAction* a : m_bitsActions)
+        a->setChecked(a->data().toInt() == (depth == 32 ? 16 : depth));
     if (m_proofAction)
         m_proofAction->setChecked(v && v->proofColors());
     if (m_gamutAction)
@@ -500,5 +526,6 @@ void MainWindow::autoAdjust(int which)
         }
     }
     l->image = Adjustments::apply(l->image, a, l, d);
+    HighBit::adopt(l);
     d->commit(which == 0 ? "Auto Tone" : which == 1 ? "Auto Contrast" : "Auto Color");
 }

@@ -1,5 +1,6 @@
 #include "Document.h"
 #include "Video.h"
+#include "HighBit.h"
 
 #include "Animation.h"
 #include "GifWriter.h"
@@ -105,8 +106,15 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
         } else if (img.colorSpace().isValid()) {
             Channels::applyOpenPolicy(doc, img.colorSpace().iccProfile());
         }
-        if (img.depth() > 32)
-            doc->loadWarnings() << "This image has more than 8 bits per channel. It was converted to 8 bits.";
+        if (img.depth() > 32 || img.format() == QImage::Format_Grayscale16) {
+            // 16-bit PNG/TIFF: keep the 16-bit values.
+            Layer* bg = doc->m_root->children.front().get();
+            HighBit::set16(bg, img.convertToFormat(QImage::Format_RGBA64_Premultiplied));
+            ColorSetup cs = Channels::setup(doc);
+            cs.depth = 16;
+            doc->m_root->colorSetup = std::make_shared<const ColorSetup>(cs);
+            doc->refresh();
+        }
     }
     if (doc)
         doc->m_filePath = QFileInfo(path).absoluteFilePath();
@@ -150,9 +158,17 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
                 writer.setCompression(6);
         }
         const ColorSetup& cs = Channels::setup(this);
+        const bool deep = cs.depth == 16 && (suffix == "png" || suffix == "tif" || suffix == "tiff")
+                          && (cs.mode == ColorMode::RGB || cs.mode == ColorMode::Grayscale);
+        if (deep) {
+            // 16-bit document: save 16 bits per channel.
+            out = Compositor::render16(*m_root, m_size).convertToFormat(hasAlpha() ? QImage::Format_RGBA64 : QImage::Format_RGBX64);
+            if (cs.mode == ColorMode::Grayscale && !hasAlpha())
+                out = out.convertToFormat(QImage::Format_Grayscale16);
+        }
         if (!cs.icc.isEmpty())
             out.setColorSpace(QColorSpace::fromIccProfile(cs.icc));
-        if ((cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) && !out.hasAlphaChannel())
+        if ((cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) && !out.hasAlphaChannel() && !deep)
             out = out.convertToFormat(QImage::Format_Grayscale8);
         const int dpm = qRound(m_dpi / 0.0254);
         out.setDotsPerMeterX(dpm);

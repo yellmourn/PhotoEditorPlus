@@ -1,4 +1,5 @@
 #include "Compositor.h"
+#include "HighBit.h"
 #include "VectorPath.h"
 #include "Preferences.h"
 #include "Adjustments.h"
@@ -255,6 +256,7 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
         return;
     const float op = extraOpacity * (useOpacity ? (layer.opacity / 255.f * layer.timeOpacity) : 1.f) * (layer.fillOpacity / 255.f);
     const bool useMask = hasMask(layer);
+    const bool hasHi = HighBit::has(layer);
     for (int y = area.top(); y <= area.bottom(); ++y) {
         const QRgb* line = reinterpret_cast<const QRgb*>(layer.image.constScanLine(y - layer.offset.y()));
         Px* o = &out[size_t(y - tile.top()) * w];
@@ -266,8 +268,19 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
             float alpha = a / 255.f * op;
             if (useMask)
                 alpha *= maskAt(layer, x, y);
-            const float inv = 1.f / a; // un-premultiply
             Px& px = o[x - tile.left()];
+            QRgba64 deep;
+            if (hasHi && HighBit::pixel(layer, layer.hi, layer.hiOffset, layer.offset, layer.image.size(),
+                                        x - layer.offset.x(), y - layer.offset.y(), p, &deep) && deep.alpha()) {
+                // 16-bit document: the finer value of this pixel.
+                const float inv16 = 1.f / deep.alpha();
+                px.r = std::min(1.f, deep.red() * inv16);
+                px.g = std::min(1.f, deep.green() * inv16);
+                px.b = std::min(1.f, deep.blue() * inv16);
+                px.a = deep.alpha() / 65535.f * op * (useMask ? maskAt(layer, x, y) : 1.f);
+                continue;
+            }
+            const float inv = 1.f / a; // un-premultiply
             px.r = std::min(1.f, qRed(p) * inv);
             px.g = std::min(1.f, qGreen(p) * inv);
             px.b = std::min(1.f, qBlue(p) * inv);
@@ -485,6 +498,18 @@ void renderTile(const Layer& root, QImage& target, const QRect& tile)
     Buffer buf(n, Px{0, 0, 0, 0});
     compositeChildren(root, tile, buf);
 
+    if (target.format() == QImage::Format_RGBA64_Premultiplied) {
+        for (int y = 0; y < tile.height(); ++y) {
+            QRgba64* line = reinterpret_cast<QRgba64*>(target.scanLine(tile.top() + y)) + tile.left();
+            const Px* p = &buf[size_t(y) * tile.width()];
+            for (int x = 0; x < tile.width(); ++x) {
+                const float a = clamp01(p[x].a);
+                auto q = [a](float v) { return quint16(clamp01(v) * a * 65535.f + 0.5f); };
+                line[x] = qRgba64(q(p[x].r), q(p[x].g), q(p[x].b), quint16(a * 65535.f + 0.5f));
+            }
+        }
+        return;
+    }
     for (int y = 0; y < tile.height(); ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(target.scanLine(tile.top() + y)) + tile.left();
         const Px* p = &buf[size_t(y) * tile.width()];
@@ -528,6 +553,16 @@ void render(const Layer& root, QImage& target, const QRect& rect)
         for (const QRect& t : tiles)
             renderTile(root, target, t);
     }
+}
+
+QImage render16(const Layer& root, const QSize& size)
+{
+    QImage img(size, QImage::Format_RGBA64_Premultiplied);
+    if (img.isNull())
+        return img;
+    img.fill(Qt::transparent);
+    render(root, img, img.rect());
+    return img;
 }
 
 QImage render(const Layer& root, const QSize& size)
