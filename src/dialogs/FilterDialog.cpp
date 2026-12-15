@@ -37,22 +37,16 @@ double fromSlider(const Filters::Param& p, int s)
 }
 } // namespace
 
-FilterDialog::FilterDialog(const Filters::Def& def, const QJsonObject& start, QWidget* parent)
-    : QDialog(parent)
+FilterParamPanel::FilterParamPanel(const Filters::Def& def, const QJsonObject& start, QWidget* parent)
+    : QWidget(parent)
     , m_def(def)
 {
-    setWindowTitle(QString(def.name).remove("…"));
     m_params = Filters::defaults(def);
     for (auto it = start.begin(); it != start.end(); ++it)
         if (!it.key().startsWith('_'))
             m_params[it.key()] = it.value();
-
-    m_timer = new QTimer(this);
-    m_timer->setSingleShot(true);
-    m_timer->setInterval(120);
-    connect(m_timer, &QTimer::timeout, this, &FilterDialog::changed);
-
-    auto* grid = new QGridLayout;
+    auto* grid = new QGridLayout(this);
+    grid->setContentsMargins(0, 0, 0, 0);
     grid->setColumnStretch(1, 1);
     grid->setHorizontalSpacing(10);
     int row = 0;
@@ -62,17 +56,40 @@ FilterDialog::FilterDialog(const Filters::Def& def, const QJsonObject& start, QW
         grid->addWidget(new QLabel("This filter has no settings.", this), 0, 0, 1, 3);
     if (def.usesColors)
         grid->addWidget(new QLabel("<small>Uses the foreground and background colors.</small>", this), row++, 0, 1, 3);
+}
+
+void FilterParamPanel::reset()
+{
+    m_params = Filters::defaults(m_def);
+    for (auto& r : m_resetters)
+        r();
+    emit changed();
+}
+
+void FilterParamPanel::set(const QString& key, const QJsonValue& v)
+{
+    if (m_params.value(key) == v)
+        return;
+    m_params[key] = v;
+    emit changed();
+}
+
+FilterDialog::FilterDialog(const Filters::Def& def, const QJsonObject& start, QWidget* parent)
+    : QDialog(parent)
+{
+    setWindowTitle(QString(def.name).remove("…"));
+    m_timer = new QTimer(this);
+    m_timer->setSingleShot(true);
+    m_timer->setInterval(120);
+    connect(m_timer, &QTimer::timeout, this, &FilterDialog::changed);
+    m_panel = new FilterParamPanel(def, start, this);
+    connect(m_panel, &FilterParamPanel::changed, m_timer, qOverload<>(&QTimer::start));
 
     m_preview = new QCheckBox("Preview", this);
     m_preview->setChecked(true);
     connect(m_preview, &QCheckBox::toggled, this, [this] { m_timer->start(); });
     auto* reset = new QPushButton("Reset", this);
-    connect(reset, &QPushButton::clicked, this, [this] {
-        m_params = Filters::defaults(m_def);
-        for (auto& r : m_resetters)
-            r();
-        m_timer->start();
-    });
+    connect(reset, &QPushButton::clicked, m_panel, &FilterParamPanel::reset);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -83,7 +100,7 @@ FilterDialog::FilterDialog(const Filters::Def& def, const QJsonObject& start, QW
     bottom->addWidget(buttons);
 
     auto* lay = new QVBoxLayout(this);
-    lay->addLayout(grid);
+    lay->addWidget(m_panel);
     lay->addSpacing(8);
     lay->addLayout(bottom);
     setMinimumWidth(420);
@@ -91,15 +108,7 @@ FilterDialog::FilterDialog(const Filters::Def& def, const QJsonObject& start, QW
 
 bool FilterDialog::previewOn() const { return m_preview->isChecked(); }
 
-void FilterDialog::set(const QString& key, const QJsonValue& v)
-{
-    if (m_params.value(key) == v)
-        return;
-    m_params[key] = v;
-    m_timer->start();
-}
-
-void FilterDialog::buildRow(QGridLayout* grid, int row, const Filters::Param& p)
+void FilterParamPanel::buildRow(QGridLayout* grid, int row, const Filters::Param& p)
 {
     const QString key = p.key;
     switch (p.type) {

@@ -7,6 +7,7 @@
 #include "Layer.h"
 #include "SmartObject.h"
 #include "dialogs/FilterDialog.h"
+#include "dialogs/FilterGalleryDialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -170,18 +171,32 @@ void MainWindow::createFilterMenu(QMenu* filter)
         }
         smartObjectAction(0);
     });
+    m_docActions << filter->addAction("Filter &Gallery…", this, [this] { runFilter("filterGallery", true); });
+    for (const Filters::Def& d : Filters::all())
+        if (d.menu == "Top") {
+            const QString id = d.id;
+            m_docActions << filter->addAction(d.name, QKeySequence(d.shortcut), this, [this, id] { runFilter(id, true); });
+        }
     QMenu* smart = filter->addMenu("Smart Filters");
     m_docActions << smart->addAction("Edit Smart Filters…", this, [this] { manageSmartFilters(); });
     m_docActions << smart->addAction("Disable / Enable Smart Filters", this, [this] { smartFilterQuick(0); });
     m_docActions << smart->addAction("Clear Smart Filters", this, [this] { smartFilterQuick(1); });
     filter->addSeparator();
-    for (const QString& menu : Filters::menus()) {
+    // Filter Gallery effects also have their own submenus (they open the gallery).
+    QStringList groups = Filters::menus();
+    for (const QString& g : {QString("Artistic"), QString("Brush Strokes"), QString("Sketch"), QString("Texture")})
+        groups << g;
+    std::sort(groups.begin(), groups.end(), [](const QString& a, const QString& b) {
+        return (a == "Other") < (b == "Other") || ((a == "Other") == (b == "Other") && a < b);
+    });
+    for (const QString& menu : groups) {
         QMenu* sub = filter->addMenu(menu);
         for (const Filters::Def& d : Filters::all()) {
-            if (d.menu != menu)
+            if (d.menu != menu && d.menu != "Gallery/" + menu)
                 continue;
             const QString id = d.id;
-            QAction* a = sub->addAction(d.name, this, [this, id] { runFilter(id, true); });
+            const bool gallery = d.menu.startsWith("Gallery/");
+            QAction* a = sub->addAction(gallery ? d.name + "…" : d.name, this, [this, id] { runFilter(id, true); });
             m_docActions << a;
         }
     }
@@ -246,10 +261,43 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     }
 
     QSettings s;
-    const QString key = "filters/" + id;
+    if (FilterGalleryDialog::isGalleryEffect(id) || id == "filterGallery") {
+        def = Filters::find("filterGallery");
+        if (!showDialog && given.isEmpty())
+            return;
+    }
+    const QString key = "filters/" + def->id;
     QJsonObject params = given;
     if (params.isEmpty())
         params = QJsonDocument::fromJson(s.value(key).toByteArray()).object();
+
+    if (showDialog && def->id == "filterGallery") {
+        QImage src;
+        QPoint off;
+        if (job.kind == FilterJob::Mask) {
+            src = QImage(l->mask.image.size(), QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < src.height(); ++y) {
+                const uchar* m = l->mask.image.constScanLine(y);
+                QRgb* o = reinterpret_cast<QRgb*>(src.scanLine(y));
+                for (int x = 0; x < src.width(); ++x)
+                    o[x] = qRgb(m[x], m[x], m[x]);
+            }
+            off = l->mask.offset;
+        } else {
+            src = l->image;
+            off = l->offset;
+        }
+        if (src.isNull()) {
+            src = QImage(d->size(), QImage::Format_ARGB32_Premultiplied);
+            src.fill(Qt::transparent);
+            off = QPoint();
+        }
+        FilterGalleryDialog g(src, off, job.ctx, params.value("stack").toArray(), id, this);
+        if (g.exec() != QDialog::Accepted)
+            return;
+        params = QJsonObject{{"stack", g.stack()}};
+        showDialog = false;
+    }
 
     const QString historyName = QString(def->name).remove("…");
     if (showDialog && !def->params.empty()) {
@@ -280,7 +328,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     QApplication::restoreOverrideCursor();
     d->commit(job.kind == FilterJob::Smart ? "Smart Filter: " + historyName : historyName);
     s.setValue(key, QJsonDocument(params).toJson(QJsonDocument::Compact));
-    m_lastFilterId = id;
+    m_lastFilterId = def->id;
     m_lastFilterParams = params;
     m_lastFilterAction->setText("Last Filter (" + historyName + ")");
     m_lastFilterAction->setEnabled(true);
@@ -434,9 +482,29 @@ void MainWindow::manageSmartFilters()
                                                             "can't be edited. It is kept in the file.");
             return;
         }
+        const QJsonObject oldParams = f.value("params").toObject();
+        if (def->id == "filterGallery") {
+            Filters::Context gc;
+            gc.docSize = d->size();
+            gc.foreground = QColor(oldParams.value("_fg").toString("#000000"));
+            gc.background = QColor(oldParams.value("_bg").toString("#ffffff"));
+            // The gallery previews the object without its smart filters.
+            auto plain = std::make_shared<SmartObjectData>(*work);
+            plain->filtersEnabled = false;
+            Layer tmp;
+            tmp.offset = l->offset;
+            SmartObjects::renderInto(&tmp, *plain, d->size());
+            FilterGalleryDialog g(tmp.image, tmp.offset, gc, oldParams.value("stack").toArray(), QString(), &dlg);
+            if (g.exec() == QDialog::Accepted) {
+                QJsonObject np = oldParams;
+                np["stack"] = g.stack();
+                changeFilter(row, [&np](QJsonObject& ff) { ff["params"] = np; });
+                refreshLayer();
+            }
+            return;
+        }
         if (def->params.empty())
             return;
-        const QJsonObject oldParams = f.value("params").toObject();
         FilterDialog fd(*def, oldParams, &dlg);
         auto setParams = [&](const QJsonObject& p) {
             QJsonObject merged = p;

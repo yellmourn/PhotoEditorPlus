@@ -495,7 +495,7 @@ void MainWindow::createMenus()
         m_pasteSize = img.size();
     }));
     edit->addAction("&Paste", QKeySequence::Paste, this, &MainWindow::editPaste);
-    edit->addAction("Paste as &New Document", QKeySequence("Alt+Ctrl+V"), this, &MainWindow::pasteAsNewDocument);
+    edit->addAction("Paste as &New Document", this, &MainWindow::pasteAsNewDocument);
     edit->addSeparator();
     docAction(edit->addAction("&Fill…", QKeySequence("Shift+F5"), this, &MainWindow::editFill));
     QAction* clear = docAction(edit->addAction("Clear", this, [this] {

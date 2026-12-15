@@ -950,9 +950,11 @@ int main(int argc, char* argv[])
         QStringList unchanged;
         QElapsedTimer t;
         for (const Filters::Def& def : Filters::all()) {
+            if (def.menu == "Hidden")
+                continue;
             QImage w = img.copy();
             t.start();
-            Filters::run(def.id, w, def.id == "offset" ? QJsonObject{{"h", 5}} : QJsonObject{}, c);
+            Filters::run(def.id, w, def.id == "offset" ? QJsonObject{{"h", 5}} : def.id == "lensCorrection" ? QJsonObject{{"distortion", 40}} : QJsonObject{}, c);
             if (t.elapsed() > 2000)
                 QTextStream(stdout) << "slow filter " << def.id << " " << t.elapsed() << " ms\n";
             CHECK(w.size() == img.size());

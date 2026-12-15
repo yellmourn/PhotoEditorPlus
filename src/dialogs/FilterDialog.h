@@ -11,18 +11,17 @@
 class QCheckBox;
 class QTimer;
 
-// Settings window for one filter, built from the filter's parameter list. The canvas shows a
-// live preview (the caller listens to changed()); OK keeps the result, Cancel puts things back.
-class FilterDialog : public QDialog
+// The settings rows (slider + number, choice, check box, randomize) of one filter.
+class FilterParamPanel : public QWidget
 {
     Q_OBJECT
 public:
-    FilterDialog(const Filters::Def& def, const QJsonObject& start, QWidget* parent);
+    FilterParamPanel(const Filters::Def& def, const QJsonObject& start, QWidget* parent);
     QJsonObject params() const { return m_params; }
-    bool previewOn() const;
+    void reset();
 
 signals:
-    void changed(); // debounced
+    void changed(); // immediately, on every change
 
 private:
     void set(const QString& key, const QJsonValue& v);
@@ -30,7 +29,24 @@ private:
 
     const Filters::Def& m_def;
     QJsonObject m_params;
+    std::vector<std::function<void()>> m_resetters;
+};
+
+// Settings window for one filter, built from the filter's parameter list. The canvas shows a
+// live preview (the caller listens to changed()); OK keeps the result, Cancel puts things back.
+class FilterDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    FilterDialog(const Filters::Def& def, const QJsonObject& start, QWidget* parent);
+    QJsonObject params() const { return m_panel->params(); }
+    bool previewOn() const;
+
+signals:
+    void changed(); // debounced
+
+private:
+    FilterParamPanel* m_panel;
     QTimer* m_timer;
     QCheckBox* m_preview;
-    std::vector<std::function<void()>> m_resetters;
 };
