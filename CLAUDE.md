@@ -57,4 +57,18 @@
   `MainWindowVideo`), `HighBit` (16-bit: `Layer::hi` RGBA64 beside 8-bit pixels, `Compositor::render16`, PSD depth 16).
 - 2023-style workspace: `MainWindowWorkspace.cpp` (Essentials/Painting/Photography/Motion layouts, `PanelStrip` icon
   column, command search Ctrl+F, screen modes F), `panels/AdjustmentsPanel` (icons + presets), `ContextTaskBar`
-  (floating bar on CanvasView, QSettings ctb/*), `Theme::darkTitleBar`. kStateVersion is 11.
+  (floating bar on CanvasView, QSettings ctb/*), `Theme::darkTitleBar`.
+- Batch D modules: `WindowFrame` (frameless window: icon + menus + caption buttons on one line; `PEP_CUSTOM_TITLEBAR=1`
+  previews it on Linux), `MainWindowLayerMenu` (layer right-click menu), `ToolPresets`, `GradientLibrary`,
+  `FilterMore.cpp` (3D bump/normal maps, Blur Gallery, Camera Raw, Lighting Effects, render/video filters),
+  `MainWindowEditExtras` (Paste Special, Matting, Perspective Warp via `dialogs/PerspectiveWarpDialog`),
+  `Annotations` (samplers, notes, counts, ruler, measurement log in `doc->meta()`), `tools/AnnotateTools` (Color Sampler,
+  Ruler, Note, Count, Perspective Crop, Frame, Art History Brush), `panels/LibraryPanels` + `MainWindowLibrary`
+  (Gradients/Patterns/Shapes/Styles/Glyphs/Char+Para Styles/Tool Presets/Clone Source/Notes/Measurement Log docks),
+  `PhotoMerge` + `MainWindowPhoto` (auto-align/blend, Photomerge, HDR, focus/stack modes), `MainWindowAutomate`
+  (Contact Sheet, Image Processor, Scripts: .pepscript = one menu path per line, Variables/Data Sets from CSV).
+  CharStyle has OpenType bits/stylistic set/variable axes (applied only on Qt >= 6.7, `openTypeSupported()`).
+- Formats: `ExtraFormats` reads TGA/DDS (BC1-5, BC7)/BLP/RAW embedded preview/SVG; on Windows also HEIC (bundled
+  libheif) and AVIF (bundled libvips) from the `codecs/` folder (copied next to the exe by CI) and anything WIC
+  decodes (JPEG XR...). RAW files open in the Camera Raw filter unless `m_quietOpen` (batch tools) is set.
+- kStateVersion is 13.
