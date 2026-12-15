@@ -166,7 +166,7 @@ void install(QMainWindow* window)
 
 void stateChanged(QMainWindow* window)
 {
-    if (auto* m = window->menuBar()->findChild<CaptionButton*>("CaptionMaximize"))
+    if (auto* m = dynamic_cast<CaptionButton*>(window->menuBar()->findChild<QToolButton*>("CaptionMaximize")))
         m->setMaximized(window->isMaximized());
 }
 
