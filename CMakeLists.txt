@@ -36,6 +36,7 @@ endif()
 # Helper that runs .8bf filter plug-ins in their own process (Windows only, no Qt).
 if(WIN32)
     add_executable(pep8bf WIN32 plughost/pep8bf.cpp)
+    target_link_libraries(pep8bf PRIVATE shell32 user32 gdi32)
     if(MSVC)
         target_compile_options(pep8bf PRIVATE /W3 /utf-8 /EHa)
     endif()
