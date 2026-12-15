@@ -1070,45 +1070,215 @@ QImage layerIcon(AdjKind k, int size)
     img.fill(Qt::transparent);
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing);
-    const QRectF r(size * 0.15, size * 0.15, size * 0.7, size * 0.7);
-    p.setPen(QPen(QColor(220, 220, 220), 1.2));
+    const double u = size / 20.0; // drawing unit: icons are designed on a 20x20 grid
+    const QRectF r(3 * u, 3 * u, 14 * u, 14 * u);
+    const QColor ink(220, 220, 220), dark(30, 30, 30);
+    QPen pen(ink, std::max(1.0, 1.3 * u), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+    auto halfCircle = [&](const QRectF& c) {
+        p.setBrush(Qt::white);
+        p.drawEllipse(c);
+        p.setBrush(dark);
+        p.drawPie(c, 90 * 16, 180 * 16);
+        p.setBrush(Qt::NoBrush);
+    };
     switch (k) {
-    case AdjKind::Curves:
+    case AdjKind::BrightnessContrast: {
+        // Sun: half-filled disc with rays.
+        const QPointF c = r.center();
+        for (int i = 0; i < 8; ++i) {
+            const double a = i * 3.14159265358979 / 4;
+            p.drawLine(c + QPointF(std::cos(a), std::sin(a)) * 5.4 * u, c + QPointF(std::cos(a), std::sin(a)) * 7 * u);
+        }
+        halfCircle(QRectF(c.x() - 3.6 * u, c.y() - 3.6 * u, 7.2 * u, 7.2 * u));
+        break;
+    }
     case AdjKind::Levels: {
-        p.fillRect(r, QColor(40, 40, 40));
+        // Histogram bars over three slider triangles.
+        const double heights[7] = {3, 6, 9, 11, 8, 5, 2};
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        for (int i = 0; i < 7; ++i)
+            p.drawRect(QRectF(r.left() + i * 2 * u, 13 * u - heights[i] * u, 1.5 * u, heights[i] * u));
+        for (double x : {r.left() + 0.5 * u, r.center().x(), r.right() - 0.5 * u}) {
+            QPolygonF tri;
+            tri << QPointF(x, 14 * u) << QPointF(x - 1.5 * u, 17 * u) << QPointF(x + 1.5 * u, 17 * u);
+            p.drawPolygon(tri);
+        }
+        break;
+    }
+    case AdjKind::Curves: {
+        p.drawRect(r);
         QPainterPath path;
         path.moveTo(r.bottomLeft());
-        path.cubicTo(r.center() + QPointF(-r.width() * 0.1, r.height() * 0.3), r.center() + QPointF(0, -r.height() * 0.3),
-                     r.topRight());
+        path.cubicTo(QPointF(r.left() + 7 * u, r.bottom()), QPointF(r.right() - 7 * u, r.top()), r.topRight());
         p.drawPath(path);
         break;
     }
-    case AdjKind::HueSaturation:
-    case AdjKind::Vibrance:
-    case AdjKind::SelectiveColor: {
-        QConicalGradient g(r.center(), 0);
-        for (int i = 0; i <= 6; ++i)
-            g.setColorAt(i / 6.0, QColor::fromHsv((i * 60) % 360, 220, 230));
-        p.setBrush(g);
+    case AdjKind::Exposure: {
+        // Square split by a diagonal, with + and - .
+        p.drawRect(r);
+        p.drawLine(r.bottomLeft(), r.topRight());
+        p.drawLine(QPointF(5 * u, 7 * u), QPointF(9 * u, 7 * u));
+        p.drawLine(QPointF(7 * u, 5 * u), QPointF(7 * u, 9 * u));
+        p.drawLine(QPointF(11 * u, 13 * u), QPointF(15 * u, 13 * u));
+        break;
+    }
+    case AdjKind::Vibrance: {
+        // Downward triangle, half filled.
+        QPolygonF tri;
+        tri << QPointF(r.left(), 4 * u) << QPointF(r.right(), 4 * u) << QPointF(r.center().x(), 16.5 * u);
+        p.drawPolygon(tri);
+        QPolygonF half;
+        half << QPointF(r.left(), 4 * u) << QPointF(r.center().x(), 4 * u) << QPointF(r.center().x(), 16.5 * u);
+        p.setBrush(ink);
+        p.drawPolygon(half);
+        break;
+    }
+    case AdjKind::HueSaturation: {
+        // Three bars of colour rising (hue / saturation / lightness).
+        p.setPen(Qt::NoPen);
+        const QColor cols[3] = {QColor(230, 80, 80), QColor(90, 200, 90), QColor(80, 130, 240)};
+        for (int i = 0; i < 3; ++i) {
+            const double h = 6 + i * 4;
+            p.setBrush(cols[i]);
+            p.drawRoundedRect(QRectF(r.left() + i * 5 * u, r.bottom() - h * u, 3.6 * u, h * u), u, u);
+        }
+        break;
+    }
+    case AdjKind::ColorBalance: {
+        // A balance scale.
+        const double cx = r.center().x();
+        p.drawLine(QPointF(cx, 4 * u), QPointF(cx, 16 * u));
+        p.drawLine(QPointF(7 * u, 16 * u), QPointF(13 * u, 16 * u));
+        p.drawLine(QPointF(3.5 * u, 6 * u), QPointF(16.5 * u, 6 * u));
+        for (double x : {5.5 * u, 14.5 * u}) {
+            p.drawLine(QPointF(x, 6 * u), QPointF(x - 2 * u, 11 * u));
+            p.drawLine(QPointF(x, 6 * u), QPointF(x + 2 * u, 11 * u));
+            p.drawArc(QRectF(x - 2.4 * u, 9 * u, 4.8 * u, 4 * u), 180 * 16, 180 * 16);
+        }
+        break;
+    }
+    case AdjKind::BlackWhite: {
+        // Square: white half and black half on a diagonal.
+        p.setBrush(Qt::white);
+        p.drawRect(r);
+        QPolygonF tri;
+        tri << r.topRight() << r.bottomRight() << r.bottomLeft();
+        p.setBrush(dark);
+        p.drawPolygon(tri);
+        break;
+    }
+    case AdjKind::PhotoFilter: {
+        // Lens with a warm filter in front.
         p.drawEllipse(r);
+        p.setBrush(QColor(240, 150, 40, 200));
+        p.drawEllipse(r.adjusted(3 * u, 3 * u, -3 * u, -3 * u));
+        break;
+    }
+    case AdjKind::ChannelMixer: {
+        // Three overlapping circles.
+        const double rad = 4.2 * u;
+        const QPointF cs[3] = {QPointF(7.5 * u, 7.5 * u), QPointF(12.5 * u, 7.5 * u), QPointF(10 * u, 12 * u)};
+        const QColor cl[3] = {QColor(235, 80, 80), QColor(80, 210, 90), QColor(90, 140, 245)};
+        for (int i = 0; i < 3; ++i) {
+            p.setPen(QPen(cl[i], pen.widthF()));
+            p.drawEllipse(cs[i], rad, rad);
+        }
+        break;
+    }
+    case AdjKind::Invert: {
+        // Square with a disc whose halves swap colour.
+        p.setBrush(Qt::white);
+        p.drawRect(QRectF(r.left(), r.top(), r.width() / 2, r.height()));
+        p.setBrush(dark);
+        p.drawRect(QRectF(r.center().x(), r.top(), r.width() / 2, r.height()));
+        const QRectF c = r.adjusted(3.5 * u, 3.5 * u, -3.5 * u, -3.5 * u);
+        p.setPen(Qt::NoPen);
+        p.setBrush(dark);
+        p.drawPie(c, 90 * 16, 180 * 16);
+        p.setBrush(Qt::white);
+        p.drawPie(c, -90 * 16, 180 * 16);
+        break;
+    }
+    case AdjKind::Posterize: {
+        // Staircase.
+        QPainterPath path;
+        path.moveTo(r.left(), r.bottom());
+        for (int i = 0; i < 4; ++i) {
+            const double x = r.left() + i * 3.5 * u, y = r.bottom() - (i + 1) * 3.5 * u;
+            path.lineTo(x, y);
+            path.lineTo(x + 3.5 * u, y);
+        }
+        path.lineTo(r.right(), r.bottom());
+        path.closeSubpath();
+        p.setBrush(QColor(220, 220, 220, 90));
+        p.drawPath(path);
+        break;
+    }
+    case AdjKind::Threshold: {
+        // Square cut into black and white by a jagged edge.
+        p.setBrush(Qt::white);
+        p.drawRect(r);
+        QPolygonF jag;
+        jag << r.topLeft() << QPointF(9 * u, r.top()) << QPointF(7 * u, 8 * u) << QPointF(11 * u, 11 * u)
+            << QPointF(8 * u, r.bottom()) << r.bottomLeft();
+        p.setBrush(dark);
+        p.drawPolygon(jag);
         break;
     }
     case AdjKind::GradientMap: {
         QLinearGradient g(r.topLeft(), r.topRight());
-        g.setColorAt(0, Qt::black);
-        g.setColorAt(1, Qt::white);
+        g.setColorAt(0, QColor(40, 20, 120));
+        g.setColorAt(0.5, QColor(220, 60, 90));
+        g.setColorAt(1, QColor(255, 230, 120));
         p.setBrush(g);
+        p.drawRect(r.adjusted(0, 3 * u, 0, -3 * u));
+        break;
+    }
+    case AdjKind::SelectiveColor: {
+        // Target of colour sectors.
+        const QColor cl[6] = {QColor(230, 70, 70), QColor(240, 220, 60), QColor(80, 200, 90),
+                              QColor(70, 210, 230), QColor(80, 110, 240), QColor(220, 80, 220)};
+        p.setPen(Qt::NoPen);
+        for (int i = 0; i < 6; ++i) {
+            p.setBrush(cl[i]);
+            p.drawPie(r, i * 60 * 16, 60 * 16);
+        }
+        p.setBrush(dark);
+        p.drawEllipse(r.adjusted(4.5 * u, 4.5 * u, -4.5 * u, -4.5 * u));
+        break;
+    }
+    case AdjKind::ColorLookup: {
+        // 3x3 grid of colour cells.
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 3; ++x) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor::fromHsv((x * 120 + y * 40) % 360, 140 + y * 40, 230));
+                p.drawRect(QRectF(r.left() + x * 4.8 * u, r.top() + y * 4.8 * u, 4.2 * u, 4.2 * u));
+            }
+        break;
+    }
+    case AdjKind::ShadowsHighlights: {
         p.drawRect(r);
+        p.setBrush(dark);
+        p.drawRect(QRectF(r.left(), r.center().y(), r.width(), r.height() / 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(r.center().x(), 7 * u), 2.2 * u, 2.2 * u);
         break;
     }
-    default: {
-        // Half black / half white circle (the usual adjustment layer sign).
-        p.setBrush(Qt::white);
+    case AdjKind::Desaturate: {
+        QLinearGradient g(r.topLeft(), r.topRight());
+        g.setColorAt(0, QColor(230, 80, 80));
+        g.setColorAt(1, QColor(128, 128, 128));
+        p.setBrush(g);
         p.drawEllipse(r);
-        p.setBrush(QColor(30, 30, 30));
-        p.drawPie(r, 90 * 16, 180 * 16);
         break;
     }
+    default:
+        halfCircle(r);
+        break;
     }
     return img;
 }
