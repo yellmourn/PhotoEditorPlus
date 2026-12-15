@@ -9,6 +9,7 @@
 #include "dialogs/FilterDialog.h"
 #include "dialogs/FilterGalleryDialog.h"
 #include "dialogs/LiquifyDialog.h"
+#include "dialogs/PuppetWarpDialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -270,7 +271,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     }
     const QString key = "filters/" + def->id;
     QJsonObject params = given;
-    if (params.isEmpty() && def->id != "liquify")
+    if (params.isEmpty() && def->id != "liquify" && def->id != "puppetWarp")
         params = QJsonDocument::fromJson(s.value(key).toByteArray()).object();
 
     // The pixels the big filter windows (gallery, liquify) show.
@@ -303,6 +304,15 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         if (lq.exec() != QDialog::Accepted)
             return;
         params = lq.params();
+        showDialog = false;
+    }
+    if (showDialog && def->id == "puppetWarp") {
+        QPoint off;
+        const QImage src = sourcePixels(&off);
+        PuppetWarpDialog pw(src, off, given, this);
+        if (pw.exec() != QDialog::Accepted)
+            return;
+        params = pw.params();
         showDialog = false;
     }
     if (showDialog && def->id == "filterGallery") {
@@ -343,7 +353,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     job.apply(*def, params);
     QApplication::restoreOverrideCursor();
     d->commit(job.kind == FilterJob::Smart ? "Smart Filter: " + historyName : historyName);
-    if (def->id != "liquify")
+    if (def->id != "liquify" && def->id != "puppetWarp")
         s.setValue(key, QJsonDocument(params).toJson(QJsonDocument::Compact));
     m_lastFilterId = def->id;
     m_lastFilterParams = params;
@@ -500,6 +510,20 @@ void MainWindow::manageSmartFilters()
             return;
         }
         const QJsonObject oldParams = f.value("params").toObject();
+        if (def->id == "puppetWarp") {
+            auto plain = std::make_shared<SmartObjectData>(*work);
+            plain->filtersEnabled = false;
+            Layer tmp;
+            tmp.offset = l->offset;
+            SmartObjects::renderInto(&tmp, *plain, d->size());
+            PuppetWarpDialog pw(tmp.image, tmp.offset, oldParams, &dlg);
+            if (pw.exec() == QDialog::Accepted) {
+                QJsonObject np = pw.params();
+                changeFilter(row, [&np](QJsonObject& ff) { ff["params"] = np; });
+                refreshLayer();
+            }
+            return;
+        }
         if (def->id == "liquify") {
             auto plain = std::make_shared<SmartObjectData>(*work);
             plain->filtersEnabled = false;

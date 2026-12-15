@@ -537,6 +537,7 @@ void MainWindow::createMenus()
             prefs->addSeparator();
     }
     edit->addSeparator();
+    docAction(edit->addAction("Puppet Warp", this, [this] { runFilter("puppetWarp", true); }));
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
     QMenu* tr = edit->addMenu("Transfor&m");
     const char* trNames[] = {"Scale", "Rotate", "Skew", "Distort", "Perspective"};

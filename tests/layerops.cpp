@@ -1,6 +1,7 @@
 // Developer self-check for layer operations and .psd round trips.
 #include "Filters.h"
 #include "Liquify.h"
+#include "Puppet.h"
 #include "tools/TextTool.h"
 #include <QKeyEvent>
 #include <QDir>
@@ -1045,6 +1046,20 @@ int main(int argc, char* argv[])
         QImage viaFilter = img.copy();
         Filters::run("liquify", viaFilter, QJsonObject{{"field", f.toJson()}}, Filters::Context{QSize(100, 100), {}, Qt::black, Qt::white});
         CHECK(qRed(viaFilter.pixel(62, 50)) < 100);
+    }
+
+    // Puppet Warp: two pins, one held and one dragged down, bends the bar.
+    {
+        QImage img(120, 120, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        { QPainter p(&img); p.fillRect(10, 50, 100, 16, Qt::black); }
+        const QJsonObject params = Puppet::toJson({{QPointF(15, 58), QPointF(15, 58)}, {QPointF(105, 58), QPointF(105, 88)}}, Puppet::Rigid, 1, 2);
+        QImage w = img.copy();
+        Filters::run("puppetWarp", w, params, Filters::Context{QSize(120, 120), {}, Qt::black, Qt::white});
+        CHECK(qAlpha(w.pixel(15, 58)) == 255);   // held pin stays
+        CHECK(qAlpha(w.pixel(104, 88)) == 255);  // dragged end moved down
+        CHECK(qAlpha(w.pixel(104, 56)) == 0);
+        CHECK(Puppet::pinsFromJson(params).size() == 2);
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

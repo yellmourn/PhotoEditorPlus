@@ -1,6 +1,7 @@
 // Lens Correction (and other correction filters that sit at the top of the Filter menu).
 #include "FilterUtil.h"
 #include "Liquify.h"
+#include "Puppet.h"
 
 #include <algorithm>
 #include <cmath>
@@ -94,6 +95,23 @@ void addCorrectionFilters(std::vector<Def>& v)
         Liquify::render(src, c.offset, f, img, QRect(c.offset, img.size()));
     };
     v.push_back(lq);
+
+    // Puppet Warp result (pins in document coordinates).
+    Def pw;
+    pw.menu = "Hidden";
+    pw.id = "puppetWarp";
+    pw.name = "Puppet Warp";
+    pw.run = [](QImage& img, const QJsonObject& p, const Context& c) {
+        const std::vector<Puppet::Pin> pins = Puppet::pinsFromJson(p);
+        if (pins.empty())
+            return;
+        Puppet::Mesh m = Puppet::build(img, c.offset, int(num(p, "density", 1)), int(num(p, "expansion", 2)));
+        Puppet::deform(m, pins, Puppet::Mode(int(num(p, "mode", 0))));
+        QImage out;
+        Puppet::render(img, c.offset, m, out);
+        img = out;
+    };
+    v.push_back(pw);
 }
 
 } // namespace Filters
