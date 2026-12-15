@@ -45,6 +45,7 @@ enum class ToolId {
     Pen,
     PathSelect,
     Shape,
+    ContentAwareMove,
 };
 
 struct ToolInfo {
@@ -87,6 +88,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::Heal,        "Healing Brush Tool",       ":/icons/heal.svg",       QKeySequence("J"), true, false},
         {ToolId::Patch,       "Patch Tool",               ":/icons/patch.svg",      QKeySequence("J"), true, false},
         {ToolId::RedEye,      "Red Eye Tool",             ":/icons/red-eye.svg",    QKeySequence("J"), true, false},
+        {ToolId::ContentAwareMove, "Content-Aware Move Tool", ":/icons/ca-move.svg", QKeySequence("J"), true, false},
         {ToolId::HistoryBrush,"History Brush Tool",       ":/icons/history-brush.svg", QKeySequence("Y"), true, false},
         {ToolId::Blur,        "Blur Tool",                ":/icons/blur.svg",       QKeySequence(), true, false},
         {ToolId::Sharpen,     "Sharpen Tool",             ":/icons/sharpen.svg",    QKeySequence(), true, false},
@@ -150,6 +152,7 @@ inline const std::vector<ToolGroup>& toolGroups()
         {{{"Spot Healing Brush Tool", ":/icons/spot-heal.svg", "J", ToolId::SpotHeal, 0, true},
           {"Healing Brush Tool", ":/icons/heal.svg", "J", ToolId::Heal, 0, true},
           {"Patch Tool", ":/icons/patch.svg", "J", ToolId::Patch, 0, true},
+          {"Content-Aware Move Tool", ":/icons/ca-move.svg", "J", ToolId::ContentAwareMove, 0, true},
           {"Red Eye Tool", ":/icons/red-eye.svg", "J", ToolId::RedEye, 0, true}}, true},
         {{{"Brush Tool", ":/icons/brush.svg", "B", ToolId::Brush, 0, true},
           {"Pencil Tool", ":/icons/pencil.svg", "B", ToolId::Pencil, 0, true},

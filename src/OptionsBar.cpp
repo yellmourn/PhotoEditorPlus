@@ -353,6 +353,12 @@ QWidget* OptionsBar::buildRetouchClickPage(ToolId id)
         lay->addWidget(intControl(w, "Pupil Size:", 1, 100, "%", &m_settings->redEyePupil, true, m_refreshers));
         lay->addWidget(intControl(w, "Darken Amount:", 1, 100, "%", &m_settings->redEyeDarken, true, m_refreshers));
         lay->addWidget(hintLabel("Click the centre of a red eye.", w));
+    } else if (id == ToolId::ContentAwareMove) {
+        lay->addWidget(comboControl(w, "Mode:", {"Move", "Extend"}, &m_settings->caMoveMode, m_refreshers));
+        lay->addWidget(intControl(w, "Structure:", 1, 7, "", &m_settings->caMoveStructure, false, m_refreshers));
+        lay->addWidget(intControl(w, "Color:", 0, 10, "", &m_settings->caMoveColor, false, m_refreshers));
+        lay->addWidget(hintLabel("Draw around something, then drag it. Move fills the old place to match its surroundings; "
+                                 "Extend keeps it and adds a copy.", w));
     } else {
         lay->addWidget(comboControl(w, "Patch:", {"Source", "Destination"}, &m_settings->patchMode, m_refreshers));
         lay->addWidget(hintLabel("Draw around an area, then drag it. Source: fill it from where you drag to. "
@@ -974,7 +980,8 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Sponge: w = buildBrushPage(id); break;
     case ToolId::MagicEraser:
     case ToolId::RedEye:
-    case ToolId::Patch: w = buildRetouchClickPage(id); break;
+    case ToolId::Patch:
+    case ToolId::ContentAwareMove: w = buildRetouchClickPage(id); break;
     case ToolId::RectMarquee: w = buildSelectionPage(0); break;
     case ToolId::Lasso: w = buildSelectionPage(1); break;
     case ToolId::PolyLasso: w = buildSelectionPage(2); break;

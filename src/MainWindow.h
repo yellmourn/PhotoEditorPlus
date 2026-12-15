@@ -202,6 +202,9 @@ private:
     void applyImageDialog();
     void calculationsDialog();
     void matchColorDialog();
+    void contentAwareFillDialog();
+    void contentAwareScaleDialog();
+    bool contentAwareFillLayer(Document* d, Layer* layer, double opacity, bool adapt);
     QList<QAction*> m_modeActions;
     QAction* m_colorTableAction = nullptr;
     QAction* m_proofAction = nullptr;

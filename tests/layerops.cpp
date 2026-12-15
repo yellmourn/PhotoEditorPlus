@@ -23,6 +23,7 @@
 #include "LayerComps.h"
 #include "VectorPath.h"
 #include "WarpMesh.h"
+#include "ContentAware.h"
 #include "TextEngine.h"
 #include "Channels.h"
 #include "Adjustments.h"
@@ -1272,6 +1273,45 @@ int main(int argc, char* argv[])
         doc->refresh();
         CHECK(doc->image().pixel(5, 5) == qRgb(255, 0, 0));
         delete doc;
+    }
+
+    // Content-aware fill and scale.
+    {
+        QImage img(160, 120, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 120; ++y)
+            for (int x = 0; x < 160; ++x)
+                img.setPixel(x, y, (x / 8) % 2 ? qRgb(200, 40, 40) : qRgb(40, 40, 200));
+        QImage hole(160, 120, QImage::Format_Grayscale8);
+        hole.fill(0);
+        for (int y = 50; y < 70; ++y)
+            for (int x = 70; x < 90; ++x)
+                hole.scanLine(y)[x] = 255;
+        QImage damaged = img;
+        for (int y = 50; y < 70; ++y)
+            for (int x = 70; x < 90; ++x)
+                damaged.setPixel(x, y, qRgb(0, 255, 0));
+        QElapsedTimer t;
+        t.start();
+        const QImage filled = ContentAware::fill(damaged, hole, QImage());
+        const qint64 ms = t.elapsed();
+        CHECK(!filled.isNull());
+        int green = 0, wrong = 0;
+        for (int y = 50; y < 70; ++y)
+            for (int x = 70; x < 90; ++x) {
+                const QRgb c = filled.pixel(x, y);
+                if (qGreen(c) > 100)
+                    ++green;
+                if (std::abs(qRed(c) - qRed(img.pixel(x, y))) > 60)
+                    ++wrong;
+            }
+        CHECK(green == 0);
+        CHECK(wrong < 80); // stripes continue through the hole
+        if (qEnvironmentVariableIsSet("PEP_BENCH"))
+            QTextStream(stdout) << "content-aware fill 160x120 hole 20x20: " << ms << " ms, off " << wrong << "\n";
+        const QImage narrow = ContentAware::scale(img, QSize(120, 100));
+        CHECK(narrow.size() == QSize(120, 100));
+        const QImage wide = ContentAware::scale(img, QSize(220, 120));
+        CHECK(wide.size() == QSize(220, 120));
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

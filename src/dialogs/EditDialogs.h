@@ -14,19 +14,21 @@ class FillDialog : public QDialog
 {
     Q_OBJECT
 public:
-    enum Contents { Foreground, Background, Color, Pattern, History, Black, Gray, White };
+    enum Contents { Foreground, Background, Color, Pattern, History, Black, Gray, White, ContentAware };
     FillDialog(const QColor& fg, const QColor& bg, QWidget* parent = nullptr);
     Contents contents() const;
     QColor color() const;   // for the colour choices
     int pattern() const;
     int opacity() const;
     bool preserveTransparency() const;
+    bool colorAdaptation() const;
 
 private:
     QComboBox* m_contents;
     QComboBox* m_pattern;
     QSpinBox* m_opacity;
     QCheckBox* m_preserve;
+    QCheckBox* m_adapt;
     QColor m_fg, m_bg, m_custom = Qt::red;
 };
 

@@ -1,4 +1,6 @@
 #include "tools/RetouchTools.h"
+#include "ContentAware.h"
+#include <QApplication>
 
 #include "CanvasView.h"
 #include "Document.h"
@@ -174,6 +176,12 @@ void PatchTool::release(const ToolEvent& e)
         updateView();
         return;
     }
+    applyDrag(delta);
+}
+
+void PatchTool::applyDrag(const QPoint& delta)
+{
+    Document* d = doc();
     Layer* layer = ToolUtil::paintableLayer(m_view, d);
     if (!layer)
         return;
@@ -248,3 +256,83 @@ void PatchTool::paintOverlay(QPainter& p)
         p.drawRect(r);
     }
 }
+
+// ------------------------------------------------------------------ content-aware move
+
+void ContentAwareMoveTool::applyDrag(const QPoint& delta)
+{
+    Document* d = doc();
+    Layer* layer = ToolUtil::paintableLayer(m_view, d);
+    if (!layer)
+        return;
+    ToolUtil::ensureCoversCanvas(layer, d->size());
+    const QImage base = layer->image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QPoint off = layer->offset;
+    const QImage sel = d->selection();
+    const QRect lr(off, base.size());
+    const QImage hole = ContentAware::maskForLayer(sel, lr);
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    // 1. Where it came from: filled from the surroundings (Move), or left alone (Extend).
+    QImage out = base;
+    if (m_settings->caMoveMode == 0) {
+        ContentAware::FillOptions o;
+        o.patch = m_settings->caMoveStructure <= 2 ? 5 : m_settings->caMoveStructure >= 6 ? 11 : 7;
+        const QImage filled = ContentAware::fill(base, hole, QImage(), o);
+        if (!filled.isNull())
+            out = filled;
+    }
+    // 2. The piece, at its new place, blended in.
+    QImage moved(d->size(), QImage::Format_Grayscale8);
+    moved.fill(0);
+    {
+        QPainter p(&moved);
+        p.drawImage(delta, sel);
+    }
+    const QImage target = ContentAware::maskForLayer(moved, lr);
+    std::vector<float> mask(size_t(base.width()) * base.height(), 0.f);
+    QRect bounds;
+    for (int y = 0; y < base.height(); ++y) {
+        const uchar* m = target.constScanLine(y);
+        for (int x = 0; x < base.width(); ++x)
+            if (m[x]) {
+                mask[size_t(y) * base.width() + x] = m[x] / 255.f;
+                bounds |= QRect(x, y, 1, 1);
+            }
+    }
+    if (!bounds.isEmpty()) {
+        QImage src = out.copy();
+        for (int y = bounds.top(); y <= bounds.bottom(); ++y) {
+            QRgb* o = reinterpret_cast<QRgb*>(src.scanLine(y));
+            for (int x = bounds.left(); x <= bounds.right(); ++x) {
+                const QPoint s(x - delta.x(), y - delta.y());
+                if (base.rect().contains(s))
+                    o[x] = reinterpret_cast<const QRgb*>(base.constScanLine(s.y()))[s.x()];
+            }
+        }
+        const QImage under = out.copy();
+        if (m_settings->caMoveColor > 0) {
+            // Color adaptation: heal (matches brightness/colour to the new surroundings).
+            RetouchOps::heal(out, under, src, mask, bounds);
+        } else {
+            for (int y = bounds.top(); y <= bounds.bottom(); ++y) {
+                QRgb* o = reinterpret_cast<QRgb*>(out.scanLine(y));
+                const QRgb* s = reinterpret_cast<const QRgb*>(src.constScanLine(y));
+                for (int x = bounds.left(); x <= bounds.right(); ++x) {
+                    const float m = mask[size_t(y) * base.width() + x];
+                    if (m <= 0)
+                        continue;
+                    auto mix = [m](int a, int b) { return int(std::lround(a * (1 - m) + b * m)); };
+                    o[x] = qRgba(mix(qRed(o[x]), qRed(s[x])), mix(qGreen(o[x]), qGreen(s[x])), mix(qBlue(o[x]), qBlue(s[x])),
+                                 mix(qAlpha(o[x]), qAlpha(s[x])));
+                }
+            }
+        }
+    }
+    QApplication::restoreOverrideCursor();
+    layer->image = out;
+    d->setSelection(moved, "Content-Aware Move", false);
+    d->refresh();
+    d->commit("Content-Aware Move");
+    updateView();
+}
+

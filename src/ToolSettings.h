@@ -122,6 +122,9 @@ struct ToolSettings {
     int mixerWet = 50, mixerLoad = 50, mixerMix = 50;
     bool mixerClean = true, mixerLoadEach = true;
     int patchMode = 0;           // 0 source, 1 destination
+    int caMoveMode = 0;          // content-aware move: 0 move, 1 extend
+    int caMoveStructure = 4;     // 1..7, how strictly the shape is kept
+    int caMoveColor = 3;         // 0..10 colour adaptation
     int redEyePupil = 50, redEyeDarken = 50;
     int pattern = 0;             // pattern stamp / fill
     bool patternAligned = true;

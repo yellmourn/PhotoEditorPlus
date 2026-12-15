@@ -3,6 +3,7 @@
 #include "Patterns.h"
 #include "dialogs/ColorPickerDialog.h"
 
+#include <algorithm>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -21,8 +22,8 @@ FillDialog::FillDialog(const QColor& fg, const QColor& bg, QWidget* parent) : QD
     setWindowTitle("Fill");
     QSettings s;
     m_contents = new QComboBox(this);
-    m_contents->addItems({"Foreground Color", "Background Color", "Color…", "Pattern", "History", "Black", "50% Gray", "White"});
-    m_contents->setCurrentIndex(s.value("fill/contents", 0).toInt());
+    m_contents->addItems({"Foreground Color", "Background Color", "Color…", "Pattern", "History", "Black", "50% Gray", "White", "Content-Aware"});
+    m_contents->setCurrentIndex(std::clamp(s.value("fill/contents", 0).toInt(), 0, m_contents->count() - 1));
     m_pattern = new QComboBox(this);
     m_pattern->setIconSize(QSize(24, 24));
     for (int i = 0; i < int(Patterns::all().size()); ++i)
@@ -33,10 +34,13 @@ FillDialog::FillDialog(const QColor& fg, const QColor& bg, QWidget* parent) : QD
     m_opacity->setSuffix("%");
     m_opacity->setValue(s.value("fill/opacity", 100).toInt());
     m_preserve = new QCheckBox("Preserve Transparency", this);
+    m_adapt = new QCheckBox("Color Adaptation", this);
+    m_adapt->setChecked(true);
 
     auto* form = new QFormLayout;
     form->addRow("Contents:", m_contents);
     form->addRow("Custom Pattern:", m_pattern);
+    form->addRow(m_adapt);
     form->addRow("Opacity:", m_opacity);
     form->addRow(m_preserve);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -51,7 +55,11 @@ FillDialog::FillDialog(const QColor& fg, const QColor& bg, QWidget* parent) : QD
     auto* lay = new QVBoxLayout(this);
     lay->addLayout(form);
     lay->addWidget(buttons);
-    auto update = [this] { m_pattern->setEnabled(m_contents->currentIndex() == Pattern); };
+    auto update = [this] {
+        m_pattern->setEnabled(m_contents->currentIndex() == Pattern);
+        m_adapt->setVisible(m_contents->currentIndex() == ContentAware);
+        m_preserve->setEnabled(m_contents->currentIndex() != ContentAware);
+    };
     connect(m_contents, &QComboBox::activated, this, [this](int i) {
         if (i == Color) {
             const QColor c = ColorPickerDialog::getColor(m_custom, this, "Choose a Fill Color");
@@ -67,6 +75,7 @@ FillDialog::Contents FillDialog::contents() const { return Contents(m_contents->
 int FillDialog::pattern() const { return m_pattern->currentIndex(); }
 int FillDialog::opacity() const { return m_opacity->value(); }
 bool FillDialog::preserveTransparency() const { return m_preserve->isChecked(); }
+bool FillDialog::colorAdaptation() const { return m_adapt->isChecked(); }
 
 QColor FillDialog::color() const
 {

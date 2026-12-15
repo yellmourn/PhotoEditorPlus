@@ -520,6 +520,7 @@ void MainWindow::createMenus()
     edit->addAction("Paste as &New Document", this, &MainWindow::pasteAsNewDocument);
     edit->addSeparator();
     docAction(edit->addAction("&Fill…", QKeySequence("Shift+F5"), this, &MainWindow::editFill));
+    docAction(edit->addAction("Content-Aware Fill…", this, [this] { contentAwareFillDialog(); }));
     QAction* clear = docAction(edit->addAction("Clear", this, [this] {
         if (auto* v = currentView()) {
             if (!v->document()->hasSelection())
@@ -559,6 +560,7 @@ void MainWindow::createMenus()
             prefs->addSeparator();
     }
     edit->addSeparator();
+    docAction(edit->addAction("Content-Aware Scale…", QKeySequence("Alt+Shift+Ctrl+C"), this, [this] { contentAwareScaleDialog(); }));
     docAction(edit->addAction("Puppet Warp", this, [this] { runFilter("puppetWarp", true); }))->setProperty("pepSelfRecord", true);
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
     QMenu* tr = edit->addMenu("Transfor&m");
@@ -1226,6 +1228,12 @@ void MainWindow::editFill()
     layer->image = before.copy();
     const double opacity = dlg.opacity() / 100.0;
     const auto kind = dlg.contents();
+    if (kind == FillDialog::ContentAware) {
+        layer->image = before;
+        if (contentAwareFillLayer(d, layer, opacity, dlg.colorAdaptation()))
+            d->commit("Content-Aware Fill");
+        return;
+    }
     if (kind == FillDialog::Pattern || kind == FillDialog::History) {
         QImage src(d->size(), QImage::Format_ARGB32_Premultiplied);
         src.fill(Qt::transparent);

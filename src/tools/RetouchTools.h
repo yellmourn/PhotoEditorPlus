@@ -35,6 +35,10 @@ public:
     QCursor cursor() const override { return Qt::CrossCursor; }
     bool isBusy() const override { return m_mode != Idle; }
 
+protected:
+    // Called when the selection was dragged by `delta` (document pixels).
+    virtual void applyDrag(const QPoint& delta);
+
 private:
     enum Mode { Idle, Drawing, Dragging };
     Mode m_mode = Idle;
@@ -42,3 +46,16 @@ private:
     QPointF m_start, m_current;
     SelectionMode m_selMode = SelectionMode::New;
 };
+
+// Content-Aware Move: select something (like the Lasso), then drag it somewhere else.
+// Move mode fills the place it came from with matching surroundings; Extend leaves it and
+// adds a copy. The moved piece is blended into its new place.
+class ContentAwareMoveTool : public PatchTool
+{
+public:
+    using PatchTool::PatchTool;
+
+protected:
+    void applyDrag(const QPoint& delta) override;
+};
+
