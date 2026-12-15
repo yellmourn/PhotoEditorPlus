@@ -63,6 +63,7 @@ private:
     Layer* layer() const;
     bool isMask() const;
     void beginNew(const QPointF& docPos, const QSizeF& box);
+    bool beginOnPath(const QPointF& docPos); // type on a path when clicked on one
     void relayout();
     void render();
     void edited();

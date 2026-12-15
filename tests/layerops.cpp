@@ -1275,6 +1275,45 @@ int main(int argc, char* argv[])
         delete doc;
     }
 
+    // Type on a path: the letters follow the curve; JSON keeps it.
+    {
+        TextData td;
+        CharStyle cs;
+        cs.size = 24;
+        cs.color = Qt::black;
+        td.typingStyle = cs;
+        td.normalize();
+        td.insert(0, "HELLO WORLD ALONG", cs);
+        td.onPath = true;
+        QPainterPath arc;
+        arc.moveTo(20, 150);
+        arc.cubicTo(60, 20, 240, 20, 280, 150);
+        td.path = arc;
+        td.pathStart = 10;
+        const TextRaster r = TextEngine::rasterize(td, 72);
+        CHECK(!r.image.isNull());
+        if (qEnvironmentVariableIsSet("PEP_DUMP"))
+            r.image.save("/tmp/pathtext.png");
+        // Ink near the top of the arch and near both ends, none in the middle below it.
+        auto inkNear = [&](int x, int y, int rad) {
+            for (int yy = y - rad; yy <= y + rad; ++yy)
+                for (int xx = x - rad; xx <= x + rad; ++xx) {
+                    const QPoint q = QPoint(xx, yy) - r.offset;
+                    if (r.image.rect().contains(q) && qAlpha(r.image.pixel(q)) > 100)
+                        return true;
+                }
+            return false;
+        };
+        CHECK(inkNear(70, 85, 18));
+        CHECK(!inkNear(150, 130, 15));
+        const TextData back = TextData::fromJson(td.toJson());
+        CHECK(back.onPath && std::abs(back.path.length() - arc.length()) < 0.5 && back.pathStart == 10);
+        TextLayout lay(td, 72);
+        const QLineF c = lay.caret(0);
+        CHECK(!c.isNull() && std::abs(c.p2().y() - c.p1().y()) > 5);
+        CHECK(lay.hitTest(c.center()) <= 1);
+    }
+
     // Content-aware fill and scale.
     {
         QImage img(160, 120, QImage::Format_ARGB32_Premultiplied);

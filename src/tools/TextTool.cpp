@@ -3,6 +3,8 @@
 #include "CanvasView.h"
 #include "Document.h"
 #include "Layer.h"
+#include "VectorPath.h"
+#include "tools/PathTools.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -158,6 +160,58 @@ void TextTool::pushUndo(bool typing)
         m_undo.erase(m_undo.begin());
     m_redo.clear();
     m_lastWasTyping = typing;
+}
+
+// ---------------------------------------------------------------- type on a path
+
+namespace {
+// Distance along `path` of its point nearest to `p`; returns the distance to it.
+double nearestOnPath(const QPainterPath& path, const QPointF& p, double* along)
+{
+    const double len = path.length();
+    if (len <= 0)
+        return 1e18;
+    const int n = std::clamp(int(len / 2), 64, 4000);
+    double best = 1e18, bestS = 0;
+    for (int i = 0; i <= n; ++i) {
+        const double s = len * i / n;
+        const double d = QLineF(path.pointAtPercent(path.percentAtLength(s)), p).length();
+        if (d < best) {
+            best = d;
+            bestS = s;
+        }
+    }
+    *along = bestS;
+    return best;
+}
+} // namespace
+
+bool TextTool::beginOnPath(const QPointF& docPos)
+{
+    Document* d = doc();
+    const PathEdit::Target t = PathEdit::current(d);
+    if (t.path.isEmpty())
+        return false;
+    const double tol = 6 / std::max(0.01, m_view->zoom());
+    for (int i = 0; i < int(t.path.subs.size()); ++i) {
+        QPainterPath sub = t.path.outline(i);
+        if (t.path.subs[size_t(i)].closed)
+            sub.closeSubpath();
+        double along = 0;
+        if (nearestOnPath(sub, docPos, &along) > tol)
+            continue;
+        beginNew(QPointF(0, 0), QSizeF());
+        m_data.vertical = false;
+        m_data.onPath = true;
+        m_data.path = sub;
+        m_data.pathStart = along;
+        m_data.transform = QTransform();
+        relayout();
+        render();
+        status("Type along the path. Ctrl+drag slides the text along it. Type > Flip Type on Path puts it on the other side.");
+        return true;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------- editing sessions
@@ -518,6 +572,10 @@ void TextTool::press(const ToolEvent& e)
             return;
         }
     }
+    if (!isMask() && beginOnPath(e.pos)) {
+        m_drag = Drag::None;
+        return;
+    }
     m_drag = Drag::Create;
     m_dragStart = m_dragCur = e.pos;
 }
@@ -539,6 +597,17 @@ void TextTool::move(const ToolEvent& e)
         }
         return;
     case Drag::Move: {
+        if (m_data.onPath) {
+            // Slide the start point along the path.
+            double along = 0;
+            nearestOnPath(m_data.transform.map(m_data.path), e.pos, &along);
+            const double len = m_data.path.length();
+            m_data.pathStart = m_data.pathFlip ? len - along : along;
+            m_changed = true;
+            relayout();
+            render();
+            return;
+        }
         const QPointF dlt = e.pos - m_dragStart;
         m_data.transform = m_xfBefore * QTransform::fromTranslate(dlt.x(), dlt.y());
         m_changed = true;
@@ -813,7 +882,16 @@ void TextTool::paintOverlay(QPainter& p)
     // Frame: a box with handles for paragraph text, a thin outline for point text.
     const QPolygonF frame = tv.map(QPolygonF(m_layout->frame()));
     p.setBrush(Qt::NoBrush);
-    if (m_data.boxText) {
+    if (m_data.onPath) {
+        // The path the type runs along.
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QPainterPath vp = tv.map(m_data.path);
+        p.setPen(QPen(QColor(0, 0, 0, 140), 3));
+        p.drawPath(vp);
+        p.setPen(QPen(QColor(90, 170, 255), 1));
+        p.drawPath(vp);
+        p.setRenderHint(QPainter::Antialiasing, false);
+    } else if (m_data.boxText) {
         p.setPen(QPen(QColor(40, 40, 40), 1));
         p.drawPolygon(frame);
         p.setPen(QPen(QColor(120, 120, 120), 1, Qt::DashLine));

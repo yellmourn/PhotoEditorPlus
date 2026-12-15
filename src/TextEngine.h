@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QLineF>
 #include <QPainterPath>
+#include <QPolygonF>
 #include <QRectF>
 #include <QString>
 #include <QTransform>
@@ -97,6 +98,11 @@ struct TextData {
     QTransform transform;            // text space -> document
     TextWarp warp;
     QPoint rasterOffset;             // where the layer pixels were put by the last render
+    // Type on a path: the text runs along `path` (text space), starting `pathStart` pixels along it.
+    bool onPath = false;
+    QPainterPath path;
+    double pathStart = 0;
+    bool pathFlip = false;           // on the other side of the path, running the other way
 
     int paragraphCount() const { return int(text.count('\n')) + 1; }
     int paragraphAt(int pos) const;
@@ -149,6 +155,21 @@ private:
     };
     void layoutHorizontal();
     void layoutVertical();
+    void layoutPath();
+    struct PChar {
+        int pos;
+        double x0, x1;   // along the path (pixels from its start)
+        double shift;    // baseline shift (up)
+        QFont font;
+        QColor color;
+        QChar ch;
+        bool outline;
+    };
+    // Point and direction (degrees, painter rotation) at distance s along the path.
+    bool pathPose(double s, QPointF* pt, double* rot, bool clampEnds) const;
+    QPolygonF charQuad(const PChar& c) const;
+    std::vector<PChar> m_pchars;
+    double m_pathLen = 0, m_pathAscent = 0, m_pathDescent = 0, m_pathEnd = 0;
 
     const TextData& m_data;
     double m_dpi;

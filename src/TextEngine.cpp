@@ -374,6 +374,18 @@ QJsonObject TextData::toJson() const
     o["xf"] = QJsonArray{transform.m11(), transform.m12(), transform.m13(), transform.m21(), transform.m22(),
                          transform.m23(), transform.m31(), transform.m32(), transform.m33()};
     o["warp"] = QJsonArray{int(warp.style), warp.vertical, warp.bend, warp.hDistort, warp.vDistort};
+    if (onPath) {
+        QJsonArray pe;
+        for (int i = 0; i < path.elementCount(); ++i) {
+            const QPainterPath::Element e = path.elementAt(i);
+            pe.append(int(e.type));
+            pe.append(e.x);
+            pe.append(e.y);
+        }
+        o["path"] = pe;
+        o["pathStart"] = pathStart;
+        o["pathFlip"] = pathFlip;
+    }
     o["rx"] = rasterOffset.x();
     o["ry"] = rasterOffset.y();
     return o;
@@ -402,6 +414,28 @@ TextData TextData::fromJson(const QJsonObject& o)
     if (w.size() == 5)
         d.warp = {WarpStyle(std::clamp(w[0].toInt(), 0, 15)), w[1].toBool(), w[2].toInt(), w[3].toInt(), w[4].toInt()};
     d.rasterOffset = QPoint(o["rx"].toInt(), o["ry"].toInt());
+    if (o.contains("path")) {
+        const QJsonArray pe = o["path"].toArray();
+        QPainterPath pp;
+        for (int i = 0; i + 2 < pe.size(); i += 3) {
+            const int t = pe[i].toInt();
+            const QPointF pt(pe[i + 1].toDouble(), pe[i + 2].toDouble());
+            if (t == QPainterPath::MoveToElement)
+                pp.moveTo(pt);
+            else if (t == QPainterPath::LineToElement)
+                pp.lineTo(pt);
+            else if (t == QPainterPath::CurveToElement && i + 8 < pe.size()) {
+                const QPointF c2(pe[i + 4].toDouble(), pe[i + 5].toDouble());
+                const QPointF e(pe[i + 7].toDouble(), pe[i + 8].toDouble());
+                pp.cubicTo(pt, c2, e);
+                i += 6;
+            }
+        }
+        d.path = pp;
+        d.onPath = !pp.isEmpty();
+        d.pathStart = o["pathStart"].toDouble();
+        d.pathFlip = o["pathFlip"].toBool();
+    }
     d.normalize();
     return d;
 }
@@ -411,10 +445,115 @@ TextData TextData::fromJson(const QJsonObject& o)
 TextLayout::TextLayout(const TextData& data, double dpi)
     : m_data(data), m_dpi(dpi > 1 ? dpi : 72.0), m_device(TextEngine::makeDevice(QSize(4, 4), m_dpi))
 {
-    if (m_data.vertical)
+    if (m_data.onPath)
+        layoutPath();
+    else if (m_data.vertical)
         layoutVertical();
     else
         layoutHorizontal();
+}
+
+void TextLayout::layoutPath()
+{
+    layoutHorizontal();
+    m_pathLen = m_data.path.length();
+    double xBase = 0;
+    double asc = 0, desc = 0;
+    for (QTextBlock b = m_doc->begin(); b.isValid(); b = b.next()) {
+        QTextLayout* tl = b.layout();
+        if (!tl)
+            continue;
+        double blockW = 0;
+        for (int li = 0; li < tl->lineCount(); ++li) {
+            const QTextLine line = tl->lineAt(li);
+            for (int i = line.textStart(); i < line.textStart() + line.textLength(); ++i) {
+                const int pos = b.position() + i;
+                if (pos >= int(m_data.text.size()))
+                    break;
+                const CharStyle st = m_data.styleAt(pos + 1);
+                PChar c;
+                c.pos = pos;
+                c.x0 = xBase + line.cursorToX(i);
+                c.x1 = xBase + line.cursorToX(i + 1);
+                if (c.x1 < c.x0)
+                    std::swap(c.x0, c.x1);
+                c.shift = pointsToPixels(st.baselineShift);
+                c.font = fontFor(st);
+                c.color = st.color;
+                c.ch = m_data.text.at(pos);
+                c.outline = st.fauxBold;
+                const QFontMetricsF fm(c.font, &m_device);
+                asc = std::max(asc, fm.ascent());
+                desc = std::max(desc, fm.descent());
+                m_pchars.push_back(c);
+            }
+            blockW = std::max(blockW, line.naturalTextWidth());
+        }
+        // A new paragraph continues after a space's width.
+        xBase += blockW + (b.next().isValid() ? QFontMetricsF(fontFor(m_data.styleAt(b.position() + 1)), &m_device).horizontalAdvance(' ') : 0);
+        if (b.next().isValid()) {
+            // The paragraph break itself, so the caret can sit there.
+            PChar brk{b.position() + b.length() - 1, xBase - 1, xBase, 0, QFont(), QColor(), QChar('\n'), false};
+            m_pchars.push_back(brk);
+        }
+    }
+    if (asc <= 0) {
+        const QFontMetricsF fm(fontFor(m_data.styleAt(0)), &m_device);
+        asc = fm.ascent();
+        desc = fm.descent();
+    }
+    m_pathAscent = asc;
+    m_pathDescent = desc;
+    // Alignment around the start point.
+    double shift = m_data.pathStart;
+    switch (m_data.para(0).align) {
+    case 1: case 4: shift -= xBase / 2; break;
+    case 2: case 5: shift -= xBase; break;
+    default: break;
+    }
+    for (PChar& c : m_pchars) {
+        c.x0 += shift;
+        c.x1 += shift;
+    }
+    m_pathEnd = shift + xBase;
+}
+
+bool TextLayout::pathPose(double s, QPointF* pt, double* rot, bool clampEnds) const
+{
+    if (m_pathLen <= 0)
+        return false;
+    const QPainterPath& P = m_data.path;
+    const bool closed = P.elementCount() > 1 &&
+                        QLineF(QPointF(P.elementAt(0)), QPointF(P.elementAt(P.elementCount() - 1))).length() < 0.01;
+    if (m_data.pathFlip)
+        s = m_pathLen - s;
+    if (closed) {
+        s = std::fmod(s, m_pathLen);
+        if (s < 0)
+            s += m_pathLen;
+    } else if (s < 0 || s > m_pathLen) {
+        if (!clampEnds)
+            return false;
+        s = std::clamp(s, 0.0, m_pathLen);
+    }
+    const double t = P.percentAtLength(s);
+    *pt = P.pointAtPercent(t);
+    *rot = -P.angleAtPercent(t) + (m_data.pathFlip ? 180.0 : 0.0);
+    return true;
+}
+
+QPolygonF TextLayout::charQuad(const PChar& c) const
+{
+    QPointF pt;
+    double rot = 0;
+    const double mid = (c.x0 + c.x1) / 2;
+    if (!pathPose(mid, &pt, &rot, true))
+        return {};
+    QTransform t;
+    t.translate(pt.x(), pt.y());
+    t.rotate(rot);
+    const double hw = (c.x1 - c.x0) / 2;
+    return t.map(QPolygonF(QRectF(-hw, -m_pathAscent - c.shift, hw * 2, m_pathAscent + m_pathDescent)));
 }
 
 TextLayout::~TextLayout() = default;
@@ -617,6 +756,20 @@ void TextLayout::layoutVertical()
 
 QRectF TextLayout::frame() const
 {
+    if (m_data.onPath) {
+        QRectF r;
+        for (const PChar& c : m_pchars) {
+            const QRectF q = charQuad(c).boundingRect();
+            r = r.isNull() ? q : r.united(q);
+        }
+        if (r.isNull()) {
+            QPointF pt;
+            double rot;
+            if (pathPose(m_data.pathStart, &pt, &rot, true))
+                r = QRectF(pt - QPointF(2, m_pathAscent), QSizeF(4, m_pathAscent + m_pathDescent));
+        }
+        return r;
+    }
     if (m_data.boxText)
         return QRectF(QPointF(0, 0), m_data.box);
     if (m_data.vertical)
@@ -631,6 +784,8 @@ QRectF TextLayout::paintBounds() const
         maxSize = std::max(maxSize, r.style.size * std::max(r.style.vScale, r.style.hScale) / 100.0 +
                                         std::abs(r.style.baselineShift));
     const double m = pointsToPixels(maxSize) * 0.5 + 2;
+    if (m_data.onPath)
+        return frame().adjusted(-m, -m, m, m);
     if (m_data.boxText)
         return frame().adjusted(-2, -2, 2, 2);
     return frame().adjusted(-m, -m, m, m);
@@ -639,6 +794,24 @@ QRectF TextLayout::paintBounds() const
 QLineF TextLayout::caret(int pos) const
 {
     pos = std::clamp(pos, 0, int(m_data.text.size()));
+    if (m_data.onPath) {
+        double s = m_pathEnd;
+        for (const PChar& c : m_pchars)
+            if (c.pos == pos) {
+                s = c.x0;
+                break;
+            }
+        if (m_pchars.empty())
+            s = m_pathEnd;
+        QPointF pt;
+        double rot = 0;
+        if (!pathPose(s, &pt, &rot, true))
+            return QLineF();
+        QTransform t;
+        t.translate(pt.x(), pt.y());
+        t.rotate(rot);
+        return QLineF(t.map(QPointF(0, -m_pathAscent)), t.map(QPointF(0, m_pathDescent)));
+    }
     if (m_data.vertical) {
         for (const VChar& v : m_vchars)
             if (v.pos == pos) {
@@ -663,6 +836,24 @@ QLineF TextLayout::caret(int pos) const
 
 int TextLayout::hitTest(const QPointF& p) const
 {
+    if (m_data.onPath) {
+        int best = int(m_data.text.size());
+        double bestD = 1e18;
+        for (const PChar& c : m_pchars) {
+            const QPolygonF q = charQuad(c);
+            if (q.isEmpty())
+                continue;
+            const QPointF ctr = q.boundingRect().center();
+            const double d = QLineF(ctr, p).length();
+            if (d < bestD) {
+                bestD = d;
+                // Which half: compare with the left and right edge midpoints.
+                const QPointF left = (q[0] + q[3]) / 2, right = (q[1] + q[2]) / 2;
+                best = QLineF(p, left).length() <= QLineF(p, right).length() ? c.pos : c.pos + 1;
+            }
+        }
+        return std::clamp(best, 0, int(m_data.text.size()));
+    }
     if (m_data.vertical) {
         int best = 0;
         double bestD = 1e18;
@@ -696,6 +887,16 @@ QPainterPath TextLayout::selection(int from, int to) const
         std::swap(from, to);
     if (from == to)
         return path;
+    if (m_data.onPath) {
+        for (const PChar& c : m_pchars)
+            if (c.pos >= from && c.pos < to) {
+                const QPolygonF q = charQuad(c);
+                if (!q.isEmpty())
+                    path.addPolygon(q);
+            }
+        path.setFillRule(Qt::WindingFill);
+        return path.simplified();
+    }
     if (m_data.vertical) {
         for (const VChar& v : m_vchars)
             if (v.pos >= from && v.pos < to && !v.ch.isNull())
@@ -725,6 +926,8 @@ QPainterPath TextLayout::selection(int from, int to) const
 
 int TextLayout::lineStart(int pos) const
 {
+    if (m_data.onPath)
+        return 0;
     if (m_data.vertical) {
         double x = 0;
         for (const VChar& v : m_vchars)
@@ -745,6 +948,8 @@ int TextLayout::lineStart(int pos) const
 
 int TextLayout::lineEnd(int pos) const
 {
+    if (m_data.onPath)
+        return int(m_data.text.size());
     if (m_data.vertical) {
         double x = 0;
         for (const VChar& v : m_vchars)
@@ -771,6 +976,8 @@ int TextLayout::lineEnd(int pos) const
 
 int TextLayout::moveVertical(int pos, int lines) const
 {
+    if (m_data.onPath)
+        return lines < 0 ? 0 : int(m_data.text.size());
     const QLineF c = caret(pos);
     if (c.isNull())
         return pos;
@@ -796,9 +1003,34 @@ int TextLayout::moveVertical(int pos, int lines) const
 void TextLayout::paint(QPainter& p) const
 {
     p.save();
-    if (m_data.boxText)
+    if (m_data.boxText && !m_data.onPath)
         p.setClipRect(QRectF(QPointF(0, 0), m_data.box).adjusted(-1, -1, 1, 1), Qt::IntersectClip);
-    if (m_data.vertical) {
+    if (m_data.onPath) {
+        for (const PChar& c : m_pchars) {
+            if (c.ch.isNull() || c.ch == '\n' || c.ch.isSpace())
+                continue;
+            QPointF pt;
+            double rot = 0;
+            if (!pathPose((c.x0 + c.x1) / 2, &pt, &rot, false))
+                continue; // runs off the end of an open path
+            p.save();
+            p.translate(pt);
+            p.rotate(rot);
+            const QPointF at(-(c.x1 - c.x0) / 2, -c.shift);
+            if (c.outline) {
+                QPainterPath gp;
+                gp.addText(at, c.font, QString(c.ch));
+                p.setPen(QPen(c.color, std::max(0.5, c.font.pointSizeF() * m_dpi / 72.0 * 0.035)));
+                p.setBrush(c.color);
+                p.drawPath(gp);
+            } else {
+                p.setFont(c.font);
+                p.setPen(c.color);
+                p.drawText(at, QString(c.ch));
+            }
+            p.restore();
+        }
+    } else if (m_data.vertical) {
         for (const VChar& v : m_vchars) {
             if (v.ch.isNull() || v.ch == '\n')
                 continue;
@@ -1001,7 +1233,7 @@ TextRaster rasterize(const TextData& data, double dpi)
     const QRectF tb = L.paintBounds();
     if (tb.isEmpty())
         return r;
-    if (data.warp.style == WarpStyle::None || (data.warp.bend == 0 && data.warp.hDistort == 0 && data.warp.vDistort == 0)) {
+    if (data.onPath || data.warp.style == WarpStyle::None || (data.warp.bend == 0 && data.warp.hDistort == 0 && data.warp.vDistort == 0)) {
         const QRect ir = data.transform.mapRect(tb).toAlignedRect().adjusted(-1, -1, 1, 1);
         if (ir.width() > 30000 || ir.height() > 30000)
             return r;

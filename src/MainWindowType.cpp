@@ -253,6 +253,20 @@ void MainWindow::createTypeMenu(QMenuBar* mb)
     type->addSeparator();
     m_typeConvertAction = type->addAction("Convert to Paragraph Text", this, &MainWindow::convertTypeKind);
     type->addAction("Warp Text…", this, &MainWindow::warpText);
+    type->addAction("Flip Type on Path", this, [this] {
+        if (TextTool* t = editingTextTool())
+            t->commit();
+        Layer* l = activeTypeLayer();
+        CanvasView* view = currentView();
+        if (!l || !view || !l->text || !l->text->onPath) {
+            statusBar()->showMessage("Select a type layer that runs along a path.", 4000);
+            return;
+        }
+        TextTool::modifyLayer(view->document(), l, [](TextData& d) {
+            d.pathFlip = !d.pathFlip;
+            d.pathStart = d.path.length() - d.pathStart;
+        }, "Flip Type on Path");
+    });
     type->addSeparator();
     type->addAction("Rasterize Type Layer", this, &MainWindow::rasterizeType);
     connect(type, &QMenu::aboutToShow, this, [this] { refreshTypeUi(); });
