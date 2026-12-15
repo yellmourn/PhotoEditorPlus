@@ -22,6 +22,7 @@ struct Prefs {
     // Tools
     bool useShiftForToolSwitch = true;
     bool overscroll = false;
+    int tabletDriver = 0;           // 0 Windows Ink, 1 Wintab (older tablet drivers); needs a restart
     // History & cache / performance
     int historyStates = 50;
     int memoryPercent = 70;         // of installed RAM the app may use

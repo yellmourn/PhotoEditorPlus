@@ -64,6 +64,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     f = addPage("Tools");
     addCheck(f, "Use Shift key for tool switch", &Prefs::useShiftForToolSwitch);
     addCheck(f, "Overscroll (scroll the image past its edges)", &Prefs::overscroll);
+    addCombo(f, "Pen tablet driver:", {"Windows Ink (recommended)", "Wintab (older tablet drivers)"}, &Prefs::tabletDriver);
+    f->addRow(new QLabel("<i>Pick Wintab if pen pressure does not work with your tablet. Takes effect the next time the app starts.</i>", this));
 
     f = addPage("File Handling");
     addCheck(f, "Use lower case file extensions", &Prefs::lowerCaseExtension);
