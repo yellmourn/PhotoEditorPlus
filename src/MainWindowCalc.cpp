@@ -111,6 +111,11 @@ void MainWindow::createCalcActions(QMenu* image)
 {
     m_docActions << image->addAction("Apply Image…", this, [this] { applyImageDialog(); });
     m_docActions << image->addAction("Calculations…", this, [this] { calculationsDialog(); });
+    {
+        QMenu* vars = image->addMenu("Variables");
+        m_docActions << vars->addAction("Data Sets…", this, [this] { variablesDialog(); });
+        m_docActions << vars->menuAction();
+    }
 }
 
 // Target of Apply Image / Match Color: the active pixel layer, made to cover the whole canvas.

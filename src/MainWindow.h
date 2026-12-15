@@ -87,6 +87,19 @@ private:
     void pasteAsNewDocument();
     void pasteSpecial(int kind);
     void perspectiveWarp();
+    // Photo workflow (MainWindowPhoto.cpp)
+    void autoAlignLayers();
+    void autoBlendLayers();
+    void photomerge();
+    void mergeToHdr();
+    void loadFilesIntoStack(bool focusStack = false);
+    void stackMode(int mode);
+    // Automation (MainWindowAutomate.cpp)
+    void contactSheet();
+    void imageProcessor();
+    void runScriptFile(const QString& path);
+    void variablesDialog();
+    QMenu* m_scriptsMenu = nullptr;
     void annotationAction(const QString& what); // options-bar buttons of the ruler/count/note/sampler tools
     void annotationsUpdated();                  // refresh Info samplers, Notes and Measurement Log
     void showPanelByName(const QString& name);

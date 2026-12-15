@@ -49,6 +49,7 @@
 #include <QPainterPath>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include "PhotoMerge.h"
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { QTextStream(stdout) << "FAIL line " << __LINE__ << ": " #cond "\n"; ++failures; } } while (0)
@@ -1054,7 +1055,7 @@ int main(int argc, char* argv[])
                 continue;
             QImage w = img.copy();
             t.start();
-            Filters::run(def.id, w, def.id == "offset" ? QJsonObject{{"h", 5}} : def.id == "lensCorrection" ? QJsonObject{{"distortion", 40}} : QJsonObject{}, c);
+            Filters::run(def.id, w, def.id == "offset" ? QJsonObject{{"h", 5}} : def.id == "lensCorrection" ? QJsonObject{{"distortion", 40}} : def.id == "cameraRaw" ? QJsonObject{{"exposure", 0.5}, {"clarity", 30}} : QJsonObject{}, c);
             if (t.elapsed() > 2000)
                 QTextStream(stdout) << "slow filter " << def.id << " " << t.elapsed() << " ms\n";
             CHECK(w.size() == img.size());
@@ -1630,6 +1631,45 @@ int main(int argc, char* argv[])
         CHECK(narrow.size() == QSize(120, 100));
         const QImage wide = ContentAware::scale(img, QSize(220, 120));
         CHECK(wide.size() == QSize(220, 120));
+    }
+
+    {
+        // Photo merge: alignment finds a known shift, panorama overlap, stacks and fusion run.
+        QImage base(240, 180, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < base.height(); ++y)
+            for (int x = 0; x < base.width(); ++x) {
+                const int v = int(128 + 60 * std::sin(x * 0.11) * std::cos(y * 0.07) + 40 * std::sin((x + 2 * y) * 0.031));
+                base.setPixel(x, y, qRgb(qBound(0, v, 255), qBound(0, 255 - v, 255), qBound(0, (v * 3) % 256, 255)));
+            }
+        QImage moved(base.size(), base.format());
+        moved.fill(Qt::black);
+        {
+            QPainter p(&moved);
+            p.drawImage(6, -4, base);
+        }
+        const PhotoMerge::Alignment a = PhotoMerge::alignStack(base, moved, false);
+        CHECK(std::abs(a.shift.x() + 6) < 1.5 && std::abs(a.shift.y() - 4) < 1.5);
+        if (std::abs(a.shift.x() + 6) >= 1.5 || std::abs(a.shift.y() - 4) >= 1.5)
+            QTextStream(stdout) << "alignStack shift " << a.shift.x() << "," << a.shift.y() << "\n";
+        QPoint off;
+        const QImage right = base.copy(100, 10, 140, 160);
+        const bool found = PhotoMerge::findOverlap(base.copy(0, 0, 160, 170), right, &off);
+        CHECK(found && std::abs(off.x() - 100) <= 2 && std::abs(off.y() - 10) <= 2);
+        if (!found || std::abs(off.x() - 100) > 2 || std::abs(off.y() - 10) > 2)
+            QTextStream(stdout) << "findOverlap " << found << " " << off.x() << "," << off.y() << "\n";
+        QImage dark = base.copy(), bright = base.copy();
+        {
+            QPainter p(&dark);
+            p.fillRect(dark.rect(), QColor(0, 0, 0, 140));
+            QPainter q(&bright);
+            q.fillRect(bright.rect(), QColor(255, 255, 255, 140));
+        }
+        const QImage fused = PhotoMerge::fuseExposures({dark, base, bright});
+        CHECK(fused.size() == base.size());
+        const auto fm = PhotoMerge::focusMasks({base, dark});
+        CHECK(fm.size() == 2 && fm[0].size() == base.size());
+        const QImage med = PhotoMerge::stack({dark, base, bright}, PhotoMerge::StackMode::Median);
+        CHECK(med.size() == base.size() && qAbs(qRed(med.pixel(50, 50)) - qRed(base.pixel(50, 50))) <= 2);
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

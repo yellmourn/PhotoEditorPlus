@@ -471,6 +471,20 @@ void MainWindow::createMenus()
     file->addSeparator();
     QMenu* automate = file->addMenu("A&utomate");
     automate->addAction("&Batch…", this, &MainWindow::batchDialog);
+    automate->addSeparator();
+    automate->addAction("Contact Sheet…", this, [this] { contactSheet(); });
+    automate->addAction("Photomerge…", this, [this] { photomerge(); });
+    automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
+    QMenu* scripts = file->addMenu("Scr&ipts");
+    scripts->addAction("Image Processor…", this, [this] { imageProcessor(); });
+    scripts->addSeparator();
+    scripts->addAction("Load Files into Stack…", this, [this] { loadFilesIntoStack(); });
+    scripts->addAction("Load Multiple Images into a Stack (focus stack)…", this, [this] { loadFilesIntoStack(true); });
+    scripts->addSeparator();
+    docAction(scripts->addAction("Export Layers to Files…", this, [this] { exportToFiles(2); }));
+    scripts->addSeparator();
+    scripts->addAction("Browse… (run a script file)", this, [this] { runScriptFile(QString()); });
+    m_scriptsMenu = scripts;
     file->addSeparator();
     createPrintMenu(file);
     file->addSeparator();
@@ -569,6 +583,8 @@ void MainWindow::createMenus()
     }
     edit->addSeparator();
     docAction(edit->addAction("Content-Aware Scale…", QKeySequence("Alt+Shift+Ctrl+C"), this, [this] { contentAwareScaleDialog(); }));
+    docAction(edit->addAction("Auto-Align Layers…", this, [this] { autoAlignLayers(); }));
+    docAction(edit->addAction("Auto-Blend Layers…", this, [this] { autoBlendLayers(); }));
     docAction(edit->addAction("Puppet Warp", this, [this] { startPuppetWarp(); }))->setProperty("pepSelfRecord", true);
     docAction(edit->addAction("Perspective Warp", this, [this] { perspectiveWarp(); }));
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
@@ -645,6 +661,17 @@ void MainWindow::createMenus()
     docAction(rotation->addAction("180°", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), 180); } }));
     docAction(rotation->addAction("90° Clockwise", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), 90); } }));
     docAction(rotation->addAction("90° Counter Clockwise", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), -90); } }));
+    docAction(rotation->addAction("Arbitrary…", this, [this] {
+        CanvasView* v = currentView();
+        if (!v)
+            return;
+        bool ok = false;
+        const double a = QInputDialog::getDouble(this, "Rotate Canvas", "Angle (° clockwise; negative = counter-clockwise):", 0, -359.99, 359.99, 2, &ok);
+        if (ok && a != 0) {
+            v->finishTool();
+            ImageOps::rotateCanvasArbitrary(v->document(), a, false, m_settings.background);
+        }
+    }));
     rotation->addSeparator();
     docAction(rotation->addAction("Flip Canvas Horizontal", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::flipCanvas(v->document(), true); } }));
     docAction(rotation->addAction("Flip Canvas Vertical", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::flipCanvas(v->document(), false); } }));

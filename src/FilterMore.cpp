@@ -622,6 +622,123 @@ void addMoreFilters(std::vector<Def>& v)
             }, 0);
         }, "Alt+Shift+Ctrl+A");
 
+    // ================================================================ Camera Raw Filter (top of the menu)
+    add("Top", "cameraRaw", "Camera Raw Filter…",
+        {P("temp", "Temperature", -100, 100, 0), P("tint", "Tint", -100, 100, 0), P("exposure", "Exposure", -5, 5, 0, "", 2),
+         P("contrast", "Contrast", -100, 100, 0), P("highlights", "Highlights", -100, 100, 0), P("shadows", "Shadows", -100, 100, 0),
+         P("whites", "Whites", -100, 100, 0), P("blacks", "Blacks", -100, 100, 0), P("texture", "Texture", -100, 100, 0),
+         P("clarity", "Clarity", -100, 100, 0), P("dehaze", "Dehaze", -100, 100, 0), P("vibrance", "Vibrance", -100, 100, 0),
+         P("saturation", "Saturation", -100, 100, 0), P("sharpen", "Sharpening", 0, 150, 0), P("noise", "Noise Reduction", 0, 100, 0),
+         P("vignette", "Vignette", -100, 100, 0), P("grain", "Grain", 0, 100, 0), S()},
+        [](QImage& img, const QJsonObject& p, const Context& c) {
+            const double temp = num(p, "temp") / 100.0, tint = num(p, "tint") / 100.0;
+            const double expo = std::pow(2.0, num(p, "exposure"));
+            const double contrast = num(p, "contrast") / 100.0, hi = num(p, "highlights") / 100.0, sh = num(p, "shadows") / 100.0;
+            const double wh = num(p, "whites") / 100.0, bl = num(p, "blacks") / 100.0;
+            const double vib = num(p, "vibrance") / 100.0, sat = num(p, "saturation") / 100.0;
+            const double clarity = num(p, "clarity") / 100.0, texture = num(p, "texture") / 100.0, dehaze = num(p, "dehaze") / 100.0;
+            // Noise reduction first, so later sharpening doesn't boost the noise.
+            if (num(p, "noise") > 0) {
+                FImg f = toF(img);
+                FImg b = f;
+                blurF(b, num(p, "noise") / 40.0 + 0.3);
+                const float k = float(num(p, "noise") / 100.0);
+                for (size_t i = 0; i < f.d.size(); ++i)
+                    f.d[i] = f.d[i] * (1 - k) + b.d[i] * k;
+                fromF(f, img);
+            }
+            // Local contrast (clarity = large radius, texture = small radius) from a blurred copy.
+            std::vector<float> baseLum, broad, fine;
+            const bool local = clarity != 0 || texture != 0 || dehaze != 0;
+            if (local) {
+                baseLum = heights(img);
+                FImg l;
+                l.w = img.width();
+                l.h = img.height();
+                l.d.resize(size_t(l.w) * l.h * 4);
+                for (size_t i = 0; i < baseLum.size(); ++i)
+                    l.d[i * 4] = l.d[i * 4 + 1] = l.d[i * 4 + 2] = baseLum[i], l.d[i * 4 + 3] = 1;
+                FImg a = l, b = l;
+                blurF(a, std::max(4.0, std::min(l.w, l.h) / 60.0));
+                blurF(b, 2.0);
+                broad.resize(baseLum.size());
+                fine.resize(baseLum.size());
+                for (size_t i = 0; i < baseLum.size(); ++i) {
+                    broad[i] = a.d[i * 4];
+                    fine[i] = b.d[i * 4];
+                }
+            }
+            // Dehaze: estimate the haze as the darkest channel, nearby.
+            float airlight = 1.f;
+            perPixel(img, [&](float& r, float& g, float& b, int x, int y) {
+                const size_t i = size_t(y) * img.width() + x;
+                // White balance: temperature warms (more red, less blue), tint adds magenta.
+                r *= float(1 + temp * 0.25 + tint * 0.08);
+                g *= float(1 - tint * 0.18);
+                b *= float(1 - temp * 0.25 + tint * 0.08);
+                r *= float(expo); g *= float(expo); b *= float(expo);
+                float L = lumf(r, g, b);
+                if (local) {
+                    const float detailBroad = baseLum[i] - broad[i], detailFine = baseLum[i] - fine[i];
+                    const float add = float(clarity * 0.8) * detailBroad + float(texture * 1.5) * detailFine;
+                    r += add; g += add; b += add;
+                    if (dehaze != 0) {
+                        const float dark = std::min({r, g, b});
+                        const float t = std::clamp(1.f - float(dehaze) * 0.85f * dark, 0.15f, 1.6f);
+                        r = (r - airlight * (1 - t)) / t * 0.5f + r * 0.5f;
+                        g = (g - airlight * (1 - t)) / t * 0.5f + g * 0.5f;
+                        b = (b - airlight * (1 - t)) / t * 0.5f + b * 0.5f;
+                    }
+                    L = lumf(r, g, b);
+                }
+                // Tone: highlights/shadows act on their ranges, whites/blacks on the ends, contrast around the middle.
+                auto tone = [&](float v) {
+                    float o = v;
+                    o += float(hi) * 0.35f * std::max(0.f, v - 0.5f) * 2 * (1 - v) * 2;
+                    o += float(sh) * 0.35f * std::max(0.f, 0.5f - v) * 2 * v * 2;
+                    o += float(wh) * 0.25f * v * v;
+                    o += float(bl) * 0.25f * (1 - v) * (1 - v);
+                    o = 0.5f + (o - 0.5f) * float(1 + contrast * 0.7);
+                    return o;
+                };
+                if (L > 1e-5f) {
+                    const float nl = tone(std::clamp(L, 0.f, 1.5f));
+                    const float k = nl / L;
+                    r *= k; g *= k; b *= k;
+                    L = nl;
+                }
+                // Vibrance boosts dull colours more than strong ones; saturation boosts all.
+                const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
+                const float s = mx > 1e-5f ? (mx - mn) / mx : 0.f;
+                const float boost = float(1 + sat + vib * (1 - s) * 1.2);
+                r = L + (r - L) * boost;
+                g = L + (g - L) * boost;
+                b = L + (b - L) * boost;
+                r = std::clamp(r, 0.f, 1.f); g = std::clamp(g, 0.f, 1.f); b = std::clamp(b, 0.f, 1.f);
+            });
+            if (num(p, "sharpen") > 0)
+                unsharp(img, num(p, "sharpen") / 100.0, 1.0, 2);
+            const double vig = num(p, "vignette") / 100.0;
+            const double grain = num(p, "grain") / 100.0;
+            if (vig != 0 || grain > 0) {
+                const double cx = c.docSize.width() / 2.0 - c.offset.x(), cy = c.docSize.height() / 2.0 - c.offset.y();
+                const double rr = std::hypot(c.docSize.width() / 2.0, c.docSize.height() / 2.0);
+                const quint32 seed = seedOf(p);
+                perPixel(img, [&](float& r, float& g, float& b, int x, int y) {
+                    if (vig != 0) {
+                        const double d = std::hypot(x - cx, y - cy) / rr;
+                        const float k = float(1 + vig * 0.8 * smoothstep(0.35, 1.0, d));
+                        r = std::clamp(r * k, 0.f, 1.f); g = std::clamp(g * k, 0.f, 1.f); b = std::clamp(b * k, 0.f, 1.f);
+                    }
+                    if (grain > 0) {
+                        Rng rng(seed, x + c.offset.x(), y + c.offset.y());
+                        const float n = rng.gauss() * float(grain) * 0.12f;
+                        r = std::clamp(r + n, 0.f, 1.f); g = std::clamp(g + n, 0.f, 1.f); b = std::clamp(b + n, 0.f, 1.f);
+                    }
+                });
+            }
+        }, "Shift+Ctrl+A");
+
     // ================================================================ Render
     add("Render", "lightingEffects", "Lighting Effects…",
         {C("light", "Light Type", {"Spot", "Point", "Infinite"}), P("lx", "Light X", 0, 100, 35, " %"), P("ly", "Light Y", 0, 100, 30, " %"),

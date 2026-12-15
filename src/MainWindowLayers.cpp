@@ -544,6 +544,15 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     doc(smart->addAction("Export Contents…", this, [this] { smartObjectAction(3); }));
     doc(smart->addAction("Reset Transform", this, [this] { smartObjectAction(4); }));
     smart->addSeparator();
+    {
+        // Stack Mode: combines the selected layers pixel by pixel into a new layer.
+        QMenu* modes = smart->addMenu("Stack Mode");
+        const QStringList names = {"Mean", "Median", "Minimum", "Maximum", "Range", "Summation", "Variance",
+                                   "Standard Deviation", "Midrange", "Entropy", "Skewness", "Kurtosis"};
+        for (int i = 0; i < names.size(); ++i)
+            doc(modes->addAction(names[i], this, [this, i] { stackMode(i); }));
+    }
+    smart->addSeparator();
     doc(smart->addAction("Rasterize", this, [this] { rasterizeLayer(2); }));
     layer->insertMenu(rasterize->menuAction(), smart);
 
