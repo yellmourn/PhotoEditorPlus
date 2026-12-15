@@ -45,7 +45,10 @@ struct Def {
 };
 
 const std::vector<Def>& all();
-const Def* find(const QString& id);
+const Def* find(const QString& id);       // also finds external (.8bf plug-in) filters
+// Filters from plug-ins (ids "8bf:..."). Call once at start-up, before the Filter menu is built.
+void registerExternal(std::vector<Def> defs);
+const std::vector<Def>& external();
 QStringList menus();         // submenu order
 QJsonObject defaults(const Def& d);
 

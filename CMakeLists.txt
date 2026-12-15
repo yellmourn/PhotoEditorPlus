@@ -33,6 +33,14 @@ else()
     target_compile_options(PhotoEditorPlus PRIVATE -Wall -Wextra)
 endif()
 
+# Helper that runs .8bf filter plug-ins in their own process (Windows only, no Qt).
+if(WIN32)
+    add_executable(pep8bf WIN32 plughost/pep8bf.cpp)
+    if(MSVC)
+        target_compile_options(pep8bf PRIVATE /W3 /utf-8 /EHa)
+    endif()
+endif()
+
 # Developer tool for checking .psd reading/writing (not shipped).
 option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)

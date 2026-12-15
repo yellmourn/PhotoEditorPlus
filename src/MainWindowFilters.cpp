@@ -7,6 +7,7 @@
 #include "ImageOps.h"
 #include "Layer.h"
 #include "SmartObject.h"
+#include "Plugins.h"
 #include "dialogs/FilterDialog.h"
 #include "dialogs/FilterGalleryDialog.h"
 #include "dialogs/LiquifyDialog.h"
@@ -158,6 +159,7 @@ struct FilterJob {
 
 void MainWindow::createFilterMenu(QMenu* filter)
 {
+    Plugins::scan();
     m_lastFilterAction = filter->addAction("Last Filter", QKeySequence("Alt+Ctrl+F"), this, [this] {
         if (!m_lastFilterId.isEmpty())
             runFilter(m_lastFilterId, false, m_lastFilterParams);
@@ -207,6 +209,25 @@ void MainWindow::createFilterMenu(QMenu* filter)
             const QString id = d.id;
             const bool gallery = d.menu.startsWith("Gallery/");
             QAction* a = sub->addAction(gallery ? d.name + "…" : d.name, this, [this, id] { runFilter(id, true); });
+            a->setProperty("pepSelfRecord", true);
+            m_docActions << a;
+        }
+    }
+    // .8bf plug-ins, grouped by the category each plug-in names.
+    QStringList pluginMenus;
+    for (const Filters::Def& d : Filters::external())
+        if (!pluginMenus.contains(d.menu))
+            pluginMenus << d.menu;
+    std::sort(pluginMenus.begin(), pluginMenus.end());
+    if (!pluginMenus.isEmpty())
+        filter->addSeparator();
+    for (const QString& menu : pluginMenus) {
+        QMenu* sub = filter->addMenu(menu.mid(7));
+        for (const Filters::Def& d : Filters::external()) {
+            if (d.menu != menu)
+                continue;
+            const QString id = d.id;
+            QAction* a = sub->addAction(d.name, this, [this, id] { runFilter(id, true); });
             a->setProperty("pepSelfRecord", true);
             m_docActions << a;
         }
@@ -333,6 +354,23 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         showDialog = false;
     }
 
+    const bool plugin = def->id.startsWith("8bf:");
+    if (showDialog && plugin) {
+        // The plug-in shows its own settings window; it runs again below with what was chosen.
+        QPoint off;
+        QImage src = sourcePixels(&off);
+        Filters::Context c = job.ctx;
+        c.offset = off;
+        const int res = Plugins::run(def->id, src, params, c, true);
+        if (res == 1)
+            return;
+        if (res == 2) {
+            QMessageBox::warning(this, def->name, Plugins::lastError());
+            return;
+        }
+        showDialog = false;
+    }
+
     const QString historyName = QString(def->name).remove("…");
     if (showDialog && !def->params.empty()) {
         FilterDialog dlg(*def, params, this);
@@ -360,6 +398,12 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     QApplication::setOverrideCursor(Qt::WaitCursor);
     job.apply(*def, params);
     QApplication::restoreOverrideCursor();
+    if (plugin && !Plugins::lastError().isEmpty()) {
+        job.restore();
+        d->refresh(QRect(QPoint(), d->size()));
+        QMessageBox::warning(this, def->name, Plugins::lastError());
+        return;
+    }
     d->commit(job.kind == FilterJob::Smart ? "Smart Filter: " + historyName : historyName);
     if (def->id != "liquify" && def->id != "puppetWarp")
         s.setValue(key, QJsonDocument(params).toJson(QJsonDocument::Compact));

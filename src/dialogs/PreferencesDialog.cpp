@@ -106,7 +106,7 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     {
         auto* row = new QHBoxLayout;
         auto* edit = new QLineEdit(this);
-        edit->setPlaceholderText("Additional plug-ins folder (for .8bf filters, coming in a later step)");
+        edit->setPlaceholderText("Folder with .8bf filter plug-ins (restart to load them)");
         auto* browse = new QPushButton("Choose…", this);
         row->addWidget(edit, 1);
         row->addWidget(browse);

@@ -1431,9 +1431,30 @@ const std::vector<Def>& all()
     return defs;
 }
 
+namespace {
+std::vector<Def>& externalDefs()
+{
+    static std::vector<Def> defs;
+    return defs;
+}
+} // namespace
+
+void registerExternal(std::vector<Def> defs)
+{
+    externalDefs() = std::move(defs);
+}
+
+const std::vector<Def>& external()
+{
+    return externalDefs();
+}
+
 const Def* find(const QString& id)
 {
     for (const Def& d : all())
+        if (d.id == id)
+            return &d;
+    for (const Def& d : externalDefs())
         if (d.id == id)
             return &d;
     return nullptr;
