@@ -1,4 +1,6 @@
 #include "CanvasView.h"
+#include "Annotations.h"
+#include "tools/AnnotateTools.h"
 #include "Actions.h"
 #include "Channels.h"
 #include <functional>
@@ -348,6 +350,7 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     connect(doc, &Document::imageChanged, viewport(), qOverload<>(&QWidget::update));
     connect(doc, &Document::selectionChanged, this, &CanvasView::rebuildSelectionPath);
     connect(doc, &Document::guidesChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(doc, &Document::annotationsChanged, viewport(), qOverload<>(&QWidget::update));
     connect(doc, &Document::pathsChanged, viewport(), qOverload<>(&QWidget::update));
     connect(doc, &Document::channelsChanged, viewport(), qOverload<>(&QWidget::update));
     connect(doc, &Document::activeLayerChanged, viewport(), qOverload<>(&QWidget::update));
@@ -433,6 +436,13 @@ Tool* CanvasView::currentTool()
     case ToolId::Pen: t = std::make_unique<PenTool>(this, m_settings); break;
     case ToolId::PathSelect: t = std::make_unique<PathSelectTool>(this, m_settings); break;
     case ToolId::Shape: t = std::make_unique<ShapeTool>(this, m_settings); break;
+    case ToolId::ColorSampler: t = std::make_unique<ColorSamplerTool>(this, m_settings); break;
+    case ToolId::Ruler: t = std::make_unique<RulerTool>(this, m_settings); break;
+    case ToolId::Note: t = std::make_unique<NoteTool>(this, m_settings); break;
+    case ToolId::Count: t = std::make_unique<CountTool>(this, m_settings); break;
+    case ToolId::PerspectiveCrop: t = std::make_unique<PerspectiveCropTool>(this, m_settings); break;
+    case ToolId::Frame: t = std::make_unique<FrameTool>(this, m_settings); break;
+    case ToolId::ArtHistoryBrush: t = std::make_unique<ArtHistoryBrushTool>(this, m_settings); break;
     default: return nullptr;
     }
     Tool* raw = t.get();
@@ -709,7 +719,8 @@ bool recordableTool(ToolId t)
 {
     switch (t) {
     case ToolId::Hand: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform: case ToolId::PuppetWarp:
-    case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop:
+    case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop: case ToolId::ColorSampler: case ToolId::Ruler:
+    case ToolId::Note: case ToolId::Count: case ToolId::PerspectiveCrop: case ToolId::Frame:
         return false;
     default:
         return true;
@@ -993,6 +1004,10 @@ void CanvasView::paintEvent(QPaintEvent* event)
         if (t.valid())
             PathEdit::draw(p, this, t.path, {}, false);
     }
+
+    if (viewOptions().extras || m_tool == ToolId::Ruler || m_tool == ToolId::Count || m_tool == ToolId::Note ||
+        m_tool == ToolId::ColorSampler)
+        Annotations::draw(p, this, Annotations::load(m_doc), m_tool == ToolId::Ruler);
 
     if (Tool* tool = const_cast<CanvasView*>(this)->currentTool()) {
         p.save();

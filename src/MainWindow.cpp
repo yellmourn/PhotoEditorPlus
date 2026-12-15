@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+#include "panels/LibraryPanels.h"
+#include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
 #include "Video.h"
 #include "ContextTaskBar.h"
@@ -86,7 +88,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kStateVersion = 12;
+constexpr int kStateVersion = 13;
 constexpr int kMaxRecent = 40;     // shown on the Home screen
 int maxRecentMenu() { return Preferences::get().recentFiles; } // File > Open Recent (Preferences)
 
@@ -166,7 +168,14 @@ MainWindow::MainWindow(QWidget* parent)
         if (auto* v = currentView())
             if (auto* crop = dynamic_cast<CropTool*>(v->currentTool()))
                 crop->commit();
+            else if (auto* pc = dynamic_cast<PerspectiveCropTool*>(v->currentTool()))
+                pc->commit();
     });
+    m_optionsBar->docProvider = [this]() -> Document* {
+        CanvasView* v = currentView();
+        return v ? v->document() : nullptr;
+    };
+    connect(m_optionsBar, &OptionsBar::annotationRequested, this, &MainWindow::annotationAction);
     connect(m_optionsBar, &OptionsBar::transformValuesEdited, this, [this](double x, double y, double w, double h, double a) {
         if (auto* v = currentView())
             v->transformTool()->setValues({x, y, w, h, a});
@@ -209,6 +218,8 @@ MainWindow::MainWindow(QWidget* parent)
         if (auto* v = currentView())
             if (auto* crop = dynamic_cast<CropTool*>(v->currentTool()))
                 crop->cancel();
+            else if (auto* pc = dynamic_cast<PerspectiveCropTool*>(v->currentTool()))
+                pc->cancel();
     });
 
     createDocks();
@@ -345,9 +356,11 @@ QList<QWidget*> MainWindow::workspaceWidgets() const
 
 QList<QDockWidget*> MainWindow::allDocks() const
 {
-    return {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
+    QList<QDockWidget*> list = {m_colorDock, m_swatchesDock, m_navigatorDock, m_infoDock, m_historyDock, m_brushesDock,
             m_brushSettingsDock, m_layersDock, m_characterDock, m_paragraphDock, m_propertiesDock, m_compsDock, m_pathsDock,
             m_channelsDock, m_actionsDock, m_timelineDock, m_adjustmentsDock};
+    list << m_libraryDocks;
+    return list;
 }
 
 void MainWindow::createDocks()
@@ -397,6 +410,7 @@ void MainWindow::createDocks()
     });
     createLayerDocks(makeDock);
     createWorkspaceDocks(makeDock);
+    createLibraryDocks(makeDock);
     connect(m_character, &CharacterPanel::charEdited, this, &MainWindow::applyTypeChar);
     connect(m_character, &CharacterPanel::antiAliasEdited, this, &MainWindow::applyTypeAntiAlias);
     connect(m_paragraph, &ParagraphPanel::paraEdited, this, &MainWindow::applyTypePara);
@@ -1029,6 +1043,11 @@ void MainWindow::addDocument(Document* doc, bool isNew)
         m_optionsBar->setWarpState(view->transformTool()->warping(), view->transformTool()->warpPreset());
     });
     connect(view, &CanvasView::transformRequested, this, [this] { startTransform(0, false); });
+    connect(view, &CanvasView::panelRequested, this, [this](const QString& name) { showPanelByName(name); });
+    connect(view->document(), &Document::annotationsChanged, this, [this, view] {
+        if (view == currentView())
+            annotationsUpdated();
+    });
     connect(view, &CanvasView::transformFinished, this, [this, view] {
         // Back to the tool that was in use before Ctrl+T.
         view->setTool(m_toolBox->currentTool());
@@ -1043,6 +1062,15 @@ void MainWindow::addDocument(Document* doc, bool isNew)
             runFilter("puppetWarp", false, params);
     });
     connect(view, &CanvasView::toolSettingsChanged, m_optionsBar, &OptionsBar::refresh);
+    connect(view, &CanvasView::toolSettingsChanged, this, [this] {
+        if (m_cloneSourcePanel && m_cloneSourcePanel->isVisible())
+            m_cloneSourcePanel->refresh();
+    });
+    connect(view->document(), &Document::imageChanged, this, [this, view] {
+        // Colour sampler readouts follow edits (cheap: at most 10 points).
+        if (view == currentView() && view->document()->meta().contains("annotations"))
+            annotationsUpdated();
+    });
     connect(view, &CanvasView::toolSettingsChanged, this, [this] {
         m_brushes->refresh();
         m_brushSettings->refresh();
@@ -1256,6 +1284,12 @@ void MainWindow::editPaste()
     }
     v->finishTool();
     Document* d = v->document();
+    if (Layer* f = d->activeLayer(); f && f->frameShape) {
+        // A frame is selected: the picture goes inside it.
+        FrameTool::fillFrame(f, img);
+        d->commit("Paste into Frame");
+        return;
+    }
     // Paste where it was copied from if that fits, otherwise centred in view.
     QPoint at = m_pasteOrigin;
     if (!QRect(at, img.size()).intersects(QRect(QPoint(0, 0), d->size())) || img.size() != m_pasteSize)
@@ -1469,6 +1503,7 @@ CanvasView* MainWindow::currentView() const
 
 void MainWindow::currentTabChanged()
 {
+    QTimer::singleShot(0, this, &MainWindow::annotationsUpdated);
     CanvasView* view = currentView();
     m_navigator->setView(view);
     m_layers->setDocument(view ? view->document() : nullptr);

@@ -1,4 +1,7 @@
 #include "OptionsBar.h"
+#include <QColorDialog>
+#include "Document.h"
+#include "Annotations.h"
 #include "GradientLibrary.h"
 
 #include "BrushPicker.h"
@@ -1471,6 +1474,13 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Pen: w = buildPenPage(false); break;
     case ToolId::Shape: w = buildPenPage(true); break;
     case ToolId::PathSelect: w = buildPathSelectPage(); break;
+    case ToolId::ColorSampler: w = buildSamplerPage(); break;
+    case ToolId::Ruler: w = buildRulerPage(); break;
+    case ToolId::Note: w = buildNotePage(); break;
+    case ToolId::Count: w = buildCountPage(); break;
+    case ToolId::PerspectiveCrop: w = buildPerspectiveCropPage(); break;
+    case ToolId::Frame: w = buildFramePage(); break;
+    case ToolId::ArtHistoryBrush: w = buildArtHistoryPage(); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
     }
     if (auto* box = qobject_cast<QBoxLayout*>(w->layout()))
@@ -1551,4 +1561,297 @@ void OptionsBar::applyToolPreset(const QString& name, ToolId tool)
             emit toolSettingsReplaced();
             return;
         }
+}
+
+// ------------------------------------------------------------------ measuring and marking tools
+
+QWidget* OptionsBar::buildSamplerPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->addWidget(comboControl(w, "Sample Size:", {"Point Sample", "3 by 3 Average", "5 by 5 Average"}, &m_settings->samplerSize,
+                                m_refreshers));
+    auto* clear = smallButton("Clear All", w);
+    connect(clear, &QPushButton::clicked, this, [this] { emit annotationRequested("clearSamplers"); });
+    lay->addWidget(clear);
+    lay->addWidget(hintLabel("Click to add up to 10 sample points (their colours show in the Info panel). Drag to move, Alt+click to delete.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildRulerPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto* readout = new QLabel(w);
+    readout->setMinimumWidth(420);
+    auto sync = [this, readout] {
+        Document* d = docProvider ? docProvider() : nullptr;
+        if (!d) {
+            readout->clear();
+            return;
+        }
+        const Annotations::Data a = Annotations::load(d);
+        if (!a.hasRuler) {
+            readout->setText("X:  Y:  W:  H:  A:  L1:  L2:");
+            return;
+        }
+        const double w = a.r1.x() - a.r0.x(), h = a.r1.y() - a.r0.y();
+        readout->setText(QString("X: %1  Y: %2  W: %3  H: %4  A: %5°  L1: %6  L2: %7")
+                             .arg(a.r0.x(), 0, 'f', 1).arg(a.r0.y(), 0, 'f', 1).arg(w, 0, 'f', 1).arg(h, 0, 'f', 1)
+                             .arg(Annotations::rulerAngle(a), 0, 'f', 1).arg(Annotations::rulerLength(a), 0, 'f', 1)
+                             .arg(a.protractor ? QString::number(Annotations::rulerLength(a, 2), 'f', 1) : QString()));
+    };
+    sync();
+    m_refreshers.push_back(sync);
+    lay->addWidget(readout);
+    lay->addWidget(vline(w));
+    auto* straighten = smallButton("Straighten Layer", w);
+    straighten->setToolTip("Rotates the picture so the ruler line becomes level (drag the ruler along something that should be straight)");
+    auto* clear = smallButton("Clear", w);
+    auto* record = smallButton("Record Measurement", w);
+    connect(straighten, &QPushButton::clicked, this, [this] { emit annotationRequested("straighten"); });
+    connect(clear, &QPushButton::clicked, this, [this] { emit annotationRequested("clearRuler"); });
+    connect(record, &QPushButton::clicked, this, [this] { emit annotationRequested("recordRuler"); });
+    lay->addWidget(straighten);
+    lay->addWidget(clear);
+    lay->addWidget(record);
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildNotePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->addWidget(new QLabel("Author:", w));
+    auto* author = new QLineEdit(w);
+    author->setFixedWidth(140);
+    author->setText(m_settings->noteAuthor);
+    connect(author, &QLineEdit::textChanged, this, [this](const QString& t) { m_settings->noteAuthor = t; });
+    lay->addWidget(author);
+    auto* color = new QToolButton(w);
+    color->setToolTip("Note colour");
+    auto paint = [this, color] {
+        QPixmap pm(18, 18);
+        pm.fill(m_settings->noteColor);
+        color->setIcon(QIcon(pm));
+    };
+    paint();
+    connect(color, &QToolButton::clicked, this, [this, paint] {
+        const QColor c = QColorDialog::getColor(m_settings->noteColor, this, "Note colour");
+        if (c.isValid()) {
+            m_settings->noteColor = c;
+            paint();
+        }
+    });
+    lay->addWidget(color);
+    auto* clear = smallButton("Clear All", w);
+    connect(clear, &QPushButton::clicked, this, [this] { emit annotationRequested("clearNotes"); });
+    auto* panel = smallButton("Notes Panel", w);
+    connect(panel, &QPushButton::clicked, this, [this] { emit annotationRequested("showNotes"); });
+    lay->addWidget(clear);
+    lay->addWidget(panel);
+    lay->addWidget(hintLabel("Click to add a note. Drag a note to move it, Alt+click to delete it.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildCountPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto* count = new QLabel(w);
+    count->setMinimumWidth(70);
+    auto* groups = new QComboBox(w);
+    groups->setFocusPolicy(Qt::NoFocus);
+    groups->setMinimumWidth(140);
+    auto* color = new QToolButton(w);
+    color->setToolTip("Count group colour");
+    auto* marker = new ScrubField("Marker Size:", 1, 10, "", true, w);
+    auto* label = new ScrubField("Label Size:", 8, 72, "", true, w);
+    auto sync = [this, count, groups, color, marker, label] {
+        Document* d = docProvider ? docProvider() : nullptr;
+        QSignalBlocker b(groups);
+        groups->clear();
+        if (!d) {
+            count->setText("Count: 0");
+            return;
+        }
+        const Annotations::Data a = Annotations::load(d);
+        for (const auto& g : a.counts)
+            groups->addItem(g.name);
+        groups->setCurrentIndex(a.currentCount);
+        const auto& g = a.counts[size_t(a.currentCount)];
+        count->setText(QString("Count: %1").arg(g.points.size()));
+        QPixmap pm(18, 18);
+        pm.fill(g.color);
+        color->setIcon(QIcon(pm));
+        marker->setValue(g.markerSize);
+        label->setValue(g.labelSize);
+    };
+    sync();
+    m_refreshers.push_back(sync);
+    auto edit = [this, sync](const std::function<void(Annotations::Data&)>& fn) {
+        Document* d = docProvider ? docProvider() : nullptr;
+        if (!d)
+            return;
+        Annotations::Data a = Annotations::load(d);
+        fn(a);
+        Annotations::save(d, a);
+        sync();
+    };
+    connect(groups, &QComboBox::currentIndexChanged, this, [edit](int i) {
+        edit([i](Annotations::Data& a) { a.currentCount = std::clamp(i, 0, int(a.counts.size()) - 1); });
+    });
+    connect(color, &QToolButton::clicked, this, [this, edit] {
+        const QColor c = QColorDialog::getColor(Qt::blue, this, "Count group colour");
+        if (c.isValid())
+            edit([c](Annotations::Data& a) { a.counts[size_t(a.currentCount)].color = c; });
+    });
+    connect(marker, &ScrubField::valueChanged, this, [edit](int v) { edit([v](Annotations::Data& a) { a.counts[size_t(a.currentCount)].markerSize = v; }); });
+    connect(label, &ScrubField::valueChanged, this, [edit](int v) { edit([v](Annotations::Data& a) { a.counts[size_t(a.currentCount)].labelSize = v; }); });
+    auto* add = new QToolButton(w);
+    add->setText("+");
+    add->setToolTip("New count group");
+    connect(add, &QToolButton::clicked, this, [edit] {
+        edit([](Annotations::Data& a) {
+            Annotations::CountGroup g;
+            g.name = QString("Count Group %1").arg(a.counts.size() + 1);
+            static const QColor colors[] = {QColor(0x2a, 0x8c, 0xff), QColor(0xe0, 0x30, 0x30), QColor(0x2a, 0xb0, 0x40),
+                                            QColor(0xf0, 0xa0, 0x10), QColor(0xa0, 0x40, 0xe0)};
+            g.color = colors[a.counts.size() % 5];
+            a.counts.push_back(g);
+            a.currentCount = int(a.counts.size()) - 1;
+        });
+    });
+    auto* vis = new QToolButton(w);
+    vis->setIcon(QIcon(":/icons/eye.svg"));
+    vis->setToolTip("Show or hide this count group");
+    connect(vis, &QToolButton::clicked, this, [edit] {
+        edit([](Annotations::Data& a) { a.counts[size_t(a.currentCount)].visible = !a.counts[size_t(a.currentCount)].visible; });
+    });
+    auto* del = new QToolButton(w);
+    del->setIcon(QIcon(":/icons/trash.svg"));
+    del->setToolTip("Delete this count group");
+    connect(del, &QToolButton::clicked, this, [edit] {
+        edit([](Annotations::Data& a) {
+            a.counts.erase(a.counts.begin() + a.currentCount);
+            if (a.counts.empty())
+                a.counts.push_back(Annotations::CountGroup());
+            a.currentCount = 0;
+        });
+    });
+    auto* clear = smallButton("Clear", w);
+    connect(clear, &QPushButton::clicked, this, [edit] { edit([](Annotations::Data& a) { a.counts[size_t(a.currentCount)].points.clear(); }); });
+    auto* record = smallButton("Record", w);
+    record->setToolTip("Add this count to the Measurement Log");
+    connect(record, &QPushButton::clicked, this, [this] { emit annotationRequested("recordCount"); });
+    lay->addWidget(count);
+    lay->addWidget(groups);
+    lay->addWidget(vis);
+    lay->addWidget(add);
+    lay->addWidget(del);
+    lay->addWidget(clear);
+    lay->addWidget(color);
+    lay->addWidget(marker);
+    lay->addWidget(label);
+    lay->addWidget(record);
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildPerspectiveCropPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto* fw = new QDoubleSpinBox(w);
+    auto* fh = new QDoubleSpinBox(w);
+    for (auto* f : {fw, fh}) {
+        f->setRange(0, 30000);
+        f->setDecimals(0);
+        f->setSpecialValueText("auto");
+        f->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        f->setFixedWidth(60);
+    }
+    auto sync = [this, fw, fh] {
+        QSignalBlocker b1(fw), b2(fh);
+        fw->setValue(m_settings->cropRatioMode == 1 ? m_settings->cropW : 0);
+        fh->setValue(m_settings->cropRatioMode == 1 ? m_settings->cropH : 0);
+    };
+    sync();
+    m_refreshers.push_back(sync);
+    auto set = [this, fw, fh] {
+        m_settings->cropRatioMode = (fw->value() > 0 && fh->value() > 0) ? 1 : 0;
+        m_settings->cropW = fw->value();
+        m_settings->cropH = fh->value();
+    };
+    connect(fw, &QDoubleSpinBox::valueChanged, this, set);
+    connect(fh, &QDoubleSpinBox::valueChanged, this, set);
+    lay->addWidget(new QLabel("W:", w));
+    lay->addWidget(fw);
+    lay->addWidget(new QLabel("H:", w));
+    lay->addWidget(fh);
+    auto* front = smallButton("Front Image", w);
+    front->setToolTip("Use the current picture's size for the result");
+    connect(front, &QPushButton::clicked, this, [this, fw, fh] {
+        if (Document* d = docProvider ? docProvider() : nullptr) {
+            fw->setValue(d->width());
+            fh->setValue(d->height());
+        }
+    });
+    auto* clear = smallButton("Clear", w);
+    connect(clear, &QPushButton::clicked, this, [fw, fh] {
+        fw->setValue(0);
+        fh->setValue(0);
+    });
+    lay->addWidget(front);
+    lay->addWidget(clear);
+    lay->addWidget(vline(w));
+    auto* commit = smallButton("✓ Crop", w);
+    auto* cancel = smallButton("✕ Cancel", w);
+    connect(commit, &QPushButton::clicked, this, &OptionsBar::cropCommitRequested);
+    connect(cancel, &QPushButton::clicked, this, &OptionsBar::cropCancelRequested);
+    lay->addWidget(commit);
+    lay->addWidget(cancel);
+    lay->addWidget(hintLabel("Drag a box, move its corners onto a slanted rectangle (a sign, a page, a building), then press Enter.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildFramePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto shapeIcon = [](bool ellipse) {
+        QPixmap pm(36, 36);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(0xd8, 0xd8, 0xd8), 2.4));
+        if (ellipse) p.drawEllipse(QRectF(6, 9, 24, 18)); else p.drawRect(QRectF(6, 9, 24, 18));
+        return QIcon(pm);
+    };
+    lay->addWidget(iconChoice(w, {shapeIcon(false), shapeIcon(true)}, {"Rectangular frame", "Elliptical frame"},
+                              &m_settings->frameShape, m_refreshers));
+    lay->addWidget(hintLabel("Drag to make a frame. Paste (Ctrl+V) or File > Place while a frame is selected puts the picture inside it.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildArtHistoryPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    BrushParams& b = m_settings->brushFor(int(ToolId::ArtHistoryBrush));
+    lay->addWidget(intControl(w, "Size:", 1, 500, " px", &b.size, true, m_refreshers));
+    lay->addWidget(intControl(w, "Opacity:", 1, 100, "%", &b.opacity, true, m_refreshers));
+    lay->addWidget(comboControl(w, "Style:", {"Tight Short", "Tight Medium", "Tight Long", "Loose Medium", "Loose Long", "Dab",
+                                              "Tight Curl", "Tight Curl Long", "Loose Curl", "Loose Curl Long"},
+                                &m_settings->artStyle, m_refreshers));
+    lay->addWidget(intControl(w, "Area:", 1, 500, " px", &m_settings->artArea, true, m_refreshers));
+    lay->addWidget(intControl(w, "Tolerance:", 0, 100, "%", &m_settings->artTolerance, true, m_refreshers));
+    lay->addWidget(hintLabel("Paints stylised strokes using the colours of the history state chosen in the History panel.", w));
+    lay->addStretch();
+    return w;
 }

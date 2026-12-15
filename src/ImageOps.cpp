@@ -474,6 +474,72 @@ void crop(Document* doc, const QRect& rect, bool deletePixels, const QColor& bac
     doc->commit(historyName);
 }
 
+namespace {
+// Draws every pixel layer and mask through `t` onto a new canvas of `size`.
+void remapLayers(Document* doc, const QTransform& t, const QSize& size, const QColor& background)
+{
+    forEachLayer(doc->root(), [&](Layer* l) {
+        if (!l->isGroup && !l->image.isNull()) {
+            QImage img(size, QImage::Format_ARGB32_Premultiplied);
+            img.fill(l->isBackground ? background : QColor(Qt::transparent));
+            QPainter p(&img);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.setTransform(QTransform::fromTranslate(l->offset.x(), l->offset.y()) * t);
+            p.drawImage(0, 0, l->image);
+            p.end();
+            l->image = img;
+            l->offset = QPoint(0, 0);
+        }
+        if (!l->mask.image.isNull()) {
+            QImage m(size, QImage::Format_ARGB32_Premultiplied);
+            const int def = l->mask.defaultColor;
+            m.fill(QColor(def, def, def));
+            QPainter p(&m);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.setTransform(QTransform::fromTranslate(l->mask.offset.x(), l->mask.offset.y()) * t);
+            p.drawImage(0, 0, l->mask.image.convertToFormat(QImage::Format_RGB32));
+            p.end();
+            l->mask.image = m.convertToFormat(QImage::Format_Grayscale8);
+            l->mask.offset = QPoint(0, 0);
+        }
+    });
+    Channels::remap(doc, [&](const QImage& img) {
+        QImage m(size, QImage::Format_RGB32);
+        m.fill(Qt::black);
+        QPainter p(&m);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.setTransform(t);
+        p.drawImage(0, 0, img.convertToFormat(QImage::Format_RGB32));
+        p.end();
+        return m.convertToFormat(QImage::Format_Grayscale8);
+    });
+    doc->setSelection(QImage(), "Deselect", false);
+    doc->setCanvasSize(size);
+}
+} // namespace
+
+void rotateCanvasArbitrary(Document* doc, double degrees, bool keepSize, const QColor& background)
+{
+    const QSizeF old(doc->size());
+    QTransform rot;
+    rot.rotate(degrees);
+    const QRectF bounds = rot.mapRect(QRectF(QPointF(0, 0), old).translated(-old.width() / 2, -old.height() / 2));
+    const QSize size = keepSize ? doc->size() : bounds.size().toSize();
+    QTransform t = QTransform::fromTranslate(-old.width() / 2, -old.height() / 2) * rot *
+                   QTransform::fromTranslate(size.width() / 2.0, size.height() / 2.0);
+    remapLayers(doc, t, size, background);
+    doc->commit(keepSize ? "Straighten" : "Rotate Canvas");
+}
+
+void perspectiveCrop(Document* doc, const QPolygonF& quad, const QSize& size)
+{
+    QTransform t;
+    if (quad.size() != 4 || !QTransform::quadToQuad(quad, QPolygonF(QRectF(QPointF(0, 0), QSizeF(size))), t))
+        return;
+    remapLayers(doc, t, size, Qt::white);
+    doc->commit("Perspective Crop");
+}
+
 void cropToSelection(Document* doc, const QColor& background)
 {
     const QRect r = doc->selectionBounds();

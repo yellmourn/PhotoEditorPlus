@@ -839,6 +839,11 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         layer->colorLabel = std::clamp(own.value("label").toInt(), 0, 7);
     if (own.contains("link"))
         layer->linkId = own.value("link").toString().toULongLong();
+    if (own.contains("frame")) {
+        const QJsonArray f = own.value("frame").toArray();
+        layer->frameShape = f.at(0).toInt();
+        layer->frameRect = QRect(f.at(1).toInt(), f.at(2).toInt(), f.at(3).toInt(), f.at(4).toInt());
+    }
     if (own.contains("adjustment")) {
         layer->adjustment = std::make_shared<AdjustmentData>(Adjustments::fromJson(own.value("adjustment").toObject()));
     } else if (!L.adjKey.isEmpty()) {
@@ -1426,6 +1431,8 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 own["label"] = l.colorLabel;
             if (l.linkId)
                 own["link"] = QString::number(l.linkId);
+            if (l.frameShape)
+                own["frame"] = QJsonArray{l.frameShape, l.frameRect.x(), l.frameRect.y(), l.frameRect.width(), l.frameRect.height()};
             if (l.shape)
                 own["shape"] = Shapes::current(l).toJson();
             if (l.vmask) {

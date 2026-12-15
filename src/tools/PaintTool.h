@@ -61,9 +61,7 @@ private:
     QImage m_colorBuf;              // per-pixel colour when colour dynamics are on
     QImage m_source;                // clone / history / blur / sharpen source, layer coordinates
     QPoint m_sourceOffset;          // clone: source = pixel + offset (layer coordinates)
-    QPointF m_cloneSource{-1e9, -1e9}; // Alt+click point (document coordinates)
     QPointF m_cloneAnchor{-1e9, -1e9}; // first stroke start after setting the source
-    bool m_cloneSourceSet = false;
     QPointF m_last;
     QPointF m_smoothPos;
     qreal m_lastPressure = 1;

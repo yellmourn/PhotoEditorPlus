@@ -224,6 +224,13 @@ void MainWindow::fillPanelStrip()
     m_strip->add(m_paragraphDock, ":/icons/glyph-para.svg");
     m_strip->add(m_actionsDock, ":/icons/actions.svg");
     m_strip->add(m_compsDock, ":/icons/comps.svg");
+    for (const auto& [title, icon] : std::vector<std::pair<QString, QString>>{{"Gradients", "gradients"}, {"Patterns", "patterns"},
+                                                                         {"Shapes", "shapes"}, {"Styles", "styles"},
+                                                                         {"Glyphs", "glyphs"}, {"Clone Source", "clone-source"},
+                                                                         {"Tool Presets", "tool-presets"}, {"Notes", "notes"},
+                                                                         {"Measurement Log", "measure"}})
+        if (QDockWidget* d = libraryDock(title))
+            m_strip->add(d, ":/icons/panel-" + icon + ".svg");
     // The main column's panels, shown here while that column is collapsed to icons.
     m_strip->addSeparator(true);
     m_strip->add(m_colorDock, ":/icons/panel-color.svg", true);
@@ -346,6 +353,16 @@ void MainWindow::resetWorkspace()
         d->resize(d == m_paragraphDock ? QSize(300, 220) : QSize(280, 340));
         d->move(origin + QPoint(width() - 640, 120));
         d->hide();
+    }
+    // Library panels (Gradients, Patterns, Styles, Notes...) open floating from the Window menu.
+    int k = 0;
+    for (QDockWidget* d : m_libraryDocks) {
+        addDockWidget(Qt::RightDockWidgetArea, d);
+        d->setFloating(true);
+        d->resize(d->objectName() == "MeasurementLogDock" ? QSize(620, 240) : QSize(280, 320));
+        d->move(origin + QPoint(width() - 700 + (k % 4) * 24, 140 + (k % 4) * 24));
+        d->hide();
+        ++k;
     }
     addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
     m_timelineDock->hide(); // Window > Timeline

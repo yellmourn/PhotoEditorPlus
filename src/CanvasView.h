@@ -99,6 +99,7 @@ signals:
     void transformChanged();  // the Free Transform box moved
     void transformFinished(); // applied or cancelled
     void transformRequested(); // Move tool: a transform-control handle was clicked
+    void panelRequested(const QString& name); // a tool wants a panel shown (Note tool: Notes)
     void puppetFinished(bool applied, const QJsonObject& params); // on-canvas Puppet Warp ended
     void typeStateChanged();  // type tool: editing started/ended, cursor or style changed
 

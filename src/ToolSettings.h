@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QPointF>
 #include <QGradient>
 #include <QImage>
 #include <QString>
@@ -106,6 +107,19 @@ struct ToolSettings {
         return it->second;
     }
 
+    // Clone Source panel: five source slots, each with its own scale, angle and flips.
+    struct CloneSlot {
+        QPointF point{-1e9, -1e9};
+        bool set = false;
+        double w = 100, h = 100, angle = 0;  // % and degrees
+        bool flipH = false, flipV = false;
+        bool identity() const { return w == 100 && h == 100 && angle == 0 && !flipH && !flipV; }
+    };
+    CloneSlot cloneSlots[5];
+    int cloneSlot = 0;
+    bool cloneOverlay = false;
+    int cloneOverlayOpacity = 70;
+
     // Retouch tools
     bool cloneAligned = true;
     bool cloneSampleAll = false;
@@ -155,6 +169,14 @@ struct ToolSettings {
     int customShape = 0;
     bool penRubberBand = true;   // Move tool: click picks the layer under the cursor (Ctrl flips it)
     bool moveShowTransform = false;
+    int frameShape = 0;             // Frame tool: 0 rectangle, 1 ellipse
+    int artStyle = 0;               // Art History Brush stroke style
+    int artArea = 50;               // px
+    int artTolerance = 0;           // %
+    int samplerSize = 0;            // Color Sampler: 0 point, 1 3x3, 2 5x5 average
+    bool rulerUseScale = false;
+    QString noteAuthor;
+    QColor noteColor{0xff, 0xd6, 0x3c};
     int sampleRadius = 0;
     // Brush / Pencil blend mode (BlendMode value; Behind and Clear are painting-only, see PaintModes).
     int paintMode = 1;

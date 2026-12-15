@@ -44,6 +44,7 @@ public:
     void applyPara(ParaField f, const QVariant& v);
     // Whole-text changes while typing (orientation, anti-aliasing, warp).
     const TextData& data() const { return m_data; }
+    void insertText(const QString& s); // at the cursor (Glyphs panel too)
     void modifyData(const std::function<void(TextData&)>& f);
 
     // Changes a type layer that isn't being edited, re-renders it and records a history step.
@@ -68,7 +69,6 @@ private:
     void render();
     void edited();
     void pushUndo(bool typing);
-    void insertText(const QString& s);
     void deleteSelection();
     bool hasSelection() const { return m_cursor != m_anchor; }
     void moveCursor(int pos, bool extend);

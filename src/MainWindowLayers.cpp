@@ -28,6 +28,7 @@
 // Layer features of the main window: adjustments, adjustment and fill layers, layer
 // styles, masks, rasterizing, and the Properties panel.
 #include "MainWindow.h"
+#include "tools/AnnotateTools.h"
 #include "HighBit.h"
 #include "Actions.h"
 
@@ -567,6 +568,15 @@ void MainWindow::placeEmbedded()
     if (path.isEmpty())
         return;
     v->finishTool();
+    if (Layer* f = v->document()->activeLayer(); f && f->frameShape) {
+        // Placing into a selected frame fills it.
+        QImage img(path);
+        if (!img.isNull()) {
+            FrameTool::fillFrame(f, img);
+            v->document()->commit("Place into Frame");
+            return;
+        }
+    }
     QString why;
     if (!SmartObjects::placeFile(v->document(), path, &why)) {
         QMessageBox::warning(this, "Place Embedded", "Could not place the file.\n\n" + why);

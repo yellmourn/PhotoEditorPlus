@@ -187,6 +187,7 @@ signals:
     void guidesChanged();
     void sizeChanged();
     void historyChanged();
+    void annotationsChanged(); // samplers, notes, counts, ruler, measurement log (Annotations)
 
 private:
     std::vector<quint64> m_extraSelected;

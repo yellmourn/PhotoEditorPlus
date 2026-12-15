@@ -27,9 +27,13 @@ InfoPanel::InfoPanel(QWidget* parent)
     grid->addWidget(m_cmyk, 0, 2);
     grid->addWidget(m_pos, 1, 1);
     grid->addWidget(m_doc, 2, 0, 1, 3);
+    m_samplers = new QLabel(this);
+    m_samplers->setStyleSheet("font-family: Consolas, 'Courier New', monospace;");
+    m_samplers->hide();
+    grid->addWidget(m_samplers, 3, 0, 1, 3);
     grid->setColumnStretch(1, 1);
     grid->setColumnStretch(2, 1);
-    grid->setRowStretch(3, 1);
+    grid->setRowStretch(4, 1);
     clearPixel();
     clearDocumentInfo();
 }
@@ -63,4 +67,10 @@ void InfoPanel::setDocumentInfo(const QSize& size, double dpi)
 void InfoPanel::clearDocumentInfo()
 {
     m_doc->setText("No document open");
+}
+
+void InfoPanel::setSamplers(const QStringList& lines)
+{
+    m_samplers->setText(lines.join('\n'));
+    m_samplers->setVisible(!lines.isEmpty());
 }

@@ -86,7 +86,23 @@ private:
     QSize m_pasteSize;
     void pasteAsNewDocument();
     void pasteSpecial(int kind);
-    void perspectiveWarp();   // 0 in place, 1 into selection, 2 outside selection
+    void perspectiveWarp();
+    void annotationAction(const QString& what); // options-bar buttons of the ruler/count/note/sampler tools
+    void annotationsUpdated();                  // refresh Info samplers, Notes and Measurement Log
+    void showPanelByName(const QString& name);
+    void createLibraryDocks(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
+    void reloadLibraryPanels();
+    QDockWidget* libraryDock(const QString& title) const;
+    QList<QDockWidget*> m_libraryDocks;
+    class PresetGridPanel* m_gradientsPanel = nullptr;
+    class PresetGridPanel* m_patternsPanel = nullptr;
+    class PresetGridPanel* m_shapesPanel = nullptr;
+    class PresetGridPanel* m_stylesPanel = nullptr;
+    class PresetGridPanel* m_charStylesPanel = nullptr;
+    class PresetGridPanel* m_paraStylesPanel = nullptr;
+    class NotesPanel* m_notesPanel = nullptr;
+    class MeasurementLogPanel* m_measurePanel = nullptr;
+    class CloneSourcePanel* m_cloneSourcePanel = nullptr;   // 0 in place, 1 into selection, 2 outside selection
     void layerMatting(int kind);   // 0 defringe, 1 remove black matte, 2 remove white matte, 3 colour decontaminate
 
     // state

@@ -1,5 +1,7 @@
 #include "../Compositor.h"
 #include "tools/PaintTool.h"
+#include <QTransform>
+#include <QPainterPath>
 #include "Channels.h"
 #include <QTimer>
 
@@ -156,10 +158,11 @@ void PaintTool::press(const ToolEvent& e)
         return;
     // Alt+click sets the source for the clone stamp and healing brush.
     if ((m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) && (e.modifiers & Qt::AltModifier)) {
-        m_cloneSource = e.pos;
-        m_cloneSourceSet = true;
+        m_settings->cloneSlots[m_settings->cloneSlot].point = e.pos;
+        m_settings->cloneSlots[m_settings->cloneSlot].set = true;
         m_cloneAnchor = QPointF(-1e9, -1e9);
         status("Source set. Paint to copy from it.");
+        emit m_view->toolSettingsChanged(); // Clone Source panel
         updateView();
         return;
     }
@@ -169,7 +172,7 @@ void PaintTool::press(const ToolEvent& e)
 void PaintTool::beginStroke(const ToolEvent& e)
 {
     Document* d = doc();
-    if ((m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) && !m_cloneSourceSet) {
+    if ((m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) && !m_settings->cloneSlots[m_settings->cloneSlot].set) {
         status("Alt-click to choose where to copy from first.");
         const QString what = m_kind == ToolId::CloneStamp ? "the clone stamp" : "the healing brush";
         QMessageBox::critical(m_view, "PhotoEditorPlus",
@@ -272,7 +275,7 @@ void PaintTool::beginStroke(const ToolEvent& e)
     if (m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) {
         if (!m_settings->cloneAligned || m_cloneAnchor.x() < -1e8)
             m_cloneAnchor = e.pos;
-        const QPointF off = m_cloneSource - m_cloneAnchor;
+        const QPointF off = m_settings->cloneSlots[m_settings->cloneSlot].point - m_cloneAnchor;
         m_sourceOffset = QPoint(int(std::round(off.x())), int(std::round(off.y())));
     }
     if (m_kind == ToolId::BgEraser && m_settings->bgEraseSampling == 2)
@@ -361,7 +364,20 @@ QRgb PaintTool::sourceAt(int lx, int ly) const
     if (m_source.isNull())
         return reinterpret_cast<const QRgb*>(m_base.constScanLine(ly))[lx];
     int sx = lx, sy = ly;
-    if (m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) {
+    const ToolSettings::CloneSlot& slot = m_settings->cloneSlots[m_settings->cloneSlot];
+    if (m_kind == ToolId::CloneStamp && !slot.identity()) {
+        // Scaled / rotated / flipped source (Clone Source panel), around the stroke's anchor.
+        const QPointF d = QPointF(lx, ly) + QPointF(m_layer->offset) - m_cloneAnchor;
+        const double a = -slot.angle * 3.14159265358979 / 180.0;
+        double x = d.x() * std::cos(a) - d.y() * std::sin(a), y = d.x() * std::sin(a) + d.y() * std::cos(a);
+        x = x / (slot.w / 100.0) * (slot.flipH ? -1 : 1);
+        y = y / (slot.h / 100.0) * (slot.flipV ? -1 : 1);
+        const QPointF s = m_cloneAnchor + QPointF(m_sourceOffset) + QPointF(x, y) - QPointF(m_layer->offset);
+        sx = int(std::floor(s.x()));
+        sy = int(std::floor(s.y()));
+        if (sx < 0 || sy < 0 || sx >= m_source.width() || sy >= m_source.height())
+            return 0;
+    } else if (m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) {
         sx += m_sourceOffset.x();
         sy += m_sourceOffset.y();
         if (sx < 0 || sy < 0 || sx >= m_source.width() || sy >= m_source.height())
@@ -379,7 +395,7 @@ void PaintTool::move(const ToolEvent& e)
         const QPointF a = m_view->imageToView(oldHover), b = m_view->imageToView(m_hover);
         m_view->viewport()->update(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r).toAlignedRect());
         m_view->viewport()->update(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r).toAlignedRect());
-        if (m_cloneSourceSet)
+        if (m_settings->cloneSlots[m_settings->cloneSlot].set)
             updateView();
         return;
     }
@@ -1193,13 +1209,36 @@ void PaintTool::paintOverlay(QPainter& p)
         return;
     }
     // Clone source crosshair follows the brush while painting.
-    if ((m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) && m_cloneSourceSet) {
-        QPointF src = m_cloneSource;
+    if ((m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) && m_settings->cloneSlots[m_settings->cloneSlot].set) {
+        QPointF src = m_settings->cloneSlots[m_settings->cloneSlot].point;
         if (m_painting || (m_settings->cloneAligned && m_cloneAnchor.x() > -1e8))
             src = m_hover + QPointF(m_sourceOffset);
         if (!m_painting && m_cloneAnchor.x() < -1e8)
-            src = m_cloneSource;
+            src = m_settings->cloneSlots[m_settings->cloneSlot].point;
         const QPointF v = m_view->imageToView(src);
+        if (m_settings->cloneOverlay && m_kind == ToolId::CloneStamp && !m_painting && m_hover.x() > -1e8) {
+            // Show Overlay: a preview of what will be copied, inside the brush.
+            const Layer* l = doc()->activeLayer();
+            if (l && !l->image.isNull()) {
+                const double rr = std::max(4.0, r);
+                QPainterPath clip;
+                clip.addEllipse(c, rr, rr);
+                p.save();
+                p.setClipPath(clip);
+                p.setOpacity(m_settings->cloneOverlayOpacity / 100.0);
+                const QPointF shift = m_hover - src; // source pixels move by this
+                const ToolSettings::CloneSlot& slot = m_settings->cloneSlots[m_settings->cloneSlot];
+                QTransform t;
+                t.translate(c.x(), c.y());
+                t.rotate(slot.angle);
+                t.scale(slot.w / 100.0 * (slot.flipH ? -1 : 1), slot.h / 100.0 * (slot.flipV ? -1 : 1));
+                t.translate(-c.x(), -c.y());
+                p.setTransform(t, true);
+                const QPointF o = m_view->imageToView(QPointF(l->offset) + shift);
+                p.drawImage(QRectF(o, QSizeF(l->image.size()) * m_view->zoom()), l->image);
+                p.restore();
+            }
+        }
         p.setPen(QPen(QColor(255, 255, 255, 220), 1));
         p.drawLine(v + QPointF(-6, 0), v + QPointF(6, 0));
         p.drawLine(v + QPointF(0, -6), v + QPointF(0, 6));

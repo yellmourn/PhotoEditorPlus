@@ -24,6 +24,9 @@ public:
     void setWarpState(bool warping, const TextWarp& preset);
     void setTypeState(const CharStyle& s, const ParaStyle& p, int antiAlias, bool editing);
 
+public:
+    std::function<class Document*()> docProvider; // the current document, for readouts (ruler, count)
+
 signals:
     void homeRequested();
     void searchRequested();
@@ -51,6 +54,7 @@ signals:
     void typePanelsRequested();
     void typeCommitRequested();
     void typeCancelRequested();
+    void annotationRequested(const QString& what); // ruler/count/notes/samplers buttons (MainWindow acts on the document)
     void toolPresetsChanged();      // saved / deleted: the Tool Presets panel lists them again
     void toolSettingsReplaced();    // a preset was applied: panels that show tool options refresh
 
@@ -76,6 +80,13 @@ private:
     QWidget* buildTypePage();
     QWidget* buildPenPage(bool shapeTool);
     QWidget* buildPathSelectPage();
+    QWidget* buildSamplerPage();
+    QWidget* buildRulerPage();
+    QWidget* buildNotePage();
+    QWidget* buildCountPage();
+    QWidget* buildPerspectiveCropPage();
+    QWidget* buildFramePage();
+    QWidget* buildArtHistoryPage();
     struct TypeControls {
         class QFontComboBox* family = nullptr;
         class QComboBox* style = nullptr;
