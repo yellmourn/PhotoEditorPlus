@@ -50,6 +50,7 @@
 
 #include "CanvasView.h"
 #include "ColorSwatches.h"
+#include "dialogs/ReferenceImageWindow.h"
 #include "Document.h"
 #include "NewDocumentDialog.h"
 #include "OptionsBar.h"
@@ -959,6 +960,9 @@ void MainWindow::createMenus()
         for (int i = 0; i < m_tabs->count(); ++i)
             static_cast<CanvasView*>(m_tabs->widget(i))->setPixelGridVisible(on);
     });
+    view->addSeparator();
+    view->addAction("Reference Image…", this, [this] { openReferenceImage(); })
+        ->setToolTip("Open a picture in a small floating window to look at (and pick colours from) while you work");
     view->addSeparator();
     QAction* full = view->addAction("Full &Screen", QKeySequence("F11"), this, [this] {
         isFullScreen() ? showNormal() : showFullScreen();
@@ -2146,4 +2150,17 @@ void MainWindow::showPreferences(int page)
 {
     PreferencesDialog dlg(this, page);
     dlg.exec();
+}
+
+void MainWindow::openReferenceImage()
+{
+    auto* w = new ReferenceImageWindow(this);
+    ColorSwatches* sw = m_toolBox->swatches();
+    connect(w, &ReferenceImageWindow::foregroundPicked, sw, &ColorSwatches::setForeground);
+    connect(w, &ReferenceImageWindow::backgroundPicked, sw, &ColorSwatches::setBackground);
+    const QString last = QSettings().value("reference/lastFile").toString();
+    if (!last.isEmpty() && QFileInfo::exists(last))
+        w->loadFile(last);
+    w->move(mapToGlobal(QPoint(width() - w->width() - 320, 120)));
+    w->show();
 }
