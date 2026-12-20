@@ -185,6 +185,17 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     menu->addAction("Reverse Frames", this, [this] { if (m_doc) Anim::reverse(m_doc); });
     menu->addAction("Make Frames From Layers", this, [this] { if (m_doc) Anim::framesFromLayers(m_doc); });
     menu->addSeparator();
+    QAction* onion = menu->addAction("Enable Onion Skins");
+    onion->setCheckable(true);
+    connect(menu, &QMenu::aboutToShow, onion, [onion] { onion->setChecked(Anim::onionSkin().on); });
+    connect(onion, &QAction::triggered, this, [this](bool on) {
+        Anim::onionSkin().on = on;
+        Anim::saveOnionSkin();
+        if (m_doc)
+            emit m_doc->imageChanged();
+    });
+    menu->addAction("Onion Skin Settings…", this, [this] { onionDialog(); });
+    menu->addSeparator();
     menu->addAction("Save as Animated GIF…", this, [this] { emit exportRequested(); });
     m_menu->setMenu(menu);
 
@@ -397,6 +408,7 @@ void TimelinePanel::stop()
     if (!m_timer->isActive() && m_playFrame < 0)
         return;
     m_timer->stop();
+    Anim::setPlaying(false);
     m_playFrame = -1;
     m_play->setText("▶");
     m_play->setToolTip("Play animation");
@@ -417,6 +429,7 @@ void TimelinePanel::togglePlay()
     m_playedLoops = 0;
     m_play->setText("■");
     m_play->setToolTip("Stop animation");
+    Anim::setPlaying(true);
     m_timer->start(std::max(16, int(std::lround(Anim::delay(m_doc, m_playFrame) * 1000))));
 }
 
@@ -567,4 +580,46 @@ void TimelinePanel::tweenDialog()
         return;
     // Only neighbouring frames can be tweened; for First/Last the in-betweens go next to the selected frame.
     Anim::tween(m_doc, a, b, steps->value(), pos->isChecked(), op->isChecked());
+}
+
+void TimelinePanel::onionDialog()
+{
+    Anim::OnionSkin& o = Anim::onionSkin();
+    QDialog dlg(this);
+    dlg.setWindowTitle("Onion Skin Options");
+    auto* form = new QFormLayout(&dlg);
+    auto spin = [&dlg](int lo, int hi, int v, const QString& suffix) {
+        auto* s = new QSpinBox(&dlg);
+        s->setRange(lo, hi);
+        s->setValue(v);
+        s->setSuffix(suffix);
+        return s;
+    };
+    auto* before = spin(0, 8, o.before, "");
+    auto* after = spin(0, 8, o.after, "");
+    auto* maxOp = spin(1, 100, o.maxOpacity, " %");
+    auto* minOp = spin(1, 100, o.minOpacity, " %");
+    auto* mode = new QComboBox(&dlg);
+    mode->addItems({"Normal", "Multiply"});
+    mode->setCurrentIndex(o.multiply ? 1 : 0);
+    form->addRow("Frames Before:", before);
+    form->addRow("Frames After:", after);
+    form->addRow("Max Opacity:", maxOp);
+    form->addRow("Min Opacity:", minOp);
+    form->addRow("Blend Mode:", mode);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(buttons);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    o.before = before->value();
+    o.after = after->value();
+    o.maxOpacity = maxOp->value();
+    o.minOpacity = std::min(minOp->value(), o.maxOpacity);
+    o.multiply = mode->currentIndex() == 1;
+    o.on = true;
+    Anim::saveOnionSkin();
+    if (m_doc)
+        emit m_doc->imageChanged();
 }

@@ -22,6 +22,7 @@ public:
     explicit TimelinePanel(QWidget* parent = nullptr);
     void setDocument(Document* doc);
     void stop();
+    void onionDialog();
 
 signals:
     void exportRequested();

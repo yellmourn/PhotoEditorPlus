@@ -6,6 +6,7 @@
 #include "Layer.h"
 
 #include <QImageReader>
+#include <QSettings>
 #include <QJsonArray>
 
 #include <algorithm>
@@ -293,6 +294,40 @@ void remove(Document* doc)
         return;
     setData(doc, QJsonObject(), "Delete Animation");
 }
+
+OnionSkin& onionSkin()
+{
+    static OnionSkin o = [] {
+        QSettings st;
+        OnionSkin v;
+        v.on = st.value("anim/onion", false).toBool();
+        v.before = st.value("anim/onionBefore", 1).toInt();
+        v.after = st.value("anim/onionAfter", 1).toInt();
+        v.maxOpacity = st.value("anim/onionMax", 50).toInt();
+        v.minOpacity = st.value("anim/onionMin", 25).toInt();
+        v.multiply = st.value("anim/onionMultiply", true).toBool();
+        return v;
+    }();
+    return o;
+}
+
+void saveOnionSkin()
+{
+    const OnionSkin& v = onionSkin();
+    QSettings st;
+    st.setValue("anim/onion", v.on);
+    st.setValue("anim/onionBefore", v.before);
+    st.setValue("anim/onionAfter", v.after);
+    st.setValue("anim/onionMax", v.maxOpacity);
+    st.setValue("anim/onionMin", v.minOpacity);
+    st.setValue("anim/onionMultiply", v.multiply);
+}
+
+namespace {
+bool s_playing = false;
+}
+bool playing() { return s_playing; }
+void setPlaying(bool on) { s_playing = on; }
 
 QImage render(const Document* doc, int frame)
 {

@@ -2190,6 +2190,40 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+    // ---------------------------------------------------------- Onion skins
+    {
+        Document* d = Document::createBlank(60, 40, QColor(255, 255, 255), 72, "onion");
+        QImage dot(60, 40, QImage::Format_ARGB32_Premultiplied);
+        dot.fill(Qt::transparent);
+        for (int y = 15; y < 25; ++y)
+            for (int x = 5; x < 15; ++x)
+                dot.setPixel(x, y, qRgb(0, 0, 0));
+        Layer* l = d->insertLayer(Layer::createPixelLayer("Dot", dot));
+        d->commit("dot");
+        Anim::create(d);
+        Anim::newFrame(d);
+        l = d->root()->children.back().get();
+        l->offset = QPoint(40, 0); // second frame: the dot moved right
+        d->commit("move");
+        ToolSettings settings;
+        CanvasView view(d, &settings);
+        view.resize(200, 150);
+        view.setZoomCentered(1.0);
+        Anim::onionSkin().on = true;
+        Anim::onionSkin().before = 1;
+        Anim::onionSkin().maxOpacity = 50;
+        Anim::onionSkin().multiply = true;
+        const QImage shot = view.viewport()->grab().toImage();
+        Anim::onionSkin().on = false;
+        const QImage plain = view.viewport()->grab().toImage();
+        // Where the dot was in the first frame: grey with onion skins, white without.
+        const QPoint at = view.imageToView(QPointF(10, 20)).toPoint();
+        const QPoint sAt = at * shot.devicePixelRatio();
+        CHECK(qRed(plain.pixel(sAt)) > 240);
+        CHECK(qRed(shot.pixel(sAt)) > 90 && qRed(shot.pixel(sAt)) < 170);
+        delete d;
+    }
+
     // ---------------------------------------------------------- Sums in number fields
     {
         double v = 0;

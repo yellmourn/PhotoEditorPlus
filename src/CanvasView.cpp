@@ -1,4 +1,5 @@
 #include "CanvasView.h"
+#include "Animation.h"
 #include "Compositor.h"
 #include "Annotations.h"
 #include "tools/AnnotateTools.h"
@@ -954,6 +955,33 @@ void CanvasView::paintEvent(QPaintEvent* event)
                 p.drawImage(vr, part, QRectF(part.rect()));
         } else {
             p.drawImage(target, m_doc->image(), src);
+        }
+        const Anim::OnionSkin& onion = Anim::onionSkin();
+        if (onion.on && !Anim::playing() && Anim::has(m_doc) && Anim::count(m_doc) > 1) {
+            // Onion skins: neighbouring frames, fainter the further away.
+            const int cur = Anim::current(m_doc), n = Anim::count(m_doc);
+            if (m_onionFor != m_doc->image().cacheKey()) {
+                m_onion.clear();
+                m_onionFor = m_doc->image().cacheKey();
+            }
+            p.save();
+            p.setCompositionMode(onion.multiply ? QPainter::CompositionMode_Multiply : QPainter::CompositionMode_SourceOver);
+            for (int side = -1; side <= 1; side += 2) {
+                const int count = side < 0 ? onion.before : onion.after;
+                for (int k = 1; k <= count; ++k) {
+                    const int f = cur + side * k;
+                    if (f < 0 || f >= n)
+                        continue;
+                    auto it = m_onion.find(f);
+                    if (it == m_onion.end())
+                        it = m_onion.emplace(f, Anim::render(m_doc, f)).first;
+                    const double op = count <= 1 ? onion.maxOpacity
+                                                 : onion.maxOpacity - (onion.maxOpacity - onion.minOpacity) * (k - 1.0) / (count - 1);
+                    p.setOpacity(op / 100.0);
+                    p.drawImage(target, it->second, src);
+                }
+            }
+            p.restore();
         }
         if (m_split) {
             // Before (left of the divider) and after (right).

@@ -46,6 +46,18 @@ std::vector<QImage> renderAll(const Document* doc, std::vector<double>* delays =
 void show(Document* doc, int frame);
 void restore(Document* doc);
 
+// Onion skins: neighbouring frames drawn faintly over the canvas while editing a frame.
+struct OnionSkin {
+    bool on = false;
+    int before = 1, after = 1;       // frames each side (0..8)
+    int maxOpacity = 50, minOpacity = 25; // %, nearest frame first
+    bool multiply = true;            // blend mode Multiply (otherwise Normal)
+};
+OnionSkin& onionSkin();              // shared by all documents (saved in QSettings anim/onion*)
+void saveOnionSkin();
+bool playing();                      // true while the Timeline plays (onion skins hide)
+void setPlaying(bool on);
+
 // Opens an animated GIF: one layer per frame and a frame for each. nullptr if it isn't animated.
 Document* loadAnimatedGif(const QString& path, QString* error, QObject* parent);
 

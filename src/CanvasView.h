@@ -174,6 +174,8 @@ private:
     double m_zoom = 1.0;
     ToolId m_tool = ToolId::Hand;
     int m_sampleRadius = 0;
+    std::map<int, QImage> m_onion; // onion-skin frames for the current image
+    qint64 m_onionFor = 0;
     bool m_split = false;
     double m_splitPos = 0.5;      // divider across the viewport (0..1)
     bool m_splitDrag = false;
