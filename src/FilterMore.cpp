@@ -2,6 +2,7 @@
 // Displace, Shear, Flame/Tree/Picture Frame, Extrude, Facet, Custom, HSB/HSL and the Video filters.
 #include "FilterUtil.h"
 #include "Patterns.h"
+#include "BlurGallery.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -175,6 +176,13 @@ void drawBranch(QPainter& p, Rng& rng, QPointF at, double angle, double len, dou
 
 } // namespace
 
+// Used by the on-canvas Blur Gallery (BlurGallery.cpp).
+void variableBlurMap(QImage& img, double maxRadius, const std::function<double(int x, int y)>& radius, double bokeh,
+                     double bokehRange)
+{
+    variableBlur(img, maxRadius, radius, bokeh, bokehRange);
+}
+
 void addMoreFilters(std::vector<Def>& v)
 {
     auto add = [&v](const QString& menu, const QString& id, const QString& name, std::vector<Param> params,
@@ -323,6 +331,13 @@ void addMoreFilters(std::vector<Def>& v)
         });
 
     // ================================================================ Blur Gallery
+    // The on-canvas Blur Gallery (any mix of pins; see BlurGallery.h).
+    add("Hidden", "blurGallery", "Blur Gallery", {}, [](QImage& img, const QJsonObject& p, const Context& c) {
+        std::vector<BlurGallery::Pin> pins;
+        BlurGallery::Effects fx;
+        BlurGallery::fromJson(p, pins, fx);
+        BlurGallery::render(img, pins, fx, c.offset, 1.0);
+    });
     add("Blur Gallery", "fieldBlur", "Field Blur…",
         {P("blur1", "Pin 1 Blur", 0, 500, 15, " px"), P("x1", "Pin 1 X", 0, 100, 30, " %"), P("y1", "Pin 1 Y", 0, 100, 50, " %"),
          P("blur2", "Pin 2 Blur", 0, 500, 0, " px"), P("x2", "Pin 2 X", 0, 100, 70, " %"), P("y2", "Pin 2 Y", 0, 100, 50, " %"),

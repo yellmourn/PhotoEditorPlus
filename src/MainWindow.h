@@ -317,6 +317,7 @@ private:
     void newWindowFor(CanvasView* view);
     void showCanvasMenu(CanvasView* view, const QPoint& global, const QPointF& imagePos);
     void penEraserSwitched(bool eraserEnd);
+    bool startBlurGallery(int kind); // false: use the filter window
     int m_penToolBeforeEraser = -1;
     bool layerViaSelection(Document* d, bool cut);
     void applyAdjustmentPreset(int index);

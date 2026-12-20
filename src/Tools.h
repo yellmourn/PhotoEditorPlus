@@ -55,6 +55,7 @@ enum class ToolId {
     Frame,
     ArtHistoryBrush,
     RotateView,
+    BlurGallery, // Filter > Blur Gallery on the canvas; not shown in the tool bar
 };
 
 struct ToolInfo {

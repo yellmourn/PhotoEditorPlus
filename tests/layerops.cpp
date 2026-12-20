@@ -51,6 +51,8 @@
 #include <QTextStream>
 #include "PhotoMerge.h"
 #include "Preferences.h"
+#include "BlurGallery.h"
+#include "Filters.h"
 #include "ExtraFormats.h"
 
 static int failures = 0;
@@ -1750,6 +1752,35 @@ int main(int argc, char* argv[])
         ToolEvent e;
         e.tiltX = 30; e.tiltY = -10; e.rotation = 45; e.wheel = 0.5; e.fromPen = true;
         CHECK(e.fromPen && e.rotation == 45);
+    }
+
+    // ---------------------------------------------------------- Blur Gallery (on-canvas filter)
+    {
+        QImage img(200, 100, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::white);
+        { QPainter p(&img); p.fillRect(0, 0, 100, 100, Qt::black); }
+        std::vector<BlurGallery::Pin> pins{BlurGallery::defaultPin(BlurGallery::Kind::Iris, QPointF(150, 50), img.size())};
+        pins[0].rx = pins[0].ry = 20;
+        pins[0].blur = 20;
+        BlurGallery::Effects fx;
+        const QJsonObject params = BlurGallery::toJson(pins, fx);
+        std::vector<BlurGallery::Pin> back;
+        BlurGallery::Effects fx2;
+        BlurGallery::fromJson(params, back, fx2);
+        CHECK(back.size() == 1 && back[0].kind == BlurGallery::Kind::Iris && back[0].rx == 20);
+        Filters::Context c;
+        c.docSize = img.size();
+        QImage out = img;
+        Filters::run("blurGallery", out, params, c);
+        CHECK(qRed(out.pixel(150, 50)) == 255);        // centre of the iris stays sharp
+        CHECK(qRed(out.pixel(100, 50)) > 20);           // the edge far from the iris is blurred
+        CHECK(qRed(out.pixel(5, 50)) == 0);
+        for (auto k : {BlurGallery::Kind::Field, BlurGallery::Kind::TiltShift, BlurGallery::Kind::Path, BlurGallery::Kind::Spin}) {
+            QImage o2 = img;
+            std::vector<BlurGallery::Pin> one{BlurGallery::defaultPin(k, QPointF(100, 50), img.size())};
+            BlurGallery::render(o2, one, fx, QPoint(), 1.0);
+            CHECK(!o2.isNull() && o2.size() == img.size());
+        }
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

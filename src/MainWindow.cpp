@@ -29,6 +29,7 @@
 #include "HomePage.h"
 #include "tools/TransformTool.h"
 #include "tools/PuppetTool.h"
+#include "tools/BlurGalleryTool.h"
 #include "SelectOps.h"
 #include "dialogs/SelectDialogs.h"
 #include "dialogs/EditDialogs.h"
@@ -217,6 +218,20 @@ MainWindow::MainWindow(QWidget* parent)
         if (!v)
             return;
         PuppetTool* t = v->puppetTool();
+        if (what == 0)
+            t->optionsChanged();
+        else if (what == 1)
+            t->removeAllPins();
+        else if (what == 2)
+            t->cancel();
+        else
+            t->apply();
+    });
+    connect(m_optionsBar, &OptionsBar::blurGalleryRequested, this, [this](int what) {
+        CanvasView* v = currentView();
+        if (!v)
+            return;
+        BlurGalleryTool* t = v->blurGalleryTool();
         if (what == 0)
             t->optionsChanged();
         else if (what == 1)
@@ -1152,6 +1167,13 @@ CanvasView* MainWindow::createView(Document* doc)
         if (view == currentView())
             onToolChanged(m_toolBox->currentTool());
     });
+    connect(view, &CanvasView::blurGalleryFinished, this, [this, view](bool applied, const QJsonObject& params) {
+        view->setTool(m_toolBox->currentTool());
+        if (view == currentView())
+            onToolChanged(m_toolBox->currentTool());
+        if (applied && view == currentView())
+            runFilter("blurGallery", false, params);
+    });
     connect(view, &CanvasView::puppetFinished, this, [this, view](bool applied, const QJsonObject& params) {
         view->setTool(m_toolBox->currentTool());
         if (view == currentView())
@@ -1802,6 +1824,31 @@ void MainWindow::startPuppetWarp()
     v->setTool(ToolId::PuppetWarp);
     m_optionsBar->setTool(ToolId::PuppetWarp);
     m_optionsBar->refresh();
+}
+
+// Filter > Blur Gallery: pins, rings and handles on the canvas. Masks and alpha channels still use
+// the filter's own window.
+bool MainWindow::startBlurGallery(int kind)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return false;
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    const bool onMask = l && d->maskEditing() && !l->mask.isNull();
+    if (!l || onMask || d->editingAlpha() >= 0 || l->text || l->shape || l->isGroup || l->isSpecial())
+        return false;
+    BlurGalleryTool* t = v->blurGalleryTool();
+    if (t->active())
+        return true;
+    v->finishTool();
+    if (!t->begin(BlurGallery::Kind(kind), {}))
+        return true;
+    v->setTool(ToolId::BlurGallery);
+    m_optionsBar->setTool(ToolId::BlurGallery);
+    m_optionsBar->refresh();
+    CrashLog::note("Blur Gallery on canvas");
+    return true;
 }
 
 // Rotate/flip straight from the menu: in a running transform it changes the box,

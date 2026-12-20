@@ -240,6 +240,13 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     const Filters::Def* def = Filters::find(id);
     if (!v || !def)
         return;
+    // Blur Gallery from the menu: on the canvas when the layer allows it.
+    if (showDialog && given.isEmpty()) {
+        static const QStringList gallery = {"fieldBlur", "irisBlur", "tiltShift", "pathBlur", "spinBlur"};
+        const int kind = int(gallery.indexOf(id));
+        if (kind >= 0 && startBlurGallery(kind))
+            return;
+    }
     v->finishTool();
     Document* d = v->document();
     Layer* l = d->activeLayer();
@@ -563,6 +570,12 @@ void MainWindow::manageSmartFilters()
             return;
         }
         const QJsonObject oldParams = f.value("params").toObject();
+        if (def->id == "blurGallery") {
+            QMessageBox::information(&dlg, "Smart Filters",
+                                     "Blur Gallery pins are set on the canvas. To change them, delete this smart filter "
+                                     "and run Filter > Blur Gallery again (or turn it off with its eye).");
+            return;
+        }
         if (def->id == "puppetWarp") {
             auto plain = std::make_shared<SmartObjectData>(*work);
             plain->filtersEnabled = false;

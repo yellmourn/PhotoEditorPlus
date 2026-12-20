@@ -148,6 +148,12 @@ struct ToolSettings {
     int puppetDensity = 1;       // 0 fewer points, 1 normal, 2 more points
     int puppetExpansion = 2;     // px
     bool puppetShowMesh = true;
+    // Blur Gallery on the canvas
+    int blurKind = 0;            // pin added by a click: 0 field, 1 iris, 2 tilt-shift, 3 path, 4 spin
+    int blurValue = 15;          // selected pin: blur px (spin: degrees, path: speed)
+    int blurBokeh = 0, blurRange = 75, blurNoise = 0; // %
+    bool blurPreview = true;
+    bool blurShowPins = true;
     int redEyePupil = 50, redEyeDarken = 50;
     int pattern = 0;             // pattern stamp / fill
     bool patternAligned = true;

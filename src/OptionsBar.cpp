@@ -1245,6 +1245,84 @@ QWidget* OptionsBar::buildPuppetPage()
     return w;
 }
 
+// Blur Gallery on the canvas: which blur a click adds, the selected pin's amount, the effects,
+// and OK / Cancel (like the reference app's Blur Tools and Effects).
+QWidget* OptionsBar::buildBlurGalleryPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(8);
+    auto changed = [this] { emit blurGalleryRequested(0); };
+    auto* group = new QButtonGroup(w);
+    const QStringList kinds = {"Field", "Iris", "Tilt-Shift", "Path", "Spin"};
+    const QStringList tips = {"Field Blur: blur that changes smoothly between pins",
+                              "Iris Blur: sharp inside an ellipse, blurred outside",
+                              "Tilt-Shift: a sharp band with blur above and below",
+                              "Path Blur: motion along a curved path",
+                              "Spin Blur: rotation blur inside an ellipse"};
+    for (int i = 0; i < kinds.size(); ++i) {
+        auto* b = new QToolButton(w);
+        b->setText(kinds[i]);
+        b->setToolTip(tips[i] + ". Click the image to add one.");
+        b->setCheckable(true);
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        group->addButton(b, i);
+        lay->addWidget(b);
+    }
+    connect(group, &QButtonGroup::idClicked, this, [this, changed](int id) {
+        m_settings->blurKind = id;
+        changed();
+    });
+    m_refreshers.push_back([this, group] {
+        if (QAbstractButton* b = group->button(std::clamp(m_settings->blurKind, 0, 4)))
+            b->setChecked(true);
+    });
+    lay->addWidget(vline(w));
+    auto field = [&](const QString& label, int min, int max, const QString& suffix, int* value) {
+        auto* f = new ScrubField(label, min, max, suffix, false, w);
+        f->setValue(*value);
+        connect(f, &ScrubField::valueChanged, this, [value, changed](int v) {
+            *value = v;
+            changed();
+        });
+        m_refreshers.push_back([f, value] {
+            QSignalBlocker b(f);
+            f->setValue(*value);
+        });
+        lay->addWidget(f);
+        return f;
+    };
+    ScrubField* blur = field("Blur:", 0, 500, " px", &m_settings->blurValue);
+    blur->setToolTip("The selected pin's blur (Spin: degrees, Path: speed). You can also turn the pin's ring.");
+    field("Light Bokeh:", 0, 100, "%", &m_settings->blurBokeh)->setToolTip("Brightens highlights in blurred areas");
+    field("Light Range:", 50, 99, "%", &m_settings->blurRange)->setToolTip("How bright a spot must be to bloom");
+    field("Noise:", 0, 100, "%", &m_settings->blurNoise)->setToolTip("Adds grain back so blurred areas match the photo");
+    lay->addWidget(vline(w));
+    QCheckBox* preview = boolControl(w, "Preview", &m_settings->blurPreview, m_refreshers);
+    preview->setToolTip("Show the blur (P)");
+    connect(preview, &QCheckBox::toggled, this, changed);
+    QCheckBox* pins = boolControl(w, "Pins", &m_settings->blurShowPins, m_refreshers);
+    pins->setToolTip("Show the pins (H)");
+    connect(pins, &QCheckBox::toggled, this, changed);
+    lay->addWidget(preview);
+    lay->addWidget(pins);
+    auto* clear = smallButton("Remove All Pins", w);
+    connect(clear, &QPushButton::clicked, this, [this] { emit blurGalleryRequested(1); });
+    lay->addWidget(clear);
+    lay->addSpacing(12);
+    auto* cancel = smallButton("Cancel", w);
+    auto* ok = smallButton("OK", w);
+    cancel->setToolTip("Cancel the Blur Gallery (Esc)");
+    ok->setToolTip("Apply the blur (Enter)");
+    connect(cancel, &QPushButton::clicked, this, [this] { emit blurGalleryRequested(2); });
+    connect(ok, &QPushButton::clicked, this, [this] { emit blurGalleryRequested(3); });
+    lay->addWidget(cancel);
+    lay->addWidget(ok);
+    lay->addStretch();
+    return w;
+}
+
 void OptionsBar::setTransformValues(double x, double y, double w, double h, double angle)
 {
     if (!m_tf[0])
@@ -1470,6 +1548,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Gradient: w = buildGradientPage(); break;
     case ToolId::Transform: w = buildTransformPage(); break;
     case ToolId::PuppetWarp: w = buildPuppetPage(); break;
+    case ToolId::BlurGallery: w = buildBlurGalleryPage(); break;
     case ToolId::Type: w = buildTypePage(); break;
     case ToolId::Pen: w = buildPenPage(false); break;
     case ToolId::Shape: w = buildPenPage(true); break;

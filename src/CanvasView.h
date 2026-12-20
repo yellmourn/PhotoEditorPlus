@@ -65,6 +65,7 @@ public:
     // Actions: plays back a recorded tool step (pointer events with the tool's settings).
     bool replayToolStep(ToolId tool, const QJsonObject& params);
     class TransformTool* transformTool(); // created on first use
+    class BlurGalleryTool* blurGalleryTool();
     class PuppetTool* puppetTool();
     class TextTool* textTool();           // created on first use
     void setPixelGridVisible(bool visible);
@@ -101,6 +102,7 @@ signals:
     void transformRequested(); // Move tool: a transform-control handle was clicked
     void panelRequested(const QString& name); // a tool wants a panel shown (Note tool: Notes)
     void puppetFinished(bool applied, const QJsonObject& params); // on-canvas Puppet Warp ended
+    void blurGalleryFinished(bool applied, const QJsonObject& params); // on-canvas Blur Gallery ended
     void typeStateChanged();  // type tool: editing started/ended, cursor or style changed
     void penEraserChanged(bool eraserEnd); // the pen was turned over (eraser end) or back
     void canvasMenuRequested(const QPoint& globalPos, const QPointF& imagePos); // right-click / pen button
