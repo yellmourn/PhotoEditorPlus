@@ -63,7 +63,7 @@ jobs:
           # Pick the newest release-branch build (ffmpeg-nX.Y-latest-win64-gpl-shared-X.Y.zip) from the "latest" release.
           $ffUrl = $null
           try {
-            $headers = @{ Authorization = "Bearer ${{ github.token }}"; "User-Agent" = "pep-ci" }
+            $headers = @{ "User-Agent" = "pep-ci"; Accept = "application/vnd.github+json" }
             $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest" -Headers $headers
             $assets = $rel.assets | Where-Object { $_.name -match '^ffmpeg-n[0-9.]+-latest-win64-gpl-shared-[0-9.]+\.zip$' } | Sort-Object name -Descending
             if (-not $assets) { $assets = $rel.assets | Where-Object { $_.name -match 'win64-gpl-shared.*\.zip$' } }
