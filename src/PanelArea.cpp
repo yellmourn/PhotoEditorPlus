@@ -9,7 +9,8 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
-#include <QScrollArea>
+#include <QScrollBar>
+#include <QWheelEvent>
 #include <QSizeGrip>
 #include <QSplitter>
 #include <QSplitterHandle>
@@ -329,6 +330,87 @@ private:
     PanelArea* m_area;
     PanelArea::Addr m_addr;
     bool m_down = false;
+};
+
+
+// Holds a panel's content. When the content needs more room than there is, it is clipped and a
+// vertical scroll bar appears. It only ever sets its children's geometry (no layout), so a panel's
+// size can never feed back into the column's layout.
+class PanelClip : public QWidget
+{
+public:
+    explicit PanelClip(QWidget* parent) : QWidget(parent)
+    {
+        setObjectName("PanelScroll");
+        setAttribute(Qt::WA_StyledBackground);
+        m_bar = new QScrollBar(Qt::Vertical, this);
+        m_bar->hide();
+        QObject::connect(m_bar, &QScrollBar::valueChanged, this, [this] { place(); });
+    }
+    QSize sizeHint() const override { return QSize(200, 120); }
+    QSize minimumSizeHint() const override { return QSize(40, 40); }
+    QWidget* content() const { return m_content; }
+    QWidget* take()
+    {
+        QWidget* c = m_content;
+        if (c)
+            c->removeEventFilter(this);
+        m_content = nullptr;
+        return c;
+    }
+    void setContent(QWidget* c)
+    {
+        m_content = c;
+        if (!c)
+            return;
+        c->setParent(this);
+        c->installEventFilter(this);
+        m_bar->raise();
+        c->show();
+        place();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent*) override { place(); }
+    void wheelEvent(QWheelEvent* e) override
+    {
+        if (m_bar->isVisible())
+            m_bar->setValue(m_bar->value() - e->angleDelta().y() / 2);
+    }
+    bool eventFilter(QObject* o, QEvent* e) override
+    {
+        if (o == m_content && e->type() == QEvent::LayoutRequest && !m_placing)
+            QTimer::singleShot(0, this, [this] { place(); });
+        return false;
+    }
+
+private:
+    void place()
+    {
+        if (!m_content || m_placing)
+            return;
+        m_placing = true;
+        const QSize min = m_content->minimumSizeHint().expandedTo(m_content->minimumSize());
+        const bool scroll = min.height() > height();
+        const int barW = scroll ? m_bar->sizeHint().width() : 0;
+        if (scroll) {
+            m_bar->setGeometry(width() - barW, 0, barW, height());
+            m_bar->setRange(0, min.height() - height());
+            m_bar->setPageStep(height());
+            m_bar->show();
+        } else {
+            m_bar->hide();
+            m_bar->setValue(0);
+        }
+        const int w = std::max(width() - barW, min.width());
+        const int h = std::max(height(), min.height());
+        m_content->setGeometry(0, -m_bar->value(), w, h);
+        m_placing = false;
+    }
+
+    QPointer<QWidget> m_content;
+    QScrollBar* m_bar;
+    bool m_placing = false;
 };
 
 QToolButton* smallButton(const QString& text, const QString& tip, QWidget* parent)
@@ -759,16 +841,9 @@ QWidget* PanelArea::buildGroup(const Addr& a, QWidget* parent, bool flyout)
     connect(menu, &QToolButton::clicked, this, [this, a, menu] { groupMenu(a, menu->mapToGlobal(QPoint(0, menu->height()))); });
     h->addWidget(menu);
     v->addWidget(header);
-    auto* scroll = new QScrollArea(w);
-    scroll->setObjectName("PanelScroll");
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    scroll->setMinimumHeight(40);
-    if (QWidget* content = m_panels[g->panels.value(g->current)].widget) {
-        scroll->setWidget(content);
-        content->show();
-    }
+    auto* scroll = new PanelClip(w);
+    if (QWidget* content = m_panels[g->panels.value(g->current)].widget)
+        scroll->setContent(content);
     v->addWidget(scroll, 1);
     connect(tabs, &QTabBar::currentChanged, this, [this, a](int i) {
         if (i >= 0)
@@ -790,15 +865,12 @@ void PanelArea::setCurrent(const Addr& a, int tab)
     for (const GroupView& gv : m_groupViews) {
         if (!(gv.addr == a) || !gv.w)
             continue;
-        auto* scroll = gv.w->findChild<QScrollArea*>("PanelScroll", Qt::FindDirectChildrenOnly);
+        auto* scroll = static_cast<PanelClip*>(gv.w->findChild<QWidget*>("PanelScroll", Qt::FindDirectChildrenOnly));
         QWidget* want = m_panels[g->panels[tab]].widget;
-        if (scroll && scroll->widget() != want) {
-            if (QWidget* old = scroll->takeWidget())
+        if (scroll && scroll->content() != want) {
+            if (QWidget* old = scroll->take())
                 old->setParent(m_holder);
-            if (want) {
-                scroll->setWidget(want);
-                want->show();
-            }
+            scroll->setContent(want);
         }
         if (auto* tabs = gv.header ? gv.header->findChild<QTabBar*>() : nullptr) {
             QSignalBlocker b(tabs);

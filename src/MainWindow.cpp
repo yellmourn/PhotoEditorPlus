@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "PanelArea.h"
+#include "CrashLog.h"
 #include "ExtraFormats.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
@@ -85,7 +86,9 @@
 #include <QSettings>
 #include <QShortcut>
 #include <QStackedWidget>
+#include <QDesktopServices>
 #include <QStandardPaths>
+#include <QUrl>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
@@ -978,6 +981,21 @@ void MainWindow::createMenus()
             "Hold Space and drag, or drag with the middle mouse button, to pan<br>"
             "F11 full screen");
     });
+    help->addSeparator();
+    help->addAction("Open Crash Reports Folder", this, [] {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(CrashLog::folder()));
+    });
+    help->addAction("Save Diagnostic Report…", this, [this] {
+        const QString path = QFileDialog::getSaveFileName(this, "Save Diagnostic Report",
+            QStandardPaths::writableLocation(QStandardPaths::DesktopLocation) + "/PhotoEditorPlus-diagnostics.txt",
+            "Text files (*.txt)");
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Text))
+            f.write(CrashLog::diagnosticText().toUtf8());
+    });
+    help->addSeparator();
     help->addAction("About PhotoEditorPlus", this, [this] {
         QMessageBox::about(this, "About PhotoEditorPlus",
             QString("<h3>PhotoEditorPlus %1</h3><p>A native image editor for Windows.</p>"
@@ -1051,6 +1069,7 @@ void MainWindow::openFiles(const QStringList& paths)
 
 bool MainWindow::openFile(const QString& path)
 {
+    CrashLog::note("Open: " + QFileInfo(path).fileName());
     const QString abs = QFileInfo(path).absoluteFilePath();
     // Already open? Just switch to it.
     for (int i = 0; i < m_tabs->count(); ++i) {
@@ -1765,6 +1784,7 @@ void MainWindow::quickTransform(int degrees, int flip)
 
 void MainWindow::onToolChanged(ToolId id)
 {
+    CrashLog::note("Tool: " + toolInfo(id).name);
     m_optionsBar->setTool(id);
     const ToolVariant& v = m_toolBox->currentEntry();
     if (v.id == id)

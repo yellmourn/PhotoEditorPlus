@@ -155,7 +155,7 @@ void apply(QApplication& app)
         QWidget#PanelColumn, QWidget#PanelIconColumn { background: #262626; }
         QWidget#PanelGroup { background: #323232; }
         QWidget#PanelGroupHeader { background: #282828; }
-        QScrollArea#PanelScroll, QScrollArea#PanelScroll > QWidget { background: #323232; border: none; }
+        QWidget#PanelScroll { background: #323232; }
         QTabBar#PanelTabs::tab { padding: 4px 7px; border: none; margin-right: 0; background: transparent; color: #a0a0a0; }
         QTabBar#PanelTabs::tab:selected { background: #323232; color: #f0f0f0; }
         QTabBar#PanelTabs::tab:hover:!selected { color: #dcdcdc; }

@@ -1,5 +1,6 @@
 // Actions panel: recording and playing commands, and File > Automate > Batch.
 #include "MainWindow.h"
+#include "CrashLog.h"
 #include "ExtraFormats.h"
 #include "HighBit.h"
 #include "Actions.h"
@@ -90,6 +91,11 @@ static bool recordableMenu(const QString& id, const QAction* a)
 
 void MainWindow::installActionRecorder()
 {
+    // Every menu command leaves a note for crash reports.
+    for (const Shortcuts::MenuCommand& c : Shortcuts::menuCommands()) {
+        const QString id = c.id;
+        connect(c.action, &QAction::triggered, this, [id] { CrashLog::note("Menu: " + id); });
+    }
     for (const Shortcuts::MenuCommand& c : Shortcuts::menuCommands()) {
         if (!recordableMenu(c.id, c.action))
             continue;
