@@ -269,7 +269,8 @@ void CanvasView::rulerDrag(bool vertical, const QPoint& globalPos, bool finished
     if (!m_doc)
         return;
     const QPointF vp = viewport()->mapFromGlobal(globalPos);
-    const QPointF ip = snapPoint(viewToImage(vp));
+    const QPointF ip = (QGuiApplication::keyboardModifiers() & Qt::ControlModifier) ? viewToImage(vp)
+                                                                                    : snapPoint(viewToImage(vp));
     m_newGuide = !finished;
     m_newGuideVertical = vertical;
     m_newGuidePos = std::round(vertical ? ip.x() : ip.y());
@@ -512,6 +513,14 @@ ToolEvent CanvasView::makeEvent(const QPointF& viewPos, Qt::KeyboardModifiers mo
 {
     ToolEvent e;
     e.pos = viewToImage(viewPos);
+    // Holding Ctrl while dragging turns snapping off for the moment (like the reference app).
+    if (mods & Qt::ControlModifier) {
+        e.modifiers = mods;
+        e.button = button;
+        e.buttons = buttons;
+        e.pressure = pressure;
+        return e;
+    }
     switch (m_tool) {
     case ToolId::RectMarquee:
     case ToolId::Crop:
