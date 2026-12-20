@@ -57,6 +57,7 @@ private:
     int m_alphaTarget = -1;                    // alpha channel being painted (or -1)
     std::shared_ptr<Layer> m_quickMaskLayer;   // Quick Mask: paints the selection instead
     QImage m_base;                  // layer pixels before the stroke
+    QImage m_base16, m_hi16;        // 16-bit documents: pixels before the stroke / painted result (RGBA64 premultiplied)
     std::vector<float> m_mask;      // stroke coverage per layer pixel
     QImage m_colorBuf;              // per-pixel colour when colour dynamics are on
     QImage m_source;                // clone / history / blur / sharpen source, layer coordinates

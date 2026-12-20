@@ -3,6 +3,8 @@
 #include <QTransform>
 #include <QtMath>
 #include <QPainterPath>
+#include <QRgba64>
+#include "HighBit.h"
 #include "Channels.h"
 #include <QTimer>
 
@@ -49,6 +51,46 @@ inline QRgb premul(float r, float g, float b, int a)
     const float k = a / 255.f;
     return qRgba(int(std::clamp(r, 0.f, 255.f) * k + 0.5f), int(std::clamp(g, 0.f, 255.f) * k + 0.5f),
                  int(std::clamp(b, 0.f, 255.f) * k + 0.5f), a);
+}
+
+// A premultiplied pixel as floats on the 0..255 scale (fractions keep 16-bit precision).
+struct PxF {
+    float r, g, b, a;
+};
+inline PxF pxFrom8(QRgb p) { return {float(qRed(p)), float(qGreen(p)), float(qBlue(p)), float(qAlpha(p))}; }
+inline PxF pxFrom64(QRgba64 p) { return {p.red() / 257.f, p.green() / 257.f, p.blue() / 257.f, p.alpha() / 257.f}; }
+inline PxF pxScale(PxF p, float k) { return {p.r * k, p.g * k, p.b * k, p.a * k}; }
+inline PxF pxLerp(PxF a, PxF b, float t)
+{
+    const float k = 1.f - t;
+    return {a.r * k + b.r * t, a.g * k + b.g * t, a.b * k + b.b * t, a.a * k + b.a * t};
+}
+inline void pxUnpremul(PxF p, float& r, float& g, float& b)
+{
+    if (p.a <= 0.f) {
+        r = g = b = 0;
+        return;
+    }
+    r = p.r * 255.f / p.a;
+    g = p.g * 255.f / p.a;
+    b = p.b * 255.f / p.a;
+}
+inline PxF pxPremul(float r, float g, float b, float a)
+{
+    const float k = a / 255.f;
+    return {std::clamp(r, 0.f, 255.f) * k, std::clamp(g, 0.f, 255.f) * k, std::clamp(b, 0.f, 255.f) * k, a};
+}
+inline QRgb pxTo8(PxF p)
+{
+    auto c = [](float v) { return std::clamp(int(v + 0.5f), 0, 255); };
+    const int a = c(p.a);
+    return qRgba(std::min(c(p.r), a), std::min(c(p.g), a), std::min(c(p.b), a), a);
+}
+inline QRgba64 pxTo64(PxF p)
+{
+    auto c = [](float v) { return quint16(std::clamp(int(v * 257.f + 0.5f), 0, 65535)); };
+    const quint16 a = c(p.a);
+    return QRgba64::fromRgba64(std::min(c(p.r), a), std::min(c(p.g), a), std::min(c(p.b), a), a);
 }
 
 // Similarity 0..1 of two colours for the given tolerance (0..255).
@@ -236,6 +278,13 @@ void PaintTool::beginStroke(const ToolEvent& e)
     m_layer = layer;
     m_base = layer->image;
     layer->image = m_base.copy();
+    // 16-bit document: paint at 16 bits (not for masks / Quick Mask, healing or smudging).
+    m_base16 = QImage();
+    m_hi16 = QImage();
+    if (!m_quickMaskLayer && HighBit::isDeep(d) && m_kind != ToolId::Heal && m_kind != ToolId::SpotHeal && !smudgeLike()) {
+        m_base16 = HighBit::merged16(*layer, m_base);
+        m_hi16 = m_base16.copy();
+    }
     m_mask.assign(size_t(m_base.width()) * m_base.height(), 0.f);
     m_colorBuf = QImage();
     if (m_settings->dyn.colorOn && (m_kind == ToolId::Brush || m_kind == ToolId::Pencil)) {
@@ -847,7 +896,7 @@ void PaintTool::composite(QRect layerRect)
     const bool qm = m_quickMaskLayer != nullptr;
     const bool hasSel = d->hasSelection() && !qm;
     const QImage& sel = d->selection();
-    const int cr = m_color.red(), cg = m_color.green(), cb = m_color.blue();
+    const float cr = m_color.red(), cg = m_color.green(), cb = m_color.blue();
     const bool eraseAlpha = (m_kind == ToolId::Eraser && !m_layer->isBackground && !qm) || m_kind == ToolId::BgEraser;
     const int range = m_settings->toneRange;
     const QColor fg = m_settings->foreground;
@@ -855,10 +904,14 @@ void PaintTool::composite(QRect layerRect)
     fg.getHslF(&fgH, &fgS, &fgL);
     if (fgH < 0)
         fgH = 0;
+    // 16-bit documents: work from the 16-bit pixels and keep the 16-bit result (m_hi16).
+    const bool deep = !m_base16.isNull();
 
     for (int y = layerRect.top(); y <= layerRect.bottom(); ++y) {
         const QRgb* b = reinterpret_cast<const QRgb*>(m_base.constScanLine(y));
         QRgb* o = reinterpret_cast<QRgb*>(m_layer->image.scanLine(y));
+        const QRgba64* b16 = deep ? reinterpret_cast<const QRgba64*>(m_base16.constScanLine(y)) : nullptr;
+        QRgba64* o16 = deep ? reinterpret_cast<QRgba64*>(m_hi16.scanLine(y)) : nullptr;
         const float* m = &m_mask[size_t(y) * w];
         const QRgb* colorRow = m_colorBuf.isNull() ? nullptr : reinterpret_cast<const QRgb*>(m_colorBuf.constScanLine(y));
         const int dy = y + off.y();
@@ -869,22 +922,23 @@ void PaintTool::composite(QRect layerRect)
                 const int dx = x + off.x();
                 a *= (s && dx >= 0 && dx < sel.width()) ? s[dx] / 255.f : 0.f;
             }
-            const QRgb p = b[x];
             if (a <= 0.f) {
-                o[x] = p;
+                o[x] = b[x];
+                if (deep)
+                    o16[x] = b16[x];
                 continue;
             }
+            const PxF p = deep ? pxFrom64(b16[x]) : pxFrom8(b[x]);
+            PxF out = p;
             switch (m_kind) {
             case ToolId::Brush:
             case ToolId::Pencil:
             case ToolId::Eraser: {
                 if (eraseAlpha) {
-                    const float k = 1.f - a;
-                    o[x] = qRgba(int(qRed(p) * k + 0.5f), int(qGreen(p) * k + 0.5f), int(qBlue(p) * k + 0.5f),
-                                 int(qAlpha(p) * k + 0.5f));
+                    out = pxScale(p, 1.f - a);
                     break;
                 }
-                int r = cr, g = cg, bl = cb;
+                float r = cr, g = cg, bl = cb;
                 if (colorRow) {
                     r = qRed(colorRow[x]);
                     g = qGreen(colorRow[x]);
@@ -892,22 +946,19 @@ void PaintTool::composite(QRect layerRect)
                 }
                 const int mode = m_kind == ToolId::Eraser ? int(BlendMode::Normal) : m_settings->paintMode;
                 if (mode == PaintModes::Clear) {
-                    const float k = 1.f - a;
-                    o[x] = qRgba(int(qRed(p) * k + 0.5f), int(qGreen(p) * k + 0.5f), int(qBlue(p) * k + 0.5f),
-                                 int(qAlpha(p) * k + 0.5f));
+                    out = pxScale(p, 1.f - a);
                     break;
                 }
                 if (mode == PaintModes::Behind) {
                     // Paint only shows where the layer is transparent.
-                    const float k = a * (1.f - qAlpha(p) / 255.f);
-                    o[x] = qRgba(int(qRed(p) + r * k + 0.5f), int(qGreen(p) + g * k + 0.5f), int(qBlue(p) + bl * k + 0.5f),
-                                 int(qAlpha(p) + 255 * k + 0.5f));
+                    const float k = a * (1.f - p.a / 255.f);
+                    out = {p.r + r * k, p.g + g * k, p.b + bl * k, p.a + 255 * k};
                     break;
                 }
-                if (mode != int(BlendMode::Normal) && qAlpha(p) > 0) {
+                if (mode != int(BlendMode::Normal) && p.a > 0) {
                     // Blend the paint with the layer's colour, then lay it on as normal paint.
-                    const float ba = qAlpha(p) / 255.f;
-                    const float br = qRed(p) / 255.f / ba, bg = qGreen(p) / 255.f / ba, bb = qBlue(p) / 255.f / ba;
+                    const float ba = p.a / 255.f;
+                    const float br = p.r / 255.f / ba, bg = p.g / 255.f / ba, bb = p.b / 255.f / ba;
                     float sr = r / 255.f, sg = g / 255.f, sb = bl / 255.f;
                     const BlendMode bm = BlendMode(mode);
                     if (bm == BlendMode::Hue || bm == BlendMode::Saturation || bm == BlendMode::Color || bm == BlendMode::Luminosity) {
@@ -916,11 +967,11 @@ void PaintTool::composite(QRect layerRect)
                         QColor::fromRgbF(sr, sg, sb).getHslF(&ph, &ps, &pv);
                         if (bh < 0) bh = 0;
                         if (ph < 0) ph = 0;
-                        QColor out = bm == BlendMode::Hue ? QColor::fromHslF(ph, bs, bv)
-                                   : bm == BlendMode::Saturation ? QColor::fromHslF(bh, ps, bv)
-                                   : bm == BlendMode::Color ? QColor::fromHslF(ph, ps, bv)
-                                                            : QColor::fromHslF(bh, bs, pv);
-                        sr = out.redF(); sg = out.greenF(); sb = out.blueF();
+                        QColor c = bm == BlendMode::Hue ? QColor::fromHslF(ph, bs, bv)
+                                 : bm == BlendMode::Saturation ? QColor::fromHslF(bh, ps, bv)
+                                 : bm == BlendMode::Color ? QColor::fromHslF(ph, ps, bv)
+                                                          : QColor::fromHslF(bh, bs, pv);
+                        sr = c.redF(); sg = c.greenF(); sb = c.blueF();
                     } else if (bm == BlendMode::Dissolve) {
                         if (hashNoise(x, y) > a)
                             a = 0.f;
@@ -932,34 +983,30 @@ void PaintTool::composite(QRect layerRect)
                         sb = Compositor::blendSeparable(bm, bb, sb);
                     }
                     // Where the layer is partly transparent, the plain paint colour shows through.
-                    r = int(std::clamp((sr * ba + r / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f));
-                    g = int(std::clamp((sg * ba + g / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f));
-                    bl = int(std::clamp((sb * ba + bl / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f));
+                    r = std::clamp((sr * ba + r / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f);
+                    g = std::clamp((sg * ba + g / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f);
+                    bl = std::clamp((sb * ba + bl / 255.f * (1.f - ba)) * 255.f, 0.f, 255.f);
                 }
                 const float k = 1.f - a;
-                o[x] = qRgba(int(r * a + qRed(p) * k + 0.5f), int(g * a + qGreen(p) * k + 0.5f),
-                             int(bl * a + qBlue(p) * k + 0.5f), int(255 * a + qAlpha(p) * k + 0.5f));
+                out = {r * a + p.r * k, g * a + p.g * k, bl * a + p.b * k, 255 * a + p.a * k};
                 break;
             }
             case ToolId::BgEraser: {
-                float sim = similarity(p, m_sample, m_settings->bgEraseTolerance);
-                if (m_settings->protectForeground && similarity(p, fg.rgb(), 20) > 0.5f)
+                float sim = similarity(b[x], m_sample, m_settings->bgEraseTolerance);
+                if (m_settings->protectForeground && similarity(b[x], fg.rgb(), 20) > 0.5f)
                     sim = 0;
-                const float k = 1.f - a * sim;
-                o[x] = qRgba(int(qRed(p) * k + 0.5f), int(qGreen(p) * k + 0.5f), int(qBlue(p) * k + 0.5f),
-                             int(qAlpha(p) * k + 0.5f));
+                out = pxScale(p, 1.f - a * sim);
                 break;
             }
             case ToolId::ColorReplace: {
-                const float sim = similarity(p, m_sample, m_settings->replaceTolerance);
-                if (sim <= 0.f || qAlpha(p) == 0) {
-                    o[x] = p;
+                const float sim = similarity(b[x], m_sample, m_settings->replaceTolerance);
+                if (sim <= 0.f || p.a <= 0.f)
                     break;
-                }
                 float r, g, bl;
-                unpremul(p, r, g, bl);
+                pxUnpremul(p, r, g, bl);
                 float h, sa, l;
-                QColor::fromRgbF(r / 255.f, g / 255.f, bl / 255.f).getHslF(&h, &sa, &l);
+                QColor::fromRgbF(std::clamp(r / 255.f, 0.f, 1.f), std::clamp(g / 255.f, 0.f, 1.f),
+                                 std::clamp(bl / 255.f, 0.f, 1.f)).getHslF(&h, &sa, &l);
                 if (h < 0)
                     h = fgH;
                 switch (m_settings->replaceMode) {
@@ -969,18 +1016,15 @@ void PaintTool::composite(QRect layerRect)
                 default: h = fgH; sa = fgS; break;
                 }
                 const QColor t = QColor::fromHslF(h, sa, l);
-                const QRgb target = premul(t.red(), t.green(), t.blue(), qAlpha(p));
-                o[x] = lerpPremul(p, target, a * sim);
+                out = pxLerp(p, pxPremul(t.redF() * 255.f, t.greenF() * 255.f, t.blueF() * 255.f, p.a), a * sim);
                 break;
             }
             case ToolId::Dodge:
             case ToolId::Burn: {
-                if (qAlpha(p) == 0) {
-                    o[x] = p;
+                if (p.a <= 0.f)
                     break;
-                }
                 float r, g, bl;
-                unpremul(p, r, g, bl);
+                pxUnpremul(p, r, g, bl);
                 const float L = (0.299f * r + 0.587f * g + 0.114f * bl) / 255.f;
                 float wgt = range == 0 ? (1 - L) * (1 - L) : range == 2 ? L * L : 1.f - std::fabs(2 * L - 1) * 0.8f;
                 const float k = a * wgt * 0.6f;
@@ -1019,39 +1063,43 @@ void PaintTool::composite(QRect layerRect)
                         nb = gray + (nb - gray) * (1 + k * 0.3f);
                     }
                 }
-                o[x] = premul(nr, ng, nb, qAlpha(p));
+                out = pxPremul(nr, ng, nb, p.a);
                 break;
             }
             case ToolId::Sponge: {
-                if (qAlpha(p) == 0) {
-                    o[x] = p;
+                if (p.a <= 0.f)
                     break;
-                }
                 float r, g, bl;
-                unpremul(p, r, g, bl);
+                pxUnpremul(p, r, g, bl);
                 const float gray = 0.299f * r + 0.587f * g + 0.114f * bl;
                 const float f = m_settings->spongeMode == 0 ? 1.f - a : 1.f + a;
-                o[x] = premul(gray + (r - gray) * f, gray + (g - gray) * f, gray + (bl - gray) * f, qAlpha(p));
+                out = pxPremul(gray + (r - gray) * f, gray + (g - gray) * f, gray + (bl - gray) * f, p.a);
                 break;
             }
             case ToolId::SpotHeal: {
                 // Preview while painting: a translucent dark stroke.
-                o[x] = lerpPremul(p, qRgba(40, 40, 40, 255), a * 0.55f);
+                out = pxLerp(p, pxFrom8(qRgba(40, 40, 40, 255)), a * 0.55f);
                 break;
             }
             case ToolId::Blur:
             case ToolId::Sharpen: {
                 const QRgb t = sourceAt(x, y);
                 // Keep the layer's transparency the same.
-                const QRgb tt = qAlpha(t) ? premul(qRed(t) * 255.f / qAlpha(t), qGreen(t) * 255.f / qAlpha(t),
-                                                   qBlue(t) * 255.f / qAlpha(t), qAlpha(p))
-                                          : p;
-                o[x] = lerpPremul(p, m_kind == ToolId::Blur ? t : tt, a);
+                const PxF tt = qAlpha(t) ? pxPremul(qRed(t) * 255.f / qAlpha(t), qGreen(t) * 255.f / qAlpha(t),
+                                                    qBlue(t) * 255.f / qAlpha(t), p.a)
+                                         : p;
+                out = pxLerp(p, m_kind == ToolId::Blur ? pxFrom8(t) : tt, a);
                 break;
             }
             default: // clone, pattern stamp, healing (preview), history brush
-                o[x] = lerpPremul(p, sourceAt(x, y), a);
+                out = pxLerp(p, pxFrom8(sourceAt(x, y)), a);
                 break;
+            }
+            if (deep) {
+                o16[x] = pxTo64(out);
+                o[x] = o16[x].toArgb32();
+            } else {
+                o[x] = pxTo8(out);
             }
         }
     }
@@ -1061,6 +1109,7 @@ void PaintTool::composite(QRect layerRect)
         for (int y = layerRect.top(); y <= layerRect.bottom(); ++y) {
             QRgb* o = reinterpret_cast<QRgb*>(m_layer->image.scanLine(y));
             const QRgb* b = reinterpret_cast<const QRgb*>(m_base.constScanLine(y));
+            QRgba64* o16 = deep ? reinterpret_cast<QRgba64*>(m_hi16.scanLine(y)) : nullptr;
             for (int x = layerRect.left(); x <= layerRect.right(); ++x) {
                 if (o[x] == b[x])
                     continue;
@@ -1068,6 +1117,8 @@ void PaintTool::composite(QRect layerRect)
                 const int a = qAlpha(b[x]);
                 o[x] = qPremultiply(qRgba(single == 0 ? qRed(n) : qRed(u), single == 1 ? qGreen(n) : qGreen(u),
                                           single == 2 ? qBlue(n) : qBlue(u), a));
+                if (o16)
+                    o16[x] = QRgba64::fromArgb32(o[x]);
             }
         }
     }
@@ -1172,6 +1223,10 @@ void PaintTool::endStroke()
     m_colorBuf = QImage();
     m_smudgeBuf.clear();
     m_base = QImage();
+    if (!m_hi16.isNull() && m_layer && !m_quickMaskLayer && !m_strokeBounds.isEmpty())
+        HighBit::set16(m_layer, m_hi16); // the stroke's 16-bit result (8-bit pixels already match it)
+    m_base16 = QImage();
+    m_hi16 = QImage();
     if (m_quickMaskLayer) {
         m_quickMaskLayer.reset();
         m_layer = nullptr;

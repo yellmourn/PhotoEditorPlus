@@ -1903,6 +1903,45 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+
+    // ---------------------------------------------------------- 16-bit painting keeps 16 bits
+    {
+        QImage base(60, 60, QImage::Format_ARGB32_Premultiplied);
+        base.fill(qRgb(100, 100, 100));
+        Document* d = new Document(base);
+        HighBit::convert(d, 16);
+        Layer* bg = d->root()->children.front().get();
+        // Fine 16-bit values the 8-bit copy can't hold.
+        QImage hi = HighBit::merged16(*bg);
+        hi.fill(QColor::fromRgba64(QRgba64::fromRgba64(25750, 25750, 25750, 65535)));
+        HighBit::set16(bg, hi);
+        d->refresh();
+        ToolSettings settings;
+        settings.foreground = QColor::fromRgba64(QRgba64::fromRgba64(0, 0, 0, 65535));
+        CanvasView view(d, &settings);
+        d->setActiveLayer(bg);
+        view.setTool(ToolId::Brush);
+        settings.brush.size = 20;
+        settings.brush.hardness = 100;
+        settings.brush.opacity = 3; // very light: 8-bit painting would round these away
+        ToolEvent e;
+        e.pos = QPointF(30, 30);
+        e.button = Qt::LeftButton;
+        e.buttons = Qt::LeftButton;
+        view.currentTool()->press(e);
+        view.currentTool()->release(e);
+        bg = d->root()->children.front().get();
+        CHECK(HighBit::has(*bg));
+        const QImage after = HighBit::merged16(*bg);
+        const QRgba64 c = reinterpret_cast<const QRgba64*>(after.constScanLine(30))[30];
+        const QRgba64 edge = reinterpret_cast<const QRgba64*>(after.constScanLine(2))[2];
+        CHECK(edge.red() == 25750);                        // untouched pixels keep their 16-bit value
+        CHECK(c.red() < 25750 && c.red() > 24000);         // painted at 16-bit precision
+        CHECK(c.red() % 257 != 0);                         // not just an 8-bit value
+        CHECK(qAbs(qRed(bg->image.pixel(30, 30)) - c.red() / 257) <= 1);
+        delete d;
+    }
+
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;
 }
