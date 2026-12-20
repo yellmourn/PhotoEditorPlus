@@ -23,6 +23,9 @@ struct ShadowFx {
     int spread = 0;       // % (choke for inner shadow)
     int size = 5;         // px
     bool knockout = true; // drop shadow: hidden where the layer is
+    int contour = 0;      // LayerStyles::contourNames() index (0 linear)
+    bool antiAliased = false;
+    int noise = 0;        // %
 };
 
 struct GlowFx {
@@ -33,6 +36,10 @@ struct GlowFx {
     int spread = 0;       // % (choke for inner glow)
     int size = 5;
     bool fromCenter = false; // inner glow source: centre instead of edge
+    int contour = 0;
+    bool antiAliased = false;
+    int noise = 0;        // %
+    int range = 50;       // % of the contour used
 };
 
 struct BevelFx {
@@ -52,6 +59,21 @@ struct BevelFx {
     BlendMode shadowBlend = BlendMode::Multiply;
     QColor shadowColor = Qt::black;
     int shadowOpacity = 75;
+    int glossContour = 0;     // shapes the lighting
+    bool glossAntiAliased = false;
+    // Contour sub-effect: reshapes the bevel's profile.
+    bool contourOn = false;
+    int contour = 0;
+    bool contourAntiAliased = false;
+    int contourRange = 50;    // %
+    // Texture sub-effect: a pattern pressed into the surface.
+    bool textureOn = false;
+    QImage texture;           // tile
+    QString textureName;
+    int textureScale = 100;   // %
+    int textureDepth = 100;   // -1000..1000 %
+    bool textureInvert = false;
+    bool textureLink = true;
 };
 
 struct SatinFx {
@@ -63,6 +85,8 @@ struct SatinFx {
     int distance = 11;
     int size = 14;
     bool invert = true;
+    int contour = 0;
+    bool antiAliased = false;
 };
 
 struct OverlayFx {
@@ -91,9 +115,14 @@ struct LayerStyle {
     SatinFx satin;
     OverlayFx colorOverlay, gradientOverlay, patternOverlay;
     StrokeFx stroke;
+    // Extra copies of the effects that can be added more than once (the + buttons), drawn above the first.
+    std::vector<ShadowFx> moreDropShadows, moreInnerShadows;
+    std::vector<OverlayFx> moreColorOverlays, moreGradientOverlays;
+    std::vector<StrokeFx> moreStrokes;
 
     LayerStyle();
     bool any() const;            // at least one effect on
+    bool anyMore() const;        // one of the extra copies is on
     QStringList activeNames() const;
     QJsonObject toJson() const;
     static LayerStyle fromJson(const QJsonObject& o);
@@ -120,6 +149,11 @@ void prepare(const Layer& layer, const QSize& docSize);
 std::shared_ptr<const Rendered> rendered(const Layer& layer);
 // How far the effects reach outside the layer's pixels.
 int extent(const LayerStyle& s);
+
+// Contours (the curve presets used by shadows, glows, satin and bevels).
+QStringList contourNames();
+double contour(int index, double t); // t and result in 0..1
+QImage contourIcon(int index, int size);
 
 // Photoshop "lfx2" block.
 bool fromPsd(const QByteArray& lfx2, LayerStyle& out);

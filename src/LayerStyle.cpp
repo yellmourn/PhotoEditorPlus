@@ -1,9 +1,12 @@
 #include "LayerStyle.h"
 
 #include "Compositor.h"
+#include "Patterns.h"
 #include "PsdDescriptor.h"
 
 #include <QJsonArray>
+#include <QPainter>
+#include <QPainterPath>
 #include <QtEndian>
 
 #include <algorithm>
@@ -70,6 +73,12 @@ FillData fillFromJson(const QJsonObject& o, const FillData& def)
     f.scale = o.value("scale").toDouble(def.scale);
     f.reverse = o.value("reverse").toBool(def.reverse);
     f.patternName = o.value("patternName").toString();
+    if (f.pattern.isNull() && !f.patternName.isEmpty())
+        for (const Pattern& p : Patterns::all())
+            if (p.name == f.patternName) {
+                f.pattern = p.image;
+                break;
+            }
     return f;
 }
 
@@ -77,7 +86,8 @@ QJsonObject shadowJson(const ShadowFx& s)
 {
     return QJsonObject{{"on", s.on}, {"blend", blendName(s.blend)}, {"color", s.color.name()}, {"opacity", s.opacity},
                        {"angle", s.angle}, {"global", s.globalLight}, {"distance", s.distance}, {"spread", s.spread},
-                       {"size", s.size}, {"knockout", s.knockout}};
+                       {"size", s.size}, {"knockout", s.knockout}, {"contour", s.contour}, {"aa", s.antiAliased},
+                       {"noise", s.noise}};
 }
 ShadowFx shadowFrom(const QJsonObject& o, const ShadowFx& d)
 {
@@ -92,12 +102,16 @@ ShadowFx shadowFrom(const QJsonObject& o, const ShadowFx& d)
     s.spread = o.value("spread").toInt(d.spread);
     s.size = o.value("size").toInt(d.size);
     s.knockout = o.value("knockout").toBool(d.knockout);
+    s.contour = o.value("contour").toInt(0);
+    s.antiAliased = o.value("aa").toBool(false);
+    s.noise = o.value("noise").toInt(0);
     return s;
 }
 QJsonObject glowJson(const GlowFx& g)
 {
     return QJsonObject{{"on", g.on}, {"blend", blendName(g.blend)}, {"color", g.color.name()}, {"opacity", g.opacity},
-                       {"spread", g.spread}, {"size", g.size}, {"center", g.fromCenter}};
+                       {"spread", g.spread}, {"size", g.size}, {"center", g.fromCenter}, {"contour", g.contour},
+                       {"aa", g.antiAliased}, {"noise", g.noise}, {"range", g.range}};
 }
 GlowFx glowFrom(const QJsonObject& o, const GlowFx& d)
 {
@@ -109,6 +123,10 @@ GlowFx glowFrom(const QJsonObject& o, const GlowFx& d)
     g.spread = o.value("spread").toInt(d.spread);
     g.size = o.value("size").toInt(d.size);
     g.fromCenter = o.value("center").toBool(d.fromCenter);
+    g.contour = o.value("contour").toInt(0);
+    g.antiAliased = o.value("aa").toBool(false);
+    g.noise = o.value("noise").toInt(0);
+    g.range = o.value("range").toInt(50);
     return g;
 }
 
@@ -347,22 +365,33 @@ LayerStyle::LayerStyle()
 bool LayerStyle::any() const
 {
     return enabled && (dropShadow.on || innerShadow.on || outerGlow.on || innerGlow.on || bevel.on || satin.on ||
-                       colorOverlay.on || gradientOverlay.on || patternOverlay.on || stroke.on);
+                       colorOverlay.on || gradientOverlay.on || patternOverlay.on || stroke.on || anyMore());
+}
+
+bool LayerStyle::anyMore() const
+{
+    auto on = [](const auto& v) {
+        for (const auto& f : v)
+            if (f.on)
+                return true;
+        return false;
+    };
+    return on(moreDropShadows) || on(moreInnerShadows) || on(moreColorOverlays) || on(moreGradientOverlays) || on(moreStrokes);
 }
 
 QStringList LayerStyle::activeNames() const
 {
     QStringList l;
     if (bevel.on) l << "Bevel & Emboss";
-    if (stroke.on) l << "Stroke";
-    if (innerShadow.on) l << "Inner Shadow";
+    if (stroke.on || std::any_of(moreStrokes.begin(), moreStrokes.end(), [](const StrokeFx& f) { return f.on; })) l << "Stroke";
+    if (innerShadow.on || std::any_of(moreInnerShadows.begin(), moreInnerShadows.end(), [](const ShadowFx& f) { return f.on; })) l << "Inner Shadow";
     if (innerGlow.on) l << "Inner Glow";
     if (satin.on) l << "Satin";
-    if (colorOverlay.on) l << "Color Overlay";
-    if (gradientOverlay.on) l << "Gradient Overlay";
+    if (colorOverlay.on || std::any_of(moreColorOverlays.begin(), moreColorOverlays.end(), [](const OverlayFx& f) { return f.on; })) l << "Color Overlay";
+    if (gradientOverlay.on || std::any_of(moreGradientOverlays.begin(), moreGradientOverlays.end(), [](const OverlayFx& f) { return f.on; })) l << "Gradient Overlay";
     if (patternOverlay.on) l << "Pattern Overlay";
     if (outerGlow.on) l << "Outer Glow";
-    if (dropShadow.on) l << "Drop Shadow";
+    if (dropShadow.on || std::any_of(moreDropShadows.begin(), moreDropShadows.end(), [](const ShadowFx& f) { return f.on; })) l << "Drop Shadow";
     return l;
 }
 
@@ -381,19 +410,39 @@ QJsonObject LayerStyle::toJson() const
                              {"angle", bevel.angle}, {"global", bevel.globalLight}, {"altitude", bevel.altitude},
                              {"hiBlend", blendName(bevel.highlightBlend)}, {"hiColor", bevel.highlightColor.name()},
                              {"hiOpacity", bevel.highlightOpacity}, {"shBlend", blendName(bevel.shadowBlend)},
-                             {"shColor", bevel.shadowColor.name()}, {"shOpacity", bevel.shadowOpacity}};
+                             {"shColor", bevel.shadowColor.name()}, {"shOpacity", bevel.shadowOpacity},
+                             {"gloss", bevel.glossContour}, {"glossAA", bevel.glossAntiAliased},
+                             {"contourOn", bevel.contourOn}, {"contour", bevel.contour},
+                             {"contourAA", bevel.contourAntiAliased}, {"contourRange", bevel.contourRange},
+                             {"textureOn", bevel.textureOn}, {"textureName", bevel.textureName},
+                             {"textureScale", bevel.textureScale}, {"textureDepth", bevel.textureDepth},
+                             {"textureInvert", bevel.textureInvert}, {"textureLink", bevel.textureLink}};
     o["satin"] = QJsonObject{{"on", satin.on}, {"blend", blendName(satin.blend)}, {"color", satin.color.name()},
                              {"opacity", satin.opacity}, {"angle", satin.angle}, {"distance", satin.distance},
-                             {"size", satin.size}, {"invert", satin.invert}};
+                             {"size", satin.size}, {"invert", satin.invert}, {"contour", satin.contour},
+                             {"aa", satin.antiAliased}};
     auto ov = [](const OverlayFx& f) {
         return QJsonObject{{"on", f.on}, {"blend", blendName(f.blend)}, {"opacity", f.opacity}, {"fill", fillToJson(f.fill)}};
     };
     o["colorOverlay"] = ov(colorOverlay);
     o["gradientOverlay"] = ov(gradientOverlay);
     o["patternOverlay"] = ov(patternOverlay);
-    o["stroke"] = QJsonObject{{"on", stroke.on}, {"size", stroke.size}, {"position", stroke.position},
-                              {"blend", blendName(stroke.blend)}, {"opacity", stroke.opacity},
-                              {"fill", fillToJson(stroke.fill)}};
+    auto strokeJ = [](const StrokeFx& f) {
+        return QJsonObject{{"on", f.on}, {"size", f.size}, {"position", f.position}, {"blend", blendName(f.blend)},
+                           {"opacity", f.opacity}, {"fill", fillToJson(f.fill)}};
+    };
+    o["stroke"] = strokeJ(stroke);
+    auto arr = [](const auto& v, const auto& fn) {
+        QJsonArray a;
+        for (const auto& f : v)
+            a.append(fn(f));
+        return a;
+    };
+    if (!moreDropShadows.empty()) o["moreDropShadows"] = arr(moreDropShadows, shadowJson);
+    if (!moreInnerShadows.empty()) o["moreInnerShadows"] = arr(moreInnerShadows, shadowJson);
+    if (!moreColorOverlays.empty()) o["moreColorOverlays"] = arr(moreColorOverlays, ov);
+    if (!moreGradientOverlays.empty()) o["moreGradientOverlays"] = arr(moreGradientOverlays, ov);
+    if (!moreStrokes.empty()) o["moreStrokes"] = arr(moreStrokes, strokeJ);
     return o;
 }
 
@@ -424,6 +473,23 @@ LayerStyle LayerStyle::fromJson(const QJsonObject& o)
     s.bevel.shadowBlend = blendFrom(b.value("shBlend"), BlendMode::Multiply);
     s.bevel.shadowColor = colorFrom(b.value("shColor"), Qt::black);
     s.bevel.shadowOpacity = b.value("shOpacity").toInt(75);
+    s.bevel.glossContour = b.value("gloss").toInt(0);
+    s.bevel.glossAntiAliased = b.value("glossAA").toBool(false);
+    s.bevel.contourOn = b.value("contourOn").toBool(false);
+    s.bevel.contour = b.value("contour").toInt(0);
+    s.bevel.contourAntiAliased = b.value("contourAA").toBool(false);
+    s.bevel.contourRange = b.value("contourRange").toInt(50);
+    s.bevel.textureOn = b.value("textureOn").toBool(false);
+    s.bevel.textureName = b.value("textureName").toString();
+    s.bevel.textureScale = b.value("textureScale").toInt(100);
+    s.bevel.textureDepth = b.value("textureDepth").toInt(100);
+    s.bevel.textureInvert = b.value("textureInvert").toBool(false);
+    s.bevel.textureLink = b.value("textureLink").toBool(true);
+    for (const Pattern& p : Patterns::all())
+        if (p.name == s.bevel.textureName) {
+            s.bevel.texture = p.image;
+            break;
+        }
     const QJsonObject sa = o.value("satin").toObject();
     s.satin.on = sa.value("on").toBool();
     s.satin.blend = blendFrom(sa.value("blend"), BlendMode::Multiply);
@@ -433,6 +499,8 @@ LayerStyle LayerStyle::fromJson(const QJsonObject& o)
     s.satin.distance = sa.value("distance").toInt(11);
     s.satin.size = sa.value("size").toInt(14);
     s.satin.invert = sa.value("invert").toBool(true);
+    s.satin.contour = sa.value("contour").toInt(0);
+    s.satin.antiAliased = sa.value("aa").toBool(false);
     auto ov = [](const QJsonObject& j, OverlayFx& f) {
         f.on = j.value("on").toBool();
         f.blend = blendFrom(j.value("blend"), BlendMode::Normal);
@@ -442,13 +510,33 @@ LayerStyle LayerStyle::fromJson(const QJsonObject& o)
     ov(o.value("colorOverlay").toObject(), s.colorOverlay);
     ov(o.value("gradientOverlay").toObject(), s.gradientOverlay);
     ov(o.value("patternOverlay").toObject(), s.patternOverlay);
-    const QJsonObject st = o.value("stroke").toObject();
-    s.stroke.on = st.value("on").toBool();
-    s.stroke.size = st.value("size").toInt(3);
-    s.stroke.position = st.value("position").toInt(0);
-    s.stroke.blend = blendFrom(st.value("blend"), BlendMode::Normal);
-    s.stroke.opacity = st.value("opacity").toInt(100);
-    s.stroke.fill = fillFromJson(st.value("fill").toObject(), s.stroke.fill);
+    auto strokeFrom = [](const QJsonObject& st, const StrokeFx& def) {
+        StrokeFx f = def;
+        f.on = st.value("on").toBool();
+        f.size = st.value("size").toInt(3);
+        f.position = st.value("position").toInt(0);
+        f.blend = blendFrom(st.value("blend"), BlendMode::Normal);
+        f.opacity = st.value("opacity").toInt(100);
+        f.fill = fillFromJson(st.value("fill").toObject(), def.fill);
+        return f;
+    };
+    s.stroke = strokeFrom(o.value("stroke").toObject(), s.stroke);
+    for (const QJsonValue& v : o.value("moreDropShadows").toArray())
+        s.moreDropShadows.push_back(shadowFrom(v.toObject(), s.dropShadow));
+    for (const QJsonValue& v : o.value("moreInnerShadows").toArray())
+        s.moreInnerShadows.push_back(shadowFrom(v.toObject(), LayerStyle().innerShadow));
+    for (const QJsonValue& v : o.value("moreColorOverlays").toArray()) {
+        OverlayFx f = LayerStyle().colorOverlay;
+        ov(v.toObject(), f);
+        s.moreColorOverlays.push_back(f);
+    }
+    for (const QJsonValue& v : o.value("moreGradientOverlays").toArray()) {
+        OverlayFx f = LayerStyle().gradientOverlay;
+        ov(v.toObject(), f);
+        s.moreGradientOverlays.push_back(f);
+    }
+    for (const QJsonValue& v : o.value("moreStrokes").toArray())
+        s.moreStrokes.push_back(strokeFrom(v.toObject(), LayerStyle().stroke));
     return s;
 }
 
@@ -456,11 +544,90 @@ LayerStyle LayerStyle::fromJson(const QJsonObject& o)
 
 namespace LayerStyles {
 
+QStringList contourNames()
+{
+    return {"Linear", "Cone", "Cone - Inverted", "Cove - Deep", "Cove - Shallow", "Gaussian", "Half Round",
+            "Ring", "Ring - Double", "Rolling Slope - Descending", "Rounded Steps", "Sawtooth 1"};
+}
+
+double contour(int index, double t)
+{
+    t = std::clamp(t, 0.0, 1.0);
+    switch (index) {
+    case 1: return 1.0 - std::fabs(2.0 * t - 1.0);                       // cone
+    case 2: return std::fabs(2.0 * t - 1.0);                             // cone inverted
+    case 3: return t * t * t;                                            // cove deep
+    case 4: return t * t;                                                // cove shallow
+    case 5: return t * t * (3.0 - 2.0 * t);                              // gaussian (s-curve)
+    case 6: return std::sqrt(std::max(0.0, 1.0 - (1.0 - t) * (1.0 - t))); // half round
+    case 7: return std::sin(t * kPi);                                    // ring
+    case 8: return std::fabs(std::sin(t * 2.0 * kPi));                   // ring double
+    case 9: return std::clamp(1.0 - t + 0.25 * std::sin(t * 2.0 * kPi), 0.0, 1.0); // rolling slope
+    case 10: {                                                           // rounded steps
+        const double k = t * 4.0, f = std::floor(k), r = k - f;
+        return std::min(1.0, (f + r * r * (3.0 - 2.0 * r)) / 4.0);
+    }
+    case 11: return std::fmod(t * 3.0, 1.0);                             // sawtooth
+    default: return t;
+    }
+}
+
+QImage contourIcon(int index, int size)
+{
+    QImage img(size, size, QImage::Format_ARGB32_Premultiplied);
+    img.fill(QColor(0x2a, 0x2a, 0x2a));
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath path;
+    path.moveTo(0, size);
+    for (int x = 0; x <= size; ++x)
+        path.lineTo(x, size - 1 - contour(index, double(x) / size) * (size - 2));
+    path.lineTo(size, size);
+    path.closeSubpath();
+    p.fillPath(path, QColor(0xc8, 0xc8, 0xc8));
+    p.setPen(QColor(0x60, 0x60, 0x60));
+    p.drawRect(QRectF(0.5, 0.5, size - 1, size - 1));
+    return img;
+}
+
+namespace {
+
+// Contour, range and noise applied to an effect's coverage.
+void shapeCoverage(Plane& P, int contourIndex, int noise, int range = 100)
+{
+    if (contourIndex != 0 || range != 100)
+        for (float& v : P.v) {
+            if (v <= 0.f)
+                continue;
+            double t = v;
+            if (range != 100)
+                t = std::clamp(t * 100.0 / std::max(1, range), 0.0, 1.0);
+            v = float(contour(contourIndex, t));
+        }
+    if (noise > 0) {
+        quint32 seed = 0x9e3779b9u;
+        const float amt = noise / 100.f;
+        for (float& v : P.v) {
+            seed = seed * 1664525u + 1013904223u;
+            if (v > 0.f)
+                v = std::clamp(v * (1.f + amt * (float((seed >> 8) & 0xffff) / 65535.f * 2.f - 1.f)), 0.f, 1.f);
+        }
+    }
+}
+
+} // namespace
+
 int extent(const LayerStyle& s)
 {
     int e = 0;
     if (s.dropShadow.on)
         e = std::max(e, s.dropShadow.distance + s.dropShadow.size + 2);
+    for (const ShadowFx& d : s.moreDropShadows)
+        if (d.on)
+            e = std::max(e, d.distance + d.size + 2);
+    for (const StrokeFx& k : s.moreStrokes)
+        if (k.on && k.position != 1)
+            e = std::max(e, k.size + 2);
     if (s.outerGlow.on)
         e = std::max(e, s.outerGlow.size + 2);
     if (s.stroke.on && s.stroke.position != 1)
@@ -560,8 +727,9 @@ void prepare(const Layer& layer, const QSize& docSize)
     };
 
     // --- behind the layer
-    if (st.dropShadow.on) {
-        const ShadowFx& s = st.dropShadow;
+    auto dropShadow = [&](const ShadowFx& s) {
+        if (!s.on)
+            return;
         const QPointF off = shadowOffset(s.globalLight ? st.globalAngle : s.angle, s.distance);
         Plane S = shifted(A, off.x(), off.y(), 0.f);
         const double spread = std::clamp(s.spread, 0, 99) / 100.0;
@@ -569,11 +737,16 @@ void prepare(const Layer& layer, const QSize& docSize)
         if (spread > 0)
             for (float& v : S.v)
                 v = std::min(1.f, v / float(1.0 - spread));
+        shapeCoverage(S, s.contour, s.noise);
         if (s.knockout)
             for (size_t i = 0; i < S.v.size(); ++i)
                 S.v[i] *= 1.f - A.v[i];
         add(colorImage(S, s.color, s.opacity / 100.0), s.blend, true);
-    }
+    };
+    // Extra copies sit below the first one, as listed in the dialog (last = lowest).
+    for (auto it = st.moreDropShadows.rbegin(); it != st.moreDropShadows.rend(); ++it)
+        dropShadow(*it);
+    dropShadow(st.dropShadow);
     if (st.outerGlow.on) {
         const GlowFx& g = st.outerGlow;
         needOut();
@@ -586,16 +759,27 @@ void prepare(const Layer& layer, const QSize& docSize)
             t = t * t * (3 - 2 * t);
             G.v[i] = float(std::max(t, double(A.v[i])));
         }
+        shapeCoverage(G, g.contour, g.noise, g.range * 2);
         add(colorImage(G, g.color, g.opacity / 100.0), g.blend, true);
     }
 
     // --- over the layer (bottom to top)
     if (st.patternOverlay.on && !st.patternOverlay.fill.pattern.isNull())
         add(fillImage(A, st.patternOverlay.fill, st.patternOverlay.opacity / 100.0, area, shape), st.patternOverlay.blend, false);
-    if (st.gradientOverlay.on)
-        add(fillImage(A, st.gradientOverlay.fill, st.gradientOverlay.opacity / 100.0, area, shape), st.gradientOverlay.blend, false);
-    if (st.colorOverlay.on)
-        add(colorImage(A, st.colorOverlay.fill.color, st.colorOverlay.opacity / 100.0), st.colorOverlay.blend, false);
+    auto gradientOverlay = [&](const OverlayFx& o) {
+        if (o.on)
+            add(fillImage(A, o.fill, o.opacity / 100.0, area, shape), o.blend, false);
+    };
+    for (auto it = st.moreGradientOverlays.rbegin(); it != st.moreGradientOverlays.rend(); ++it)
+        gradientOverlay(*it);
+    gradientOverlay(st.gradientOverlay);
+    auto colorOverlay = [&](const OverlayFx& o) {
+        if (o.on)
+            add(colorImage(A, o.fill.color, o.opacity / 100.0), o.blend, false);
+    };
+    for (auto it = st.moreColorOverlays.rbegin(); it != st.moreColorOverlays.rend(); ++it)
+        colorOverlay(*it);
+    colorOverlay(st.colorOverlay);
     if (st.satin.on) {
         const SatinFx& s = st.satin;
         Plane B = A;
@@ -607,7 +791,7 @@ void prepare(const Layer& layer, const QSize& docSize)
             float v = std::fabs(s1.v[i] - s2.v[i]);
             if (s.invert)
                 v = 1.f - v;
-            S.v[i] = v * A.v[i];
+            S.v[i] = float(contour(s.contour, v)) * A.v[i];
         }
         add(colorImage(S, s.color, s.opacity / 100.0), s.blend, false);
     }
@@ -625,10 +809,12 @@ void prepare(const Layer& layer, const QSize& docSize)
                 t = 1.0 - t;
             G.v[i] = float(t) * A.v[i];
         }
+        shapeCoverage(G, g.contour, g.noise, g.range * 2);
         add(colorImage(G, g.color, g.opacity / 100.0), g.blend, false);
     }
-    if (st.innerShadow.on) {
-        const ShadowFx& s = st.innerShadow;
+    auto innerShadow = [&](const ShadowFx& s) {
+        if (!s.on)
+            return;
         const QPointF off = shadowOffset(s.globalLight ? st.globalAngle : s.angle, s.distance);
         Plane inv(A.w, A.h);
         for (size_t i = 0; i < inv.v.size(); ++i)
@@ -640,12 +826,19 @@ void prepare(const Layer& layer, const QSize& docSize)
             float v = S.v[i];
             if (choke > 0)
                 v = std::min(1.f, v / float(1.0 - choke));
-            S.v[i] = v * A.v[i];
+            S.v[i] = v;
         }
+        shapeCoverage(S, s.contour, s.noise);
+        for (size_t i = 0; i < S.v.size(); ++i)
+            S.v[i] *= A.v[i];
         add(colorImage(S, s.color, s.opacity / 100.0), s.blend, false);
-    }
-    if (st.stroke.on) {
-        const StrokeFx& s = st.stroke;
+    };
+    for (auto it = st.moreInnerShadows.rbegin(); it != st.moreInnerShadows.rend(); ++it)
+        innerShadow(*it);
+    innerShadow(st.innerShadow);
+    auto stroke = [&](const StrokeFx& s) {
+        if (!s.on)
+            return;
         needOut();
         needIn();
         Plane S(A.w, A.h);
@@ -664,7 +857,10 @@ void prepare(const Layer& layer, const QSize& docSize)
             add(colorImage(S, s.fill.color, s.opacity / 100.0), s.blend, false);
         else
             add(fillImage(S, s.fill, s.opacity / 100.0, area, shape), s.blend, false);
-    }
+    };
+    for (auto it = st.moreStrokes.rbegin(); it != st.moreStrokes.rend(); ++it)
+        stroke(*it);
+    stroke(st.stroke);
     if (st.bevel.on) {
         const BevelFx& b = st.bevel;
         needOut();
@@ -683,7 +879,31 @@ void prepare(const Layer& layer, const QSize& docSize)
             }
             if (b.technique == 0)
                 h = std::sin(h * kPi / 2); // rounder profile for "smooth"
+            if (b.contourOn) {
+                const double range = std::max(1, b.contourRange) / 50.0;
+                h = contour(b.contour, std::clamp(h * range, 0.0, 1.0));
+            }
             H.v[i] = float(h);
+        }
+        if (b.textureOn && !b.texture.isNull()) {
+            // The pattern pressed into the surface (light = raised, unless inverted).
+            const QImage tex = b.texture.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            const double scale = std::max(1, b.textureScale) / 100.0;
+            const double depth = b.textureDepth / 100.0 * 0.25;
+            const QPoint origin = b.textureLink ? contentOffset : QPoint();
+            for (int y = 0; y < A.h; ++y)
+                for (int x = 0; x < A.w; ++x) {
+                    if (A.at(x, y) <= 0.f)
+                        continue;
+                    int tx = int(std::floor((area.left() + x - origin.x()) / scale)) % tex.width();
+                    int ty = int(std::floor((area.top() + y - origin.y()) / scale)) % tex.height();
+                    if (tx < 0) tx += tex.width();
+                    if (ty < 0) ty += tex.height();
+                    double g = qGray(tex.pixel(tx, ty)) / 255.0;
+                    if (b.textureInvert)
+                        g = 1.0 - g;
+                    H.at(x, y) += float((g - 0.5) * depth);
+                }
         }
         if (b.technique != 1)
             boxBlur(H, std::max(2.0, size / 3.0) + b.soften);
@@ -709,9 +929,9 @@ void prepare(const Layer& layer, const QSize& docSize)
                 if (region <= 0)
                     continue;
                 if (shade > 0)
-                    hi.at(x, y) = float(std::min(1.0, shade / std::max(0.05, 1.0 - lz)) * region);
+                    hi.at(x, y) = float(contour(b.glossContour, std::min(1.0, shade / std::max(0.05, 1.0 - lz))) * region);
                 else
-                    sh.at(x, y) = float(std::min(1.0, -shade / std::max(0.05, lz)) * region);
+                    sh.at(x, y) = float(contour(b.glossContour, std::min(1.0, -shade / std::max(0.05, lz))) * region);
             }
         add(colorImage(sh, b.shadowColor, b.shadowOpacity / 100.0), b.shadowBlend, b.style == 0);
         add(colorImage(hi, b.highlightColor, b.highlightOpacity / 100.0), b.highlightBlend, b.style == 0);
@@ -900,20 +1120,33 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
         s.satin.distance = num(c, "Dstn", s.satin.distance);
         s.satin.size = num(c, "blur", s.satin.size);
     }
-    if (m.contains("SoFi")) {
-        const QVariantMap c = m.value("SoFi").toMap();
-        s.colorOverlay.on = c.value("enab").toBool();
-        s.colorOverlay.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
-        s.colorOverlay.opacity = num(c, "Opct", 100);
-        s.colorOverlay.fill.color = psdColor(c.value("Clr "), Qt::red);
-    }
-    if (m.contains("GrFl")) {
-        const QVariantMap c = m.value("GrFl").toMap();
-        s.gradientOverlay.on = c.value("enab").toBool();
-        s.gradientOverlay.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
-        s.gradientOverlay.opacity = num(c, "Opct", 100);
-        readGradient(c, s.gradientOverlay.fill);
-    }
+    auto readSolid = [](const QVariantMap& c, OverlayFx& f) {
+        f.on = c.value("enab").toBool();
+        f.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
+        f.opacity = num(c, "Opct", 100);
+        f.fill.color = psdColor(c.value("Clr "), Qt::red);
+    };
+    auto readGrad = [](const QVariantMap& c, OverlayFx& f) {
+        f.on = c.value("enab").toBool();
+        f.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
+        f.opacity = num(c, "Opct", 100);
+        readGradient(c, f.fill);
+    };
+    auto readFrame = [](const QVariantMap& c, StrokeFx& f) {
+        f.on = c.value("enab").toBool();
+        const QString pos = c.value("Styl").toString();
+        f.position = pos == "InsF" ? 1 : pos == "CtrF" ? 2 : 0;
+        f.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
+        f.opacity = num(c, "Opct", 100);
+        f.size = num(c, "Sz  ", 3);
+        f.fill.color = psdColor(c.value("Clr "), Qt::black);
+        if (c.value("PntT").toString() == "GrFl")
+            readGradient(c, f.fill);
+    };
+    if (m.contains("SoFi"))
+        readSolid(m.value("SoFi").toMap(), s.colorOverlay);
+    if (m.contains("GrFl"))
+        readGrad(m.value("GrFl").toMap(), s.gradientOverlay);
     if (m.contains("patternFill")) {
         const QVariantMap c = m.value("patternFill").toMap();
         s.patternOverlay.on = c.value("enab").toBool();
@@ -922,18 +1155,25 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
         s.patternOverlay.fill.scale = c.value("Scl ", 100).toDouble();
         s.patternOverlay.fill.patternName = c.value("Ptrn").toMap().value("Nm  ").toString();
     }
-    if (m.contains("FrFX")) {
-        const QVariantMap c = m.value("FrFX").toMap();
-        s.stroke.on = c.value("enab").toBool();
-        const QString pos = c.value("Styl").toString();
-        s.stroke.position = pos == "InsF" ? 1 : pos == "CtrF" ? 2 : 0;
-        s.stroke.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
-        s.stroke.opacity = num(c, "Opct", 100);
-        s.stroke.size = num(c, "Sz  ", 3);
-        s.stroke.fill.color = psdColor(c.value("Clr "), Qt::black);
-        if (c.value("PntT").toString() == "GrFl")
-            readGradient(c, s.stroke.fill);
-    }
+    if (m.contains("FrFX"))
+        readFrame(m.value("FrFX").toMap(), s.stroke);
+    // Newer files list effects that were added more than once ("…Multi"): the first is the main one.
+    auto multi = [&m](const char* key, const auto& readOne, auto& first, auto& more) {
+        const QVariantList list = m.value(key).toList();
+        for (int i = 0; i < list.size(); ++i) {
+            auto f = first;
+            readOne(list[i].toMap(), f);
+            if (i == 0)
+                first = f;
+            else
+                more.push_back(f);
+        }
+    };
+    multi("dropShadowMulti", readShadow, s.dropShadow, s.moreDropShadows);
+    multi("innerShadowMulti", readShadow, s.innerShadow, s.moreInnerShadows);
+    multi("solidFillMulti", readSolid, s.colorOverlay, s.moreColorOverlays);
+    multi("gradientFillMulti", readGrad, s.gradientOverlay, s.moreGradientOverlays);
+    multi("frameFXMulti", readFrame, s.stroke, s.moreStrokes);
     if (m.contains("gagl"))
         s.globalAngle = m.value("gagl").toDouble();
     return true;

@@ -1,6 +1,7 @@
 // Batch D panels: Gradients, Patterns, Shapes, Styles, Glyphs, Character/Paragraph Styles, Tool Presets,
 // Clone Source, Notes and Measurement Log, plus the measuring tools' options-bar buttons.
 #include "MainWindow.h"
+#include "StyleLibrary.h"
 
 #include "Annotations.h"
 #include "CanvasView.h"
@@ -36,95 +37,6 @@
 #include <cmath>
 
 namespace {
-
-// ---- Styles: built-in looks plus the user's own (QSettings "styles/user").
-struct StylePreset {
-    QString name;
-    LayerStyle style;
-};
-
-std::vector<StylePreset> builtInStyles()
-{
-    std::vector<StylePreset> v;
-    auto add = [&v](const QString& name, const std::function<void(LayerStyle&)>& fn) {
-        StylePreset p;
-        p.name = name;
-        fn(p.style);
-        v.push_back(p);
-    };
-    add("Drop Shadow", [](LayerStyle& s) { s.dropShadow.on = true; s.dropShadow.distance = 6; s.dropShadow.size = 8; });
-    add("Soft Glow", [](LayerStyle& s) { s.outerGlow.on = true; s.outerGlow.size = 14; s.outerGlow.color = QColor(255, 240, 160); });
-    add("Bevel", [](LayerStyle& s) { s.bevel.on = true; s.bevel.size = 8; s.dropShadow.on = true; s.dropShadow.distance = 3; });
-    add("Pillow", [](LayerStyle& s) { s.bevel.on = true; s.bevel.style = 3; s.bevel.size = 10; });
-    add("Black Stroke", [](LayerStyle& s) { s.stroke.on = true; s.stroke.size = 4; s.stroke.fill.color = Qt::black; });
-    add("White Stroke + Shadow", [](LayerStyle& s) {
-        s.stroke.on = true; s.stroke.size = 5; s.stroke.fill.color = Qt::white;
-        s.dropShadow.on = true; s.dropShadow.distance = 5; s.dropShadow.size = 6;
-    });
-    add("Gold", [](LayerStyle& s) {
-        s.gradientOverlay.on = true;
-        s.gradientOverlay.fill.type = FillData::Gradient;
-        s.gradientOverlay.fill.stops = {{0, QColor(0x8a, 0x5c, 0x10)}, {0.45, QColor(0xf6, 0xd3, 0x6b)}, {0.55, QColor(0xc8, 0x92, 0x2a)}, {1, QColor(0xff, 0xe9, 0xa6)}};
-        s.bevel.on = true; s.bevel.size = 6;
-        s.dropShadow.on = true; s.dropShadow.distance = 4;
-    });
-    add("Chrome", [](LayerStyle& s) {
-        s.gradientOverlay.on = true;
-        s.gradientOverlay.fill.type = FillData::Gradient;
-        s.gradientOverlay.fill.stops = {{0, QColor(0x2b, 0x3a, 0x52)}, {0.48, QColor(0xf2, 0xf5, 0xfa)}, {0.52, QColor(0x50, 0x44, 0x33)}, {1, QColor(0xe0, 0xe0, 0xe0)}};
-        s.bevel.on = true; s.bevel.size = 5; s.bevel.technique = 1;
-    });
-    add("Neon", [](LayerStyle& s) {
-        s.colorOverlay.on = true; s.colorOverlay.fill.color = QColor(0xff, 0x4f, 0xd8);
-        s.outerGlow.on = true; s.outerGlow.size = 18; s.outerGlow.color = QColor(0xff, 0x2f, 0xc8); s.outerGlow.opacity = 90;
-        s.innerGlow.on = true; s.innerGlow.color = Qt::white; s.innerGlow.size = 4;
-    });
-    add("Inset", [](LayerStyle& s) { s.innerShadow.on = true; s.innerShadow.distance = 4; s.innerShadow.size = 6; });
-    add("Embossed", [](LayerStyle& s) { s.bevel.on = true; s.bevel.style = 2; s.bevel.size = 6; });
-    add("Satin", [](LayerStyle& s) { s.satin.on = true; s.colorOverlay.on = true; s.colorOverlay.fill.color = QColor(0x3d, 0x7d, 0xd8); });
-    return v;
-}
-
-std::vector<StylePreset> allStyles()
-{
-    std::vector<StylePreset> v = builtInStyles();
-    const QJsonArray arr = QJsonDocument::fromJson(QSettings().value("styles/user").toByteArray()).array();
-    for (const auto& x : arr)
-        v.push_back({x.toObject().value("name").toString(), LayerStyle::fromJson(x.toObject().value("style").toObject())});
-    return v;
-}
-
-void saveUserStyles(const std::vector<StylePreset>& user)
-{
-    QJsonArray arr;
-    for (const auto& p : user)
-        arr.append(QJsonObject{{"name", p.name}, {"style", p.style.toJson()}});
-    QSettings().setValue("styles/user", QJsonDocument(arr).toJson(QJsonDocument::Compact));
-}
-
-QImage styleThumb(const LayerStyle& style)
-{
-    const QSize size(48, 48);
-    auto root = std::make_shared<Layer>();
-    root->isGroup = true;
-    QImage shape(size, QImage::Format_ARGB32_Premultiplied);
-    shape.fill(Qt::transparent);
-    {
-        QPainter p(&shape);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0x9a, 0x9a, 0x9a));
-        p.drawRoundedRect(QRectF(10, 10, 28, 28), 6, 6);
-    }
-    auto l = Layer::createPixelLayer("s", shape, QPoint());
-    l->style = std::make_shared<const LayerStyle>(style);
-    root->addChild(l);
-    QImage out(size, QImage::Format_ARGB32_Premultiplied);
-    out.fill(QColor(0x3c, 0x3c, 0x3c));
-    QPainter p(&out);
-    p.drawImage(0, 0, Compositor::render(*root, size));
-    return out;
-}
 
 QImage patternThumb(int i) { return Patterns::thumbnail(i, 40); }
 
@@ -236,10 +148,10 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
     auto* styles = new PresetGridPanel("New style from the current layer's effects", "", this);
     styles->items = [] {
         std::vector<PresetGridPanel::Item> v;
-        const auto all = allStyles();
-        const size_t builtIn = builtInStyles().size();
+        const auto all = StyleLibrary::all();
+        const size_t builtIn = StyleLibrary::builtIn().size();
         for (size_t i = 0; i < all.size(); ++i)
-            v.push_back({all[i].name, styleThumb(all[i].style), i >= builtIn});
+            v.push_back({all[i].name, StyleLibrary::thumb(all[i].style), i >= builtIn});
         return v;
     };
     connect(styles, &PresetGridPanel::chosen, this, [this](int i) {
@@ -252,7 +164,7 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
             statusBar()->showMessage("Select a layer (not the Background) to apply a style.", 3000);
             return;
         }
-        const auto all = allStyles();
+        const auto all = StyleLibrary::all();
         l->style = std::make_shared<const LayerStyle>(all[size_t(i)].style);
         d->commit("Apply Style");
     });
@@ -266,20 +178,20 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
         const QString name = QInputDialog::getText(this, "New Style", "Name:", QLineEdit::Normal, l->name + " Style");
         if (name.isEmpty())
             return;
-        auto all = allStyles();
-        std::vector<StylePreset> user(all.begin() + long(builtInStyles().size()), all.end());
+        auto all = StyleLibrary::all();
+        std::vector<StylePreset> user(all.begin() + long(StyleLibrary::builtIn().size()), all.end());
         user.push_back({name, *l->style});
-        saveUserStyles(user);
+        StyleLibrary::saveUser(user);
         styles->reload();
     });
     connect(styles, &PresetGridPanel::deleteRequested, this, [styles](int i) {
-        const size_t builtIn = builtInStyles().size();
-        auto all = allStyles();
+        const size_t builtIn = StyleLibrary::builtIn().size();
+        auto all = StyleLibrary::all();
         if (size_t(i) < builtIn)
             return;
         std::vector<StylePreset> user(all.begin() + long(builtIn), all.end());
         user.erase(user.begin() + long(size_t(i) - builtIn));
-        saveUserStyles(user);
+        StyleLibrary::saveUser(user);
         styles->reload();
     });
     m_stylesPanel = styles;
