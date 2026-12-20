@@ -1,5 +1,9 @@
 #pragma once
 
+#include <QTimer>
+
+#include <map>
+
 #include <QPointer>
 #include <QWidget>
 
@@ -41,5 +45,9 @@ private:
     QToolButton* m_snapBtn = nullptr;
     QToolButton* m_deleteBtn = nullptr;
     QMetaObject::Connection m_conn;
+    // Step thumbnails (≡ menu): made a few at a time after the list is shown, cached by state.
+    std::map<const void*, QIcon> m_thumbs;
+    QTimer* m_thumbTimer = nullptr;
+    void fillThumbs();
     bool m_updating = false;
 };

@@ -1,6 +1,7 @@
 #include "HistoryPanel.h"
 
 #include "Compositor.h"
+#include <QSettings>
 #include "Document.h"
 #include "Preferences.h"
 
@@ -56,6 +57,10 @@ HistoryPanel::HistoryPanel(QWidget* parent)
     : QWidget(parent)
 {
     m_list = new QListWidget(this);
+    m_thumbTimer = new QTimer(this);
+    m_thumbTimer->setSingleShot(true);
+    m_thumbTimer->setInterval(150);
+    connect(m_thumbTimer, &QTimer::timeout, this, &HistoryPanel::fillThumbs);
     m_list->setStyleSheet("QListWidget { background: #262626; border: none; }"
                           "QListWidget::item { padding: 3px; }"
                           "QListWidget::item:selected { background: #4a4a4a; color: white; }");
@@ -162,12 +167,30 @@ void HistoryPanel::rebuild()
         }
         const auto& h = m_doc->history();
         const bool nonLinear = Preferences::get().historyNonLinear;
+        const bool thumbs = QSettings().value("history/thumbs", false).toBool();
+        const bool compact = QSettings().value("history/compact", false).toBool();
         for (size_t i = 0; i < h.size(); ++i) {
             auto* item = new QListWidgetItem(h[i].name, m_list);
             item->setData(KindRole, StepItem);
             item->setData(IndexRole, int(i));
             const bool source = m_doc->historySourceSnapshot() < 0 && int(i) == m_doc->historySource();
-            item->setIcon(source ? brush : QIcon());
+            if (thumbs) {
+                auto it = m_thumbs.find(h[i].root.get());
+                item->setIcon(it != m_thumbs.end() ? it->second : QIcon());
+                if (source) {
+                    QFont f = item->font();
+                    f.setUnderline(true);
+                    item->setFont(f);
+                }
+            } else {
+                item->setIcon(source ? brush : QIcon());
+            }
+            if (compact) {
+                QFont f = item->font();
+                f.setPointSizeF(f.pointSizeF() * 0.9);
+                item->setFont(f);
+                item->setSizeHint(QSize(10, thumbs ? 24 : 17));
+            }
             if (source)
                 item->setToolTip("History Brush source");
             if (!nonLinear && int(i) > m_doc->historyIndex() && m_doc->activeSnapshot() < 0)
@@ -177,7 +200,11 @@ void HistoryPanel::rebuild()
             if (m_doc->activeSnapshot() < 0 && int(i) == m_doc->historyIndex())
                 current = item;
         }
-        m_list->setIconSize(QSize(snaps.empty() ? 16 : 28, snaps.empty() ? 16 : 28));
+        const int icon = thumbs ? (compact ? 22 : 28) : (snaps.empty() ? 16 : 28);
+        m_list->setIconSize(QSize(icon, icon));
+        m_list->setSpacing(compact ? 0 : 1);
+        if (thumbs)
+            m_thumbTimer->start();
         if (current) {
             m_list->setCurrentItem(current);
             m_list->scrollToItem(current);
@@ -249,6 +276,18 @@ void HistoryPanel::fillPanelMenu(QMenu* menu)
     a->setEnabled(d);
     menu->addSeparator();
     menu->addAction("History Options...", [this] { historyOptions(); });
+    a = menu->addAction("Show Step Thumbnails", [this](bool on) {
+        QSettings().setValue("history/thumbs", on);
+        rebuild();
+    });
+    a->setCheckable(true);
+    a->setChecked(QSettings().value("history/thumbs", false).toBool());
+    a = menu->addAction("Compact View", [this](bool on) {
+        QSettings().setValue("history/compact", on);
+        rebuild();
+    });
+    a->setCheckable(true);
+    a->setChecked(QSettings().value("history/compact", false).toBool());
     menu->addSeparator();
 }
 
@@ -349,4 +388,37 @@ void HistoryPanel::historyOptions()
     p.historyNewSnapshotDialog = dialog->isChecked();
     Preferences::instance()->set(p);
     rebuild();
+}
+
+void HistoryPanel::fillThumbs()
+{
+    if (!m_doc)
+        return;
+    // Drop thumbnails of states that are gone, then make a few missing ones.
+    const auto& h = m_doc->history();
+    std::map<const void*, QIcon> keep;
+    for (const auto& e : h) {
+        auto it = m_thumbs.find(e.root.get());
+        if (it != m_thumbs.end())
+            keep.insert(*it);
+    }
+    m_thumbs.swap(keep);
+    int made = 0;
+    for (int row = 0; row < m_list->count() && made < 3; ++row) {
+        QListWidgetItem* item = m_list->item(row);
+        if (item->data(KindRole).toInt() != StepItem)
+            continue;
+        const int i = item->data(IndexRole).toInt();
+        if (i < 0 || i >= int(h.size()))
+            continue;
+        const void* key = h[size_t(i)].root.get();
+        auto it = m_thumbs.find(key);
+        if (it == m_thumbs.end()) {
+            it = m_thumbs.emplace(key, stateThumb(h[size_t(i)])).first;
+            ++made;
+        }
+        item->setIcon(it->second);
+    }
+    if (made > 0)
+        m_thumbTimer->start();
 }
