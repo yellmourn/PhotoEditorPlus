@@ -1,4 +1,5 @@
 #include "OptionsBar.h"
+#include "tools/MaskBrushTools.h"
 #include <QColorDialog>
 #include "Document.h"
 #include "Annotations.h"
@@ -1560,6 +1561,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::PerspectiveCrop: w = buildPerspectiveCropPage(); break;
     case ToolId::Frame: w = buildFramePage(); break;
     case ToolId::ArtHistoryBrush: w = buildArtHistoryPage(); break;
+    case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: w = buildMaskBrushPage(id); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
     }
     if (auto* box = qobject_cast<QBoxLayout*>(w->layout()))
@@ -1914,6 +1916,36 @@ QWidget* OptionsBar::buildFramePage()
     lay->addWidget(iconChoice(w, {shapeIcon(false), shapeIcon(true)}, {"Rectangular frame", "Elliptical frame"},
                               &m_settings->frameShape, m_refreshers));
     lay->addWidget(hintLabel("Drag to make a frame. Paste (Ctrl+V) or File > Place while a frame is selected puts the picture inside it.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildMaskBrushPage(ToolId id)
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    BrushParams& b = m_settings->brushFor(int(id));
+    lay->addWidget(intControl(w, "Size:", 1, 2500, " px", &b.size, true, m_refreshers));
+    lay->addWidget(intControl(w, "Hardness:", 0, 100, "%", &b.hardness, true, m_refreshers));
+    lay->addWidget(intControl(w, "Strength:", 1, 100, "%", &b.opacity, true, m_refreshers));
+    if (id == ToolId::SelectionBrush) {
+        lay->addWidget(comboControl(w, "Paint:", {"Add to Selection", "Subtract from Selection"}, &m_settings->selBrushMode,
+                                    m_refreshers));
+        lay->addWidget(hintLabel("Paint to select. Hold Alt to do the opposite.", w));
+    } else {
+        lay->addWidget(comboControl(w, "Adjustment:", AdjustmentBrushTool::kindNames(), &m_settings->adjBrushKind, m_refreshers));
+        auto* fresh = new QPushButton("New", w);
+        fresh->setToolTip("Start a new adjustment with the next stroke (otherwise strokes add to the selected adjustment layer)");
+        fresh->setCheckable(true);
+        connect(fresh, &QPushButton::toggled, this, [this](bool on) { m_settings->adjBrushNew = on; });
+        m_refreshers.push_back([this, fresh] {
+            const QSignalBlocker block(fresh);
+            fresh->setChecked(m_settings->adjBrushNew);
+        });
+        lay->addWidget(fresh);
+        lay->addWidget(boolControl(w, "Show Overlay", &m_settings->adjBrushOverlay, m_refreshers));
+        lay->addWidget(hintLabel("Paint where the adjustment applies (Alt erases). Change its sliders in Properties.", w));
+    }
     lay->addStretch();
     return w;
 }

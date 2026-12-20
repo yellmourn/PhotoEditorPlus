@@ -183,6 +183,10 @@ struct ToolSettings {
     int artStyle = 0;               // Art History Brush stroke style
     int artArea = 50;               // px
     int artTolerance = 0;           // %
+    int selBrushMode = 0;           // Selection Brush: 0 adds to the selection, 1 takes away (Alt flips)
+    int adjBrushKind = 0;           // Adjustment Brush: index into AdjustmentBrushTool::kinds()
+    bool adjBrushOverlay = true;    // Adjustment Brush: show where it applies in red
+    bool adjBrushNew = false;       // Adjustment Brush: the next stroke starts a new adjustment layer
     int samplerSize = 0;            // Color Sampler: 0 point, 1 3x3, 2 5x5 average
     bool rulerUseScale = false;
     QString noteAuthor;

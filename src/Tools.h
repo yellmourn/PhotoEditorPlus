@@ -56,6 +56,8 @@ enum class ToolId {
     ArtHistoryBrush,
     RotateView,
     BlurGallery, // Filter > Blur Gallery on the canvas; not shown in the tool bar
+    SelectionBrush,  // paints a selection
+    AdjustmentBrush, // paints where an adjustment layer applies (its mask)
 };
 
 struct ToolInfo {
@@ -118,6 +120,8 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::Frame,       "Frame Tool",               ":/icons/frame.svg",      QKeySequence("K"), true, false},
         {ToolId::ArtHistoryBrush, "Art History Brush Tool", ":/icons/art-history-brush.svg", QKeySequence("Y"), true, false},
         {ToolId::RotateView,  "Rotate View Tool",         ":/icons/rotate-view.svg", QKeySequence("R"), false, false},
+        {ToolId::SelectionBrush, "Selection Brush Tool",  ":/icons/selection-brush.svg", QKeySequence("W"), true, false},
+        {ToolId::AdjustmentBrush, "Adjustment Brush Tool", ":/icons/adjustment-brush.svg", QKeySequence("B"), true, false},
     };
     return tools;
 }
@@ -160,7 +164,8 @@ inline const std::vector<ToolGroup>& toolGroups()
           {"Polygonal Lasso Tool", ":/icons/lasso-polygon.svg", "L", ToolId::PolyLasso, 0, true},
           {"Magnetic Lasso Tool", ":/icons/lasso-magnetic.svg", "L", ToolId::MagneticLasso, 0, true}}, false},
         {{{"Quick Selection Tool", ":/icons/quick-select.svg", "W", ToolId::QuickSelect, 0, true},
-          {"Magic Wand Tool", ":/icons/magic-wand.svg", "W", ToolId::MagicWand, 0, true}}, false},
+          {"Magic Wand Tool", ":/icons/magic-wand.svg", "W", ToolId::MagicWand, 0, true},
+          {"Selection Brush Tool", ":/icons/selection-brush.svg", "W", ToolId::SelectionBrush, 0, true}}, false},
         {{{"Crop Tool", ":/icons/crop.svg", "C", ToolId::Crop, 0, true},
           {"Perspective Crop Tool", ":/icons/crop-perspective.svg", "C", ToolId::PerspectiveCrop, 0, true},
           {"Slice Tool", ":/icons/slice.svg", "C", ToolId::Crop, 2, false}}, false},
@@ -178,7 +183,8 @@ inline const std::vector<ToolGroup>& toolGroups()
         {{{"Brush Tool", ":/icons/brush.svg", "B", ToolId::Brush, 0, true},
           {"Pencil Tool", ":/icons/pencil.svg", "B", ToolId::Pencil, 0, true},
           {"Color Replacement Tool", ":/icons/color-replace.svg", "B", ToolId::ColorReplace, 0, true},
-          {"Mixer Brush Tool", ":/icons/mixer-brush.svg", "B", ToolId::MixerBrush, 0, true}}, false},
+          {"Mixer Brush Tool", ":/icons/mixer-brush.svg", "B", ToolId::MixerBrush, 0, true},
+          {"Adjustment Brush Tool", ":/icons/adjustment-brush.svg", "B", ToolId::AdjustmentBrush, 0, true}}, false},
         {{{"Clone Stamp Tool", ":/icons/clone-stamp.svg", "S", ToolId::CloneStamp, 0, true},
           {"Pattern Stamp Tool", ":/icons/pattern-stamp.svg", "S", ToolId::PatternStamp, 0, true}}, false},
         {{{"History Brush Tool", ":/icons/history-brush.svg", "Y", ToolId::HistoryBrush, 0, true},

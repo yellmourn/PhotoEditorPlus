@@ -37,6 +37,7 @@
 #include "Channels.h"
 #include "ColorProfiles.h"
 #include "MathExpr.h"
+#include "tools/MaskBrushTools.h"
 #include "ScrubField.h"
 #include "Adjustments.h"
 #include <cstring>
@@ -2038,6 +2039,35 @@ int main(int argc, char* argv[])
         Document* back = Document::load(cpath, &why);
         CHECK(back && back->image().pixel(102, 60) == d->image().pixel(102, 60));
         delete back;
+        delete d;
+    }
+
+    // ---------------------------------------------------------- Selection Brush / Adjustment Brush
+    {
+        QImage g(50, 50, QImage::Format_Grayscale8);
+        g.fill(0);
+        const QRect r = MaskBrush::dab(g, QPoint(), QPointF(25, 25), 20, 0.5, 1.0, false);
+        CHECK(r.contains(25, 25) && !r.contains(5, 5));
+        CHECK(g.constScanLine(25)[25] == 255 && g.constScanLine(5)[5] == 0);
+        CHECK(g.constScanLine(25)[33] > 0 && g.constScanLine(25)[33] < 255); // soft edge
+        MaskBrush::dab(g, QPoint(), QPointF(25, 25), 8, 1.0, 1.0, true);
+        CHECK(g.constScanLine(25)[25] == 0);
+        // Offset images are in document coordinates.
+        QImage h(20, 20, QImage::Format_Grayscale8);
+        h.fill(0);
+        MaskBrush::dab(h, QPoint(100, 100), QPointF(110, 110), 6, 1.0, 0.5, false);
+        CHECK(std::abs(h.constScanLine(10)[10] - 128) <= 1);
+
+        Document* d = Document::createBlank(60, 40, QColor(100, 100, 100), 72, "ab");
+        Layer* al = AdjustmentBrushTool::newBrushLayer(d, int(AdjKind::Light));
+        d->commit("x");
+        CHECK(al && al->adjustment && al->adjustment->kind == AdjKind::Light && d->activeLayer() == al);
+        d->refresh();
+        CHECK(qRed(d->image().pixel(30, 20)) == 100); // hidden everywhere until painted
+        MaskBrush::dab(al->mask.image, al->mask.offset, QPointF(30, 20), 16, 1.0, 1.0, false);
+        d->refresh();
+        CHECK(qRed(d->image().pixel(30, 20)) > 125);  // brighter where painted
+        CHECK(qRed(d->image().pixel(5, 5)) == 100);
         delete d;
     }
 

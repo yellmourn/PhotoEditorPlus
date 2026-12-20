@@ -17,6 +17,7 @@
 #include "tools/CropTool.h"
 #include "tools/FillTools.h"
 #include "tools/MoveTool.h"
+#include "tools/MaskBrushTools.h"
 #include "tools/SelectionTools.h"
 #include "tools/Tool.h"
 
@@ -450,6 +451,8 @@ Tool* CanvasView::currentTool()
     case ToolId::PerspectiveCrop: t = std::make_unique<PerspectiveCropTool>(this, m_settings); break;
     case ToolId::Frame: t = std::make_unique<FrameTool>(this, m_settings); break;
     case ToolId::ArtHistoryBrush: t = std::make_unique<ArtHistoryBrushTool>(this, m_settings); break;
+    case ToolId::SelectionBrush: t = std::make_unique<SelectionBrushTool>(this, m_settings); break;
+    case ToolId::AdjustmentBrush: t = std::make_unique<AdjustmentBrushTool>(this, m_settings); break;
     default: return nullptr;
     }
     Tool* raw = t.get();

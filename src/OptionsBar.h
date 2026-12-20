@@ -89,6 +89,7 @@ private:
     QWidget* buildPerspectiveCropPage();
     QWidget* buildFramePage();
     QWidget* buildArtHistoryPage();
+    QWidget* buildMaskBrushPage(ToolId id);
     struct TypeControls {
         class QFontComboBox* family = nullptr;
         class QComboBox* style = nullptr;
