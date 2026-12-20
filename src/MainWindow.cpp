@@ -892,6 +892,20 @@ void MainWindow::createMenus()
         toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");
         toggle(view, "Pattern Preview", {}, &vo.patternPreview, {})
             ->setToolTip("Show the image repeated around itself; painting wraps around the edges");
+        {
+            QAction* split = view->addAction("Split View (Before / After)");
+            split->setCheckable(true);
+            split->setToolTip("Left of the divider: the image as it was (the History Brush source state)");
+            docAction(split);
+            connect(split, &QAction::triggered, this, [this](bool on) {
+                if (CanvasView* v = currentView())
+                    v->setSplitView(on);
+            });
+            connect(view, &QMenu::aboutToShow, split, [this, split] {
+                CanvasView* v = currentView();
+                split->setChecked(v && v->splitView());
+            });
+        }
         view->addSeparator();
         toggle(view, "Sna&p", QKeySequence("Shift+Ctrl+;"), &vo.snap, "view/snap");
         QMenu* snapTo = view->addMenu("Snap To");

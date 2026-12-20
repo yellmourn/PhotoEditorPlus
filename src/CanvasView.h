@@ -137,6 +137,13 @@ public:
     bool gamutWarning() const { return m_gamutWarning; }
     void setGamutWarning(bool on) { m_gamutWarning = on; viewport()->update(); }
 
+    // Split view: the left part of the canvas shows the "before" state (the History Brush source
+    // state: the open state unless another is chosen in History). Drag the divider to move it.
+    void setSplitView(bool on);
+    bool splitView() const { return m_split; }
+    double splitPosition() const { return m_splitPos; }
+    const QImage& beforeImage(); // rendered state used on the left (cached)
+
 private:
     QPointF origin() const;
     QSizeF scaledSize() const;
@@ -167,6 +174,11 @@ private:
     double m_zoom = 1.0;
     ToolId m_tool = ToolId::Hand;
     int m_sampleRadius = 0;
+    bool m_split = false;
+    double m_splitPos = 0.5;      // divider across the viewport (0..1)
+    bool m_splitDrag = false;
+    QImage m_before;
+    const void* m_beforeKey = nullptr;
     bool m_pixelGrid = true;
     bool m_proofColors = false;
     QByteArray m_proofIcc;

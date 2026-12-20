@@ -1,4 +1,5 @@
 #include "CanvasView.h"
+#include "Compositor.h"
 #include "Annotations.h"
 #include "tools/AnnotateTools.h"
 #include "Actions.h"
@@ -954,6 +955,22 @@ void CanvasView::paintEvent(QPaintEvent* event)
         } else {
             p.drawImage(target, m_doc->image(), src);
         }
+        if (m_split) {
+            // Before (left of the divider) and after (right).
+            const double dx = viewport()->width() * m_splitPos;
+            const QRectF left = target.intersected(QRectF(0, 0, dx, viewport()->height()));
+            const QImage& before = beforeImage();
+            if (!left.isEmpty() && !before.isNull()) {
+                const double sx = double(before.width()) / m_doc->width(), sy = double(before.height()) / m_doc->height();
+                const QRectF bs(((left.topLeft() - o) / m_zoom).x() * sx, ((left.topLeft() - o) / m_zoom).y() * sy,
+                                left.width() / m_zoom * sx, left.height() / m_zoom * sy);
+                if (m_doc->hasAlpha())
+                    p.fillRect(left, QBrush(checkerTile()));
+                else
+                    p.fillRect(left, kPasteboard);
+                p.drawImage(left, before, bs);
+            }
+        }
         if (viewOptions().patternPreview) {
             // Pattern Preview: the image repeated around itself, to check that it tiles.
             const QSizeF step(m_doc->width() * m_zoom, m_doc->height() * m_zoom);
@@ -1056,6 +1073,32 @@ void CanvasView::paintEvent(QPaintEvent* event)
         p.save();
         tool->paintOverlay(p);
         p.restore();
+    }
+    if (m_split) {
+        const double dx = std::round(viewport()->width() * m_splitPos) + 0.5;
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(QColor(0, 0, 0, 160), 3));
+        p.drawLine(QPointF(dx, 0), QPointF(dx, viewport()->height()));
+        p.setPen(QPen(Qt::white, 1));
+        p.drawLine(QPointF(dx, 0), QPointF(dx, viewport()->height()));
+        // Handle in the middle, and labels.
+        const QPointF h(dx, viewport()->height() / 2.0);
+        p.setBrush(QColor(40, 40, 40, 220));
+        p.drawEllipse(h, 11, 11);
+        p.drawText(QRectF(h.x() - 11, h.y() - 11, 22, 22), Qt::AlignCenter, QString::fromUtf8("\u2194"));
+        QFont f = p.font();
+        f.setPixelSize(11);
+        p.setFont(f);
+        auto label = [&](const QString& text, bool leftSide) {
+            const QRectF r(leftSide ? dx - 70 : dx + 8, 8, 62, 20);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(30, 30, 30, 200));
+            p.drawRoundedRect(r, 4, 4);
+            p.setPen(Qt::white);
+            p.drawText(r, Qt::AlignCenter, text);
+        };
+        label("Before", true);
+        label("After", false);
     }
 }
 
@@ -1161,6 +1204,11 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
     if (!m_doc)
         return;
 
+    if (m_split && event->button() == Qt::LeftButton
+        && std::abs(event->position().x() - viewport()->width() * m_splitPos) <= 6) {
+        m_splitDrag = true;
+        return;
+    }
     if (event->button() == Qt::MiddleButton
         || (event->button() == Qt::LeftButton && effectiveTool() == ToolId::Hand)) {
         m_panning = true;
@@ -1207,6 +1255,18 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
     if (!m_doc)
         return;
     m_cursorView = event->position();
+    if (m_splitDrag) {
+        m_splitPos = std::clamp(event->position().x() / std::max(1, viewport()->width()), 0.02, 0.98);
+        viewport()->update();
+        return;
+    }
+    if (m_split) {
+        const bool near = std::abs(event->position().x() - viewport()->width() * m_splitPos) <= 6;
+        if (near)
+            viewport()->setCursor(Qt::SplitHCursor);
+        else if (viewport()->cursor().shape() == Qt::SplitHCursor)
+            updateCursor();
+    }
     if (viewOptions().rulers) {
         m_hRuler->update();
         m_vRuler->update();
@@ -1257,6 +1317,10 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_splitDrag) {
+        m_splitDrag = false;
+        return;
+    }
     if (m_dragGuide >= 0) {
         // Dropping a guide outside the canvas area removes it.
         if (!viewport()->rect().contains(event->position().toPoint())) {
@@ -1437,4 +1501,29 @@ void CanvasView::focusOutEvent(QFocusEvent* event)
     m_spaceHeld = false;
     updateCursor();
     QAbstractScrollArea::focusOutEvent(event);
+}
+
+void CanvasView::setSplitView(bool on)
+{
+    m_split = on;
+    if (!on) {
+        m_before = QImage();
+        m_beforeKey = nullptr;
+    }
+    viewport()->update();
+}
+
+const QImage& CanvasView::beforeImage()
+{
+    const Document::HistoryEntry* e = m_doc ? m_doc->stateAt(m_doc->historySource(), m_doc->historySourceSnapshot()) : nullptr;
+    if (!e || !e->root) {
+        m_before = QImage();
+        m_beforeKey = nullptr;
+        return m_before;
+    }
+    if (m_beforeKey != e->root.get()) {
+        m_before = Compositor::render(*e->root, e->size);
+        m_beforeKey = e->root.get();
+    }
+    return m_before;
 }
