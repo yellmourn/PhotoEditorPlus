@@ -429,6 +429,49 @@ void loadImage(const QImage& img, const QPoint& offset, const QRect& tile, Buffe
     }
 }
 
+// How much a value (0..1) passes a Blend If range: 0 outside, 1 inside, fading between split handles.
+float blendRangeWeight(float v, const Layer::BlendRange& r)
+{
+    const float x = v * 255.f;
+    float w = 1.f;
+    if (x < r[0])
+        return 0.f;
+    if (x < r[1])
+        w = (x - r[0]) / float(std::max(1, r[1] - r[0]));
+    if (x > r[3])
+        return 0.f;
+    if (x > r[2])
+        w = std::min(w, (r[3] - x) / float(std::max(1, r[3] - r[2])));
+    return w;
+}
+
+// Blend If: hides the layer's pixels by their own values and by the values underneath.
+void applyBlendIf(const Layer& layer, const Buffer& under, Buffer& src)
+{
+    auto open = [](const Layer::BlendRange& r) { return r[0] == 0 && r[1] == 0 && r[2] == 255 && r[3] == 255; };
+    bool useThis[4], useUnder[4];
+    for (int c = 0; c < 4; ++c) {
+        useThis[c] = !open(layer.blendThis[size_t(c)]);
+        useUnder[c] = !open(layer.blendUnder[size_t(c)]);
+    }
+    for (size_t i = 0; i < src.size(); ++i) {
+        Px& s = src[i];
+        if (s.a <= 0.f)
+            continue;
+        const Px& u = under[i];
+        const float sv[4] = {RawMath::lum(s.r, s.g, s.b), s.r, s.g, s.b};
+        const float uv[4] = {RawMath::lum(u.r, u.g, u.b), u.r, u.g, u.b};
+        float k = 1.f;
+        for (int c = 0; c < 4 && k > 0.f; ++c) {
+            if (useThis[c])
+                k *= blendRangeWeight(sv[c], layer.blendThis[size_t(c)]);
+            if (useUnder[c])
+                k *= blendRangeWeight(uv[c], layer.blendUnder[size_t(c)]);
+        }
+        s.a *= k;
+    }
+}
+
 void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
 {
     const size_t n = size_t(tile.width()) * tile.height();
@@ -522,6 +565,8 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
             }
         }
 
+        if (layer.blendIfActive())
+            applyBlendIf(layer, dst, src);
         blendBuffer(dst, src, layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend, tile);
         if (t_hit)
             return; // the stop layer was inside this group: nothing above it is drawn

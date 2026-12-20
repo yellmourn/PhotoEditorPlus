@@ -1,4 +1,5 @@
 #include "dialogs/LayerStyleDialog.h"
+#include "BlendIfSlider.h"
 
 #include "Document.h"
 #include "GradientLibrary.h"
@@ -231,6 +232,8 @@ LayerStyleDialog::LayerStyleDialog(Document* doc, int page, QWidget* parent) : Q
     m_opacity = qRound(l->opacity / 2.55);
     m_fill = qRound(l->fillOpacity / 2.55);
     m_blend = m_origBlend = l->blend;
+    m_blendThis = m_origThis = l->blendThis;
+    m_blendUnder = m_origUnder = l->blendUnder;
     m_origName = l->name;
     m_isGroup = l->isGroup;
     if (m_style.patternOverlay.fill.pattern.isNull() && !Patterns::all().empty()) {
@@ -378,6 +381,37 @@ LayerStyleDialog::LayerStyleDialog(Document* doc, int page, QWidget* parent) : Q
         note->setStyleSheet("color: #9a9a9a;");
         a->addWidget(note, a->rowCount(), 1, 1, 3);
         checkRow(a, "Show layer effects", [this] { return &m_style.enabled; });
+        {
+            // Blend If: hide this layer's pixels by their own values or by what's underneath.
+            QGridLayout* bi = group(p, "Blend If");
+            auto* ch = new QComboBox(this);
+            ch->addItems({"Gray", "Red", "Green", "Blue"});
+            bi->addWidget(new QLabel("Blend If:", this), 0, 0, Qt::AlignRight);
+            bi->addWidget(ch, 0, 1);
+            auto* thisBar = new BlendIfSlider(this);
+            auto* underBar = new BlendIfSlider(this);
+            bi->addWidget(new QLabel("This Layer:", this), 1, 0, Qt::AlignRight | Qt::AlignTop);
+            bi->addWidget(thisBar, 1, 1, 1, 3);
+            bi->addWidget(new QLabel("Underlying Layer:", this), 2, 0, Qt::AlignRight | Qt::AlignTop);
+            bi->addWidget(underBar, 2, 1, 1, 3);
+            auto show = [this, ch, thisBar, underBar] {
+                const int c = ch->currentIndex();
+                thisBar->setChannel(c);
+                underBar->setChannel(c);
+                thisBar->setRange(m_blendThis[size_t(c)]);
+                underBar->setRange(m_blendUnder[size_t(c)]);
+            };
+            connect(ch, &QComboBox::currentIndexChanged, this, show);
+            m_loaders.push_back(show);
+            connect(thisBar, &BlendIfSlider::rangeChanged, this, [this, ch, thisBar] {
+                m_blendThis[size_t(ch->currentIndex())] = thisBar->range();
+                changed();
+            });
+            connect(underBar, &BlendIfSlider::rangeChanged, this, [this, ch, underBar] {
+                m_blendUnder[size_t(ch->currentIndex())] = underBar->range();
+                changed();
+            });
+        }
         QGridLayout* light = group(p, "Global Light");
         angleRow(light, "Angle:", [this] { return &m_style.globalAngle; }, nullptr);
         doubleRow(light, "Altitude:", [this] { return &m_style.globalAltitude; }, 0, 90, "°");
@@ -1316,11 +1350,15 @@ void LayerStyleDialog::preview()
         l->opacity = qRound(m_opacity * 2.55);
         l->fillOpacity = qRound(m_fill * 2.55);
         l->blend = m_blend;
+        l->blendThis = m_blendThis;
+        l->blendUnder = m_blendUnder;
     } else {
         l->style = m_original;
         l->opacity = m_origOpacity;
         l->fillOpacity = m_origFill;
         l->blend = m_origBlend;
+        l->blendThis = m_origThis;
+        l->blendUnder = m_origUnder;
     }
     m_doc->refresh();
 }
@@ -1338,10 +1376,12 @@ void LayerStyleDialog::done(int result)
             l->opacity = qRound(m_opacity * 2.55);
             l->fillOpacity = qRound(m_fill * 2.55);
             l->blend = m_blend;
+            l->blendThis = m_blendThis;
+            l->blendUnder = m_blendUnder;
             const QString name = m_name->text().trimmed();
             if (!name.isEmpty() && name != m_origName)
                 l->name = name;
-            if (l->isBackground && (l->style || m_opacity < 100 || m_fill < 100)) {
+            if (l->isBackground && (l->style || m_opacity < 100 || m_fill < 100 || l->blendIfActive())) {
                 l->isBackground = false; // effects need a normal layer
                 if (name.isEmpty() || name == m_origName)
                     l->name = "Layer 0";
@@ -1352,6 +1392,8 @@ void LayerStyleDialog::done(int result)
             l->opacity = m_origOpacity;
             l->fillOpacity = m_origFill;
             l->blend = m_origBlend;
+            l->blendThis = m_origThis;
+            l->blendUnder = m_origUnder;
             m_doc->refresh();
         }
     }

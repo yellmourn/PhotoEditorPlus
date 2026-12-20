@@ -268,6 +268,7 @@ struct LayerRecord {
     int fillOpacity = 255;
     QRect maskRect;
     int maskDefault = 0;
+    QByteArray blendRanges; // Blend If: grey then each channel, source and destination ranges
     int maskFlags = 0;
     QStringList unsupported;
     QByteArray typeData;    // Photoshop type layer block (TySh)
@@ -282,6 +283,37 @@ struct LayerRecord {
     QByteArray vmsk, vscg, vstk;  // vector mask, shape fill, shape stroke
     std::vector<std::vector<uchar>> planes; // decoded, same order as channels
 };
+
+// Blend If ranges in a PSD: grey, then each colour channel; for each a source (this layer) and a
+// destination (underneath) range of 4 bytes: black low, black high, white low, white high.
+void readBlendRanges(const QByteArray& b, Layer& layer)
+{
+    for (int c = 0; c < 4; ++c) {
+        const int at = c * 8;
+        if (at + 8 > b.size())
+            break;
+        for (int k = 0; k < 4; ++k) {
+            layer.blendThis[size_t(c)][size_t(k)] = uchar(b[at + k]);
+            layer.blendUnder[size_t(c)][size_t(k)] = uchar(b[at + 4 + k]);
+        }
+    }
+}
+
+QByteArray writeBlendRanges(const Layer& layer)
+{
+    QByteArray b;
+    for (int c = 0; c < 5; ++c) {
+        // The fifth (alpha / extra channel) range is always open.
+        const Layer::BlendRange open{{0, 0, 255, 255}};
+        const Layer::BlendRange& t = c < 4 ? layer.blendThis[size_t(c)] : open;
+        const Layer::BlendRange& u = c < 4 ? layer.blendUnder[size_t(c)] : open;
+        for (uchar v : t)
+            b.append(char(v));
+        for (uchar v : u)
+            b.append(char(v));
+    }
+    return b;
+}
 
 struct Context {
     Header h;
@@ -373,7 +405,9 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
         r.seek(maskEnd);
         // Blending ranges
         const qint64 rangesLen = r.u32();
-        r.skip(rangesLen);
+        L.blendRanges = r.bytes(int(std::min<qint64>(rangesLen, 1 << 16)));
+        if (rangesLen > (1 << 16))
+            r.skip(rangesLen - (1 << 16));
         // Name (Pascal string padded to 4)
         const int nameLen = r.u8();
         L.name = QString::fromLatin1(r.bytes(nameLen));
@@ -1054,6 +1088,8 @@ LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
         }
     }
 
+    readBlendRanges(L.blendRanges, *layer);
+
     // Layer mask
     if (const auto* pm = findPlane(L, -2); pm && L.maskRect.isValid()) {
         QImage m(L.maskRect.width(), L.maskRect.height(), QImage::Format_Grayscale8);
@@ -1346,6 +1382,7 @@ struct OutLayer {
     QRect maskRect;
     int maskDefault = 255;
     bool maskDisabled = false;
+    QByteArray blendRanges;
     QByteArray typeJson; // pepT block for type layers
     QByteArray adjKey, adjData;
     QByteArray fillKey, fillData;
@@ -1545,6 +1582,7 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
             }
         }
 
+        o.blendRanges = writeBlendRanges(l);
         if (!l.mask.image.isNull()) {
             o.maskRect = l.mask.bounds();
             o.maskDefault = l.mask.defaultColor;
@@ -1841,6 +1879,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                         g->mask.defaultColor = uchar(L.maskDefault);
                         g->mask.enabled = !(L.maskFlags & 0x02);
                     }
+                    readBlendRanges(L.blendRanges, *g);
                     current = g->parent ? g->parent : doc->root();
                 } else {
                     LayerPtr layer = buildPixelLayer(ctx, L);
@@ -2222,10 +2261,15 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             extra.u32(0);
         }
         // Blending ranges: "blend if" fully open for grey + 4 channels.
-        extra.u32(40);
-        for (int i = 0; i < 5; ++i) {
-            extra.u32(0x0000FFFF);
-            extra.u32(0x0000FFFF);
+        if (L.blendRanges.size() == 40) {
+            extra.u32(40);
+            extra.raw(L.blendRanges);
+        } else {
+            extra.u32(40);
+            for (int i = 0; i < 5; ++i) {
+                extra.u32(0x0000FFFF);
+                extra.u32(0x0000FFFF);
+            }
         }
         QByteArray latin = L.name.toLatin1().left(255);
         const int nameStart = extra.pos();

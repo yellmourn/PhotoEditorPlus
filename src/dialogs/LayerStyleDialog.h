@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 #include "LayerStyle.h"
 
 #include <QDialog>
@@ -80,6 +82,7 @@ private:
     std::shared_ptr<const LayerStyle> m_original;
     int m_opacity, m_fill, m_origOpacity, m_origFill;
     BlendMode m_blend, m_origBlend;
+    std::array<std::array<unsigned char, 4>, 4> m_blendThis, m_blendUnder, m_origThis, m_origUnder; // Blend If
     QString m_origName;
     bool m_isGroup = false;
 

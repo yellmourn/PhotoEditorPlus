@@ -8,6 +8,7 @@
 #include <QRect>
 #include <QString>
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -127,6 +128,19 @@ public:
     // Prepared adjustment (built by the compositor before drawing; not part of the document).
     mutable std::shared_ptr<const Adjustments::Processor> adjProc;
     mutable const AdjustmentData* adjProcFor = nullptr;
+    // Blend If (Layer Style > Blending Options): for grey, red, green and blue, the black low/high and
+    // white low/high values (0..255) where this layer, or what's underneath it, shows. Split values fade.
+    using BlendRange = std::array<uchar, 4>;
+    std::array<BlendRange, 4> blendThis{{{0, 0, 255, 255}, {0, 0, 255, 255}, {0, 0, 255, 255}, {0, 0, 255, 255}}};
+    std::array<BlendRange, 4> blendUnder{{{0, 0, 255, 255}, {0, 0, 255, 255}, {0, 0, 255, 255}, {0, 0, 255, 255}}};
+    bool blendIfActive() const
+    {
+        for (int c = 0; c < 4; ++c)
+            for (const BlendRange* r : {&blendThis[size_t(c)], &blendUnder[size_t(c)]})
+                if ((*r)[0] != 0 || (*r)[1] != 0 || (*r)[2] != 255 || (*r)[3] != 255)
+                    return true;
+        return false;
+    }
     // Clarity: blurred brightness of everything below, at 1/4 size (built by the compositor).
     mutable std::shared_ptr<const std::vector<float>> adjGuide;
     mutable QSize adjGuideSize;

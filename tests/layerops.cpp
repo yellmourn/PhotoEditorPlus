@@ -2157,6 +2157,39 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+    // ---------------------------------------------------------- Blend If
+    {
+        // Underneath: dark left half, light right half. On top: mid grey.
+        QImage base(40, 10, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 10; ++y)
+            for (int x = 0; x < 40; ++x)
+                base.setPixel(x, y, x < 20 ? qRgb(20, 20, 20) : qRgb(230, 230, 230));
+        Document* d = new Document(base);
+        QImage grey(40, 10, QImage::Format_ARGB32_Premultiplied);
+        grey.fill(qRgb(128, 128, 128));
+        auto top = Layer::createPixelLayer("Top", grey);
+        top->blendUnder[0] = {{0, 0, 200, 200}}; // hide where underneath is lighter than 200
+        d->insertLayer(top);
+        d->refresh();
+        CHECK(qRed(d->image().pixel(5, 5)) == 128 && qRed(d->image().pixel(35, 5)) == 230);
+        const QString path = tmp.filePath("blendif.psd");
+        QString why;
+        CHECK(d->save(path, 90, &why));
+        Document* back = Document::load(path, &why);
+        CHECK(back && back->root()->children.size() == 2
+              && back->root()->children.back()->blendUnder[0][2] == 200);
+        CHECK(back && back->image().pixel(35, 5) == d->image().pixel(35, 5));
+        delete back;
+        // This Layer with a split handle: a fade.
+        Layer* t = d->root()->children.back().get();
+        t->blendUnder[0] = {{0, 0, 255, 255}};
+        t->blendThis[0] = {{100, 156, 255, 255}};
+        d->refresh();
+        const int v = qRed(d->image().pixel(5, 5));
+        CHECK(v > 20 && v < 128); // half shown over the dark side
+        delete d;
+    }
+
     // ---------------------------------------------------------- Sums in number fields
     {
         double v = 0;
