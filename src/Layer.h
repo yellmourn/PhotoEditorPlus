@@ -127,6 +127,10 @@ public:
     // Prepared adjustment (built by the compositor before drawing; not part of the document).
     mutable std::shared_ptr<const Adjustments::Processor> adjProc;
     mutable const AdjustmentData* adjProcFor = nullptr;
+    // Clarity: blurred brightness of everything below, at 1/4 size (built by the compositor).
+    mutable std::shared_ptr<const std::vector<float>> adjGuide;
+    mutable QSize adjGuideSize;
+    mutable quint64 adjGuideKey = 0;
 
     // Artboards are groups with their own frame: children are cut off at the frame, which is
     // filled with a background colour (alpha 0 = transparent).

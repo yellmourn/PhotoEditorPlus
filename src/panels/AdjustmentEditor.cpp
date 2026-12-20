@@ -433,6 +433,30 @@ void AdjustmentEditor::build()
         slider("Vibrance", "vibrance", -1, -100, 100);
         slider("Saturation", "saturation", -1, -100, 100);
         break;
+    case AdjKind::ClarityDehaze:
+        slider("Clarity", "clarity", -1, -100, 100);
+        slider("Dehaze", "dehaze", -1, -100, 100);
+        break;
+    case AdjKind::Grain:
+        slider("Amount", "amount", -1, 0, 100);
+        slider("Size", "size", -1, 0, 100);
+        slider("Roughness", "roughness", -1, 0, 100);
+        slider("Seed", "seed", -1, 0, 9999);
+        break;
+    case AdjKind::ColorVibrance:
+        slider("Temperature", "temperature", -1, -100, 100);
+        slider("Tint", "tint", -1, -100, 100);
+        slider("Vibrance", "vibrance", -1, -100, 100);
+        slider("Saturation", "saturation", -1, -100, 100);
+        break;
+    case AdjKind::Light:
+        slider("Exposure", "exposure", -1, -5.0, 5.0, 2);
+        slider("Contrast", "contrast", -1, -100, 100);
+        slider("Highlights", "highlights", -1, -100, 100);
+        slider("Shadows", "shadows", -1, -100, 100);
+        slider("Whites", "whites", -1, -100, 100);
+        slider("Blacks", "blacks", -1, -100, 100);
+        break;
     default:
         m_top->addWidget(new QLabel("This adjustment has no settings.", this));
         break;

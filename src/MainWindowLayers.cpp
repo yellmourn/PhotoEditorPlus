@@ -55,6 +55,7 @@ namespace {
 // Adjustments in the order of the Image > Adjustments menu; -1 marks a separator.
 const int kAdjustmentOrder[] = {
     int(AdjKind::BrightnessContrast), int(AdjKind::Levels), int(AdjKind::Curves), int(AdjKind::Exposure), -1,
+    int(AdjKind::Light), int(AdjKind::ColorVibrance), int(AdjKind::ClarityDehaze), int(AdjKind::Grain), -1,
     int(AdjKind::Vibrance), int(AdjKind::HueSaturation), int(AdjKind::ColorBalance), int(AdjKind::BlackWhite),
     int(AdjKind::PhotoFilter), int(AdjKind::ChannelMixer), int(AdjKind::ColorLookup), -1,
     int(AdjKind::Invert), int(AdjKind::Posterize), int(AdjKind::Threshold), int(AdjKind::GradientMap),

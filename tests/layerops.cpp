@@ -1947,6 +1947,100 @@ int main(int argc, char* argv[])
 
 
 
+    // ---------------------------------------------------------- Light / Color & Vibrance / Clarity & Dehaze / Grain
+    {
+        auto proc = [](AdjKind k, QJsonObject p) {
+            QJsonObject all = Adjustments::defaults(k);
+            for (auto it = p.begin(); it != p.end(); ++it)
+                all[it.key()] = it.value();
+            return Adjustments::Processor(AdjustmentData{k, all});
+        };
+        CHECK(Adjustments::canBeLayer(AdjKind::Light) && Adjustments::canBeLayer(AdjKind::Grain)
+              && Adjustments::canBeLayer(AdjKind::ClarityDehaze) && Adjustments::canBeLayer(AdjKind::ColorVibrance));
+        float r = 0.25f, g = 0.25f, b = 0.25f;
+        proc(AdjKind::Light, {{"exposure", 1.0}}).apply(r, g, b);
+        CHECK(std::abs(r - 0.5f) < 0.01f && std::abs(b - 0.5f) < 0.01f);
+        r = g = b = 0.5f;
+        proc(AdjKind::Light, {}).apply(r, g, b);
+        CHECK(std::abs(r - 0.5f) < 0.001f); // defaults change nothing
+        r = g = b = 0.5f;
+        proc(AdjKind::ColorVibrance, {{"temperature", 60}}).apply(r, g, b);
+        CHECK(r > g && g > b);
+        r = 0.6f, g = 0.5f, b = 0.4f;
+        proc(AdjKind::ColorVibrance, {{"saturation", -100}}).apply(r, g, b);
+        CHECK(std::abs(r - b) < 0.01f);
+        r = g = b = 0.7f;
+        proc(AdjKind::ClarityDehaze, {{"dehaze", 80}}).apply(r, g, b);
+        CHECK(r < 0.7f); // haze removed: bright grey gets deeper
+
+        // Grain layer: repeatable, different per seed, centred on the original colour.
+        Document* d = Document::createBlank(64, 48, QColor(128, 128, 128), 72, "grain");
+        auto gl = Layer::createPixelLayer("Grain 1", QImage());
+        gl->adjustment = std::make_shared<AdjustmentData>(
+            AdjustmentData{AdjKind::Grain, Adjustments::defaults(AdjKind::Grain)});
+        d->insertLayer(gl);
+        d->refresh();
+        const QImage g1 = d->image().copy();
+        d->refresh();
+        CHECK(g1 == d->image());
+        long sum = 0;
+        int differ = 0;
+        for (int y = 0; y < 48; ++y)
+            for (int x = 0; x < 64; ++x) {
+                sum += qRed(g1.pixel(x, y));
+                differ += qRed(g1.pixel(x, y)) != 128;
+            }
+        CHECK(differ > 64 * 48 / 2);
+        CHECK(std::abs(sum / (64 * 48) - 128) <= 4);
+        QJsonObject p2 = Adjustments::defaults(AdjKind::Grain);
+        p2["seed"] = 2;
+        d->root()->children.back()->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{AdjKind::Grain, p2});
+        d->refresh();
+        CHECK(g1 != d->image());
+        delete d;
+
+        // Clarity layer: an edge between dark and light gets more contrast, like the Camera Raw filter.
+        QImage edge(200, 120, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 120; ++y)
+            for (int x = 0; x < 200; ++x)
+                edge.setPixel(x, y, x < 100 ? qRgb(70, 70, 70) : qRgb(170, 170, 170));
+        d = new Document(edge);
+        QJsonObject cp = Adjustments::defaults(AdjKind::ClarityDehaze);
+        cp["clarity"] = 100;
+        auto cl = Layer::createPixelLayer("Clarity 1", QImage());
+        cl->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{AdjKind::ClarityDehaze, cp});
+        d->insertLayer(cl);
+        d->refresh();
+        const QImage c1 = d->image().copy();
+        CHECK(qRed(c1.pixel(102, 60)) > 175);  // bright side of the edge brighter
+        CHECK(qRed(c1.pixel(97, 60)) < 65);    // dark side darker
+        CHECK(qAbs(qRed(c1.pixel(190, 60)) - 170) < 12); // far from the edge: barely changed
+        // Same direction as the destructive version.
+        Layer* bgl = d->root()->children.front().get();
+        const QImage dest = Adjustments::apply(bgl->image, *cl->adjustment, bgl, d);
+        CHECK(qRed(dest.pixel(102, 60)) > 175 && qRed(dest.pixel(97, 60)) < 65);
+        // Changing the layer below rebuilds the guide (a flat image has no edges left to boost).
+        QImage flat(200, 120, QImage::Format_ARGB32_Premultiplied);
+        flat.fill(qRgb(120, 120, 120));
+        bgl->image = flat;
+        d->refresh();
+        CHECK(qAbs(qRed(d->image().pixel(102, 60)) - 120) <= 2);
+        // Inside a group, clarity only sees what's below it in the group and under it.
+        bgl->image = edge;
+        CHECK(d->groupLayers(d->root()->children.back().get()) != nullptr);
+        d->refresh();
+        CHECK(d->root()->children.size() == 2 && d->root()->children.back()->isGroup);
+        CHECK(qRed(d->image().pixel(102, 60)) > 175);
+        // Saved and opened again (PSD keeps our own settings).
+        QString why;
+        const QString cpath = tmp.filePath("clarity.psd");
+        CHECK(d->save(cpath, 90, &why));
+        Document* back = Document::load(cpath, &why);
+        CHECK(back && back->image().pixel(102, 60) == d->image().pixel(102, 60));
+        delete back;
+        delete d;
+    }
+
     // ---------------------------------------------------------- Sums in number fields
     {
         double v = 0;

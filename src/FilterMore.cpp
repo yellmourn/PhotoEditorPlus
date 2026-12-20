@@ -1,6 +1,7 @@
 // Batch D filters: Blur Gallery, Shape/Smart Blur, Shake Reduction, Adaptive Wide Angle, Lighting Effects,
 // Displace, Shear, Flame/Tree/Picture Frame, Extrude, Facet, Custom, HSB/HSL and the Video filters.
 #include "FilterUtil.h"
+#include "RawMath.h"
 #include "Patterns.h"
 #include "BlurGallery.h"
 
@@ -674,7 +675,7 @@ void addMoreFilters(std::vector<Def>& v)
                 for (size_t i = 0; i < baseLum.size(); ++i)
                     l.d[i * 4] = l.d[i * 4 + 1] = l.d[i * 4 + 2] = baseLum[i], l.d[i * 4 + 3] = 1;
                 FImg a = l, b = l;
-                blurF(a, std::max(4.0, std::min(l.w, l.h) / 60.0));
+                blurF(a, RawMath::clarityRadius(l.w, l.h));
                 blurF(b, 2.0);
                 broad.resize(baseLum.size());
                 fine.resize(baseLum.size());
@@ -683,52 +684,25 @@ void addMoreFilters(std::vector<Def>& v)
                     fine[i] = b.d[i * 4];
                 }
             }
-            // Dehaze: estimate the haze as the darkest channel, nearby.
-            float airlight = 1.f;
+            RawMath::Tone tone;
+            tone.contrast = float(contrast);
+            tone.highlights = float(hi);
+            tone.shadows = float(sh);
+            tone.whites = float(wh);
+            tone.blacks = float(bl);
             perPixel(img, [&](float& r, float& g, float& b, int x, int y) {
                 const size_t i = size_t(y) * img.width() + x;
-                // White balance: temperature warms (more red, less blue), tint adds magenta.
-                r *= float(1 + temp * 0.25 + tint * 0.08);
-                g *= float(1 - tint * 0.18);
-                b *= float(1 - temp * 0.25 + tint * 0.08);
+                RawMath::whiteBalance(r, g, b, float(temp), float(tint));
                 r *= float(expo); g *= float(expo); b *= float(expo);
-                float L = lumf(r, g, b);
                 if (local) {
                     const float detailBroad = baseLum[i] - broad[i], detailFine = baseLum[i] - fine[i];
-                    const float add = float(clarity * 0.8) * detailBroad + float(texture * 1.5) * detailFine;
+                    RawMath::clarity(r, g, b, float(clarity), detailBroad);
+                    const float add = float(texture * 1.5) * detailFine;
                     r += add; g += add; b += add;
-                    if (dehaze != 0) {
-                        const float dark = std::min({r, g, b});
-                        const float t = std::clamp(1.f - float(dehaze) * 0.85f * dark, 0.15f, 1.6f);
-                        r = (r - airlight * (1 - t)) / t * 0.5f + r * 0.5f;
-                        g = (g - airlight * (1 - t)) / t * 0.5f + g * 0.5f;
-                        b = (b - airlight * (1 - t)) / t * 0.5f + b * 0.5f;
-                    }
-                    L = lumf(r, g, b);
+                    RawMath::dehaze(r, g, b, float(dehaze));
                 }
-                // Tone: highlights/shadows act on their ranges, whites/blacks on the ends, contrast around the middle.
-                auto tone = [&](float v) {
-                    float o = v;
-                    o += float(hi) * 0.35f * std::max(0.f, v - 0.5f) * 2 * (1 - v) * 2;
-                    o += float(sh) * 0.35f * std::max(0.f, 0.5f - v) * 2 * v * 2;
-                    o += float(wh) * 0.25f * v * v;
-                    o += float(bl) * 0.25f * (1 - v) * (1 - v);
-                    o = 0.5f + (o - 0.5f) * float(1 + contrast * 0.7);
-                    return o;
-                };
-                if (L > 1e-5f) {
-                    const float nl = tone(std::clamp(L, 0.f, 1.5f));
-                    const float k = nl / L;
-                    r *= k; g *= k; b *= k;
-                    L = nl;
-                }
-                // Vibrance boosts dull colours more than strong ones; saturation boosts all.
-                const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
-                const float s = mx > 1e-5f ? (mx - mn) / mx : 0.f;
-                const float boost = float(1 + sat + vib * (1 - s) * 1.2);
-                r = L + (r - L) * boost;
-                g = L + (g - L) * boost;
-                b = L + (b - L) * boost;
+                tone.apply(r, g, b);
+                RawMath::vibranceSaturation(r, g, b, float(vib), float(sat));
                 r = std::clamp(r, 0.f, 1.f); g = std::clamp(g, 0.f, 1.f); b = std::clamp(b, 0.f, 1.f);
             });
             if (num(p, "sharpen") > 0)
@@ -746,9 +720,10 @@ void addMoreFilters(std::vector<Def>& v)
                         r = std::clamp(r * k, 0.f, 1.f); g = std::clamp(g * k, 0.f, 1.f); b = std::clamp(b * k, 0.f, 1.f);
                     }
                     if (grain > 0) {
-                        Rng rng(seed, x + c.offset.x(), y + c.offset.y());
-                        const float n = rng.gauss() * float(grain) * 0.12f;
-                        r = std::clamp(r + n, 0.f, 1.f); g = std::clamp(g + n, 0.f, 1.f); b = std::clamp(b + n, 0.f, 1.f);
+                        // Same grain as the Grain adjustment (size 25, roughness 50).
+                        const float n = RawMath::grainNoise(x + c.offset.x(), y + c.offset.y(), 0.25f, 0.5f, seed);
+                        RawMath::grain(r, g, b, float(grain), n);
+                        r = std::clamp(r, 0.f, 1.f); g = std::clamp(g, 0.f, 1.f); b = std::clamp(b, 0.f, 1.f);
                     }
                 });
             }

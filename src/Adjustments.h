@@ -38,6 +38,11 @@ enum class AdjKind {
     ReplaceColor,
     ColorLookup,  // adjustment layer too (see canBeLayer)
     HDRToning,
+    // Adjustment layers too, sharing the Camera Raw maths (RawMath.h).
+    ClarityDehaze, // clarity looks at a blurred copy of what's below (see Compositor)
+    Grain,         // noise placed by document position
+    ColorVibrance, // temperature, tint, vibrance, saturation
+    Light,         // exposure, contrast, highlights, shadows, whites, blacks
     Count
 };
 
@@ -63,7 +68,18 @@ public:
     explicit Processor(const AdjustmentData& d);
     // Colours are 0..1, not premultiplied.
     void apply(float& r, float& g, float& b) const;
+    // Kinds that need more than the colour: Grain uses the document position (x, y), Clarity &
+    // Dehaze the pixel's brightness minus its blurred neighbourhood (`local`).
+    void applyAt(float& r, float& g, float& b, int x, int y, float local) const;
+    bool needsPosition() const { return m_kind == AdjKind::Grain || m_kind == AdjKind::ClarityDehaze; }
     bool perPixel() const { return m_perPixel; }
+    AdjKind kind() const { return m_kind; }
+    // Clarity & Dehaze: clarity amount (-1..1). Grain: amount, size, roughness (0..1) and seed.
+    float clarityAmount() const { return float(m_a[0]); }
+    float grainAmount() const { return float(m_a[0]); }
+    float grainSize() const { return float(m_a[1]); }
+    float grainRoughness() const { return float(m_a[2]); }
+    unsigned grainSeed() const { return unsigned(m_a[3]); }
 
 private:
     AdjKind m_kind;
@@ -87,6 +103,9 @@ bool parseLut(const QByteArray& text, std::vector<float>& table, int& size);
 // Applies to a layer's pixels (limited to the selection). `docImage` gives whole-image
 // statistics for Equalize; pass the layer image when unsure.
 QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, const Document* doc);
+
+// Three box-blur passes over a float plane (about a Gaussian of `radius`).
+void boxBlurPlane(std::vector<float>& plane, int w, int h, int radius);
 
 // Thumbnail-free icon used in the Layers panel for adjustment layers.
 QImage layerIcon(AdjKind k, int size);

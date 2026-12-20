@@ -4,6 +4,7 @@
 #include "Preferences.h"
 #include "Adjustments.h"
 #include "LayerStyle.h"
+#include "RawMath.h"
 
 #include <QtConcurrent/QtConcurrentMap>
 
@@ -19,6 +20,10 @@
 namespace {
 
 QSize s_docSize; // size of the document being rendered (fill layers span it)
+// Clarity guides: render only the layers below this one (thread_local, so tiles can run in parallel).
+thread_local const Layer* t_stopAt = nullptr;
+thread_local bool t_hit = false;
+int s_guideDepth = 0; // > 0 while drawing a guide (nested guides are not rebuilt then)
 
 
 struct Px {
@@ -317,6 +322,11 @@ void applyAdjustmentLayer(const Layer& layer, const QRect& tile, Buffer& dst, co
     const bool useMask = hasMask(layer);
     const BlendMode mode = layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend;
     const int w = tile.width();
+    const bool posAware = proc->needsPosition();
+    const std::vector<float>* guide = proc->kind() == AdjKind::ClarityDehaze && proc->clarityAmount() != 0
+                                              && layer.adjGuide && !layer.adjGuideSize.isEmpty()
+                                          ? layer.adjGuide.get() : nullptr;
+    const int gw = layer.adjGuideSize.width(), gh = layer.adjGuideSize.height();
     for (size_t i = 0; i < dst.size(); ++i) {
         Px& d = dst[i];
         if (d.a <= 0.f)
@@ -329,7 +339,25 @@ void applyAdjustmentLayer(const Layer& layer, const QRect& tile, Buffer& dst, co
         if (k <= 0.f)
             continue;
         Px adj = d;
-        proc->apply(adj.r, adj.g, adj.b);
+        if (posAware) {
+            const int x = tile.left() + int(i) % w, y = tile.top() + int(i) / w;
+            float local = 0.f;
+            if (guide) {
+                // Bilinear sample of the quarter-size blurred brightness.
+                const float gx = std::clamp((x + 0.5f) / 4.f - 0.5f, 0.f, float(gw - 1));
+                const float gy = std::clamp((y + 0.5f) / 4.f - 0.5f, 0.f, float(gh - 1));
+                const int x0 = int(gx), y0 = int(gy);
+                const int x1 = std::min(x0 + 1, gw - 1), y1 = std::min(y0 + 1, gh - 1);
+                const float fx = gx - x0, fy = gy - y0;
+                const float* gp = guide->data();
+                const float top = gp[size_t(y0) * gw + x0] * (1 - fx) + gp[size_t(y0) * gw + x1] * fx;
+                const float bot = gp[size_t(y1) * gw + x0] * (1 - fx) + gp[size_t(y1) * gw + x1] * fx;
+                local = RawMath::lum(d.r, d.g, d.b) - (top * (1 - fy) + bot * fy);
+            }
+            proc->applyAt(adj.r, adj.g, adj.b, x, y, local);
+        } else {
+            proc->apply(adj.r, adj.g, adj.b);
+        }
         float r = adj.r, g = adj.g, b = adj.b;
         if (mode != BlendMode::Normal)
             blendPixel(mode, d, adj, r, g, b);
@@ -411,6 +439,10 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
     for (size_t i = 0; i < group.children.size(); ++i) {
         const Layer& layer = *group.children[i];
         const bool isClipped = layer.clipped && i > 0;
+        if (&layer == t_stopAt) {
+            t_hit = true;
+            return;
+        }
 
         if (!isClipped) {
             baseVisible = layer.visible && layer.timeOpacity > 0.f;
@@ -443,6 +475,8 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         if (passThrough && !isClipped) {
             // Children blend straight onto what's below.
             compositeChildren(layer, tile, dst);
+            if (t_hit)
+                return;
             continue;
         }
 
@@ -489,14 +523,20 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         }
 
         blendBuffer(dst, src, layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend, tile);
+        if (t_hit)
+            return; // the stop layer was inside this group: nothing above it is drawn
     }
 }
 
-void renderTile(const Layer& root, QImage& target, const QRect& tile)
+void renderTile(const Layer& root, QImage& target, const QRect& tile, const Layer* stopAt = nullptr)
 {
     const size_t n = size_t(tile.width()) * tile.height();
     Buffer buf(n, Px{0, 0, 0, 0});
+    t_stopAt = stopAt;
+    t_hit = false;
     compositeChildren(root, tile, buf);
+    t_stopAt = nullptr;
+    t_hit = false;
 
     if (target.format() == QImage::Format_RGBA64_Premultiplied) {
         for (int y = 0; y < tile.height(); ++y) {
@@ -522,6 +562,91 @@ void renderTile(const Layer& root, QImage& target, const QRect& tile)
     }
 }
 
+// Clarity guides ------------------------------------------------------------------
+
+void hashMix(quint64& h, quint64 v)
+{
+    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+}
+
+// Mixes everything about a layer that changes how it draws.
+void hashLayer(quint64& h, const Layer& l)
+{
+    hashMix(h, quint64(l.image.cacheKey()));
+    hashMix(h, quint64(quint32(l.offset.x())) << 32 | quint32(l.offset.y()));
+    hashMix(h, quint64(l.visible) | quint64(l.opacity) << 8 | quint64(l.fillOpacity) << 16 | quint64(int(l.blend)) << 24
+                   | quint64(l.clipped) << 40 | quint64(l.isGroup) << 41 | quint64(l.mask.enabled) << 42);
+    hashMix(h, quint64(l.timeOpacity * 65535.f));
+    hashMix(h, quint64(l.mask.image.cacheKey()));
+    hashMix(h, quint64(quint32(l.mask.offset.x())) << 32 | quint32(l.mask.offset.y()) | quint64(l.mask.defaultColor) << 24);
+    hashMix(h, quint64(quintptr(l.adjustment.get())));
+    hashMix(h, quint64(quintptr(l.fill.get())));
+    hashMix(h, quint64(quintptr(l.style.get())));
+    hashMix(h, quint64(quintptr(l.vmask.get())));
+    hashMix(h, quint64(l.artboard.x()) ^ quint64(l.artboard.width()) << 20 ^ quint64(l.artboard.height()) << 40);
+}
+
+void renderBelow(const Layer& root, const Layer& stop, QImage& target);
+
+// Walks the tree in drawing order; every Clarity layer gets a guide made from what's below it.
+// `h` covers everything drawn so far.
+void prepareGuides(const Layer& root, const Layer& group, quint64& h)
+{
+    for (const auto& c : group.children) {
+        const Layer& l = *c;
+        if (l.adjustment && l.adjustment->kind == AdjKind::ClarityDehaze && l.visible
+            && l.adjustment->params.value("clarity").toDouble() != 0) {
+            quint64 key = h;
+            hashMix(key, quint64(s_docSize.width()) << 32 | quint32(s_docSize.height()));
+            if (l.adjGuideKey != key || !l.adjGuide) {
+                QImage below(s_docSize, QImage::Format_ARGB32_Premultiplied);
+                below.fill(Qt::transparent);
+                ++s_guideDepth;
+                renderBelow(root, l, below);
+                --s_guideDepth;
+                // Quarter size brightness, then the Camera Raw clarity blur (scaled to match).
+                const int gw = std::max(1, (s_docSize.width() + 3) / 4), gh = std::max(1, (s_docSize.height() + 3) / 4);
+                auto g = std::make_shared<std::vector<float>>(size_t(gw) * gh, 0.f);
+                for (int gy = 0; gy < gh; ++gy)
+                    for (int gx = 0; gx < gw; ++gx) {
+                        float acc = 0, cnt = 0;
+                        for (int y = gy * 4; y < std::min(gy * 4 + 4, below.height()); ++y) {
+                            const QRgb* line = reinterpret_cast<const QRgb*>(below.constScanLine(y));
+                            for (int x = gx * 4; x < std::min(gx * 4 + 4, below.width()); ++x) {
+                                const int a = qAlpha(line[x]);
+                                if (a)
+                                    acc += RawMath::lum(qRed(line[x]) / float(a), qGreen(line[x]) / float(a),
+                                                                  qBlue(line[x]) / float(a));
+                                cnt += 1;
+                            }
+                        }
+                        (*g)[size_t(gy) * gw + gx] = cnt > 0 ? acc / cnt : 0.f;
+                    }
+                const double radius = RawMath::clarityRadius(s_docSize.width(), s_docSize.height()) / 4.0;
+                Adjustments::boxBlurPlane(*g, gw, gh, std::max(1, int(radius + 0.5)));
+                l.adjGuide = g;
+                l.adjGuideSize = QSize(gw, gh);
+                l.adjGuideKey = key;
+            }
+        }
+        if (l.isGroup) {
+            hashMix(h, 0x6772ull); // group start
+            prepareGuides(root, l, h);
+        }
+        hashLayer(h, l);
+    }
+}
+
+void renderBelow(const Layer& root, const Layer& stop, QImage& target)
+{
+    const QRect area = target.rect();
+    std::vector<QRect> tiles;
+    for (int y = 0; y < area.height(); y += 256)
+        for (int x = 0; x < area.width(); x += 256)
+            tiles.push_back(QRect(x, y, 256, 256).intersected(area));
+    QtConcurrent::blockingMap(tiles, [&](const QRect& t) { renderTile(root, target, t, &stop); });
+}
+
 } // namespace
 
 namespace Compositor {
@@ -538,6 +663,10 @@ void render(const Layer& root, QImage& target, const QRect& rect)
         return;
     s_docSize = target.size();
     prepare(root);
+    if (s_guideDepth == 0) {
+        quint64 h = 0;
+        prepareGuides(root, root, h);
+    }
     // Tile size follows Preferences > Performance > Cache Tile Size.
     const int kb = Preferences::get().cacheTileKB;
     const int kTile = kb <= 256 ? 128 : 256;

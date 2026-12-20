@@ -4,6 +4,7 @@
 #include "Document.h"
 #include "Layer.h"
 #include "PsdDescriptor.h"
+#include "RawMath.h"
 
 #include <QJsonArray>
 #include <QPainter>
@@ -251,6 +252,10 @@ QString name(AdjKind k)
     case AdjKind::ReplaceColor: return "Replace Color";
     case AdjKind::ColorLookup: return "Color Lookup";
     case AdjKind::HDRToning: return "HDR Toning";
+    case AdjKind::ClarityDehaze: return "Clarity & Dehaze";
+    case AdjKind::Grain: return "Grain";
+    case AdjKind::ColorVibrance: return "Color & Vibrance";
+    case AdjKind::Light: return "Light";
     default: return {};
     }
 }
@@ -279,7 +284,7 @@ QString psdKey(AdjKind k)
 
 bool canBeLayer(AdjKind k)
 {
-    return int(k) < int(AdjKind::ShadowsHighlights) || k == AdjKind::ColorLookup;
+    return int(k) < int(AdjKind::ShadowsHighlights) || k == AdjKind::ColorLookup || int(k) >= int(AdjKind::ClarityDehaze);
 }
 
 bool hasDialog(AdjKind k)
@@ -401,6 +406,27 @@ QJsonObject defaults(AdjKind k)
         o["detail"] = 30;
         o["vibrance"] = 0;
         o["saturation"] = 20;
+        break;
+    case AdjKind::ClarityDehaze:
+        o["clarity"] = 0;
+        o["dehaze"] = 0;
+        break;
+    case AdjKind::Grain:
+        o["amount"] = 25;
+        o["size"] = 25;
+        o["roughness"] = 50;
+        o["seed"] = 1;
+        break;
+    case AdjKind::ColorVibrance:
+        o["temperature"] = 0;
+        o["tint"] = 0;
+        o["vibrance"] = 0;
+        o["saturation"] = 0;
+        break;
+    case AdjKind::Light:
+        o["exposure"] = 0.0;
+        for (const char* c : {"contrast", "highlights", "shadows", "whites", "blacks"})
+            o[c] = 0;
         break;
     default:
         break;
@@ -727,9 +753,50 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
     case AdjKind::Equalize:
         m_perPixel = false;
         break;
+    case AdjKind::ClarityDehaze:
+        m_a[0] = num(p, "clarity") / 100.0;
+        m_a[1] = num(p, "dehaze") / 100.0;
+        break;
+    case AdjKind::Grain:
+        m_a[0] = num(p, "amount", 25) / 100.0;
+        m_a[1] = num(p, "size", 25) / 100.0;
+        m_a[2] = num(p, "roughness", 50) / 100.0;
+        m_a[3] = std::max(0.0, num(p, "seed", 1));
+        break;
+    case AdjKind::ColorVibrance:
+        m_a[0] = num(p, "temperature") / 100.0;
+        m_a[1] = num(p, "tint") / 100.0;
+        m_a[2] = num(p, "vibrance") / 100.0;
+        m_a[3] = num(p, "saturation") / 100.0;
+        break;
+    case AdjKind::Light:
+        m_a[0] = std::pow(2.0, num(p, "exposure"));
+        m_a[1] = num(p, "contrast") / 100.0;
+        m_a[2] = num(p, "highlights") / 100.0;
+        m_a[3] = num(p, "shadows") / 100.0;
+        m_a[4] = num(p, "whites") / 100.0;
+        m_a[5] = num(p, "blacks") / 100.0;
+        break;
     default:
         break;
     }
+}
+
+void Processor::applyAt(float& r, float& g, float& b, int x, int y, float local) const
+{
+    if (m_kind == AdjKind::Grain) {
+        if (m_a[0] <= 0)
+            return;
+        const float n = RawMath::grainNoise(x, y, float(m_a[1]), float(m_a[2]), unsigned(m_a[3]));
+        RawMath::grain(r, g, b, float(m_a[0]), n);
+        r = clamp01(r);
+        g = clamp01(g);
+        b = clamp01(b);
+        return;
+    }
+    if (m_kind == AdjKind::ClarityDehaze && m_a[0] != 0)
+        RawMath::clarity(r, g, b, float(m_a[0]), local);
+    apply(r, g, b);
 }
 
 void Processor::apply(float& r, float& g, float& b) const
@@ -742,6 +809,40 @@ void Processor::apply(float& r, float& g, float& b) const
     }
     const QJsonObject& p = m_p;
     switch (m_kind) {
+    case AdjKind::ClarityDehaze:
+        // Clarity needs the neighbourhood (the caller adds it); dehaze is per pixel.
+        RawMath::dehaze(r, g, b, float(m_a[1]));
+        r = clamp01(r);
+        g = clamp01(g);
+        b = clamp01(b);
+        return;
+    case AdjKind::Grain:
+        return; // placed by position: see grainAt()
+    case AdjKind::ColorVibrance:
+        RawMath::whiteBalance(r, g, b, float(m_a[0]), float(m_a[1]));
+        RawMath::vibranceSaturation(r, g, b, float(m_a[2]), float(m_a[3]));
+        r = clamp01(r);
+        g = clamp01(g);
+        b = clamp01(b);
+        return;
+    case AdjKind::Light: {
+        const float k = float(m_a[0]);
+        r *= k;
+        g *= k;
+        b *= k;
+        RawMath::Tone t;
+        t.contrast = float(m_a[1]);
+        t.highlights = float(m_a[2]);
+        t.shadows = float(m_a[3]);
+        t.whites = float(m_a[4]);
+        t.blacks = float(m_a[5]);
+        if (t.active())
+            t.apply(r, g, b);
+        r = clamp01(r);
+        g = clamp01(g);
+        b = clamp01(b);
+        return;
+    }
     case AdjKind::Vibrance: {
         const float vib = float(num(p, "vibrance") / 100.0), sa = float(num(p, "saturation") / 100.0);
         const float l = lum(r, g, b);
@@ -946,7 +1047,8 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
     std::vector<float> blurLum;
     Processor proc(d);
     std::vector<float> eqLut;
-    if (d.kind == AdjKind::ShadowsHighlights || d.kind == AdjKind::HDRToning) {
+    const bool clarityBlur = d.kind == AdjKind::ClarityDehaze && num(d.params, "clarity") != 0;
+    if (d.kind == AdjKind::ShadowsHighlights || d.kind == AdjKind::HDRToning || clarityBlur) {
         blurLum.resize(size_t(w) * h);
         for (int y = 0; y < h; ++y) {
             const QRgb* s = reinterpret_cast<const QRgb*>(out.constScanLine(y));
@@ -955,7 +1057,11 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
                 blurLum[size_t(y) * w + x] = a ? lum(qRed(s[x]), qGreen(s[x]), qBlue(s[x])) / a : 0.f;
             }
         }
-        blurPlane(blurLum, w, h, std::max(1, int(num(d.params, "radius", d.kind == AdjKind::HDRToning ? 60 : 30) / 3)));
+        // Clarity compares with the same neighbourhood as the Camera Raw filter (size of the document).
+        const QSize docSize = doc ? doc->size() : QSize(w, h);
+        const int radius = clarityBlur ? int(RawMath::clarityRadius(docSize.width(), docSize.height()) + 0.5)
+                                       : int(num(d.params, "radius", d.kind == AdjKind::HDRToning ? 60 : 30) / 3);
+        blurPlane(blurLum, w, h, std::max(1, radius));
     } else if (d.kind == AdjKind::Equalize) {
         std::array<long long, 256> hist{};
         long long total = 0;
@@ -1043,6 +1149,9 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
                 b = clamp01(b * k);
                 if (l <= 1e-4f)
                     r = g = b = nl;
+            } else if (proc.needsPosition()) {
+                const float local = blurLum.empty() ? 0.f : lum(r, g, b) - blurLum[size_t(y) * w + x];
+                proc.applyAt(r, g, b, x + off.x(), y + off.y(), local);
             } else {
                 proc.apply(r, g, b);
             }
@@ -1062,6 +1171,11 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
     if (deep)
         HighBit::remember(out, out16);
     return out;
+}
+
+void boxBlurPlane(std::vector<float>& plane, int w, int h, int radius)
+{
+    blurPlane(plane, w, h, radius);
 }
 
 QImage layerIcon(AdjKind k, int size)
@@ -1274,6 +1388,50 @@ QImage layerIcon(AdjKind k, int size)
         g.setColorAt(1, QColor(128, 128, 128));
         p.setBrush(g);
         p.drawEllipse(r);
+        break;
+    }
+    case AdjKind::ClarityDehaze: {
+        // A triangle (mountain) half lost in haze bands.
+        QPolygonF m;
+        m << QPointF(r.left(), r.bottom()) << QPointF(r.center().x(), r.top() + 1 * u) << QPointF(r.right(), r.bottom());
+        p.drawPolygon(m);
+        p.setPen(QPen(ink, std::max(1.0, 1.0 * u), Qt::DashLine, Qt::RoundCap));
+        p.drawLine(QPointF(r.left(), 11 * u), QPointF(r.right(), 11 * u));
+        p.drawLine(QPointF(r.left() + 2 * u, 14 * u), QPointF(r.right() - 2 * u, 14 * u));
+        break;
+    }
+    case AdjKind::Grain: {
+        // A square full of dots.
+        p.drawRect(r);
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        for (int i = 0; i < 18; ++i) {
+            const float hx = RawMath::hashUnit(i, 3, 11), hy = RawMath::hashUnit(i, 5, 17);
+            p.drawEllipse(QPointF(r.left() + (1 + hx * 12) * u, r.top() + (1 + hy * 12) * u), 0.7 * u, 0.7 * u);
+        }
+        break;
+    }
+    case AdjKind::ColorVibrance: {
+        // Thermometer beside a warm/cool circle.
+        QLinearGradient g(r.topLeft(), r.topRight());
+        g.setColorAt(0, QColor(90, 140, 235));
+        g.setColorAt(1, QColor(240, 160, 70));
+        p.setBrush(g);
+        p.drawEllipse(QRectF(r.left(), r.top() + 3 * u, 10 * u, 10 * u));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(r.right() - 2.5 * u, r.top(), 2.5 * u, 10 * u), 1.2 * u, 1.2 * u);
+        p.setBrush(ink);
+        p.drawEllipse(QPointF(r.right() - 1.25 * u, r.bottom() - 2 * u), 2 * u, 2 * u);
+        break;
+    }
+    case AdjKind::Light: {
+        // A sun: circle with rays.
+        const QPointF c = r.center();
+        p.drawEllipse(c, 3.5 * u, 3.5 * u);
+        for (int i = 0; i < 8; ++i) {
+            const double a = i * 0.78539816339744831; // 45 degrees
+            p.drawLine(c + QPointF(std::cos(a), std::sin(a)) * 5.2 * u, c + QPointF(std::cos(a), std::sin(a)) * 7 * u);
+        }
         break;
     }
     default:
