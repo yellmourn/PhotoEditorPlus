@@ -388,7 +388,7 @@ void MainWindow::exportAs()
         QByteArray bytes;
         QBuffer buf(&bytes);
         buf.open(QIODevice::WriteOnly);
-        QImageWriter w(&buf, fmt == "JPG" ? "jpg" : fmt.toLower().toLatin1());
+        QImageWriter w(&buf, fmt == "JPG" ? QByteArray("jpg") : fmt.toLower().toLatin1());
         w.setQuality(quality->value());
         w.write(fmt == "JPG" ? img.convertToFormat(QImage::Format_RGB32) : img);
         info->setText(QString("%1 x %2 px   about %3 KB").arg(img.width()).arg(img.height())
