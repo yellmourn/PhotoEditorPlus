@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QRawFont>
+
 #include <QMap>
 
 #include <QColor>
@@ -70,13 +72,14 @@ struct ParaStyle {
     double indentLeft = 0, indentRight = 0, indentFirst = 0, spaceBefore = 0, spaceAfter = 0; // points
     bool hyphenate = false;
     int list = 0;    // 0 none, 1 bullets, 2 numbers (1. 2. 3. across neighbouring numbered paragraphs)
+    int direction = 0; // 0 automatic (from the first letters), 1 left to right, 2 right to left (Arabic, Hebrew)
 
     bool operator==(const ParaStyle& o) const;
     QJsonObject toJson() const;
     static ParaStyle fromJson(const QJsonObject& o);
 };
 
-enum class ParaField { Align, IndentLeft, IndentRight, IndentFirst, SpaceBefore, SpaceAfter, Hyphenate, List };
+enum class ParaField { Align, IndentLeft, IndentRight, IndentFirst, SpaceBefore, SpaceAfter, Hyphenate, List, Direction };
 void applyParaField(ParaStyle& s, ParaField f, const QVariant& v);
 
 // Warp Text dialog.
@@ -187,6 +190,17 @@ private:
     bool pathPose(double s, QPointF* pt, double* rot, bool clampEnds) const;
     QPolygonF charQuad(const PChar& c) const;
     std::vector<PChar> m_pchars;
+    // Shaped glyphs along the path (from the HarfBuzz-shaped lines, so joined scripts and ligatures stay intact).
+    struct PGlyph {
+        QRawFont font;
+        quint32 index;
+        double x, advance; // along the path
+        double dy;         // offset from the baseline (marks, diacritics)
+        double shift;      // baseline shift (up)
+        QColor color;
+        bool outline;
+    };
+    std::vector<PGlyph> m_pglyphs;
     double m_pathLen = 0, m_pathAscent = 0, m_pathDescent = 0, m_pathEnd = 0;
 
     const TextData& m_data;

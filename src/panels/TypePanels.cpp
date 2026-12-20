@@ -452,6 +452,10 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     m_list = new QComboBox(this);
     m_list->addItems({"No List", QString::fromUtf8("\u2022 Bullets"), "1. Numbers"});
     m_list->setToolTip("Bulleted or numbered list");
+    m_direction = new QComboBox(this);
+    m_direction->addItems({"Direction: Auto", "Left to Right", "Right to Left"});
+    m_direction->setToolTip("Writing direction of the paragraph. Auto follows the first letters "
+                            "(Arabic and Hebrew run right to left).");
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(6);
     grid->setVerticalSpacing(5);
@@ -468,6 +472,7 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     grid->addWidget(m_after, 3, 3);
     grid->addWidget(m_hyphenate, 4, 0, 1, 2);
     grid->addWidget(m_list, 4, 2, 1, 2);
+    grid->addWidget(m_direction, 5, 0, 1, 4);
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(8, 8, 8, 8);
     lay->addLayout(grid);
@@ -483,6 +488,7 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     }
     connect(m_hyphenate, &QCheckBox::toggled, this, [this](bool on) { emit paraEdited(int(ParaField::Hyphenate), on); });
     connect(m_list, &QComboBox::currentIndexChanged, this, [this](int i) { emit paraEdited(int(ParaField::List), i); });
+    connect(m_direction, &QComboBox::currentIndexChanged, this, [this](int i) { emit paraEdited(int(ParaField::Direction), i); });
     setState(ParaStyle());
 }
 
@@ -501,4 +507,6 @@ void ParagraphPanel::setState(const ParaStyle& s)
     m_hyphenate->setChecked(s.hyphenate);
     QSignalBlocker lb(m_list);
     m_list->setCurrentIndex(std::clamp(s.list, 0, 2));
+    QSignalBlocker db(m_direction);
+    m_direction->setCurrentIndex(std::clamp(s.direction, 0, 2));
 }

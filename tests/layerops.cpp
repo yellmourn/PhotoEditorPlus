@@ -1593,6 +1593,33 @@ int main(int argc, char* argv[])
         delete doc;
     }
 
+    // Complex scripts: Arabic shaped (joined) on a path and right to left in a paragraph.
+    {
+        TextData td;
+        CharStyle cs;
+        cs.family = "DejaVu Sans";
+        cs.size = 28;
+        cs.color = Qt::black;
+        td.typingStyle = cs;
+        td.normalize();
+        td.insert(0, QString::fromUtf8("\u0633\u0644\u0627\u0645 \u0639\u0644\u064A\u0643\u0645"), cs);
+        td.applyPara(0, 1, [](ParaStyle& p) { p.direction = 2; });
+        CHECK(TextData::fromJson(td.toJson()).para(0).direction == 2);
+        const TextRaster flat = TextEngine::rasterize(td, 72);
+        CHECK(!flat.image.isNull());
+        td.onPath = true;
+        QPainterPath arc;
+        arc.moveTo(20, 150);
+        arc.cubicTo(60, 20, 240, 20, 280, 150);
+        td.path = arc;
+        const TextRaster curved = TextEngine::rasterize(td, 72);
+        CHECK(!curved.image.isNull());
+        if (qEnvironmentVariableIsSet("PEP_DUMP")) {
+            flat.image.save("/tmp/arabic_flat.png");
+            curved.image.save("/tmp/arabic_path.png");
+        }
+    }
+
     // Type on a path: the letters follow the curve; JSON keeps it.
     {
         TextData td;

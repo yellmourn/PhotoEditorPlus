@@ -74,4 +74,5 @@ private:
     QDoubleSpinBox* m_after;
     QCheckBox* m_hyphenate;
     QComboBox* m_list;
+    QComboBox* m_direction;
 };

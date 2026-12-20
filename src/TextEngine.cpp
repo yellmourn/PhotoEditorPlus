@@ -14,6 +14,8 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <QRawFont>
+#include <QGlyphRun>
 #include <QtEndian>
 
 #include <algorithm>
@@ -150,7 +152,7 @@ bool ParaStyle::operator==(const ParaStyle& o) const
 {
     return align == o.align && indentLeft == o.indentLeft && indentRight == o.indentRight &&
            indentFirst == o.indentFirst && spaceBefore == o.spaceBefore && spaceAfter == o.spaceAfter &&
-           hyphenate == o.hyphenate && list == o.list;
+           hyphenate == o.hyphenate && list == o.list && direction == o.direction;
 }
 
 QJsonObject ParaStyle::toJson() const
@@ -165,6 +167,8 @@ QJsonObject ParaStyle::toJson() const
     o["hyphenate"] = hyphenate;
     if (list)
         o["list"] = list;
+    if (direction)
+        o["direction"] = direction;
     return o;
 }
 
@@ -179,6 +183,7 @@ ParaStyle ParaStyle::fromJson(const QJsonObject& o)
     p.spaceAfter = o["after"].toDouble();
     p.hyphenate = o["hyphenate"].toBool();
     p.list = std::clamp(o["list"].toInt(0), 0, 2);
+    p.direction = std::clamp(o["direction"].toInt(0), 0, 2);
     return p;
 }
 
@@ -193,6 +198,7 @@ void applyParaField(ParaStyle& s, ParaField f, const QVariant& v)
     case ParaField::SpaceAfter: s.spaceAfter = v.toDouble(); break;
     case ParaField::Hyphenate: s.hyphenate = v.toBool(); break;
     case ParaField::List: s.list = std::clamp(v.toInt(), 0, 2); break;
+    case ParaField::Direction: s.direction = std::clamp(v.toInt(), 0, 2); break;
     }
 }
 
@@ -539,6 +545,28 @@ void TextLayout::layoutPath()
                 desc = std::max(desc, fm.descent());
                 m_pchars.push_back(c);
             }
+            // The shaped glyphs of this line, one style run at a time (glyph runs carry no colour).
+            const int lineEnd = line.textStart() + line.textLength();
+            const double baseY = line.y() + line.ascent();
+            for (int i = line.textStart(); i < lineEnd;) {
+                const int pos = b.position() + i;
+                if (pos >= int(m_data.text.size()))
+                    break;
+                const CharStyle st = m_data.styleAt(pos + 1);
+                int j = i + 1;
+                while (j < lineEnd && b.position() + j < int(m_data.text.size()) && m_data.styleAt(b.position() + j + 1) == st)
+                    ++j;
+                for (const QGlyphRun& gr : line.glyphRuns(i, j - i)) {
+                    const QList<quint32> idx = gr.glyphIndexes();
+                    const QList<QPointF> ps = gr.positions();
+                    const QRawFont rf = gr.rawFont();
+                    const QList<QPointF> adv = rf.advancesForGlyphIndexes(idx);
+                    for (int k = 0; k < idx.size() && k < ps.size(); ++k)
+                        m_pglyphs.push_back({rf, idx[k], xBase + ps[k].x(), k < adv.size() ? adv[k].x() : 0.0, ps[k].y() - baseY,
+                                             pointsToPixels(st.baselineShift), st.color, st.fauxBold});
+                }
+                i = j;
+            }
             blockW = std::max(blockW, line.naturalTextWidth());
         }
         // A new paragraph continues after a space's width.
@@ -567,6 +595,8 @@ void TextLayout::layoutPath()
         c.x0 += shift;
         c.x1 += shift;
     }
+    for (PGlyph& g : m_pglyphs)
+        g.x += shift;
     m_pathEnd = shift + xBase;
 }
 
@@ -707,6 +737,12 @@ void TextLayout::layoutHorizontal()
         static const Qt::Alignment aligns[] = {Qt::AlignLeft, Qt::AlignHCenter, Qt::AlignRight, Qt::AlignJustify,
                                                Qt::AlignJustify, Qt::AlignJustify, Qt::AlignJustify};
         bf.setAlignment(aligns[std::clamp(ps.align, 0, 6)] | Qt::AlignAbsolute);
+        // Text is shaped by HarfBuzz inside Qt (joined Arabic, Indic clusters, ligatures); the paragraph
+        // direction decides the order of words and where a line starts.
+        if (ps.direction == 1)
+            bf.setLayoutDirection(Qt::LeftToRight);
+        else if (ps.direction == 2)
+            bf.setLayoutDirection(Qt::RightToLeft);
         bf.setLeftMargin(dev(pointsToPixels(ps.indentLeft)));
         bf.setRightMargin(dev(pointsToPixels(ps.indentRight)));
         bf.setTextIndent(dev(pointsToPixels(ps.indentFirst)));
@@ -1099,27 +1135,27 @@ void TextLayout::paint(QPainter& p) const
     if (m_data.boxText && !m_data.onPath)
         p.setClipRect(QRectF(QPointF(0, 0), m_data.box).adjusted(-1, -1, 1, 1), Qt::IntersectClip);
     if (m_data.onPath) {
-        for (const PChar& c : m_pchars) {
-            if (c.ch.isNull() || c.ch == '\n' || c.ch.isSpace())
-                continue;
+        for (const PGlyph& g : m_pglyphs) {
             QPointF pt;
             double rot = 0;
-            if (!pathPose((c.x0 + c.x1) / 2, &pt, &rot, false))
+            if (!pathPose(g.x + g.advance / 2, &pt, &rot, false))
                 continue; // runs off the end of an open path
             p.save();
             p.translate(pt);
             p.rotate(rot);
-            const QPointF at(-(c.x1 - c.x0) / 2, -c.shift);
-            if (c.outline) {
-                QPainterPath gp;
-                gp.addText(at, c.font, QString(c.ch));
-                p.setPen(QPen(c.color, std::max(0.5, c.font.pointSizeF() * m_dpi / 72.0 * 0.035)));
-                p.setBrush(c.color);
+            const QPointF at(-g.advance / 2, -g.shift + g.dy);
+            if (g.outline) {
+                const QPainterPath gp = g.font.pathForGlyph(g.index).translated(at);
+                p.setPen(QPen(g.color, std::max(0.5, g.font.pixelSize() * 0.035)));
+                p.setBrush(g.color);
                 p.drawPath(gp);
             } else {
-                p.setFont(c.font);
-                p.setPen(c.color);
-                p.drawText(at, QString(c.ch));
+                QGlyphRun run;
+                run.setRawFont(g.font);
+                run.setGlyphIndexes({g.index});
+                run.setPositions({at});
+                p.setPen(g.color);
+                p.drawGlyphRun(QPointF(0, 0), run);
             }
             p.restore();
         }
