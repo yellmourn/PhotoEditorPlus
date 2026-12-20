@@ -1,4 +1,6 @@
 #include "ScrubField.h"
+#include "MathExpr.h"
+#include <QWheelEvent>
 
 #include <QApplication>
 #include <QFrame>
@@ -31,7 +33,8 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     if (!label.isEmpty()) {
         m_label = new QLabel(label, this);
         m_label->setCursor(Qt::SizeHorCursor);
-        m_label->setToolTip("Drag left or right to change the value");
+        m_label->setToolTip("Drag left or right to change the value (Shift: faster, Alt: finer).\n"
+                            "Double-click to reset. You can type sums like 100+20 or *2 in the box.");
         m_label->installEventFilter(this);
         lay->addWidget(m_label);
     }
@@ -50,6 +53,7 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     m_edit->setFixedWidth(suffix.size() > 1 ? 50 : 42);
     m_edit->setFixedHeight(20);
     m_edit->installEventFilter(this);
+    m_edit->setToolTip("Type a value or a sum (100+20, *2). Up/Down or the mouse wheel step it; Shift steps by 10.");
     boxLay->addWidget(m_edit);
     connect(m_edit, &QLineEdit::editingFinished, this, &ScrubField::commitText);
 
@@ -85,8 +89,18 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     updateText();
 }
 
+void ScrubField::resetToDefault()
+{
+    applyValue(defaultValue(), true);
+}
+
 void ScrubField::setValue(int v)
 {
+    if (!m_hasDefault) {
+        // The first value a field is given is its default.
+        m_default = std::clamp(v, m_min, m_max);
+        m_hasDefault = true;
+    }
     m_value = std::clamp(v, m_min, m_max);
     updateText();
     if (m_slider) {
@@ -144,10 +158,10 @@ void ScrubField::applyValue(int v, bool finished)
 void ScrubField::commitText()
 {
     QString t = m_edit->text();
-    t.remove(m_suffix.trimmed());
-    bool ok = false;
-    const double d = t.trimmed().toDouble(&ok);
-    if (ok)
+    if (!m_suffix.trimmed().isEmpty() && t.trimmed().endsWith(m_suffix.trimmed()))
+        t = t.trimmed().chopped(m_suffix.trimmed().size());
+    double d = 0;
+    if (MathExpr::evaluate(t, m_value, &d))
         applyValue(int(std::lround(d)), true);
     updateText();
     // Hand the keyboard back so tool shortcuts work again.
@@ -181,13 +195,19 @@ bool ScrubField::eventFilter(QObject* obj, QEvent* e)
                 m_scrubStartValue = m_value;
                 return true;
             }
+        } else if (e->type() == QEvent::MouseButtonDblClick) {
+            m_scrubbing = false;
+            resetToDefault();
+            return true;
         } else if (e->type() == QEvent::MouseMove && m_scrubbing) {
             auto* me = static_cast<QMouseEvent*>(e);
             const int dx = int(me->globalPosition().x()) - m_scrubStartX;
             int step = std::max(1, (m_sliderMax - m_min) / 300);
             if (me->modifiers() & Qt::ShiftModifier)
                 step *= 10;
-            applyValue(m_scrubStartValue + dx * step, false);
+            // Alt: finer (one step every 4 pixels).
+            const int delta = (me->modifiers() & Qt::AltModifier) ? dx / 4 : dx * step;
+            applyValue(m_scrubStartValue + delta, false);
             return true;
         } else if (e->type() == QEvent::MouseButtonRelease && m_scrubbing) {
             m_scrubbing = false;
@@ -207,9 +227,22 @@ bool ScrubField::eventFilter(QObject* obj, QEvent* e)
             applyValue(m_value - step, true);
             return true;
         }
+        if (ke->key() == Qt::Key_PageUp || ke->key() == Qt::Key_PageDown) {
+            commitText();
+            applyValue(m_value + (ke->key() == Qt::Key_PageUp ? 10 : -10), true);
+            return true;
+        }
         if (ke->key() == Qt::Key_Escape) {
             updateText();
             m_edit->clearFocus();
+            return true;
+        }
+    } else if (obj == m_edit && e->type() == QEvent::Wheel && m_edit->hasFocus()) {
+        // The wheel steps the value only while typing in the box (so scrolling a panel doesn't change it).
+        auto* we = static_cast<QWheelEvent*>(e);
+        const int dir = we->angleDelta().y() > 0 ? 1 : we->angleDelta().y() < 0 ? -1 : 0;
+        if (dir) {
+            applyValue(m_value + dir * ((we->modifiers() & Qt::ShiftModifier) ? 10 : 1), true);
             return true;
         }
     } else if (obj == m_popup && e->type() == QEvent::KeyPress) {

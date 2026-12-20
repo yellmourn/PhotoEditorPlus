@@ -11,7 +11,9 @@ class QFrame;
 // A compact number box like the familiar editor's option fields:
 //   "Opacity: [100%][v]"
 // - drag left/right on the label to scrub the value,
-// - type a value (Enter to apply), Up/Down arrows step it (Shift: x10),
+// - type a value or a sum ("100+20", "*2"), Enter applies it,
+// - Up/Down arrows or the mouse wheel step it (Shift: x10), Page Up/Down step by 10,
+// - double-click the label to go back to the default value,
 // - the small arrow pops out a slider.
 class ScrubField : public QWidget
 {
@@ -25,6 +27,9 @@ public:
     void setRange(int min, int max);
     void setFieldWidth(int w);
     void setSliderMax(int max); // slider range can be shorter than the typed range (e.g. brush size)
+    void setDefaultValue(int v) { m_default = v; m_hasDefault = true; } // double-click the label to reset
+    int defaultValue() const { return m_hasDefault ? m_default : m_min; }
+    void resetToDefault();
 
 signals:
     void valueChanged(int value);      // every change while dragging/typing
@@ -50,4 +55,6 @@ private:
     bool m_scrubbing = false;
     int m_scrubStartX = 0;
     int m_scrubStartValue = 0;
+    int m_default = 0;
+    bool m_hasDefault = false;
 };

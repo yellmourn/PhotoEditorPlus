@@ -36,6 +36,8 @@
 #include "TextEngine.h"
 #include "Channels.h"
 #include "ColorProfiles.h"
+#include "MathExpr.h"
+#include "ScrubField.h"
 #include "Adjustments.h"
 #include <cstring>
 #include <QFile>
@@ -1943,6 +1945,27 @@ int main(int argc, char* argv[])
     }
 
 
+
+
+    // ---------------------------------------------------------- Sums in number fields
+    {
+        double v = 0;
+        CHECK(MathExpr::evaluate("100+20", 0, &v) && v == 120);
+        CHECK(MathExpr::evaluate("(3+4)*2", 0, &v) && v == 14);
+        CHECK(MathExpr::evaluate("*2", 35, &v) && v == 70);
+        CHECK(MathExpr::evaluate("/2", 35, &v) && v == 17.5);
+        CHECK(MathExpr::evaluate("*50%", 80, &v) && v == 40);
+        CHECK(MathExpr::evaluate("50%", 80, &v) && v == 50);
+        CHECK(MathExpr::evaluate("-5", 80, &v) && v == -5);
+        CHECK(MathExpr::evaluate("12px", 0, &v) && v == 12);
+        CHECK(!MathExpr::evaluate("abc", 0, &v));
+        CHECK(!MathExpr::evaluate("5/0", 0, &v));
+        ScrubField f("Opacity:", 0, 100, "%", true);
+        f.setValue(100);
+        f.setValue(40);
+        f.resetToDefault();
+        CHECK(f.value() == 100);
+    }
 
     // ---------------------------------------------------------- Reference files (tests/fixtures)
     {
