@@ -1045,6 +1045,7 @@ void MainWindow::createStatusBar()
     statusBar()->addWidget(m_statusZoom);
     statusBar()->addWidget(m_statusSize);
     statusBar()->addWidget(m_statusPos);
+    createStatusInfo();
 }
 
 // ---------------------------------------------------------------- documents

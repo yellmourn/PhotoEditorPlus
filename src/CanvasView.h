@@ -60,6 +60,7 @@ public:
     void actualPixels();
 
     void setTool(ToolId tool);
+    ToolId toolId() const { return m_tool; }
     Tool* currentTool();
     void finishTool(); // commit/cancel anything pending in the current tool
     // Actions: plays back a recorded tool step (pointer events with the tool's settings).

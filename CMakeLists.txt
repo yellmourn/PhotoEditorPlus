@@ -33,7 +33,7 @@ target_link_libraries(pepcore PUBLIC lcms2 Qt6::Widgets Qt6::Svg Qt6::Concurrent
 if(WIN32)
     set(PLATFORM_RESOURCES resources/app.rc)
     # Media Foundation: video import and MP4 export (Video timeline).
-    target_link_libraries(pepcore PUBLIC mfplat mfreadwrite mfuuid ole32 dwmapi windowscodecs gdi32)
+    target_link_libraries(pepcore PUBLIC mfplat mfreadwrite mfuuid ole32 dwmapi windowscodecs gdi32 psapi)
 endif()
 
 add_executable(PhotoEditorPlus WIN32 src/main.cpp resources/resources.qrc ${PLATFORM_RESOURCES})

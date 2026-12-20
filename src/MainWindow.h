@@ -55,6 +55,13 @@ private:
     void createMenus();
     void createDocks();
     void createStatusBar();
+    // Status bar info readout (MainWindowStatus.cpp)
+    void createStatusInfo();
+    void updateStatusInfo();
+    QString statusInfoText(int which) const;
+    static qint64 processMemoryBytes();
+    static int efficiencyPercent();
+    class QToolButton* m_statusInfo = nullptr;
     QWidget* createWelcomePage();
     void showHome(bool on);
     bool startTransform(int mode, bool selectionOnly);

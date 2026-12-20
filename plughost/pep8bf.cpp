@@ -556,6 +556,41 @@ void fail(const std::wstring& imagePath, const std::string& msg)
 
 unsigned hexColor(const char* s) { return unsigned(std::strtoul(s, nullptr, 16)); }
 
+// Plain-language meaning of a plug-in result code (Photoshop SDK error numbers).
+std::string explain(int16_t code)
+{
+    switch (code) {
+    case -30100: return "it didn't accept its settings";
+    case -30101: return "it doesn't work on this kind of image (colour mode or bit depth)";
+    case -30900: return "it needs something from the host program that PhotoEditorPlus doesn't offer yet";
+    case -30901: case -30902: case -30903: return "it asked for a host feature PhotoEditorPlus doesn't offer yet";
+    case -108: case -109: case -117: return "it ran out of memory";
+    case -34: return "the disk is full";
+    case -19: case -20: case -23: case -36: case -39: return "it couldn't read or write one of its files";
+    default: break;
+    }
+    if (code > 0)
+        return "it reported its own error (code " + std::to_string(code) + ")";
+    return "it reported error code " + std::to_string(code);
+}
+
+std::string loadError(DWORD e)
+{
+    switch (e) {
+    case ERROR_BAD_EXE_FORMAT:
+        return "This plug-in is built for 32-bit programs. PhotoEditorPlus is 64-bit and can only use 64-bit (x64) plug-ins.";
+    case ERROR_MOD_NOT_FOUND:
+        return "This plug-in needs another file (a DLL) that isn't on this computer. Reinstall the plug-in, or copy its "
+               "extra files into the same folder.";
+    case ERROR_ACCESS_DENIED:
+        return "Windows blocked access to this plug-in file. Check that it isn't blocked (right-click > Properties > Unblock).";
+    case ERROR_DLL_INIT_FAILED:
+        return "The plug-in failed while starting up (it may need a licence or its own installer).";
+    default:
+        return "Windows could not load this plug-in (error " + std::to_string(e) + ").";
+    }
+}
+
 int run(int argc, wchar_t** wargv)
 {
     if (argc < 9)
@@ -584,12 +619,13 @@ int run(int argc, wchar_t** wargv)
     SetDllDirectoryW(plugin.substr(0, plugin.find_last_of(L"\\/")).c_str());
     HMODULE mod = LoadLibraryW(plugin.c_str());
     if (!mod) {
-        fail(imagePath, "Windows could not load this plug-in (error " + std::to_string(GetLastError()) + ").");
+        fail(imagePath, loadError(GetLastError()));
         return 2;
     }
     auto entryFn = reinterpret_cast<PluginEntry>(GetProcAddress(mod, entry.c_str()));
     if (!entryFn) {
-        fail(imagePath, "The plug-in's entry point \"" + entry + "\" was not found.");
+        fail(imagePath, "This file doesn't look like a filter plug-in PhotoEditorPlus can run (its entry point \"" + entry
+                            + "\" was not found).");
         return 2;
     }
 
@@ -665,18 +701,18 @@ int run(int argc, wchar_t** wargv)
         if (call(kSelParameters) != 0) {
             if (result == userCanceledErr)
                 return 1;
-            fail(imagePath, "The plug-in stopped while asking for its settings (code " + std::to_string(result) + ").");
+            fail(imagePath, "The plug-in stopped while asking for its settings: " + explain(result) + ".");
             return 2;
         }
     }
     if (call(kSelPrepare) != 0) {
-        fail(imagePath, "The plug-in could not prepare (code " + std::to_string(result) + ").");
+        fail(imagePath, "The plug-in could not get ready: " + explain(result) + ".");
         return 2;
     }
     if (call(kSelStart) != 0) {
         if (result == userCanceledErr)
             return 1;
-        fail(imagePath, "The plug-in stopped (code " + std::to_string(result) + ").");
+        fail(imagePath, "The plug-in stopped before starting: " + explain(result) + ".");
         return 2;
     }
     for (int guard = 0; guard < 1000000; ++guard) {
@@ -686,7 +722,7 @@ int run(int argc, wchar_t** wargv)
         if (call(kSelContinue) != 0) {
             if (result == userCanceledErr)
                 return 1;
-            fail(imagePath, "The plug-in stopped while working (code " + std::to_string(result) + ").");
+            fail(imagePath, "The plug-in stopped while working: " + explain(result) + ".");
             return 2;
         }
     }
@@ -705,18 +741,44 @@ int run(int argc, wchar_t** wargv)
     std::memcpy(out.data(), &g_w, 4);
     std::memcpy(out.data() + 4, &g_h, 4);
     std::memcpy(out.data() + 8, g_img.data(), g_img.size());
-    if (!writeFile(imagePath, out.data(), out.size()))
+    if (!writeFile(imagePath, out.data(), out.size())) {
+        fail(imagePath, "The plug-in's result could not be saved (is the disk full?).");
         return 2;
+    }
     DestroyWindow(owner);
     return 0;
+}
+
+// Writes the crash reason next to the image (plain C, called from the exception filter).
+const wchar_t* g_errPath = nullptr;
+int noteCrash(unsigned long code)
+{
+    if (g_errPath) {
+        char msg[256];
+        const char* what = code == 0xC0000005 ? "it tried to use memory it doesn't own (access violation)"
+                         : code == 0xC00000FD ? "it ran out of stack space"
+                         : code == 0xC0000094 ? "it divided by zero"
+                         : code == 0xC000001D ? "it used a processor instruction this computer doesn't have"
+                                              : "an unexpected error";
+        const int n = std::snprintf(msg, sizeof(msg), "The plug-in crashed: %s (exception 0x%08lX). Your image was not changed.",
+                                    what, code);
+        wchar_t path[1024];
+        std::swprintf(path, 1024, L"%ls.err", g_errPath);
+        if (FILE* f = _wfopen(path, L"wb")) {
+            std::fwrite(msg, 1, size_t(n > 0 ? n : 0), f);
+            std::fclose(f);
+        }
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
 }
 
 // Kept free of C++ objects so structured exception handling can catch a plug-in crash.
 int guardedRun(int argc, wchar_t** argv)
 {
+    g_errPath = argc > 4 ? argv[4] : nullptr;
     __try {
         return run(argc, argv);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (noteCrash(GetExceptionCode())) {
         return 3;
     }
 }

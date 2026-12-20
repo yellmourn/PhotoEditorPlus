@@ -1,5 +1,6 @@
 // Filter menu: running filters on pixel layers, layer masks and smart objects (smart filters).
 #include "MainWindow.h"
+#include "CrashLog.h"
 #include "Actions.h"
 #include "CanvasView.h"
 #include "Document.h"
@@ -155,6 +156,27 @@ struct FilterJob {
     }
 };
 
+} // namespace
+
+
+namespace {
+// A plug-in failed: say what happened in plain words, keep a note in the session log.
+void showPluginError(QWidget* parent, const QString& name)
+{
+    QString why = Plugins::lastError().trimmed();
+    if (why.isEmpty())
+        why = "The plug-in stopped without saying why.";
+    CrashLog::note("Plug-in failed: " + name + ": " + why);
+    QMessageBox box(QMessageBox::Warning, "Plug-in Problem", QString("\u201C%1\u201D could not finish.").arg(QString(name).remove("\u2026")),
+                    QMessageBox::Ok, parent);
+    QString info = why;
+    if (!info.contains("not changed"))
+        info += "\n\nYour image was not changed.";
+    info += "\n\nPlug-ins run separately, so a broken plug-in can't close PhotoEditorPlus. Help > Save Diagnostic Report "
+            "includes this message if you need to report it.";
+    box.setInformativeText(info);
+    box.exec();
+}
 } // namespace
 
 void MainWindow::createFilterMenu(QMenu* filter)
@@ -372,7 +394,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         if (res == 1)
             return;
         if (res == 2) {
-            QMessageBox::warning(this, def->name, Plugins::lastError());
+            showPluginError(this, def->name);
             return;
         }
         showDialog = false;
@@ -408,7 +430,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     if (plugin && !Plugins::lastError().isEmpty()) {
         job.restore();
         d->refresh(QRect(QPoint(), d->size()));
-        QMessageBox::warning(this, def->name, Plugins::lastError());
+        showPluginError(this, def->name);
         return;
     }
     d->commit(job.kind == FilterJob::Smart ? "Smart Filter: " + historyName : historyName);
