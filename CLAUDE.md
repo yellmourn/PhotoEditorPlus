@@ -101,4 +101,17 @@
   (Mask/Type/Crop/Gradient, commands run in `MainWindow::attachTaskBar`, `maskCommand`). GradientTool keeps the last
   gradient live (redrawn from saved pixels while its key matches). PaintTool pulled-string smoothing (`dyn.pulledString`,
   catchUp, smoothZoom) and wrap-around painting when `viewOptions().patternPreview` (View > Pattern Preview).
+- Batch H+I modules: split view (`CanvasView::setSplitView`, before = history source state), Blend If (`Layer::blendThis/
+  blendUnder`, Compositor `applyBlendIf`, PSD blend ranges, `BlendIfSlider`), onion skins (`Anim::onionSkin`, drawn in
+  CanvasView), History thumbs/compact (QSettings history/*), ParaStyle list/direction, dynamic text codes
+  (`TextEngine::expandDynamic`), `dialogs/FontBrowserDialog`, `MainWindow::exportAs` (scales table), Wavelet Sharpen,
+  Swatches recent row (QSettings swatches/recent), `dialogs/ReferenceImageWindow` (View > Reference Image).
+  GPU canvas: CanvasView viewport = QOpenGLWidget when Prefs.useGpu && `gpuAvailable()` (probe; QSettings gpu/crashGuard
+  turns it off after a failed start; `PEP_NO_GPU`), doc image drawn as 512px tiles (`drawDocImage`, cache by memcmp);
+  connect to `viewport()` only through lambdas (the viewport is replaced). AA_ShareOpenGLContexts is set in main.cpp.
+  LibRaw vendored in `third_party/libraw` (static lib `libraw`, USE_X3FTOOLS): `RawDecode` (16-bit sRGB), ExtraFormats
+  falls back to the embedded preview. `CameraRaw::develop` = Camera Raw engine (8/16 bit, all sections; filter id
+  "cameraRaw" uses it), `dialogs/CameraRawDialog`; RAW opens there (Cancel closes the file, OK = "Open").
+  Type on a path draws shaped glyph runs (`PGlyph`). `VideoFFmpeg` drives a bundled ffmpeg/ffprobe (CI downloads the
+  BtbN GPL shared build into `ffmpeg/` next to the exe; Linux uses an installed one; `PEP_NO_FFMPEG`).
 - kStateVersion is 14.
