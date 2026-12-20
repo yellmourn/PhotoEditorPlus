@@ -8,6 +8,8 @@
 #include "Layer.h"
 #include "ToolBox.h"
 #include "ContextTaskBar.h"
+#include "tools/CropTool.h"
+#include "tools/FillTools.h"
 #include "OptionsBar.h"
 #include "panels/AdjustmentsPanel.h"
 #include "PanelArea.h"
@@ -686,6 +688,58 @@ void MainWindow::setScreenMode(int mode)
 
 // ---------------------------------------------------------------- Contextual Task Bar
 
+void MainWindow::maskCommand(CanvasView* view, const QString& c)
+{
+    Document* d = view->document();
+    Layer* l = d->activeLayer();
+    if (!l || l->mask.isNull())
+        return;
+    if (c == "invert") {
+        l->mask.ensureCovers(QRect(QPoint(), d->size()));
+        l->mask.image.invertPixels();
+        l->mask.defaultColor = uchar(255 - l->mask.defaultColor);
+        d->commit("Invert Mask");
+    } else if (c == "disable") {
+        l->mask.enabled = !l->mask.enabled;
+        d->commit(l->mask.enabled ? "Enable Layer Mask" : "Disable Layer Mask");
+    } else if (c == "select") {
+        QImage sel(d->size(), QImage::Format_Grayscale8);
+        for (int y = 0; y < sel.height(); ++y) {
+            uchar* line = sel.scanLine(y);
+            for (int x = 0; x < sel.width(); ++x)
+                line[x] = l->mask.valueAt(x, y);
+        }
+        d->setSelection(sel, "Load Selection");
+    } else if (c == "apply") {
+        if (l->isSpecial() || l->image.isNull())
+            return;
+        QImage img = l->image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < img.height(); ++y) {
+            QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = 0; x < img.width(); ++x) {
+                const int m = l->mask.enabled ? l->mask.valueAt(x + l->offset.x(), y + l->offset.y()) : 255;
+                const QRgb p = line[x];
+                line[x] = qRgba(qRed(p) * m / 255, qGreen(p) * m / 255, qBlue(p) * m / 255, qAlpha(p) * m / 255);
+            }
+        }
+        l->image = img;
+        l->mask = LayerMask();
+        d->setMaskEditing(false);
+        d->commit("Apply Layer Mask");
+    } else if (c == "delete") {
+        l->mask = LayerMask();
+        if (l->isSpecial()) {
+            l->mask.image = QImage(d->size(), QImage::Format_Grayscale8);
+            l->mask.image.fill(255);
+        } else {
+            d->setMaskEditing(false);
+        }
+        d->commit("Delete Layer Mask");
+    } else if (c == "leave") {
+        d->setMaskEditing(false);
+    }
+}
+
 void MainWindow::attachTaskBar(CanvasView* view)
 {
     auto run = [this, view](const QString& cmd) {
@@ -706,12 +760,69 @@ void MainWindow::attachTaskBar(CanvasView* view)
         else if (cmd == "edit/fill") editFill();
         else if (cmd == "edit/cafill") contentAwareFillDialog();
         else if (cmd == "edit/transform") startTransform(0, false);
+        else if (cmd.startsWith("panel/")) showPanelByName(cmd.mid(6));
+        else if (cmd.startsWith("mask/")) maskCommand(view, cmd.mid(5));
+        else if (cmd == "type/edit") m_toolBox->selectTool(ToolId::Type);
+        else if (cmd == "type/warp") warpText();
+        else if (cmd == "type/rasterize") rasterizeType();
+        else if (cmd.startsWith("crop/")) {
+            auto* crop = dynamic_cast<CropTool*>(view->currentTool());
+            const QString c = cmd.mid(5);
+            if (c == "done" && crop) crop->commit();
+            else if (c == "cancel" && crop) crop->cancel();
+            else if (c == "delete") m_settings.cropDeletePixels = !m_settings.cropDeletePixels;
+            else if (c == "ca") m_settings.cropContentAware = !m_settings.cropContentAware;
+            else if (c.startsWith("ratio/")) {
+                const QString r = c.mid(6);
+                if (r == "Original") {
+                    m_settings.cropRatioMode = 2;
+                } else {
+                    m_settings.cropRatioMode = 0;
+                    const QStringList parts = r.split(':');
+                    m_settings.cropW = parts.size() == 2 ? parts[0].toDouble() : 0;
+                    m_settings.cropH = parts.size() == 2 ? parts[1].toDouble() : 0;
+                }
+                if (crop)
+                    crop->applyRatio();
+            }
+            m_optionsBar->refresh();
+        } else if (cmd.startsWith("grad/")) {
+            const QString c = cmd.mid(5);
+            if (c.startsWith("style/")) m_settings.gradientStyle = c.mid(6).toInt();
+            else if (c == "reverse") m_settings.gradientReverse = !m_settings.gradientReverse;
+            else if (c == "edit") {
+                if (auto* g = dynamic_cast<GradientTool*>(view->currentTool()))
+                    g->editLast();
+            }
+            m_optionsBar->refresh();
+            if (auto* g = dynamic_cast<GradientTool*>(view->currentTool()))
+                g->settingsChanged();
+        }
         view->setFocus();
+    };
+    auto checked = [this, view](const QString& cmd) -> bool {
+        Document* d = view->document();
+        Layer* l = d->activeLayer();
+        if (cmd == "crop/delete") return m_settings.cropDeletePixels;
+        if (cmd == "crop/ca") return m_settings.cropContentAware;
+        if (cmd == "crop/ratio/Original") return m_settings.cropRatioMode == 2;
+        if (cmd.startsWith("crop/ratio/")) {
+            const QString r = cmd.mid(11);
+            if (m_settings.cropRatioMode != 0)
+                return false;
+            if (r == "Free")
+                return m_settings.cropW <= 0 || m_settings.cropH <= 0;
+            const QStringList parts = r.split(':');
+            return parts.size() == 2 && m_settings.cropW == parts[0].toDouble() && m_settings.cropH == parts[1].toDouble();
+        }
+        if (cmd.startsWith("grad/style/")) return m_settings.gradientStyle == cmd.mid(11).toInt();
+        if (cmd == "mask/disable") return l && !l->mask.enabled;
+        return false;
     };
     auto adjustments = [this](QMenu* m) {
         for (int k = 0; k < int(AdjKind::Count); ++k)
             if (Adjustments::canBeLayer(AdjKind(k)))
                 m->addAction(Adjustments::name(AdjKind(k)) + "…", this, [this, k] { newAdjustmentLayer(k); });
     };
-    new ContextTaskBar(view, run, adjustments);
+    new ContextTaskBar(view, run, adjustments, checked);
 }

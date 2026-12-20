@@ -37,6 +37,7 @@
 #include "Channels.h"
 #include "ColorProfiles.h"
 #include "MathExpr.h"
+#include "tools/FillTools.h"
 #include "tools/MaskBrushTools.h"
 #include "ScrubField.h"
 #include "Adjustments.h"
@@ -2068,6 +2069,50 @@ int main(int argc, char* argv[])
         d->refresh();
         CHECK(qRed(d->image().pixel(30, 20)) > 125);  // brighter where painted
         CHECK(qRed(d->image().pixel(5, 5)) == 100);
+        delete d;
+    }
+
+    // ---------------------------------------------------------- Live gradient
+    {
+        Document* d = Document::createBlank(100, 40, QColor(128, 128, 128), 72, "grad");
+        ToolSettings settings;
+        settings.foreground = Qt::black;
+        settings.background = Qt::white;
+        settings.gradientDither = false;
+        CanvasView view(d, &settings);
+        view.resize(400, 300);
+        view.setZoomCentered(1.0);
+        auto ev = [](double x, double y, Qt::MouseButton b = Qt::LeftButton) {
+            ToolEvent e; e.pos = QPointF(x, y); e.button = b; e.buttons = Qt::LeftButton; return e;
+        };
+        view.setTool(ToolId::Gradient);
+        auto* g = dynamic_cast<GradientTool*>(view.currentTool());
+        CHECK(g != nullptr);
+        if (g) {
+            g->press(ev(0, 20));
+            g->move(ev(100, 20, Qt::NoButton));
+            g->release(ev(100, 20));
+            d->refresh();
+            CHECK(qRed(d->image().pixel(5, 20)) < 30 && qRed(d->image().pixel(95, 20)) > 225);
+            CHECK(g->isLive());
+            const int steps = d->historyIndex();
+            // Drag the end handle to the middle: the gradient is redrawn from the original pixels.
+            g->press(ev(100, 20));
+            g->move(ev(50, 20, Qt::NoButton));
+            g->release(ev(50, 20));
+            d->refresh();
+            CHECK(qRed(d->image().pixel(70, 20)) > 250);
+            CHECK(qRed(d->image().pixel(25, 20)) > 100 && qRed(d->image().pixel(25, 20)) < 155);
+            CHECK(d->historyIndex() == steps + 1);
+            // Reverse in the settings: redrawn, not drawn on top.
+            settings.gradientReverse = true;
+            g->settingsChanged();
+            d->refresh();
+            CHECK(qRed(d->image().pixel(70, 20)) < 5 && qRed(d->image().pixel(2, 20)) > 230);
+            // Undo makes it final (the pixels no longer match).
+            d->undo();
+            CHECK(!g->isLive());
+        }
         delete d;
     }
 

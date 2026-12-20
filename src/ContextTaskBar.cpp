@@ -2,6 +2,7 @@
 
 #include "CanvasView.h"
 #include "Document.h"
+#include "Layer.h"
 #include "tools/Tool.h"
 
 #include <QHBoxLayout>
@@ -29,8 +30,9 @@ void ContextTaskBar::setEnabled(bool on)
 }
 
 ContextTaskBar::ContextTaskBar(CanvasView* view, std::function<void(const QString&)> run,
-                               std::function<void(QMenu*)> fillAdjustments)
-    : QFrame(view), m_view(view), m_run(std::move(run)), m_fillAdjustments(std::move(fillAdjustments))
+                               std::function<void(QMenu*)> fillAdjustments, std::function<bool(const QString&)> checked)
+    : QFrame(view), m_view(view), m_run(std::move(run)), m_fillAdjustments(std::move(fillAdjustments)),
+      m_checked(std::move(checked))
 {
     setObjectName("ContextTaskBar");
     setStyleSheet("QFrame#ContextTaskBar { background: #2b2b2b; border: 1px solid #4a4a4a; border-radius: 6px; }"
@@ -50,8 +52,28 @@ ContextTaskBar::ContextTaskBar(CanvasView* view, std::function<void(const QStrin
         move(QSettings().value("ctb/pos").toPoint());
 }
 
-void ContextTaskBar::rebuild(bool selection)
+int ContextTaskBar::currentMode() const
 {
+    CanvasView* v = m_view;
+    Document* d = v ? v->document() : nullptr;
+    if (!d)
+        return NoSelection;
+    const ToolId tool = v->toolId();
+    if (tool == ToolId::Crop)
+        return Crop;
+    if (tool == ToolId::Gradient)
+        return Gradient;
+    Layer* l = d->activeLayer();
+    if (l && l->text)
+        return Type;
+    if (l && d->maskEditing() && !l->mask.isNull())
+        return Mask;
+    return d->hasSelection() ? Selection : NoSelection;
+}
+
+void ContextTaskBar::rebuild(int mode)
+{
+    const bool selection = mode == Selection;
     while (QLayoutItem* it = m_lay->takeAt(0)) {
         delete it->widget();
         delete it;
@@ -64,6 +86,7 @@ void ContextTaskBar::rebuild(bool selection)
         if (!cmd.isEmpty())
             connect(b, &QToolButton::clicked, this, [this, cmd] { m_run(cmd); });
         m_lay->addWidget(b);
+        b->show(); // the bar may already be showing
         return b;
     };
     auto menuButton = [this, &button](const QString& text, const QString& tip) {
@@ -73,7 +96,47 @@ void ContextTaskBar::rebuild(bool selection)
         b->setMenu(m);
         return m;
     };
-    if (selection) {
+    // A menu entry that shows a tick when its command is on.
+    auto toggle = [this](QMenu* m, const QString& text, const QString& cmd) {
+        QAction* a = m->addAction(text, this, [this, cmd] { m_run(cmd); });
+        a->setCheckable(true);
+        connect(m, &QMenu::aboutToShow, a, [this, a, cmd] { a->setChecked(m_checked && m_checked(cmd)); });
+    };
+    if (mode == Crop) {
+        QMenu* ratio = menuButton("Ratio", "Keep the crop box to a shape");
+        for (const char* r : {"Free", "Original", "1:1", "4:5", "5:7", "2:3", "16:9"})
+            toggle(ratio, r, QString("crop/ratio/") + r);
+        QMenu* opts = menuButton("Options", "What happens to the cropped area");
+        toggle(opts, "Delete cropped pixels", "crop/delete");
+        toggle(opts, "Content-aware fill of new areas", "crop/ca");
+        button("Cancel", "crop/cancel", "Cancel the crop (Esc)");
+        button("Done", "crop/done", "Crop to the box (Enter)");
+    } else if (mode == Gradient) {
+        QMenu* style = menuButton("Style", "Linear, radial, angle, reflected or diamond");
+        const char* names[] = {"Linear", "Radial", "Angle", "Reflected", "Diamond"};
+        for (int i = 0; i < 5; ++i)
+            toggle(style, names[i], QString("grad/style/%1").arg(i));
+        button("Reverse", "grad/reverse", "Swap the ends of the gradient");
+        button("Gradients", "panel/Gradients", "Pick a gradient preset (Gradients panel)");
+        button("Edit last gradient", "grad/edit", "Show the handles of the last gradient to move its ends or colours");
+    } else if (mode == Type) {
+        button("Edit text", "type/edit", "Edit the text (Type tool)");
+        button("Warp", "type/warp", "Bend the text (Warp Text)");
+        button("Character", "panel/Character", "Font, size, spacing (Character panel)");
+        button("Paragraph", "panel/Paragraph", "Alignment and indents (Paragraph panel)");
+        button("Rasterize", "type/rasterize", "Turn the text into pixels");
+    } else if (mode == Mask) {
+        button("Invert", "mask/invert", "Swap what the mask shows and hides");
+        QMenu* m = menuButton("Mask", "More for this mask");
+        m->addAction("Load as Selection", this, [this] { m_run("mask/select"); });
+        m->addAction("Select and Mask…", this, [this] { m_run("select/mask"); });
+        m->addSeparator();
+        toggle(m, "Disable mask", "mask/disable");
+        m->addAction("Apply mask", this, [this] { m_run("mask/apply"); });
+        m->addAction("Delete mask", this, [this] { m_run("mask/delete"); });
+        button("Properties", "panel/Properties", "Density and feather (Properties panel)");
+        button("Edit layer", "mask/leave", "Paint on the layer's pixels again instead of the mask");
+    } else if (selection) {
         QMenu* mod = menuButton("Modify selection", "Expand, contract, feather, smooth or border the selection");
         mod->addAction("Expand…", this, [this] { m_run("select/expand"); });
         mod->addAction("Contract…", this, [this] { m_run("select/contract"); });
@@ -124,17 +187,18 @@ void ContextTaskBar::updateState()
     CanvasView* v = m_view;
     Document* d = v ? v->document() : nullptr;
     Tool* t = v ? v->currentTool() : nullptr;
-    const bool busy = t && (t->isBusy() || t->capturesKeyboard());
+    // The crop box counts as busy, but that is when the crop steps are wanted.
+    const bool busy = t && (t->isBusy() || t->capturesKeyboard()) && !(v->toolId() == ToolId::Crop && !t->capturesKeyboard());
     const bool drawing = (QApplication::mouseButtons() & Qt::LeftButton) && !m_dragging && !underMouse();
     if (!d || !enabled() || busy || drawing) {
         if (isVisible() && !(menuOpen()))
             hide();
         return;
     }
-    const int mode = d->hasSelection() ? 1 : 0;
+    const int mode = currentMode();
     if (mode != m_mode) {
         m_mode = mode;
-        rebuild(mode == 1);
+        rebuild(mode);
     }
     if (!m_dragging)
         place();

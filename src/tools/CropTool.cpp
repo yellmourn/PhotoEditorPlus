@@ -222,3 +222,25 @@ void CropTool::paintOverlay(QPainter& p)
     emit m_view->statusMessage(QString("Crop: %1 x %2 px. Press Enter to crop, Esc to cancel.")
                                    .arg(qRound(n.width())).arg(qRound(n.height())));
 }
+
+void CropTool::applyRatio()
+{
+    if (!m_active)
+        return;
+    double ratio = 0;
+    if (m_settings->cropRatioMode == 2)
+        ratio = double(doc()->width()) / doc()->height();
+    else if (m_settings->cropRatioMode == 0 && m_settings->cropW > 0 && m_settings->cropH > 0)
+        ratio = m_settings->cropW / m_settings->cropH;
+    if (ratio <= 0)
+        return;
+    QRectF r = m_rect.normalized();
+    const QPointF c = r.center();
+    double w = r.width(), h = r.height();
+    if (w / ratio > h)
+        w = h * ratio;
+    else
+        h = w / ratio;
+    m_rect = QRectF(c.x() - w / 2, c.y() - h / 2, w, h);
+    updateView();
+}

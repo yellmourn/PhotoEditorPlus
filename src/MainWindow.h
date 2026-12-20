@@ -234,6 +234,7 @@ private:
     void copyLayerSvg();
     void shapeAttributes(bool copy);
     std::shared_ptr<struct ShapeData> m_copiedShape;
+    void maskCommand(CanvasView* view, const QString& cmd); // Contextual Task Bar mask steps
     void addLayerMask(int how); // 0 reveal all, 1 hide all, 2 reveal selection, 3 hide selection
     void rasterizeLayer(int what); // 0 fill content, 1 layer style, 2 smart object, 3 layer
     class PropertiesPanel* m_properties = nullptr;

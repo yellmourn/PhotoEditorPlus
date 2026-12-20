@@ -20,6 +20,8 @@ public:
     void commit();
     void cancel();
     bool hasCropBox() const { return m_active; }
+    // Reshapes the box to the ratio in the settings (keeping its centre, never growing it).
+    void applyRatio();
 
 private:
     enum Handle { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8, Inside = 16 };

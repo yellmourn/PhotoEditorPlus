@@ -6,6 +6,7 @@
 #include "Layer.h"
 
 #include <QPainter>
+#include <QKeyEvent>
 
 #include <cmath>
 #include <algorithm>
@@ -117,10 +118,72 @@ void BucketTool::press(const ToolEvent& e)
 
 // ------------------------------------------------------------------ gradient
 
+QString GradientTool::signature() const
+{
+    return QString("%1|%2|%3|%4|%5|%6|%7|%8").arg(m_settings->gradientStyle).arg(m_settings->gradientReverse)
+        .arg(m_settings->gradientIndex).arg(m_settings->gradientOpacity).arg(m_settings->gradientMode)
+        .arg(m_settings->gradientDither).arg(m_settings->foreground.rgba()).arg(m_settings->background.rgba());
+}
+
+bool GradientTool::isLive() const
+{
+    if (!m_haveLast)
+        return false;
+    Document* d = doc();
+    Layer* t = d ? d->findLayer(m_layerId) : nullptr;
+    if (!t)
+        return false;
+    // Something else (another tool, undo) changed the pixels: the gradient is final.
+    return (m_onMask ? t->mask.image.cacheKey() : t->image.cacheKey()) == m_resultKey;
+}
+
+void GradientTool::editLast()
+{
+    if (isLive()) {
+        m_live = true;
+        updateView();
+    } else {
+        status("The last gradient can't be edited any more (the layer changed since). Drag to draw a new one.");
+    }
+}
+
+void GradientTool::settingsChanged()
+{
+    if (m_live && isLive() && signature() != m_signature)
+        draw(true);
+    updateView();
+}
+
+int GradientTool::hitHandle(const QPointF& pos) const
+{
+    if (!m_live)
+        return 0;
+    const QPointF v = m_view->imageToView(pos);
+    auto near = [&](const QPointF& p) { return QLineF(v, m_view->imageToView(p)).length() <= 8; };
+    if (near(m_end))
+        return 2;
+    if (near(m_start))
+        return 1;
+    if (near((m_start + m_end) / 2))
+        return 3;
+    return 0;
+}
+
 void GradientTool::press(const ToolEvent& e)
 {
     if (e.button != Qt::LeftButton)
         return;
+    if (m_live && !isLive())
+        m_live = false;
+    m_handle = hitHandle(e.pos);
+    if (m_handle) {
+        m_dragging = true;
+        m_grab = e.pos;
+        m_grabStart = m_start;
+        m_grabEnd = m_end;
+        return;
+    }
+    m_live = false; // a new gradient; the last one is final
     if (!ToolUtil::maskTarget(doc()) && !ToolUtil::paintableLayer(m_view, doc()))
         return;
     m_dragging = true;
@@ -129,15 +192,34 @@ void GradientTool::press(const ToolEvent& e)
 
 void GradientTool::move(const ToolEvent& e)
 {
-    if (!m_dragging)
+    if (!m_dragging) {
+        // Settings changed in the options bar while the gradient is live: redraw it.
+        if (m_live && signature() != m_signature)
+            settingsChanged();
+        if (m_live)
+            m_view->viewport()->setCursor(hitHandle(e.pos) ? Qt::SizeAllCursor : Qt::CrossCursor);
         return;
-    m_end = e.pos;
-    if (e.modifiers & Qt::ShiftModifier) {
-        // Snap to 45 degree steps.
-        QLineF l(m_start, m_end);
-        l.setAngle(std::round(l.angle() / 45.0) * 45.0);
-        m_end = l.p2();
     }
+    QPointF p = e.pos;
+    if (m_handle == 3) {
+        const QPointF dlt = p - m_grab;
+        m_start = m_grabStart + dlt;
+        m_end = m_grabEnd + dlt;
+    } else {
+        const QPointF anchor = m_handle == 1 ? m_end : m_start;
+        if (e.modifiers & Qt::ShiftModifier) {
+            // Snap to 45 degree steps.
+            QLineF l(anchor, p);
+            l.setAngle(std::round(l.angle() / 45.0) * 45.0);
+            p = l.p2();
+        }
+        if (m_handle == 1)
+            m_start = p;
+        else
+            m_end = p;
+    }
+    if (m_handle && QLineF(m_start, m_end).length() >= 1)
+        draw(false); // live preview while moving a handle
     updateView();
 }
 
@@ -146,11 +228,54 @@ void GradientTool::release(const ToolEvent&)
     if (!m_dragging)
         return;
     m_dragging = false;
+    const int handle = m_handle;
+    m_handle = 0;
     updateView();
     if (QLineF(m_start, m_end).length() < 1)
         return;
+    if (handle == 0)
+        m_live = false;
+    draw(true);
+}
+
+bool GradientTool::key(QKeyEvent* e)
+{
+    if (m_live && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Escape)) {
+        m_live = false;
+        updateView();
+        return true;
+    }
+    return false;
+}
+
+bool GradientTool::draw(bool record)
+{
     Document* d = doc();
-    Layer* maskLayer = ToolUtil::maskTarget(d);
+    if (!m_live) {
+        // A new gradient: remember the pixels it goes over, so it can be redrawn.
+        Layer* maskLayer = ToolUtil::maskTarget(d);
+        Layer* target = maskLayer ? maskLayer : ToolUtil::paintableLayer(m_view, d);
+        if (!target)
+            return false;
+        if (!maskLayer)
+            ToolUtil::ensureCoversCanvas(target, d->size());
+        m_layerId = target->id();
+        m_onMask = maskLayer != nullptr;
+        m_base = m_onMask ? ToolUtil::maskToGray(target, d->size()) : target->image;
+        m_baseOffset = target->offset;
+    } else {
+        // Redraw: put the saved pixels back first.
+        Layer* target = d->findLayer(m_layerId);
+        if (!target)
+            return false;
+        if (m_onMask) {
+            ToolUtil::grayToMask(target, m_base, m_base.rect());
+        } else {
+            target->image = m_base;
+            target->offset = m_baseOffset;
+        }
+    }
+    Layer* maskLayer = m_onMask ? d->findLayer(m_layerId) : nullptr;
     std::shared_ptr<Layer> proxy;
     Layer* layer = nullptr;
     if (maskLayer) {
@@ -158,10 +283,9 @@ void GradientTool::release(const ToolEvent&)
         proxy->image = ToolUtil::maskToGray(maskLayer, d->size());
         layer = proxy.get();
     } else {
-        layer = ToolUtil::paintableLayer(m_view, d);
+        layer = d->findLayer(m_layerId);
         if (!layer)
-            return;
-        ToolUtil::ensureCoversCanvas(layer, d->size());
+            return false;
     }
 
     QColor a = m_settings->foreground, b = m_settings->background;
@@ -235,12 +359,21 @@ void GradientTool::release(const ToolEvent&)
     ImageOps::drawOverLayerMode(layer, grad, m_settings->gradientOpacity / 100.0, maskLayer ? int(BlendMode::Normal) : m_settings->gradientMode, d);
     if (maskLayer)
         ToolUtil::grayToMask(maskLayer, proxy->image, proxy->image.rect());
-    d->commit("Gradient");
+    if (record)
+        d->commit(m_live ? "Edit Gradient" : "Gradient");
+    else
+        d->refresh();
+    Layer* target = d->findLayer(m_layerId);
+    m_resultKey = target ? (m_onMask ? target->mask.image.cacheKey() : target->image.cacheKey()) : 0;
+    m_signature = signature();
+    m_live = true;
+    m_haveLast = true;
+    return true;
 }
 
 void GradientTool::paintOverlay(QPainter& p)
 {
-    if (!m_dragging)
+    if (!m_dragging && !(m_live && isLive()))
         return;
     const QPointF a = m_view->imageToView(m_start), b = m_view->imageToView(m_end);
     p.setRenderHint(QPainter::Antialiasing);
@@ -248,7 +381,27 @@ void GradientTool::paintOverlay(QPainter& p)
     p.drawLine(a, b);
     p.setPen(QPen(Qt::white, 1));
     p.drawLine(a, b);
-    p.setBrush(Qt::white);
-    p.drawEllipse(a, 3, 3);
-    p.drawEllipse(b, 3, 3);
+    if (m_live || m_handle) {
+        // Colour stops along the line, then the end handles and the move handle in the middle.
+        QGradientStops stops = GradientLibrary::resolve(m_settings->gradientIndex, m_settings->foreground, m_settings->background);
+        for (const auto& st : stops) {
+            const double t = m_settings->gradientReverse ? 1.0 - st.first : st.first;
+            const QPointF c = a + (b - a) * t;
+            p.setPen(QPen(Qt::black, 1));
+            p.setBrush(st.second);
+            p.drawRect(QRectF(c.x() - 4, c.y() - 4, 8, 8));
+        }
+        p.setPen(QPen(Qt::black, 1));
+        p.setBrush(Qt::white);
+        p.drawEllipse(a, 5, 5);
+        p.drawEllipse(b, 5, 5);
+        const QPointF m = (a + b) / 2;
+        QPolygonF diamond;
+        diamond << m + QPointF(0, -5) << m + QPointF(5, 0) << m + QPointF(0, 5) << m + QPointF(-5, 0);
+        p.drawPolygon(diamond);
+    } else {
+        p.setBrush(Qt::white);
+        p.drawEllipse(a, 3, 3);
+        p.drawEllipse(b, 3, 3);
+    }
 }
