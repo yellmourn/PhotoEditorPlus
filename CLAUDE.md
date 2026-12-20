@@ -85,4 +85,12 @@
   `ToolEvent`, `BlurGallery` + `tools/BlurGalleryTool` (on-canvas Blur Gallery, filter id "blurGallery").
   PanelArea uses `PanelClip` instead of QScrollArea (a QScrollArea there caused a layout recursion crash). Panels can
   add ≡ menu items with a public slot `fillPanelMenu(QMenu*)`. Ctrl while dragging disables snapping (`makeEvent`).
+- Batch F modules: `ColorProfiles` (Little CMS 2 vendored in `third_party/lcms2`, static lib `lcms2`): profile list
+  (built-ins + Windows colour folder + AppData/Profiles), Color Settings (QSettings color/*, cached; `setSettings`),
+  RGB transforms, `Cmyk` lookup converters (`workingCmykRef()` for per-pixel use), monitor profile, PNG/JPEG ICC read/embed.
+  Empty ICC = sRGB. `ColorSetup::cmykIcc` = CMYK document profile (empty = working CMYK); CMYK docs keep sRGB pixels.
+  Dialogs in `dialogs/ColorSettingsDialog` (Color Settings, Assign/Convert, mismatch/missing questions via the doc property
+  "pepProfileQuestion", asked in `MainWindow::askAboutProfile`). `PaintTool` paints 16-bit documents at 16 bits (`m_hi16`).
+  BC6H DDS in ExtraFormats. Status bar readout in `MainWindowStatus.cpp`. Reference files in `tests/fixtures`
+  (layerops gets `PEP_FIXTURES`); `PEP_CMYK_ICC=<icc>` runs a real-CMYK-profile check.
 - kStateVersion is 14.
