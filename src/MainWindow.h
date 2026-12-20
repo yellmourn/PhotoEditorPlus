@@ -31,10 +31,12 @@ class Layer;
 class CharacterPanel;
 class ParagraphPanel;
 
+class AutoSave;
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 public:
+    void recoverDocuments(); // offer auto-saved copies left by a crash
     explicit MainWindow(QWidget* parent = nullptr);
 
     void openFiles(const QStringList& paths);
@@ -316,4 +318,5 @@ private:
     QAction* m_lastFilterAction = nullptr;
     QString m_lastFilterId;
     QJsonObject m_lastFilterParams;
+    AutoSave* m_autoSave = nullptr;
 };

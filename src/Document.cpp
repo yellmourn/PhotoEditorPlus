@@ -1013,7 +1013,7 @@ void Document::jumpToHistory(int index)
     emit historyChanged();
 }
 
-Document* Document::fromState(const HistoryEntry& e, const QString& name, QObject* parent)
+Document* Document::fromState(const HistoryEntry& e, const QString& name, QObject* parent, bool render)
 {
     auto* d = new Document(e.size, parent);
     d->m_root = e.root->shallowClone();
@@ -1024,7 +1024,8 @@ Document* Document::fromState(const HistoryEntry& e, const QString& name, QObjec
     if (!d->m_active && !d->m_root->children.empty())
         d->m_active = d->m_root->children.back().get();
     d->setUntitledName(name);
-    d->refresh();
+    if (render)
+        d->refresh();
     d->setModified(true);
     return d;
 }

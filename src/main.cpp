@@ -38,7 +38,10 @@ int main(int argc, char* argv[])
     QStringList files = QApplication::arguments();
     files.removeFirst();
     window.openFiles(files);
-    QTimer::singleShot(400, &window, [&window] { CrashLog::showStartupNotice(&window); });
+    QTimer::singleShot(400, &window, [&window] {
+        CrashLog::showStartupNotice(&window);
+        window.recoverDocuments();
+    });
     // Self-test of the crash reports: PEP_TEST_CRASH=throw or =crash.
     const QByteArray test = qgetenv("PEP_TEST_CRASH");
     if (!test.isEmpty())

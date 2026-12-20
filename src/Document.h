@@ -37,6 +37,7 @@ public:
     QSize size() const { return m_size; }
 
     QString filePath() const { return m_filePath; }
+    void setFilePath(const QString& path) { m_filePath = path; }
     QString displayName() const;
     void setUntitledName(const QString& name) { m_untitledName = name; }
     bool isUntitled() const { return m_filePath.isEmpty(); }
@@ -193,7 +194,8 @@ public:
     // State of a step or snapshot, e.g. for "New Document from Current State".
     const HistoryEntry* stateAt(int step, int snapshot) const;
     // A new document holding a copy of a history state.
-    static Document* fromState(const HistoryEntry& e, const QString& name, QObject* parent);
+    static Document* fromState(const HistoryEntry& e, const QString& name, QObject* parent, bool render = true);
+    HistoryEntry currentState() const { return captureState(QString()); }
 
 signals:
     void modifiedChanged(bool modified);

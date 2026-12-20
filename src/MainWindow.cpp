@@ -54,6 +54,7 @@
 #include "ToolBox.h"
 #include "panels/ColorPanel.h"
 #include "panels/HistoryPanel.h"
+#include "AutoSave.h"
 #include "panels/InfoPanel.h"
 #include "panels/LayersPanel.h"
 #include "panels/NavigatorPanel.h"
@@ -391,6 +392,10 @@ void MainWindow::createDocks()
     m_colorPanel = new ColorPanel(this);
     m_navigator = new NavigatorPanel(this);
     m_info = new InfoPanel(this);
+    m_autoSave = new AutoSave(this);
+    connect(m_autoSave, &AutoSave::saved, this, [this](const QString& name) {
+        statusBar()->showMessage("Recovery information saved for " + name, 3000);
+    });
     m_history = new HistoryPanel(this);
     connect(m_history, &HistoryPanel::newDocumentRequested, this, [this](Document* doc) {
         if (doc)
@@ -1110,6 +1115,7 @@ void MainWindow::addDocument(Document* doc, bool isNew)
     auto* view = new CanvasView(doc, &m_settings, m_tabs);
     doc->setParent(view);
     doc->resetHistory(isNew ? "New" : "Open");
+    m_autoSave->watch(doc);
     view->setTool(m_toolBox->currentTool());
     connect(view, &CanvasView::statusMessage, this, [this](const QString& m) { statusBar()->showMessage(m, 4000); });
     connect(view, &CanvasView::transformChanged, this, [this, view] {
@@ -1333,6 +1339,7 @@ bool MainWindow::closeTab(int index)
     if (!view || !maybeSave(view))
         return false;
     m_tabs->removeTab(index);
+    m_autoSave->forget(view->document());
     view->deleteLater();
     if (m_tabs->count() == 0)
         showHome(true);
@@ -1849,7 +1856,16 @@ void MainWindow::closeEvent(QCloseEvent* event)
     s.setValue("window/state", saveState(kStateVersion));
     s.setValue("panels/layout", QJsonDocument(m_panelArea->layoutJson()).toJson(QJsonDocument::Compact));
     m_panelArea->closeFlyout();
+    m_autoSave->cleanupOnExit();
     event->accept();
+}
+
+void MainWindow::recoverDocuments()
+{
+    AutoSave::offerRecovery(this, [this](Document* doc) {
+        showHome(false);
+        addDocument(doc, false);
+    });
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event)
