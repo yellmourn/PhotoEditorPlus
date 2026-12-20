@@ -2116,6 +2116,47 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+    // ---------------------------------------------------------- Pulled-string smoothing / wrap-around
+    {
+        Document* d = Document::createBlank(200, 60, QColor(255, 255, 255), 72, "string");
+        ToolSettings settings;
+        settings.foreground = Qt::black;
+        settings.brush.size = 6;
+        settings.brush.hardness = 100;
+        settings.dyn.smoothingOn = true;
+        settings.dyn.smoothing = 50;
+        settings.dyn.pulledString = true;
+        settings.dyn.catchUp = false;
+        CanvasView view(d, &settings);
+        view.resize(400, 300);
+        view.setZoomCentered(1.0);
+        auto ev = [](double x, double y, Qt::MouseButton b = Qt::LeftButton) {
+            ToolEvent e; e.pos = QPointF(x, y); e.button = b; e.buttons = Qt::LeftButton; return e;
+        };
+        view.setTool(ToolId::Brush);
+        Tool* t = view.currentTool();
+        t->press(ev(40, 30));
+        t->move(ev(80, 30, Qt::NoButton)); // 40 px: inside the 50 px string, the brush stays
+        t->release(ev(80, 30));
+        d->refresh();
+        CHECK(qRed(d->image().pixel(40, 30)) < 60);
+        CHECK(qRed(d->image().pixel(60, 30)) > 200 && qRed(d->image().pixel(80, 30)) > 200);
+        t->press(ev(40, 50));
+        t->move(ev(150, 50, Qt::NoButton)); // pulled 60 px past the string
+        t->release(ev(150, 50));
+        d->refresh();
+        CHECK(qRed(d->image().pixel(80, 50)) < 60 && qRed(d->image().pixel(130, 50)) > 200);
+        // Wrap-around: a dab at the left edge also paints the right edge.
+        CanvasView::viewOptions().patternPreview = true;
+        settings.dyn.smoothingOn = false;
+        t->press(ev(1, 10));
+        t->release(ev(1, 10));
+        CanvasView::viewOptions().patternPreview = false;
+        d->refresh();
+        CHECK(qRed(d->image().pixel(199, 10)) < 60 && qRed(d->image().pixel(190, 10)) > 200);
+        delete d;
+    }
+
     // ---------------------------------------------------------- Sums in number fields
     {
         double v = 0;

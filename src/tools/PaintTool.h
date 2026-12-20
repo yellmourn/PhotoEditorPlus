@@ -38,6 +38,7 @@ private:
     bool usesTip() const;
     void beginStroke(const ToolEvent& e);
     void strokeTo(const QPointF& p, qreal pressure);
+    double stringLength() const; // pulled-string smoothing radius in image pixels
     void dab(const QPointF& center, qreal pressure);
     void stamp(const QPointF& c, double radius, double angle, double roundness, float flow, const QColor& color);
     void smudgeDab(const QPointF& c, double radius, float strength);

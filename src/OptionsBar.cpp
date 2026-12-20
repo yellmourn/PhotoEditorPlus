@@ -457,6 +457,29 @@ QWidget* OptionsBar::buildBrushPage(ToolId id)
         }
         lay->addSpacing(6);
         lay->addWidget(intControl(w, "Smoothing:", 0, 100, "%", &m_settings->dyn.smoothing, true, m_refreshers));
+        {
+            // Smoothing options, like the gear beside the familiar editor's Smoothing field.
+            auto* gear = new QToolButton(w);
+            gear->setText(QString::fromUtf8("\u2699"));
+            gear->setToolTip("Smoothing options");
+            gear->setPopupMode(QToolButton::InstantPopup);
+            gear->setAutoRaise(true);
+            auto* menu = new QMenu(gear);
+            auto opt = [this, menu](const QString& text, bool* flag, const QString& tip) {
+                QAction* a = menu->addAction(text);
+                a->setCheckable(true);
+                a->setToolTip(tip);
+                connect(a, &QAction::toggled, this, [flag](bool on) { *flag = on; });
+                connect(menu, &QMenu::aboutToShow, a, [a, flag] { a->setChecked(*flag); });
+            };
+            opt("Pulled String Mode", &m_settings->dyn.pulledString,
+                "The brush only moves when the pointer pulls the string tight");
+            opt("Catch-up on Stroke End", &m_settings->dyn.catchUp, "Finish the stroke at the pointer");
+            opt("Adjust for Zoom", &m_settings->dyn.smoothZoom, "The same string length on screen at any zoom");
+            menu->setToolTipsVisible(true);
+            gear->setMenu(menu);
+            lay->addWidget(gear);
+        }
         lay->addSpacing(6);
         lay->addWidget(intControl(w, QString::fromUtf8("\u2220"), -180, 180, QString::fromUtf8("\u00b0"), &m_settings->tip.angle, false, m_refreshers));
         pressureSize();

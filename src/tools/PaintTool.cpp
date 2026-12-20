@@ -456,9 +456,18 @@ void PaintTool::move(const ToolEvent& e)
     const bool smoothable = m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser
         || m_kind == ToolId::MixerBrush;
     if (smoothable && dyn.smoothingOn && dyn.smoothing > 0) {
-        // Lazy mouse: the brush trails behind the pointer for smoother lines.
-        const double k = 1.0 - std::min(0.95, dyn.smoothing / 100.0 * 0.92);
-        m_smoothPos += (e.pos - m_smoothPos) * k;
+        if (dyn.pulledString) {
+            // Pulled string: the brush stays put until the pointer pulls the string tight.
+            const double len = stringLength();
+            const QPointF d = e.pos - m_smoothPos;
+            const double dist = std::hypot(d.x(), d.y());
+            if (dist > len)
+                m_smoothPos += d * ((dist - len) / dist);
+        } else {
+            // Lazy mouse: the brush trails behind the pointer for smoother lines.
+            const double k = 1.0 - std::min(0.95, dyn.smoothing / 100.0 * 0.92);
+            m_smoothPos += (e.pos - m_smoothPos) * k;
+        }
         target = m_smoothPos;
     }
     m_pen = e;
@@ -476,10 +485,15 @@ void PaintTool::release(const ToolEvent& e)
 {
     if (!m_painting)
         return;
-    strokeTo(e.pos, e.pressure);
+    const BrushDynamics& dyn = m_settings->dyn;
+    const bool smoothed = (m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser
+                           || m_kind == ToolId::MixerBrush) && dyn.smoothingOn && dyn.smoothing > 0;
+    // Catch-up: finish at the pointer; otherwise the stroke ends where the brush got to.
+    const QPointF end = smoothed && !dyn.catchUp ? m_smoothPos : e.pos;
+    strokeTo(end, e.pressure);
     if (!smudgeLike())
         composite(m_dirty);
-    m_lastStrokeEnd = e.pos;
+    m_lastStrokeEnd = end;
     endStroke();
 }
 
@@ -658,9 +672,32 @@ void PaintTool::dab(const QPointF& center, qreal pressure)
         case 8: dabs.push_back({c + QPointF(ds.width() / 4.0 * (v.x() < 0 ? 1 : -1), 0), angle}); break;
         default: break;
         }
+        if (CanvasView::viewOptions().patternPreview) {
+            // Pattern Preview: dabs over an edge come back in on the other side (seamless tiles).
+            const double reach = radius + 2;
+            const size_t n = dabs.size();
+            for (size_t k = 0; k < n; ++k)
+                for (int sx = -1; sx <= 1; ++sx)
+                    for (int sy = -1; sy <= 1; ++sy) {
+                        if (!sx && !sy)
+                            continue;
+                        const QPointF wc = dabs[k].first + QPointF(sx * ds.width(), sy * ds.height());
+                        if (wc.x() + reach >= 0 && wc.y() + reach >= 0 && wc.x() - reach <= ds.width()
+                            && wc.y() - reach <= ds.height())
+                            dabs.push_back({wc, dabs[k].second});
+                    }
+        }
         for (const auto& dd : dabs)
             stamp(dd.first, radius, dd.second, roundness, flow, color);
     }
+}
+
+double PaintTool::stringLength() const
+{
+    // Up to 100 screen pixels at 100% smoothing; in image pixels when not following the zoom.
+    const BrushDynamics& dyn = m_settings->dyn;
+    const double len = dyn.smoothing / 100.0 * 100.0;
+    return dyn.smoothZoom ? len / std::max(0.01, m_view->zoom()) : len;
 }
 
 const QImage& PaintTool::sampledTip(int diameter) const
@@ -1288,6 +1325,19 @@ void PaintTool::paintOverlay(QPainter& p)
 {
     if (m_hover.x() < -1e8)
         return;
+    const BrushDynamics& sdyn = m_settings->dyn;
+    if (m_painting && sdyn.pulledString && sdyn.smoothingOn && sdyn.smoothing > 0) {
+        // The string: a circle around the brush and a line to the pointer.
+        const QPointF bc = m_view->imageToView(m_smoothPos);
+        const double sr = stringLength() * m_view->zoom();
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(200, 120, 255, 200), 1));
+        p.drawEllipse(bc, sr, sr);
+        p.drawLine(bc, m_view->imageToView(m_hover));
+        p.restore();
+    }
     const QPointF c = m_view->imageToView(m_hover);
     const double r = params().size / 2.0 * m_view->zoom();
     p.setRenderHint(QPainter::Antialiasing, true);

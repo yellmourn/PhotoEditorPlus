@@ -93,4 +93,12 @@
   "pepProfileQuestion", asked in `MainWindow::askAboutProfile`). `PaintTool` paints 16-bit documents at 16 bits (`m_hi16`).
   BC6H DDS in ExtraFormats. Status bar readout in `MainWindowStatus.cpp`. Reference files in `tests/fixtures`
   (layerops gets `PEP_FIXTURES`); `PEP_CMYK_ICC=<icc>` runs a real-CMYK-profile check.
+- Batch G modules: `MathExpr` (sums in ScrubField; double-click label resets, PageUp/Down ±10), `RawMath.h` (Camera Raw
+  maths shared with the Light / Color & Vibrance / Clarity & Dehaze / Grain adjustments; AdjKind values after HDRToning).
+  Clarity layers get a quarter-size blurred "guide" of everything below (Compositor `prepareGuides`, thread_local
+  `t_stopAt` render, cached on `Layer::adjGuide` by a hash of the layers below). `tools/MaskBrushTools` (Selection Brush,
+  Adjustment Brush = paints an adjustment layer's mask, makes one with a black mask if needed). ContextTaskBar modes
+  (Mask/Type/Crop/Gradient, commands run in `MainWindow::attachTaskBar`, `maskCommand`). GradientTool keeps the last
+  gradient live (redrawn from saved pixels while its key matches). PaintTool pulled-string smoothing (`dyn.pulledString`,
+  catchUp, smoothZoom) and wrap-around painting when `viewOptions().patternPreview` (View > Pattern Preview).
 - kStateVersion is 14.

@@ -54,6 +54,9 @@ struct BrushDynamics {
     int opacityJitter = 0, flowJitter = 0;
     bool noise = false, wetEdges = false, buildup = false, smoothingOn = true;
     int smoothing = 10;     // %
+    // Smoothing options: pulled string (the brush only moves when the string is taut), finish the
+    // stroke at the pointer on release, and a string length that follows the zoom.
+    bool pulledString = false, catchUp = true, smoothZoom = true;
 };
 
 enum class SelectionMode { New, Add, Subtract, Intersect };

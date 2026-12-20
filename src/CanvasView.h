@@ -32,6 +32,7 @@ struct ViewOptions {
     bool snapBounds = true;
     bool lockGuides = false;
     bool smartGuides = true;
+    bool patternPreview = false; // View > Pattern Preview: tiles shown around the canvas, painting wraps around
 };
 
 // Shows one document on a grey pasteboard with zoom, scroll and pan.

@@ -890,6 +890,8 @@ void MainWindow::createMenus()
         vo.smartGuides = st.value("view/smartGuides", true).toBool();
         toggle(show, "S&mart Guides", {}, &vo.smartGuides, "view/smartGuides");
         toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");
+        toggle(view, "Pattern Preview", {}, &vo.patternPreview, {})
+            ->setToolTip("Show the image repeated around itself; painting wraps around the edges");
         view->addSeparator();
         toggle(view, "Sna&p", QKeySequence("Shift+Ctrl+;"), &vo.snap, "view/snap");
         QMenu* snapTo = view->addMenu("Snap To");

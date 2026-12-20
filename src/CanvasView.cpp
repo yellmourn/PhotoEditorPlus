@@ -954,6 +954,22 @@ void CanvasView::paintEvent(QPaintEvent* event)
         } else {
             p.drawImage(target, m_doc->image(), src);
         }
+        if (viewOptions().patternPreview) {
+            // Pattern Preview: the image repeated around itself, to check that it tiles.
+            const QSizeF step(m_doc->width() * m_zoom, m_doc->height() * m_zoom);
+            for (int ty = -1; ty <= 1; ++ty)
+                for (int tx = -1; tx <= 1; ++tx) {
+                    if (!tx && !ty)
+                        continue;
+                    const QRectF tile = imgRect.translated(tx * step.width(), ty * step.height());
+                    const QRectF t = tile.intersected(QRectF(event->rect()));
+                    if (t.isEmpty())
+                        continue;
+                    const QRectF s((t.topLeft() - tile.topLeft()) / m_zoom, t.size() / m_zoom);
+                    p.drawImage(t, m_doc->image(), s);
+                    p.fillRect(t, QColor(0, 0, 0, 40)); // a little darker than the real canvas
+                }
+        }
 
         // Pixel grid when zoomed in a long way, like a pro editor.
         if (m_pixelGrid && m_zoom >= 8.0) {
