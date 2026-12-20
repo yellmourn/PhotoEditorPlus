@@ -1224,6 +1224,41 @@ std::vector<Def> build()
             unsharp(img, num(p, "amount", 100) / 100.0, num(p, "radius", 1), int(num(p, "threshold")));
         });
 
+    add("Sharpen", "waveletSharpen", "Wavelet Sharpen…",
+        {P("fine", "Fine Detail", 0, 300, 100, " %"), P("medium", "Medium Detail", 0, 300, 60, " %"),
+         P("coarse", "Coarse Detail", 0, 300, 20, " %"), P("radius", "Base Radius", 0.5, 8, 1, " px", 1),
+         P("threshold", "Noise Threshold", 0, 50, 2, " levels")},
+        [](QImage& img, const QJsonObject& p, const Context&) {
+            // Splits the picture into detail layers at three sizes (each blur twice the last) and
+            // adds each back with its own strength; tiny differences (noise) are left alone.
+            FImg f = toF(img);
+            const double r0 = num(p, "radius", 1);
+            const float amounts[3] = {float(num(p, "fine", 100) / 100.0), float(num(p, "medium", 60) / 100.0),
+                                      float(num(p, "coarse", 20) / 100.0)};
+            const float thr = float(num(p, "threshold", 2) / 255.0);
+            FImg prev = f;
+            std::vector<float> add(f.d.size(), 0.f);
+            for (int level = 0; level < 3; ++level) {
+                FImg next = prev;
+                blurF(next, r0 * double(1 << level));
+                const float k = amounts[level];
+                for (size_t i = 0; i < f.d.size(); ++i) {
+                    if (i % 4 == 3)
+                        continue; // leave alpha
+                    float detail = prev.d[i] - next.d[i];
+                    // Soft threshold: shrink small details towards zero.
+                    const float a = std::fabs(detail);
+                    detail = a <= thr ? 0.f : (detail > 0 ? a - thr : thr - a);
+                    add[i] += detail * k;
+                }
+                prev = std::move(next);
+            }
+            for (size_t i = 0; i < f.d.size(); ++i)
+                if (i % 4 != 3)
+                    f.d[i] = std::clamp(f.d[i] + add[i], 0.f, f.d[i - i % 4 + 3]); // premultiplied: never above alpha
+            fromF(f, img);
+        });
+
     // ---- Stylize
     add("Stylize", "diffuse", "Diffuse…", {C("mode", "Mode", {"Normal", "Darken Only", "Lighten Only"}), S()},
         [](QImage& img, const QJsonObject& p, const Context& c) {
