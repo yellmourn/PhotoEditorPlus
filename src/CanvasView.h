@@ -52,6 +52,9 @@ public:
     Document* document() const { return m_doc; }
 
     double zoom() const { return m_zoom; }
+    bool usesGpu() const { return m_gpu; }
+    // True when this computer can draw the canvas with OpenGL (checked once; Preferences > Performance can turn it off).
+    static bool gpuAvailable();
     void setZoom(double zoom, const QPointF& anchorViewPos);
     void setZoomCentered(double zoom);
     void zoomIn();
@@ -143,6 +146,9 @@ public:
     bool splitView() const { return m_split; }
     double splitPosition() const { return m_splitPos; }
     const QImage& beforeImage(); // rendered state used on the left (cached)
+    // Draws the document image (src in image pixels) into target, through the GPU tile cache when on.
+    void drawDocImage(QPainter& p, const QRectF& target, const QRectF& src);
+    void applyGpuSetting();
 
 private:
     QPointF origin() const;
@@ -174,6 +180,12 @@ private:
     double m_zoom = 1.0;
     ToolId m_tool = ToolId::Hand;
     int m_sampleRadius = 0;
+    // GPU canvas: the viewport is an OpenGL surface and the image is drawn as 512 px tiles,
+    // so only the tiles that changed are sent to the graphics card again.
+    bool m_gpu = false;
+    struct GpuTile { QImage img; qint64 checkedFor = 0; };
+    std::map<quint64, GpuTile> m_gpuTiles;
+    QSize m_gpuTilesSize;
     std::map<int, QImage> m_onion; // onion-skin frames for the current image
     qint64 m_onionFor = 0;
     bool m_split = false;

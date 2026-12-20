@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent PrintSupport)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent PrintSupport OpenGL OpenGLWidgets)
 
 # Little CMS 2 (MIT): colour profiles (ICC) and conversions.
 file(GLOB LCMS2_SOURCES third_party/lcms2/src/*.c)
@@ -28,7 +28,7 @@ list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(pepcore OBJECT ${PEP_ALL_SOURCES})
 target_include_directories(pepcore PUBLIC src)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(pepcore PUBLIC lcms2 Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport)
+target_link_libraries(pepcore PUBLIC lcms2 Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::OpenGL Qt6::OpenGLWidgets)
 
 if(WIN32)
     set(PLATFORM_RESOURCES resources/app.rc)

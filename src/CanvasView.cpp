@@ -1,4 +1,12 @@
 #include "CanvasView.h"
+#include "CrashLog.h"
+#include <cstring>
+#include <QSettings>
+#include <QGuiApplication>
+#include <QSurfaceFormat>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLWidget>
 #include "Animation.h"
 #include "Compositor.h"
 #include "Annotations.h"
@@ -350,18 +358,23 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     , m_settings(settings)
 {
     setFrameShape(QFrame::NoFrame);
-    viewport()->setMouseTracking(true);
-    viewport()->setAttribute(Qt::WA_OpaquePaintEvent);
+    applyGpuSetting();
     setFocusPolicy(Qt::StrongFocus);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    connect(doc, &Document::imageChanged, viewport(), qOverload<>(&QWidget::update));
+    // (lambdas, not the viewport as receiver: the viewport is replaced when the GPU setting changes)
+    auto repaint = [this] { viewport()->update(); };
+    connect(doc, &Document::imageChanged, this, repaint);
     connect(doc, &Document::selectionChanged, this, &CanvasView::rebuildSelectionPath);
-    connect(doc, &Document::guidesChanged, viewport(), qOverload<>(&QWidget::update));
-    connect(doc, &Document::annotationsChanged, viewport(), qOverload<>(&QWidget::update));
-    connect(doc, &Document::pathsChanged, viewport(), qOverload<>(&QWidget::update));
-    connect(doc, &Document::channelsChanged, viewport(), qOverload<>(&QWidget::update));
-    connect(doc, &Document::activeLayerChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(doc, &Document::guidesChanged, this, repaint);
+    connect(doc, &Document::annotationsChanged, this, repaint);
+    connect(doc, &Document::pathsChanged, this, repaint);
+    connect(doc, &Document::channelsChanged, this, repaint);
+    connect(doc, &Document::activeLayerChanged, this, repaint);
+    connect(Preferences::instance(), &Preferences::changed, this, [this] {
+        if ((Preferences::get().useGpu && gpuAvailable()) != m_gpu)
+            applyGpuSetting();
+    });
     m_hRuler = new Ruler(this, true);
     m_vRuler = new Ruler(this, false);
     m_rulerCorner = new QWidget(this);
@@ -377,8 +390,6 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
         viewport()->update();
         emit viewChanged();
     });
-    viewport()->setAttribute(Qt::WA_TabletTracking);
-    viewport()->setAttribute(Qt::WA_AcceptTouchEvents);
     m_antsTimer = new QTimer(this);
     m_antsTimer->setInterval(160);
     connect(m_antsTimer, &QTimer::timeout, this, [this] {
@@ -923,8 +934,115 @@ void CanvasView::updateCursor()
     }
 }
 
+bool CanvasView::gpuAvailable()
+{
+    static int s_ok = -1;
+    if (s_ok >= 0)
+        return s_ok == 1;
+    s_ok = 0;
+    if (!qEnvironmentVariableIsEmpty("PEP_NO_GPU") || QGuiApplication::platformName() == "offscreen")
+        return false;
+    QSettings st;
+    if (st.value("gpu/crashGuard", false).toBool()) {
+        // The last run stopped while the GPU canvas was starting: leave it off from now on.
+        st.remove("gpu/crashGuard");
+        Prefs p = Preferences::get();
+        p.useGpu = false;
+        Preferences::instance()->set(p);
+        CrashLog::note("GPU canvas turned off: the previous start did not finish");
+        return false;
+    }
+    QOpenGLContext ctx;
+    QOffscreenSurface surf;
+    surf.setFormat(ctx.format());
+    surf.create();
+    if (!ctx.create() || !surf.isValid() || !ctx.makeCurrent(&surf))
+        return false;
+    const QSurfaceFormat f = ctx.format();
+    const bool ok = f.majorVersion() >= 2 || ctx.isOpenGLES();
+    ctx.doneCurrent();
+    s_ok = ok ? 1 : 0;
+    return ok;
+}
+
+void CanvasView::applyGpuSetting()
+{
+    const bool gpu = Preferences::get().useGpu && gpuAvailable();
+    if (gpu != m_gpu || !viewport()->testAttribute(Qt::WA_TabletTracking)) {
+        if (gpu != m_gpu) {
+            m_gpu = gpu;
+            m_gpuTiles.clear();
+            if (gpu) {
+                static bool s_guarded = false;
+                if (!s_guarded) {
+                    s_guarded = true;
+                    QSettings().setValue("gpu/crashGuard", true); // cleared after the first good frame
+                }
+                setViewport(new QOpenGLWidget);
+                if (qEnvironmentVariableIsSet("PEP_GPU_DEBUG"))
+                    qInfo("GPU canvas on");
+            } else {
+                setViewport(new QWidget);
+            }
+        }
+        viewport()->setMouseTracking(true);
+        viewport()->setAttribute(Qt::WA_OpaquePaintEvent);
+        viewport()->setAttribute(Qt::WA_TabletTracking);
+        viewport()->setAttribute(Qt::WA_AcceptTouchEvents);
+        viewport()->update();
+        updateCursor();
+    }
+}
+
+void CanvasView::drawDocImage(QPainter& p, const QRectF& target, const QRectF& src)
+{
+    const QImage& img = m_doc->image();
+    if (!m_gpu) {
+        p.drawImage(target, img, src);
+        return;
+    }
+    constexpr int kTile = 512;
+    if (img.size() != m_gpuTilesSize) {
+        m_gpuTiles.clear();
+        m_gpuTilesSize = img.size();
+    }
+    const QRect area = src.toAlignedRect() & img.rect();
+    if (area.isEmpty())
+        return;
+    const double sx = target.width() / src.width(), sy = target.height() / src.height();
+    const qint64 key = img.cacheKey();
+    for (int ty = area.top() / kTile; ty <= area.bottom() / kTile; ++ty)
+        for (int tx = area.left() / kTile; tx <= area.right() / kTile; ++tx) {
+            const QRect tr = QRect(tx * kTile, ty * kTile, kTile, kTile) & img.rect();
+            GpuTile& t = m_gpuTiles[(quint64(ty) << 32) | quint64(tx)];
+            if (t.checkedFor != key) {
+                // Re-send the tile only if its pixels really changed (a new copy gets a new texture).
+                bool same = !t.img.isNull() && t.img.format() == img.format();
+                const int bpl = tr.width() * img.depth() / 8;
+                for (int y = 0; same && y < tr.height(); ++y)
+                    same = std::memcmp(t.img.constScanLine(y), img.constScanLine(tr.y() + y) + tr.x() * img.depth() / 8, size_t(bpl)) == 0;
+                if (!same)
+                    t.img = img.copy(tr);
+                t.checkedFor = key;
+            }
+            const QRectF part = QRectF(tr).intersected(src);
+            if (part.isEmpty())
+                continue;
+            const QRectF dst(target.x() + (part.x() - src.x()) * sx, target.y() + (part.y() - src.y()) * sy, part.width() * sx,
+                             part.height() * sy);
+            p.drawImage(dst, t.img, part.translated(-tr.topLeft()));
+        }
+}
+
 void CanvasView::paintEvent(QPaintEvent* event)
 {
+    if (m_gpu) {
+        static bool s_firstFrame = true;
+        if (s_firstFrame) {
+            s_firstFrame = false;
+            QTimer::singleShot(0, [] { QSettings().remove("gpu/crashGuard"); });
+        }
+    }
     QPainter p(viewport());
     p.fillRect(event->rect(), kPasteboard);
     if (!m_doc)
@@ -954,7 +1072,7 @@ void CanvasView::paintEvent(QPaintEvent* event)
             if (!part.isNull())
                 p.drawImage(vr, part, QRectF(part.rect()));
         } else {
-            p.drawImage(target, m_doc->image(), src);
+            drawDocImage(p, target, src);
         }
         const Anim::OnionSkin& onion = Anim::onionSkin();
         if (onion.on && !Anim::playing() && Anim::has(m_doc) && Anim::count(m_doc) > 1) {
@@ -1011,7 +1129,7 @@ void CanvasView::paintEvent(QPaintEvent* event)
                     if (t.isEmpty())
                         continue;
                     const QRectF s((t.topLeft() - tile.topLeft()) / m_zoom, t.size() / m_zoom);
-                    p.drawImage(t, m_doc->image(), s);
+                    drawDocImage(p, t, s);
                     p.fillRect(t, QColor(0, 0, 0, 40)); // a little darker than the real canvas
                 }
         }

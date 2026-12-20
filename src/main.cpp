@@ -22,6 +22,9 @@ int main(int argc, char* argv[])
     if (QSettings().value("prefs/tabletDriver", 0).toInt() == 1 && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "windows:nowmpointer");
 #endif
+    // Canvas views use OpenGL (Preferences > Performance > Use Graphics Processor) and can move
+    // between windows (floating documents), so every OpenGL surface shares one set of textures.
+    QApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     CrashLog::Application app(argc, argv);
     QApplication::setApplicationVersion(APP_VERSION);
     CrashLog::install(); // first, so everything after it is covered
