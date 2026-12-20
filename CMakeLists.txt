@@ -11,6 +11,19 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent PrintSupport OpenGL OpenGLWidgets)
 
 # Little CMS 2 (MIT): colour profiles (ICC) and conversions.
+# LibRaw (LGPL 2.1 / CDDL), vendored in third_party/libraw: decodes camera RAW files.
+file(GLOB_RECURSE LIBRAW_SOURCES third_party/libraw/src/*.cpp)
+add_library(libraw STATIC ${LIBRAW_SOURCES})
+target_include_directories(libraw PUBLIC third_party/libraw)
+target_compile_definitions(libraw PUBLIC LIBRAW_NODLL PRIVATE USE_X3FTOOLS _CRT_SECURE_NO_WARNINGS)
+set_target_properties(libraw PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(libraw PRIVATE /W0 /EHsc)
+    target_link_libraries(libraw PUBLIC ws2_32)
+else()
+    target_compile_options(libraw PRIVATE -w)
+endif()
+
 file(GLOB LCMS2_SOURCES third_party/lcms2/src/*.c)
 add_library(lcms2 STATIC ${LCMS2_SOURCES})
 target_include_directories(lcms2 PUBLIC third_party/lcms2/include)
@@ -28,7 +41,7 @@ list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(pepcore OBJECT ${PEP_ALL_SOURCES})
 target_include_directories(pepcore PUBLIC src)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(pepcore PUBLIC lcms2 Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::OpenGL Qt6::OpenGLWidgets)
+target_link_libraries(pepcore PUBLIC lcms2 libraw Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::OpenGL Qt6::OpenGLWidgets)
 
 if(WIN32)
     set(PLATFORM_RESOURCES resources/app.rc)

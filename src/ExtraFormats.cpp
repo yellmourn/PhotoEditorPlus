@@ -1,5 +1,6 @@
 // Decoders for picture formats Qt doesn't read. Ported from PhotoViewerPlus (same author/owner).
 #include "ExtraFormats.h"
+#include "RawDecode.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -1705,10 +1706,19 @@ QImage read(const QString& path, QString* why, QString* format)
     else if (ext == "blp" || data.startsWith("BLP"))
         img = decodeBlp(data, path, &err, format);
     else if (isRaw(ext)) {
-        try {
-            img = rawPreview(data, ext, format);
-        } catch (const std::exception& e) {
-            err = QString::fromStdString(e.what());
+        // Full RAW decode first (LibRaw); the camera's embedded preview is the fallback.
+        if (qEnvironmentVariableIsEmpty("PEP_RAW_PREVIEW_ONLY"))
+            img = RawDecode::decode(data, &err, format);
+        if (img.isNull()) {
+            const QString rawWhy = err;
+            err.clear();
+            try {
+                img = rawPreview(data, ext, format);
+            } catch (const std::exception& e) {
+                err = QString::fromStdString(e.what());
+            }
+            if (img.isNull() && !rawWhy.isEmpty())
+                err = rawWhy;
         }
     }
 #ifdef _WIN32
