@@ -1,44 +1,101 @@
 #include "HistoryPanel.h"
 
+#include "Compositor.h"
 #include "Document.h"
+#include "Preferences.h"
 
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QPainter>
+#include <QToolButton>
 #include <QVBoxLayout>
+
+namespace {
+enum Role { KindRole = Qt::UserRole + 1, IndexRole };
+enum Kind { SnapshotItem = 0, StepItem = 1, SeparatorItem = 2 };
+
+QIcon stateThumb(const Document::HistoryEntry& e)
+{
+    const int px = 28;
+    QImage img = Compositor::render(*e.root, e.size);
+    QPixmap pm(px, px);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    QSize s = e.size.scaled(px - 2, px - 2, Qt::KeepAspectRatio);
+    s = s.expandedTo(QSize(1, 1));
+    const QRect r((px - s.width()) / 2, (px - s.height()) / 2, s.width(), s.height());
+    p.fillRect(r, QColor(255, 255, 255));
+    p.drawImage(r, img.scaled(s, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    p.setPen(QColor(0x18, 0x18, 0x18));
+    p.drawRect(r.adjusted(0, 0, -1, -1));
+    return QIcon(pm);
+}
+
+QToolButton* footButton(const QString& icon, const QString& tip, QWidget* parent)
+{
+    auto* b = new QToolButton(parent);
+    b->setIcon(QIcon(icon));
+    b->setIconSize(QSize(16, 16));
+    b->setAutoRaise(true);
+    b->setToolTip(tip);
+    return b;
+}
+} // namespace
 
 HistoryPanel::HistoryPanel(QWidget* parent)
     : QWidget(parent)
 {
     m_list = new QListWidget(this);
     m_list->setStyleSheet("QListWidget { background: #262626; border: none; }"
-                          "QListWidget::item { padding: 4px; }"
+                          "QListWidget::item { padding: 3px; }"
                           "QListWidget::item:selected { background: #4a4a4a; color: white; }");
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_list->setIconSize(QSize(16, 16));
-    connect(m_list, &QListWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
-        QListWidgetItem* item = m_list->itemAt(pos);
-        if (!item || !m_doc)
-            return;
-        const int row = m_list->row(item);
-        QMenu menu(this);
-        menu.addAction(QIcon(":/icons/history-brush.svg"), "Set Source for History Brush",
-                       [this, row] { m_doc->setHistorySource(row); });
-        menu.exec(m_list->viewport()->mapToGlobal(pos));
+    m_list->setIconSize(QSize(28, 28));
+    connect(m_list, &QListWidget::customContextMenuRequested, this, &HistoryPanel::contextMenu);
+    connect(m_list, &QListWidget::itemClicked, this, &HistoryPanel::activate);
+    connect(m_list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
+        if (!m_updating)
+            activate(item);
     });
-    auto* note = new QLabel(QString("Click a step to go back to it. Right-click a step to paint from it with the "
-                                    "History Brush."), this);
-    note->setWordWrap(true);
-    note->setStyleSheet("color: #7c7c7c; padding: 2px;");
-    auto* lay = new QVBoxLayout(this);
-    lay->setContentsMargins(6, 6, 6, 6);
-    lay->addWidget(m_list, 1);
-    lay->addWidget(note);
+    connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        if (item && item->data(KindRole).toInt() == SnapshotItem)
+            renameSnapshot(item->data(IndexRole).toInt());
+    });
 
-    connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
-        if (!m_updating && m_doc && row >= 0)
-            m_doc->jumpToHistory(row);
+    auto* foot = new QWidget(this);
+    foot->setStyleSheet("background: #2b2b2b;");
+    auto* fl = new QHBoxLayout(foot);
+    fl->setContentsMargins(4, 2, 4, 2);
+    fl->setSpacing(2);
+    fl->addStretch();
+    m_newDocBtn = footButton(":/icons/doc-from-state.svg", "Create new document from current state", foot);
+    m_snapBtn = footButton(":/icons/camera.svg", "Create new snapshot (Alt-click to name it)", foot);
+    m_deleteBtn = footButton(":/icons/trash.svg", "Delete current state", foot);
+    fl->addWidget(m_newDocBtn);
+    fl->addWidget(m_snapBtn);
+    fl->addWidget(m_deleteBtn);
+    connect(m_newDocBtn, &QToolButton::clicked, this, &HistoryPanel::newDocumentFromState);
+    connect(m_snapBtn, &QToolButton::clicked, this, [this] {
+        newSnapshot(Preferences::get().historyNewSnapshotDialog
+                    || (QApplication::keyboardModifiers() & Qt::AltModifier));
     });
+    connect(m_deleteBtn, &QToolButton::clicked, this, &HistoryPanel::deleteCurrent);
+
+    auto* lay = new QVBoxLayout(this);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(0);
+    lay->addWidget(m_list, 1);
+    lay->addWidget(foot);
 }
 
 void HistoryPanel::setDocument(Document* doc)
@@ -50,27 +107,246 @@ void HistoryPanel::setDocument(Document* doc)
     rebuild();
 }
 
+void HistoryPanel::activate(QListWidgetItem* item)
+{
+    if (!item || !m_doc || m_updating)
+        return;
+    const int idx = item->data(IndexRole).toInt();
+    switch (item->data(KindRole).toInt()) {
+    case SnapshotItem:
+        if (m_doc->activeSnapshot() != idx)
+            m_doc->restoreSnapshot(idx);
+        break;
+    case StepItem:
+        if (m_doc->activeSnapshot() >= 0 || m_doc->historyIndex() != idx)
+            m_doc->jumpToHistory(idx);
+        break;
+    default:
+        break;
+    }
+}
+
 void HistoryPanel::rebuild()
 {
     m_updating = true;
     m_list->clear();
+    const bool on = m_doc != nullptr;
+    m_newDocBtn->setEnabled(on);
+    m_snapBtn->setEnabled(on);
+    m_deleteBtn->setEnabled(on);
     if (m_doc) {
+        QListWidgetItem* current = nullptr;
+        const QIcon brush(":/icons/history-brush.svg");
+        const auto& snaps = m_doc->snapshots();
+        for (size_t i = 0; i < snaps.size(); ++i) {
+            auto* item = new QListWidgetItem(stateThumb(snaps[i].state), snaps[i].name, m_list);
+            item->setData(KindRole, SnapshotItem);
+            item->setData(IndexRole, int(i));
+            QString tip = "Snapshot. Double-click to rename.";
+            if (int(i) == m_doc->historySourceSnapshot()) {
+                QFont f = item->font();
+                f.setUnderline(true);
+                item->setFont(f);
+                tip += "\nHistory Brush source";
+            }
+            item->setToolTip(tip);
+            if (int(i) == m_doc->activeSnapshot())
+                current = item;
+        }
+        if (!snaps.empty()) {
+            auto* sep = new QListWidgetItem(m_list);
+            sep->setData(KindRole, SeparatorItem);
+            sep->setFlags(Qt::NoItemFlags);
+            sep->setSizeHint(QSize(10, 5));
+            sep->setBackground(QColor(0x3a, 0x3a, 0x3a));
+        }
         const auto& h = m_doc->history();
+        const bool nonLinear = Preferences::get().historyNonLinear;
         for (size_t i = 0; i < h.size(); ++i) {
             auto* item = new QListWidgetItem(h[i].name, m_list);
-            if (i == 0) {
-                QFont f = item->font();
-                f.setBold(true);
-                item->setFont(f);
-            }
-            item->setIcon(int(i) == m_doc->historySource() ? QIcon(":/icons/history-brush.svg") : QIcon());
-            if (int(i) == m_doc->historySource())
+            item->setData(KindRole, StepItem);
+            item->setData(IndexRole, int(i));
+            const bool source = m_doc->historySourceSnapshot() < 0 && int(i) == m_doc->historySource();
+            item->setIcon(source ? brush : QIcon());
+            if (source)
                 item->setToolTip("History Brush source");
-            if (int(i) > m_doc->historyIndex())
+            if (!nonLinear && int(i) > m_doc->historyIndex() && m_doc->activeSnapshot() < 0)
                 item->setForeground(QColor(0x70, 0x70, 0x70)); // steps you can redo
+            if (m_doc->activeSnapshot() >= 0 && !nonLinear)
+                item->setForeground(QColor(0x70, 0x70, 0x70));
+            if (m_doc->activeSnapshot() < 0 && int(i) == m_doc->historyIndex())
+                current = item;
         }
-        m_list->setCurrentRow(m_doc->historyIndex());
-        m_list->scrollToItem(m_list->currentItem());
+        m_list->setIconSize(QSize(snaps.empty() ? 16 : 28, snaps.empty() ? 16 : 28));
+        if (current) {
+            m_list->setCurrentItem(current);
+            m_list->scrollToItem(current);
+        }
     }
     m_updating = false;
+}
+
+void HistoryPanel::contextMenu(const QPoint& pos)
+{
+    if (!m_doc)
+        return;
+    QListWidgetItem* item = m_list->itemAt(pos);
+    QMenu menu(this);
+    if (item && item->data(KindRole).toInt() == StepItem) {
+        const int row = item->data(IndexRole).toInt();
+        menu.addAction(QIcon(":/icons/history-brush.svg"), "Set Source for History Brush",
+                       [this, row] { m_doc->setHistorySource(row); });
+        menu.addAction("New Snapshot from This Step", [this, row] {
+            m_doc->newSnapshot(m_doc->nextSnapshotName(), row);
+        });
+        menu.addAction("New Document from This Step", [this, row] {
+            if (const auto* e = m_doc->stateAt(row, -1))
+                emit newDocumentRequested(Document::fromState(*e, e->name, nullptr));
+        });
+        QAction* del = menu.addAction("Delete", [this, row] { m_doc->deleteHistoryStep(row); });
+        del->setEnabled(row > 0);
+    } else if (item && item->data(KindRole).toInt() == SnapshotItem) {
+        const int idx = item->data(IndexRole).toInt();
+        menu.addAction(QIcon(":/icons/history-brush.svg"), "Set Source for History Brush",
+                       [this, idx] { m_doc->setHistorySourceSnapshot(idx); });
+        menu.addAction("Rename Snapshot...", [this, idx] { renameSnapshot(idx); });
+        menu.addAction("New Document from Snapshot", [this, idx] {
+            if (const auto* e = m_doc->stateAt(-1, idx))
+                emit newDocumentRequested(Document::fromState(*e, m_doc->snapshots()[size_t(idx)].name, nullptr));
+        });
+        menu.addAction("Delete Snapshot", [this, idx] { m_doc->deleteSnapshot(idx); });
+    } else {
+        fillPanelMenu(&menu);
+    }
+    menu.exec(m_list->viewport()->mapToGlobal(pos));
+}
+
+void HistoryPanel::fillPanelMenu(QMenu* menu)
+{
+    Document* d = m_doc;
+    QAction* a = menu->addAction("Step Forward", [this] {
+        if (m_doc)
+            m_doc->redo();
+    });
+    a->setEnabled(d && d->canRedo());
+    a = menu->addAction("Step Backward", [this] {
+        if (m_doc)
+            m_doc->undo();
+    });
+    a->setEnabled(d && (d->canUndo() || d->activeSnapshot() >= 0));
+    menu->addSeparator();
+    a = menu->addAction("New Snapshot...", [this] { newSnapshot(true); });
+    a->setEnabled(d);
+    a = menu->addAction("Delete", [this] { deleteCurrent(); });
+    a->setEnabled(d);
+    a = menu->addAction("Clear History", [this] {
+        if (m_doc)
+            m_doc->clearHistory();
+    });
+    a->setEnabled(d && d->history().size() > 1);
+    menu->addSeparator();
+    a = menu->addAction("New Document", [this] { newDocumentFromState(); });
+    a->setEnabled(d);
+    menu->addSeparator();
+    menu->addAction("History Options...", [this] { historyOptions(); });
+    menu->addSeparator();
+}
+
+void HistoryPanel::newSnapshot(bool askName)
+{
+    if (!m_doc)
+        return;
+    QString name = m_doc->nextSnapshotName();
+    int from = 0; // 0 full document, 1 merged layers
+    if (askName) {
+        QDialog dlg(this);
+        dlg.setWindowTitle("New Snapshot");
+        auto* form = new QFormLayout(&dlg);
+        auto* nameEdit = new QLineEdit(name, &dlg);
+        auto* fromBox = new QComboBox(&dlg);
+        fromBox->addItems({"Full Document", "Merged Layers"});
+        form->addRow("Name:", nameEdit);
+        form->addRow("From:", fromBox);
+        auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        form->addRow(bb);
+        connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        nameEdit->selectAll();
+        if (dlg.exec() != QDialog::Accepted)
+            return;
+        if (!nameEdit->text().trimmed().isEmpty())
+            name = nameEdit->text().trimmed();
+        from = fromBox->currentIndex();
+    }
+    m_doc->newSnapshot(name, -1, from == 1);
+}
+
+void HistoryPanel::deleteCurrent()
+{
+    if (!m_doc)
+        return;
+    QListWidgetItem* item = m_list->currentItem();
+    if (!item)
+        return;
+    const int idx = item->data(IndexRole).toInt();
+    if (item->data(KindRole).toInt() == SnapshotItem)
+        m_doc->deleteSnapshot(idx);
+    else if (item->data(KindRole).toInt() == StepItem)
+        m_doc->deleteHistoryStep(idx);
+}
+
+void HistoryPanel::newDocumentFromState()
+{
+    if (!m_doc)
+        return;
+    const int snap = m_doc->activeSnapshot();
+    const auto* e = m_doc->stateAt(m_doc->historyIndex(), snap);
+    if (!e)
+        return;
+    const QString name = snap >= 0 ? m_doc->snapshots()[size_t(snap)].name : e->name;
+    emit newDocumentRequested(Document::fromState(*e, name, nullptr));
+}
+
+void HistoryPanel::renameSnapshot(int index)
+{
+    if (!m_doc || index < 0 || index >= int(m_doc->snapshots().size()))
+        return;
+    bool ok = false;
+    const QString n = QInputDialog::getText(this, "Rename Snapshot", "Name:", QLineEdit::Normal,
+                                            m_doc->snapshots()[size_t(index)].name, &ok);
+    if (ok)
+        m_doc->renameSnapshot(index, n);
+}
+
+void HistoryPanel::historyOptions()
+{
+    Prefs p = Preferences::get();
+    QDialog dlg(this);
+    dlg.setWindowTitle("History Options");
+    auto* v = new QVBoxLayout(&dlg);
+    auto* first = new QCheckBox("Automatically Create First Snapshot", &dlg);
+    auto* onSave = new QCheckBox("Automatically Create New Snapshot When Saving", &dlg);
+    auto* nonLinear = new QCheckBox("Allow Non-Linear History", &dlg);
+    auto* dialog = new QCheckBox("Show New Snapshot Dialog by Default", &dlg);
+    first->setChecked(p.historyFirstSnapshot);
+    onSave->setChecked(p.historySnapshotOnSave);
+    nonLinear->setChecked(p.historyNonLinear);
+    dialog->setChecked(p.historyNewSnapshotDialog);
+    nonLinear->setToolTip("When on, going back to an earlier step and making a change keeps the later steps "
+                          "instead of throwing them away.");
+    for (QWidget* w : {static_cast<QWidget*>(first), static_cast<QWidget*>(onSave),
+                       static_cast<QWidget*>(nonLinear), static_cast<QWidget*>(dialog)})
+        v->addWidget(w);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    v->addWidget(bb);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    p.historyFirstSnapshot = first->isChecked();
+    p.historySnapshotOnSave = onSave->isChecked();
+    p.historyNonLinear = nonLinear->isChecked();
+    p.historyNewSnapshotDialog = dialog->isChecked();
+    Preferences::instance()->set(p);
+    rebuild();
 }

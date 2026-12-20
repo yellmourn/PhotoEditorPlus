@@ -172,6 +172,29 @@ public:
     // The layer with this id as it was in the source state (nullptr if it didn't exist).
     const Layer* historySourceLayer(quint64 id) const;
 
+    // ---- snapshots: named states kept at the top of the History panel (not limited by the step count)
+    struct Snapshot {
+        QString name;
+        HistoryEntry state;
+    };
+    const std::vector<Snapshot>& snapshots() const { return m_snapshots; }
+    int newSnapshot(const QString& name, int fromStep = -1, bool mergedOnly = false);
+    void restoreSnapshot(int index);     // the document becomes that snapshot (a new history step follows)
+    void deleteSnapshot(int index);
+    void renameSnapshot(int index, const QString& name);
+    int activeSnapshot() const { return m_activeSnapshot; } // -1 = a history step is current
+    QString nextSnapshotName() const;
+    // History Brush source can also be a snapshot (-1 = use historySource()).
+    int historySourceSnapshot() const { return m_sourceSnapshot; }
+    void setHistorySourceSnapshot(int index);
+    // Deletes the chosen step (and, in linear history, every step after it).
+    void deleteHistoryStep(int index);
+    void clearHistory();                 // keeps only the current state
+    // State of a step or snapshot, e.g. for "New Document from Current State".
+    const HistoryEntry* stateAt(int step, int snapshot) const;
+    // A new document holding a copy of a history state.
+    static Document* fromState(const HistoryEntry& e, const QString& name, QObject* parent);
+
 signals:
     void modifiedChanged(bool modified);
     void imageChanged();
@@ -219,4 +242,7 @@ private:
     std::vector<Guide> m_guides;
     std::vector<HistoryEntry> m_history;
     int m_historyIndex = -1;
+    std::vector<Snapshot> m_snapshots;
+    int m_activeSnapshot = -1;
+    int m_sourceSnapshot = -1;
 };

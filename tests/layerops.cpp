@@ -50,6 +50,7 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include "PhotoMerge.h"
+#include "Preferences.h"
 #include "ExtraFormats.h"
 
 static int failures = 0;
@@ -1695,6 +1696,53 @@ int main(int argc, char* argv[])
         dds.append(QByteArray::fromHex("00f8000000000000")); // c0 = pure red, all indices 0
         const QImage dd = ExtraFormats::decodeDds(dds, &why);
         CHECK(dd.size() == QSize(4, 4) && dd.pixel(3, 3) == qRgb(255, 0, 0));
+    }
+
+    // ---------------------------------------------------------- History snapshots + non-linear history
+    {
+        Prefs saved = Preferences::get();
+        Prefs p = saved;
+        p.historyFirstSnapshot = true;
+        p.historyNonLinear = false;
+        Preferences::instance()->set(p);
+        Document* d = Document::createBlank(40, 30, Qt::white, 72, "hist");
+        d->resetHistory("New");
+        CHECK(d->snapshots().size() == 1);
+        d->addLayer();
+        d->addLayer();
+        CHECK(d->layerCount() == 3);
+        const int s2 = d->newSnapshot("Two layers");
+        CHECK(s2 == 1 && d->snapshots().size() == 2);
+        d->restoreSnapshot(0);
+        CHECK(d->layerCount() == 1 && d->activeSnapshot() == 0);
+        d->restoreSnapshot(1);
+        CHECK(d->layerCount() == 3);
+        d->undo(); // back to the current step
+        CHECK(d->activeSnapshot() == -1 && d->layerCount() == 3);
+        // Linear: going back and changing drops later steps.
+        d->jumpToHistory(1);
+        d->addLayer();
+        CHECK(d->history().size() == 3 && d->layerCount() == 3);
+        // Non-linear: later steps stay.
+        p.historyNonLinear = true;
+        Preferences::instance()->set(p);
+        d->addLayer();             // 4 layers, step 3
+        d->jumpToHistory(1);       // 2 layers
+        d->addLayer();             // 3 layers, appended as step 4
+        CHECK(d->history().size() == 5 && d->historyIndex() == 4 && d->layerCount() == 3);
+        d->jumpToHistory(3);
+        CHECK(d->layerCount() == 4);
+        d->deleteHistoryStep(2);
+        CHECK(d->history().size() == 4);
+        const int m = d->newSnapshot("Merged", -1, true);
+        CHECK(d->snapshots()[size_t(m)].state.root->children.size() == 1);
+        Document* nd = Document::fromState(d->snapshots()[1].state, "copy", nullptr);
+        CHECK(nd->layerCount() == 3 && nd->size() == QSize(40, 30));
+        delete nd;
+        d->clearHistory();
+        CHECK(d->history().size() == 1);
+        Preferences::instance()->set(saved);
+        delete d;
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

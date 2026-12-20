@@ -43,6 +43,8 @@
         <file>icons/folder.svg</file>
         <file>icons/layer-new.svg</file>
         <file>icons/trash.svg</file>
+        <file>icons/camera.svg</file>
+        <file>icons/doc-from-state.svg</file>
         <file>icons/duplicate.svg</file>
         <file>icons/lock.svg</file>
         <file>icons/home.svg</file>

@@ -25,6 +25,10 @@ struct Prefs {
     int tabletDriver = 0;           // 0 Windows Ink, 1 Wintab (older tablet drivers); needs a restart
     // History & cache / performance
     int historyStates = 50;
+    bool historyFirstSnapshot = true;   // History Options: snapshot of the opened document
+    bool historySnapshotOnSave = false;
+    bool historyNonLinear = false;
+    bool historyNewSnapshotDialog = false; // ask for a name when the camera button is clicked
     int memoryPercent = 70;         // of installed RAM the app may use
     int cacheLevels = 4;
     int cacheTileKB = 1024;         // 128 .. 1024

@@ -37,7 +37,7 @@ qint64 Preferences::installedMemoryMB()
 
 #define PEP_PREFS(X)                                                                                                   \
     X(interpolation) X(showHomeOnLaunch) X(zoomWithWheel) X(zoomToClicked) X(beepWhenDone) X(resizeOnPaste) X(theme)   \
-    X(uiScale) X(showToolTips) X(showTransformValues) X(useShiftForToolSwitch) X(overscroll) X(historyStates)         \
+    X(uiScale) X(showToolTips) X(showTransformValues) X(useShiftForToolSwitch) X(overscroll) X(historyStates) X(historyFirstSnapshot) X(historySnapshotOnSave) X(historyNonLinear) X(historyNewSnapshotDialog)         \
     X(memoryPercent) X(cacheLevels) X(cacheTileKB) X(useGpu) X(gpuDrawingMode) X(gpuAntialiasGuides) X(multithreadedCompositing) X(scratchDisks) X(lowerCaseExtension)                     \
     X(maximizeCompatibility) X(recentFiles) X(saveInBackground) X(autoSaveMinutes) X(paintCursor) X(crosshairInBrush)  \
     X(otherCursor) X(checkerSize) X(checkerColors) X(rulerUnits) X(typeUnits) X(guideColor) X(guideStyle) X(gridColor) \

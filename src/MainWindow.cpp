@@ -392,6 +392,10 @@ void MainWindow::createDocks()
     m_navigator = new NavigatorPanel(this);
     m_info = new InfoPanel(this);
     m_history = new HistoryPanel(this);
+    connect(m_history, &HistoryPanel::newDocumentRequested, this, [this](Document* doc) {
+        if (doc)
+            addDocument(doc, true);
+    });
     m_layers = new LayersPanel(this);
     m_colorDock = makeDock("Color", "ColorDock", m_colorPanel);
     m_navigatorDock = makeDock("Navigator", "NavigatorDock", m_navigator);

@@ -898,6 +898,16 @@ void PanelArea::groupMenu(const Addr& a, const QPoint& globalPos)
     const QString current = g->panels.value(g->current);
     const QStringList all = g->panels;
     QMenu menu;
+    // Panels can add their own commands (a public slot fillPanelMenu(QMenu*)).
+    if (QWidget* w = content(current)) {
+        QObject* target = w;
+        if (w->metaObject()->indexOfMethod("fillPanelMenu(QMenu*)") < 0)
+            for (QWidget* c : w->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
+                if (c->metaObject()->indexOfMethod("fillPanelMenu(QMenu*)") >= 0)
+                    target = c;
+        if (target->metaObject()->indexOfMethod("fillPanelMenu(QMenu*)") >= 0)
+            QMetaObject::invokeMethod(target, "fillPanelMenu", Qt::DirectConnection, Q_ARG(QMenu*, &menu));
+    }
     menu.addAction("Close", [this, current] { closePanel(current); });
     menu.addAction("Close Tab Group", [this, all] {
         for (const QString& n : all)

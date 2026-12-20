@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <QColorSpace>
 #include <QFileInfo>
+#include <QTime>
 #include <QImageReader>
 #include <QImageWriter>
 #include <QPainter>
@@ -196,6 +197,8 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
     if (ok && !asCopy) {
         m_filePath = QFileInfo(path).absoluteFilePath();
         setModified(false);
+        if (Preferences::get().historySnapshotOnSave)
+            newSnapshot(QTime::currentTime().toString("h:mm:ss AP"));
     }
     return ok;
 }
@@ -906,6 +909,17 @@ void Document::resetHistory(const QString& firstStateName)
     m_history.push_back(captureState(firstStateName));
     m_historyIndex = 0;
     m_historySource = 0;
+    m_snapshots.clear();
+    m_activeSnapshot = -1;
+    m_sourceSnapshot = -1;
+    if (Preferences::get().historyFirstSnapshot) {
+        // Like the reference app: a snapshot of the document as it was opened, named after it.
+        QString n = displayName();
+        if (n.isEmpty())
+            n = "Snapshot 1";
+        m_snapshots.push_back({n, m_history.front()});
+        m_sourceSnapshot = 0;
+    }
     emit historyChanged();
 }
 
@@ -915,7 +929,23 @@ void Document::pushHistory(const QString& name)
         resetHistory(name);
         return;
     }
-    m_history.resize(size_t(m_historyIndex + 1)); // drop redo steps
+    const bool nonLinear = Preferences::get().historyNonLinear;
+    if (m_activeSnapshot >= 0 && !nonLinear) {
+        // Working from a snapshot: the old steps no longer lead here, so start a new list from it.
+        HistoryEntry base = m_snapshots[size_t(m_activeSnapshot)].state;
+        base.name = m_snapshots[size_t(m_activeSnapshot)].name;
+        m_history.clear();
+        m_history.push_back(base);
+        m_historySource = 0;
+    } else if (m_activeSnapshot >= 0) {
+        HistoryEntry base = m_snapshots[size_t(m_activeSnapshot)].state;
+        base.name = m_snapshots[size_t(m_activeSnapshot)].name;
+        m_history.push_back(base);
+    } else if (!nonLinear) {
+        m_history.resize(size_t(m_historyIndex + 1)); // drop redo steps
+    }
+    // Non-linear history keeps the later steps: the new step is simply added at the end.
+    m_activeSnapshot = -1;
     m_history.push_back(captureState(name));
     // Keep the first state (so the document can always be reverted) plus the most recent steps.
     while (int(m_history.size()) > historyLimit() + 1) {
@@ -931,6 +961,7 @@ void Document::pushHistory(const QString& name)
 
 void Document::setHistorySource(int index)
 {
+    m_sourceSnapshot = -1;
     m_historySource = std::clamp(index, 0, int(m_history.size()) - 1);
     emit historyChanged();
 }
@@ -949,6 +980,8 @@ static const Layer* findLayerById(const Layer* l, quint64 id)
 
 const Layer* Document::historySourceLayer(quint64 id) const
 {
+    if (m_sourceSnapshot >= 0 && m_sourceSnapshot < int(m_snapshots.size()))
+        return findLayerById(m_snapshots[size_t(m_sourceSnapshot)].state.root.get(), id);
     if (m_historySource < 0 || m_historySource >= int(m_history.size()))
         return nullptr;
     return findLayerById(m_history[size_t(m_historySource)].root.get(), id);
@@ -956,6 +989,10 @@ const Layer* Document::historySourceLayer(quint64 id) const
 
 void Document::undo()
 {
+    if (m_activeSnapshot >= 0) { // back from a snapshot to the step that was current
+        jumpToHistory(m_historyIndex);
+        return;
+    }
     if (canUndo())
         jumpToHistory(m_historyIndex - 1);
 }
@@ -968,11 +1005,147 @@ void Document::redo()
 
 void Document::jumpToHistory(int index)
 {
-    if (index < 0 || index >= int(m_history.size()) || index == m_historyIndex)
+    if (index < 0 || index >= int(m_history.size()) || (index == m_historyIndex && m_activeSnapshot < 0))
         return;
     m_historyIndex = index;
+    m_activeSnapshot = -1;
     restoreState(m_history[size_t(index)]);
     emit historyChanged();
+}
+
+Document* Document::fromState(const HistoryEntry& e, const QString& name, QObject* parent)
+{
+    auto* d = new Document(e.size, parent);
+    d->m_root = e.root->shallowClone();
+    d->m_dpi = e.dpi;
+    if (e.selection.size() == e.size)
+        d->m_selection = e.selection;
+    d->m_active = layerAtPath(d->m_root.get(), e.activePath);
+    if (!d->m_active && !d->m_root->children.empty())
+        d->m_active = d->m_root->children.back().get();
+    d->setUntitledName(name);
+    d->refresh();
+    d->setModified(true);
+    return d;
+}
+
+QString Document::nextSnapshotName() const
+{
+    for (int n = 1;; ++n) {
+        const QString name = QString("Snapshot %1").arg(n);
+        bool used = false;
+        for (const auto& s : m_snapshots)
+            used = used || s.name == name;
+        if (!used)
+            return name;
+    }
+}
+
+int Document::newSnapshot(const QString& name, int fromStep, bool mergedOnly)
+{
+    HistoryEntry e;
+    if (fromStep >= 0 && fromStep < int(m_history.size()))
+        e = m_history[size_t(fromStep)];
+    else
+        e = captureState(name);
+    if (mergedOnly) {
+        // Merged Layers: one layer holding what you see.
+        const QImage flat = Compositor::render(*e.root, e.size);
+        LayerPtr root = e.root->shallowClone();
+        while (!root->children.empty())
+            root->takeChild(root->children.back().get());
+        root->addChild(Layer::createPixelLayer("Merged", flat));
+        e.root = root;
+        e.activePath = {0};
+    }
+    e.name = name;
+    m_snapshots.push_back({name.isEmpty() ? nextSnapshotName() : name, e});
+    emit historyChanged();
+    return int(m_snapshots.size()) - 1;
+}
+
+void Document::restoreSnapshot(int index)
+{
+    if (index < 0 || index >= int(m_snapshots.size()))
+        return;
+    m_activeSnapshot = index;
+    restoreState(m_snapshots[size_t(index)].state);
+    emit historyChanged();
+}
+
+void Document::deleteSnapshot(int index)
+{
+    if (index < 0 || index >= int(m_snapshots.size()))
+        return;
+    m_snapshots.erase(m_snapshots.begin() + index);
+    if (m_activeSnapshot == index)
+        m_activeSnapshot = -1;
+    else if (m_activeSnapshot > index)
+        --m_activeSnapshot;
+    if (m_sourceSnapshot == index)
+        m_sourceSnapshot = -1;
+    else if (m_sourceSnapshot > index)
+        --m_sourceSnapshot;
+    emit historyChanged();
+}
+
+void Document::renameSnapshot(int index, const QString& name)
+{
+    if (index < 0 || index >= int(m_snapshots.size()) || name.trimmed().isEmpty())
+        return;
+    m_snapshots[size_t(index)].name = name.trimmed();
+    emit historyChanged();
+}
+
+void Document::setHistorySourceSnapshot(int index)
+{
+    m_sourceSnapshot = (index >= 0 && index < int(m_snapshots.size())) ? index : -1;
+    emit historyChanged();
+}
+
+void Document::deleteHistoryStep(int index)
+{
+    if (index <= 0 || index >= int(m_history.size()))
+        return; // the first state stays
+    const bool nonLinear = Preferences::get().historyNonLinear;
+    const bool currentGone = nonLinear ? index == m_historyIndex : index <= m_historyIndex;
+    if (nonLinear)
+        m_history.erase(m_history.begin() + index);
+    else
+        m_history.resize(size_t(index));
+    if (m_historySource >= int(m_history.size()) || (nonLinear && m_historySource == index))
+        m_historySource = 0;
+    else if (nonLinear && m_historySource > index)
+        --m_historySource;
+    if (currentGone) {
+        m_historyIndex = std::min(index - 1, int(m_history.size()) - 1);
+        if (m_activeSnapshot < 0)
+            restoreState(m_history[size_t(m_historyIndex)]);
+    } else if (m_historyIndex > index) {
+        --m_historyIndex;
+    }
+    emit historyChanged();
+}
+
+void Document::clearHistory()
+{
+    HistoryEntry cur = captureState(m_activeSnapshot >= 0 ? m_snapshots[size_t(m_activeSnapshot)].name
+                                                          : m_history[size_t(m_historyIndex)].name);
+    m_history.clear();
+    m_history.push_back(cur);
+    m_historyIndex = 0;
+    m_historySource = 0;
+    m_activeSnapshot = -1;
+    emit historyChanged();
+}
+
+const Document::HistoryEntry* Document::stateAt(int step, int snapshot) const
+{
+    if (snapshot >= 0 && snapshot < int(m_snapshots.size()))
+        return &m_snapshots[size_t(snapshot)].state;
+    if (step >= 0 && step < int(m_history.size()))
+        return &m_history[size_t(step)];
+    return nullptr;
 }
 
 // ------------------------------------------------------------------ multiple selected layers
