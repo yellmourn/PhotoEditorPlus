@@ -304,6 +304,7 @@ private:
     void createExportMenu(QMenu* file);
     void createPrintMenu(QMenu* file);
     void quickExport();
+    void exportAs();
     void importVideo();
     void renderVideo();
     void saveForWeb();

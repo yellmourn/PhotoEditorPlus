@@ -13,6 +13,11 @@
 #include "LayerComps.h"
 #include "dialogs/SaveForWebDialog.h"
 
+#include <QBuffer>
+#include <QHeaderView>
+#include <QLabel>
+#include <QTableWidget>
+#include <QTimer>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -224,7 +229,7 @@ void MainWindow::createExportMenu(QMenu* file)
     auto doc = [this](QAction* a) { m_docActions << a; return a; };
     QMenu* exp = file->addMenu("Expor&t");
     doc(exp->addAction("Quick Export as PNG", QKeySequence("Shift+Ctrl+'"), this, [this] { quickExport(); }));
-    doc(exp->addAction("&Export As…", QKeySequence("Alt+Shift+Ctrl+W"), this, [this] { saveDocumentAs(currentView(), true); }));
+    doc(exp->addAction("&Export As…", QKeySequence("Alt+Shift+Ctrl+W"), this, [this] { exportAs(); }));
     exp->addSeparator();
     doc(exp->addAction("Artboards to Files…", this, [this] { exportToFiles(0); }));
     doc(exp->addAction("Layer Comps to Files…", this, [this] { exportToFiles(1); }));
@@ -238,6 +243,231 @@ void MainWindow::createPrintMenu(QMenu* file)
 {
     m_docActions << file->addAction("&Print…", QKeySequence("Ctrl+P"), this, [this] { printDocument(false); });
     m_docActions << file->addAction("Print One Cop&y", QKeySequence("Alt+Shift+Ctrl+P"), this, [this] { printDocument(true); });
+}
+
+// File > Export > Export As: format, quality, size, and several scales at once (e.g. 1x and @2x).
+void MainWindow::exportAs()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    const QImage full = d->image().copy();
+    QSettings st;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Export As");
+    dlg.resize(820, 520);
+    auto* preview = new QLabel(&dlg);
+    preview->setAlignment(Qt::AlignCenter);
+    preview->setMinimumSize(360, 360);
+    preview->setStyleSheet("background: #1e1e1e; border: 1px solid #3a3a3a;");
+    auto* info = new QLabel(&dlg);
+    info->setStyleSheet("color: #9a9a9a;");
+
+    auto* format = new QComboBox(&dlg);
+    QStringList formats = {"PNG", "JPG", "GIF"};
+    const auto supported = QImageWriter::supportedImageFormats();
+    if (supported.contains("webp"))
+        formats << "WEBP";
+    if (supported.contains("tiff"))
+        formats << "TIFF";
+    format->addItems(formats);
+    format->setCurrentText(st.value("exportAs/format", "PNG").toString());
+    auto* quality = new QSpinBox(&dlg);
+    quality->setRange(1, 100);
+    quality->setSuffix(" %");
+    quality->setValue(st.value("exportAs/quality", 85).toInt());
+    auto* transparency = new QCheckBox("Transparency", &dlg);
+    transparency->setChecked(st.value("exportAs/transparency", true).toBool());
+    auto* scale = new QSpinBox(&dlg);
+    scale->setRange(1, 1000);
+    scale->setSuffix(" %");
+    scale->setValue(100);
+    auto* width = new QSpinBox(&dlg);
+    width->setRange(1, 100000);
+    width->setSuffix(" px");
+    width->setValue(full.width());
+    auto* height = new QSpinBox(&dlg);
+    height->setRange(1, 100000);
+    height->setSuffix(" px");
+    height->setValue(full.height());
+    auto* resample = new QComboBox(&dlg);
+    resample->addItems({"Bicubic (smooth)", "Nearest Neighbour (hard edges)"});
+
+    // Scale All: one row per extra file.
+    auto* scales = new QTableWidget(0, 2, &dlg);
+    scales->setHorizontalHeaderLabels({"Size", "Suffix"});
+    scales->horizontalHeader()->setStretchLastSection(true);
+    scales->verticalHeader()->hide();
+    scales->setMinimumHeight(120);
+    auto addRow = [scales](double factor, const QString& suffix) {
+        const int r = scales->rowCount();
+        scales->insertRow(r);
+        auto* box = new QComboBox(scales);
+        for (const char* f : {"0.5x", "0.75x", "1x", "1.5x", "2x", "3x", "4x"})
+            box->addItem(f, QString(f).chopped(1).toDouble());
+        box->setEditable(true);
+        const int idx = box->findData(factor);
+        if (idx >= 0)
+            box->setCurrentIndex(idx);
+        else
+            box->setEditText(QString::number(factor) + "x");
+        scales->setCellWidget(r, 0, box);
+        scales->setItem(r, 1, new QTableWidgetItem(suffix));
+    };
+    const QStringList saved = st.value("exportAs/scales").toStringList();
+    if (saved.isEmpty()) {
+        addRow(1.0, "");
+    } else {
+        for (const QString& e : saved) {
+            const QStringList parts = e.split('|');
+            addRow(parts.value(0).toDouble(), parts.value(1));
+        }
+    }
+    auto* plus = new QPushButton("+ Add Scale", &dlg);
+    auto* minus = new QPushButton("Remove", &dlg);
+    QObject::connect(plus, &QPushButton::clicked, &dlg, [scales, addRow] {
+        const double next = scales->rowCount() + 1.0;
+        addRow(next, QString("@%1x").arg(next));
+    });
+    QObject::connect(minus, &QPushButton::clicked, &dlg, [scales] {
+        if (scales->rowCount() > 1)
+            scales->removeRow(scales->currentRow() >= 0 ? scales->currentRow() : scales->rowCount() - 1);
+    });
+
+    auto* form = new QFormLayout;
+    form->addRow("Format:", format);
+    form->addRow("Quality:", quality);
+    form->addRow("", transparency);
+    form->addRow("Scale:", scale);
+    form->addRow("Width:", width);
+    form->addRow("Height:", height);
+    form->addRow("Resample:", resample);
+    auto* right = new QVBoxLayout;
+    right->addLayout(form);
+    right->addWidget(new QLabel("Scale All (one file each):", &dlg));
+    right->addWidget(scales, 1);
+    auto* rowButtons = new QHBoxLayout;
+    rowButtons->addWidget(plus);
+    rowButtons->addWidget(minus);
+    rowButtons->addStretch();
+    right->addLayout(rowButtons);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dlg);
+    QPushButton* exportBtn = buttons->addButton("Export", QDialogButtonBox::AcceptRole);
+    exportBtn->setDefault(true);
+    right->addWidget(buttons);
+    auto* left = new QVBoxLayout;
+    left->addWidget(preview, 1);
+    left->addWidget(info);
+    auto* lay = new QHBoxLayout(&dlg);
+    lay->addLayout(left, 3);
+    lay->addLayout(right, 2);
+
+    auto sizedImage = [=](double factor) {
+        const QSize s(std::max(1, int(std::lround(width->value() * factor))), std::max(1, int(std::lround(height->value() * factor))));
+        QImage img = s == full.size() ? full : full.scaled(s, Qt::IgnoreAspectRatio,
+                                                           resample->currentIndex() == 0 ? Qt::SmoothTransformation : Qt::FastTransformation);
+        if (!transparency->isChecked() || format->currentText() == "JPG") {
+            QImage flat(img.size(), QImage::Format_ARGB32_Premultiplied);
+            flat.fill(Qt::white);
+            QPainter p(&flat);
+            p.drawImage(0, 0, img);
+            p.end();
+            img = flat;
+        }
+        return img;
+    };
+    auto refresh = [=] {
+        const QString fmt = format->currentText();
+        quality->setEnabled(fmt == "JPG" || fmt == "WEBP");
+        transparency->setEnabled(fmt != "JPG");
+        const QImage img = sizedImage(1.0);
+        // Estimated size: encode the 1x file in memory.
+        QByteArray bytes;
+        QBuffer buf(&bytes);
+        buf.open(QIODevice::WriteOnly);
+        QImageWriter w(&buf, fmt == "JPG" ? "jpg" : fmt.toLower().toLatin1());
+        w.setQuality(quality->value());
+        w.write(fmt == "JPG" ? img.convertToFormat(QImage::Format_RGB32) : img);
+        info->setText(QString("%1 x %2 px   about %3 KB").arg(img.width()).arg(img.height())
+                          .arg(std::max<qint64>(1, bytes.size() / 1024)));
+        const QPixmap pm = QPixmap::fromImage(img);
+        preview->setPixmap(pm.scaled(preview->size() - QSize(8, 8), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    };
+    bool linking = false;
+    QObject::connect(scale, &QSpinBox::valueChanged, &dlg, [=, &linking](int pct) {
+        if (linking)
+            return;
+        linking = true;
+        width->setValue(std::max(1, int(std::lround(full.width() * pct / 100.0))));
+        height->setValue(std::max(1, int(std::lround(full.height() * pct / 100.0))));
+        linking = false;
+        refresh();
+    });
+    QObject::connect(width, &QSpinBox::valueChanged, &dlg, [=, &linking](int w) {
+        if (linking)
+            return;
+        linking = true;
+        height->setValue(std::max(1, int(std::lround(double(w) * full.height() / full.width()))));
+        scale->setValue(std::max(1, int(std::lround(100.0 * w / full.width()))));
+        linking = false;
+        refresh();
+    });
+    QObject::connect(height, &QSpinBox::valueChanged, &dlg, [=, &linking](int h) {
+        if (linking)
+            return;
+        linking = true;
+        width->setValue(std::max(1, int(std::lround(double(h) * full.width() / full.height()))));
+        scale->setValue(std::max(1, int(std::lround(100.0 * h / full.height()))));
+        linking = false;
+        refresh();
+    });
+    QObject::connect(format, &QComboBox::currentTextChanged, &dlg, refresh);
+    QObject::connect(quality, &QSpinBox::valueChanged, &dlg, refresh);
+    QObject::connect(transparency, &QCheckBox::toggled, &dlg, refresh);
+    QObject::connect(resample, &QComboBox::currentIndexChanged, &dlg, refresh);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QTimer::singleShot(0, &dlg, refresh);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+
+    const QString fmt = format->currentText();
+    const QString ext = fmt == "JPG" ? "jpg" : fmt == "TIFF" ? "tif" : fmt.toLower();
+    st.setValue("exportAs/format", fmt);
+    st.setValue("exportAs/quality", quality->value());
+    st.setValue("exportAs/transparency", transparency->isChecked());
+    std::vector<std::pair<double, QString>> rows;
+    QStringList keep;
+    for (int r = 0; r < scales->rowCount(); ++r) {
+        auto* box = static_cast<QComboBox*>(scales->cellWidget(r, 0));
+        QString t = box->currentText().trimmed();
+        if (t.endsWith('x'))
+            t.chop(1);
+        const double f = std::clamp(t.toDouble(), 0.01, 20.0);
+        const QString suffix = scales->item(r, 1) ? scales->item(r, 1)->text().trimmed() : QString();
+        rows.push_back({f, suffix});
+        keep << QString("%1|%2").arg(f).arg(suffix);
+    }
+    st.setValue("exportAs/scales", keep);
+    const QString base = QFileDialog::getSaveFileName(this, "Export As", QDir(docDir(d)).filePath(docBase(d) + "." + ext),
+                                                      fmt + " (*." + ext + ")");
+    if (base.isEmpty())
+        return;
+    const QFileInfo fi(base);
+    int written = 0;
+    for (const auto& [factor, suffix] : rows) {
+        const QString path = fi.absoluteDir().filePath(fi.completeBaseName() + suffix + "." + ext);
+        QString why;
+        if (!writeImage(sizedImage(factor), path, quality->value(), d->dpi() * factor, &why)) {
+            QMessageBox::warning(this, "Export As", "Couldn't export " + QFileInfo(path).fileName() + ": " + why);
+            return;
+        }
+        ++written;
+    }
+    statusBar()->showMessage(QString("Exported %1 file(s) to %2").arg(written).arg(QDir::toNativeSeparators(fi.absolutePath())), 6000);
 }
 
 void MainWindow::quickExport()
