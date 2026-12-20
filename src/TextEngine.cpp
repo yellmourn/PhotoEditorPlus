@@ -1,4 +1,7 @@
 #include "TextEngine.h"
+#include <QLocale>
+#include <QDateTime>
+#include <QTextList>
 #include "PsdDescriptor.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -147,7 +150,7 @@ bool ParaStyle::operator==(const ParaStyle& o) const
 {
     return align == o.align && indentLeft == o.indentLeft && indentRight == o.indentRight &&
            indentFirst == o.indentFirst && spaceBefore == o.spaceBefore && spaceAfter == o.spaceAfter &&
-           hyphenate == o.hyphenate;
+           hyphenate == o.hyphenate && list == o.list;
 }
 
 QJsonObject ParaStyle::toJson() const
@@ -160,6 +163,8 @@ QJsonObject ParaStyle::toJson() const
     o["before"] = spaceBefore;
     o["after"] = spaceAfter;
     o["hyphenate"] = hyphenate;
+    if (list)
+        o["list"] = list;
     return o;
 }
 
@@ -173,6 +178,7 @@ ParaStyle ParaStyle::fromJson(const QJsonObject& o)
     p.spaceBefore = o["before"].toDouble();
     p.spaceAfter = o["after"].toDouble();
     p.hyphenate = o["hyphenate"].toBool();
+    p.list = std::clamp(o["list"].toInt(0), 0, 2);
     return p;
 }
 
@@ -186,6 +192,7 @@ void applyParaField(ParaStyle& s, ParaField f, const QVariant& v)
     case ParaField::SpaceBefore: s.spaceBefore = v.toDouble(); break;
     case ParaField::SpaceAfter: s.spaceAfter = v.toDouble(); break;
     case ParaField::Hyphenate: s.hyphenate = v.toBool(); break;
+    case ParaField::List: s.list = std::clamp(v.toInt(), 0, 2); break;
     }
 }
 
@@ -685,6 +692,14 @@ void TextLayout::layoutHorizontal()
 
     QTextCursor c(m_doc.get());
     const int nParas = m_data.paragraphCount();
+    QTextList* listForBlock = nullptr;
+    {
+        // List markers sit in an indent about twice the type size.
+        double sz = 12;
+        if (!m_data.runs.empty())
+            sz = m_data.runs.front().style.size;
+        m_doc->setIndentWidth(dev(pointsToPixels(std::max(4.0, sz * 1.8))));
+    }
     for (int p = 0; p < nParas; ++p) {
         const auto [start, end] = m_data.paragraphRange(p);
         const ParaStyle& ps = m_data.para(p);
@@ -714,6 +729,20 @@ void TextLayout::layoutHorizontal()
             c.setBlockCharFormat(first);
         } else {
             c.insertBlock(bf, first);
+        }
+        // Lists: neighbouring paragraphs of the same kind share one list (so numbers count up).
+        if (ps.list > 0 && !m_data.vertical) {
+            const bool cont = p > 0 && m_data.para(p - 1).list == ps.list && listForBlock;
+            if (cont) {
+                listForBlock->add(c.block());
+            } else {
+                QTextListFormat lf;
+                lf.setStyle(ps.list == 1 ? QTextListFormat::ListDisc : QTextListFormat::ListDecimal);
+                lf.setIndent(1);
+                listForBlock = c.createList(lf);
+            }
+        } else {
+            listForBlock = nullptr;
         }
         // Insert the paragraph's text run by run.
         int acc = 0;
@@ -1124,6 +1153,65 @@ void TextLayout::paint(QPainter& p) const
 // ================================================================ rendering
 
 namespace TextEngine {
+
+QStringList dynamicCodes()
+{
+    return {"{date}", "{time}", "{file}", "{width}", "{height}", "{dpi}"};
+}
+
+bool hasDynamic(const TextData& data)
+{
+    for (const QString& code : dynamicCodes())
+        if (data.text.contains(code))
+            return true;
+    return false;
+}
+
+TextData expandDynamic(const TextData& data, const DynamicContext& ctx)
+{
+    if (!hasDynamic(data))
+        return data;
+    const QDateTime now = QDateTime::currentDateTime();
+    auto value = [&](const QString& code) -> QString {
+        if (code == "{date}") return QLocale().toString(now.date(), QLocale::ShortFormat);
+        if (code == "{time}") return QLocale().toString(now.time(), QLocale::ShortFormat);
+        if (code == "{file}") return ctx.fileName.isEmpty() ? QStringLiteral("Untitled") : ctx.fileName;
+        if (code == "{width}") return QString::number(ctx.width);
+        if (code == "{height}") return QString::number(ctx.height);
+        if (code == "{dpi}") return QString::number(ctx.dpi, 'g', 4);
+        return code;
+    };
+    // Rebuild the text and the style run lengths around each code.
+    TextData out = data;
+    out.text.clear();
+    out.runs.clear();
+    const QStringList codes = dynamicCodes();
+    int pos = 0;
+    for (const StyleRun& r : data.runs) {
+        const QString part = data.text.mid(pos, r.length);
+        pos += r.length;
+        QString expanded;
+        int i = 0;
+        while (i < part.size()) {
+            bool matched = false;
+            if (part[i] == '{') {
+                for (const QString& code : codes) {
+                    if (part.mid(i, code.size()) == code) {
+                        expanded += value(code);
+                        i += int(code.size());
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if (!matched)
+                expanded += part[i++];
+        }
+        out.text += expanded;
+        out.runs.push_back({int(expanded.size()), r.style});
+    }
+    return out;
+}
 
 QImage makeDevice(const QSize& size, double dpi)
 {

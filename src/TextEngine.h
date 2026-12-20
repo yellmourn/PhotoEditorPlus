@@ -69,13 +69,14 @@ struct ParaStyle {
     int align = 0;   // 0 left, 1 center, 2 right, 3 justify last left, 4 last centered, 5 last right, 6 justify all
     double indentLeft = 0, indentRight = 0, indentFirst = 0, spaceBefore = 0, spaceAfter = 0; // points
     bool hyphenate = false;
+    int list = 0;    // 0 none, 1 bullets, 2 numbers (1. 2. 3. across neighbouring numbered paragraphs)
 
     bool operator==(const ParaStyle& o) const;
     QJsonObject toJson() const;
     static ParaStyle fromJson(const QJsonObject& o);
 };
 
-enum class ParaField { Align, IndentLeft, IndentRight, IndentFirst, SpaceBefore, SpaceAfter, Hyphenate };
+enum class ParaField { Align, IndentLeft, IndentRight, IndentFirst, SpaceBefore, SpaceAfter, Hyphenate, List };
 void applyParaField(ParaStyle& s, ParaField f, const QVariant& v);
 
 // Warp Text dialog.
@@ -203,6 +204,16 @@ struct TextRaster {
 };
 
 namespace TextEngine {
+// Dynamic text: {date}, {time}, {file}, {width}, {height}, {dpi} in type layers are replaced with the
+// document's values when the layer is drawn (the layer keeps the codes, so they stay up to date).
+struct DynamicContext {
+    QString fileName;
+    int width = 0, height = 0;
+    double dpi = 72;
+};
+bool hasDynamic(const TextData& data);
+TextData expandDynamic(const TextData& data, const DynamicContext& ctx);
+QStringList dynamicCodes(); // the codes, for the Type menu
 // Renders the text (with its transform and warp) into document pixels.
 TextRaster rasterize(const TextData& data, double dpi);
 // Renders the text into a selection-shaped mask (Type Mask tools).

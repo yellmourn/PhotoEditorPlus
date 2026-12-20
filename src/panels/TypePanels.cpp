@@ -1,6 +1,7 @@
 #include "panels/TypePanels.h"
 
 #include "dialogs/ColorPickerDialog.h"
+#include "dialogs/FontBrowserDialog.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -151,7 +152,21 @@ CharacterPanel::CharacterPanel(QWidget* parent) : QWidget(parent)
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(6);
     grid->setVerticalSpacing(5);
-    grid->addWidget(m_family, 0, 0, 1, 4);
+    {
+        auto* row = new QHBoxLayout;
+        row->setSpacing(2);
+        row->addWidget(m_family, 1);
+        m_browse = new QToolButton(this);
+        m_browse->setText(QString::fromUtf8("\u2026"));
+        m_browse->setToolTip("Font Browser: see every font, search, and keep favourites");
+        connect(m_browse, &QToolButton::clicked, this, [this] {
+            const QString f = FontBrowserDialog::pick(m_family->currentFont().family(), this);
+            if (!f.isEmpty())
+                m_family->setCurrentFont(QFont(f));
+        });
+        row->addWidget(m_browse);
+        grid->addLayout(row, 0, 0, 1, 4);
+    }
     grid->addWidget(m_style, 1, 0, 1, 4);
     grid->addWidget(label("Size", "Font size", this), 2, 0);
     grid->addWidget(m_size, 2, 1);
@@ -434,6 +449,9 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     m_before = spin(this, 0, 1296, " pt");
     m_after = spin(this, 0, 1296, " pt");
     m_hyphenate = new QCheckBox("Hyphenate", this);
+    m_list = new QComboBox(this);
+    m_list->addItems({"No List", QString::fromUtf8("\u2022 Bullets"), "1. Numbers"});
+    m_list->setToolTip("Bulleted or numbered list");
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(6);
     grid->setVerticalSpacing(5);
@@ -448,7 +466,8 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     grid->addWidget(m_before, 3, 1);
     grid->addWidget(label("Space after", "Add space after paragraph", this), 3, 2);
     grid->addWidget(m_after, 3, 3);
-    grid->addWidget(m_hyphenate, 4, 0, 1, 4);
+    grid->addWidget(m_hyphenate, 4, 0, 1, 2);
+    grid->addWidget(m_list, 4, 2, 1, 2);
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(8, 8, 8, 8);
     lay->addLayout(grid);
@@ -463,6 +482,7 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
         connect(box, &QDoubleSpinBox::valueChanged, this, [this, f](double v) { emit paraEdited(int(f), v); });
     }
     connect(m_hyphenate, &QCheckBox::toggled, this, [this](bool on) { emit paraEdited(int(ParaField::Hyphenate), on); });
+    connect(m_list, &QComboBox::currentIndexChanged, this, [this](int i) { emit paraEdited(int(ParaField::List), i); });
     setState(ParaStyle());
 }
 
@@ -479,4 +499,6 @@ void ParagraphPanel::setState(const ParaStyle& s)
     }
     QSignalBlocker b(m_hyphenate);
     m_hyphenate->setChecked(s.hyphenate);
+    QSignalBlocker lb(m_list);
+    m_list->setCurrentIndex(std::clamp(s.list, 0, 2));
 }

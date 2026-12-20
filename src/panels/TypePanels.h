@@ -48,6 +48,7 @@ private:
     QToolButton* m_ot[9];
     QComboBox* m_ss;
     QToolButton* m_axesBtn;
+    QToolButton* m_browse;
     QComboBox* m_aa;
     CharStyle m_state;
     void showAxesPopup();
@@ -72,4 +73,5 @@ private:
     QDoubleSpinBox* m_before;
     QDoubleSpinBox* m_after;
     QCheckBox* m_hyphenate;
+    QComboBox* m_list;
 };

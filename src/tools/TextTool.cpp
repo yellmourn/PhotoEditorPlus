@@ -1,4 +1,5 @@
 #include "tools/TextTool.h"
+#include <QFileInfo>
 
 #include "CanvasView.h"
 #include "Document.h"
@@ -76,7 +77,14 @@ TextData TextTool::currentData(const Layer* l)
 void TextTool::renderInto(Document* doc, Layer* l, TextData& data)
 {
     const QRect before = l->bounds();
-    TextRaster r = TextEngine::rasterize(data, doc->dpi());
+    TextEngine::DynamicContext ctx;
+    ctx.fileName = QFileInfo(doc->filePath()).fileName();
+    if (ctx.fileName.isEmpty())
+        ctx.fileName = doc->displayName();
+    ctx.width = doc->width();
+    ctx.height = doc->height();
+    ctx.dpi = doc->dpi();
+    TextRaster r = TextEngine::rasterize(TextEngine::expandDynamic(data, ctx), doc->dpi());
     if (r.image.isNull()) {
         r.image = QImage(1, 1, QImage::Format_ARGB32_Premultiplied);
         r.image.fill(Qt::transparent);

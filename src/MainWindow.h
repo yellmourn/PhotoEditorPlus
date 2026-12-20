@@ -152,6 +152,7 @@ private:
     void setTypeOrientation(bool vertical);
     void convertTypeKind();
     void warpText();
+    void updateDynamicText(); // Type > Insert Dynamic Text > Update All
     void rasterizeType();
     void refreshTypeUi();
     void createTypeMenu(class QMenuBar* mb);

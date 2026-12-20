@@ -1,5 +1,6 @@
 // Type (text) commands of the main window: options bar, Character/Paragraph panels and the Type menu.
 #include "MainWindow.h"
+#include "dialogs/FontBrowserDialog.h"
 #include "DocArea.h"
 
 #include "CanvasView.h"
@@ -268,7 +269,55 @@ void MainWindow::createTypeMenu(QMenuBar* mb)
             d.pathStart = d.path.length() - d.pathStart;
         }, "Flip Type on Path");
     });
+    type->addAction("Font Browser…", this, [this] {
+        const QString f = FontBrowserDialog::pick(m_settings.typeStyle.family, this);
+        if (f.isEmpty())
+            return;
+        applyTypeChar(int(CharField::Family), f);
+        refreshTypeUi();
+    });
+    QMenu* dyn = type->addMenu("Insert Dynamic Text");
+    const QStringList codes = TextEngine::dynamicCodes();
+    const QStringList labels = {"Date", "Time", "File Name", "Width (px)", "Height (px)", "Resolution"};
+    for (int i = 0; i < codes.size(); ++i) {
+        const QString code = codes[i];
+        dyn->addAction(labels.value(i) + "   " + code, this, [this, code] {
+            if (TextTool* t = editingTextTool()) {
+                t->insertText(code);
+                currentView()->setFocus();
+            } else {
+                statusBar()->showMessage("Click in text with the Type tool first, then insert " + code + ".", 4000);
+            }
+        });
+    }
+    dyn->addSeparator();
+    dyn->addAction("Update All Dynamic Text", this, [this] { updateDynamicText(); });
     type->addSeparator();
     type->addAction("Rasterize Type Layer", this, &MainWindow::rasterizeType);
     connect(type, &QMenu::aboutToShow, this, [this] { refreshTypeUi(); });
+}
+
+void MainWindow::updateDynamicText()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    int n = 0;
+    std::function<void(Layer*)> walk = [&](Layer* g) {
+        for (const auto& c : g->children) {
+            if (c->text && TextEngine::hasDynamic(*c->text)) {
+                TextData data = TextTool::currentData(c.get());
+                TextTool::renderInto(d, c.get(), data);
+                c->text = std::make_shared<TextData>(data);
+                ++n;
+            }
+            if (c->isGroup)
+                walk(c.get());
+        }
+    };
+    walk(d->root());
+    if (n)
+        d->commit("Update Dynamic Text");
+    statusBar()->showMessage(n ? QString("Updated %1 type layer(s).").arg(n) : QString("No dynamic text in this document."), 3000);
 }

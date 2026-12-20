@@ -2224,6 +2224,42 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+    // ---------------------------------------------------------- Lists and dynamic text
+    {
+        CharStyle cs;
+        cs.size = 24;
+        cs.color = Qt::black;
+        TextData plain;
+        plain.insert(0, "Apple\nPear", cs);
+        plain.transform = QTransform::fromTranslate(20, 20);
+        TextData listed = plain;
+        for (auto& p : listed.paras)
+            p.list = 2;
+        const TextRaster a = TextEngine::rasterize(plain, 72), b = TextEngine::rasterize(listed, 72);
+        // Numbers sit in an indent, so the listed text reaches further right (or starts further left).
+        CHECK(!a.image.isNull() && !b.image.isNull());
+        CHECK(b.image.width() + (a.offset.x() - b.offset.x()) > a.image.width() || b.offset.x() != a.offset.x());
+        CHECK(ParaStyle::fromJson(listed.paras[0].toJson()).list == 2);
+        if (qEnvironmentVariableIsSet("PEP_SHOW_LIST"))
+            b.image.save("/tmp/list.png");
+
+        TextData dyn;
+        CharStyle red = cs;
+        red.color = Qt::red;
+        dyn.insert(0, "Size {width}x{height}", cs);
+        TextEngine::DynamicContext ctx;
+        ctx.width = 640;
+        ctx.height = 480;
+        CHECK(TextEngine::hasDynamic(dyn));
+        const TextData e = TextEngine::expandDynamic(dyn, ctx);
+        CHECK(e.text == "Size 640x480");
+        int total = 0;
+        for (const auto& r : e.runs)
+            total += r.length;
+        CHECK(total == int(e.text.size()));
+        CHECK(dyn.text.contains("{width}")); // the layer keeps the codes
+    }
+
     // ---------------------------------------------------------- Sums in number fields
     {
         double v = 0;
