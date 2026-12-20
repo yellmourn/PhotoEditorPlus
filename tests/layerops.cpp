@@ -1942,6 +1942,34 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+
+
+    // ---------------------------------------------------------- Reference files (tests/fixtures)
+    {
+        // BC6H HDR texture: must match another decoder's output (plain 0..1 mapping for the comparison).
+        qputenv("PEP_BC6H_LINEAR", "1");
+        QString why, fmt;
+        const QImage mine = ExtraFormats::read(QString(PEP_FIXTURES) + "/bc6h_uf16.dds", &why, &fmt);
+        qunsetenv("PEP_BC6H_LINEAR");
+        const QImage expected(QString(PEP_FIXTURES) + "/bc6h_uf16_expected.png");
+        CHECK(fmt == "DDS (BC6H HDR)" && !mine.isNull() && mine.size() == expected.size());
+        int worst = 0;
+        for (int y = 0; y < std::min(mine.height(), expected.height()); ++y)
+            for (int x = 0; x < std::min(mine.width(), expected.width()); ++x) {
+                const QRgb a = mine.pixel(x, y), b = expected.pixel(x, y);
+                worst = std::max({worst, qAbs(qRed(a) - qRed(b)), qAbs(qGreen(a) - qGreen(b)), qAbs(qBlue(a) - qBlue(b))});
+            }
+        CHECK(worst <= 1);
+    }
+
+    // Developer check: PEP_DECODE_IN=<file> PEP_DECODE_OUT=<png> decodes with our own readers.
+    if (qEnvironmentVariableIsSet("PEP_DECODE_IN")) {
+        QString why, fmt;
+        const QImage img = ExtraFormats::read(qEnvironmentVariable("PEP_DECODE_IN"), &why, &fmt);
+        QTextStream(stdout) << "decoded " << fmt << " " << why << "\n";
+        CHECK(!img.isNull() && img.save(qEnvironmentVariable("PEP_DECODE_OUT")));
+    }
+
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;
 }

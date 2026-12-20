@@ -505,6 +505,220 @@ QImage ddsRaw(const Buf& d, long long off, int w, int h, int bits, uint32_t rm, 
     return toImage(w, h, px);
 }
 
+
+// ------------------------------------------------------------------ BC6H (HDR; layouts from the format description)
+
+struct Bc6Mode {
+    int code;          // mode bits (2 or 5)
+    int epBits;        // endpoint precision
+    int delta[3];      // delta bits for R, G, B
+    bool transformed;  // endpoints after the first are deltas
+    int regions;       // 1 or 2
+    const char* layout;
+};
+
+const Bc6Mode kBc6Modes[14] = {
+    {0x00, 10, {5, 5, 5}, true, 2, "gy4 by4 bz4 rw9:0 gw9:0 bw9:0 rx4:0 gz4 gy3:0 gx4:0 bz0 gz3:0 bx4:0 bz1 by3:0 ry4:0 bz2 rz4:0 bz3 d4:0"},
+    {0x01, 7, {6, 6, 6}, true, 2, "gy5 gz4 gz5 rw6:0 bz0 bz1 by4 gw6:0 by5 bz2 gy4 bw6:0 bz3 bz5 bz4 rx5:0 gy3:0 gx5:0 gz3:0 bx5:0 by3:0 ry5:0 rz5:0 d4:0"},
+    {0x02, 11, {5, 4, 4}, true, 2, "rw9:0 gw9:0 bw9:0 rx4:0 rw10 gy3:0 gx3:0 gw10 bz0 gz3:0 bx3:0 bw10 bz1 by3:0 ry4:0 bz2 rz4:0 bz3 d4:0"},
+    {0x06, 11, {4, 5, 4}, true, 2, "rw9:0 gw9:0 bw9:0 rx3:0 rw10 gz4 gy3:0 gx4:0 gw10 gz3:0 bx3:0 bw10 bz1 by3:0 ry3:0 bz0 bz2 rz3:0 gy4 bz3 d4:0"},
+    {0x0a, 11, {4, 4, 5}, true, 2, "rw9:0 gw9:0 bw9:0 rx3:0 rw10 by4 gy3:0 gx3:0 gw10 bz0 gz3:0 bx4:0 bw10 by3:0 ry3:0 bz1 bz2 rz3:0 bz4 bz3 d4:0"},
+    {0x0e, 9, {5, 5, 5}, true, 2, "rw8:0 by4 gw8:0 gy4 bw8:0 bz4 rx4:0 gz4 gy3:0 gx4:0 bz0 gz3:0 bx4:0 bz1 by3:0 ry4:0 bz2 rz4:0 bz3 d4:0"},
+    {0x12, 8, {6, 5, 5}, true, 2, "rw7:0 gz4 by4 gw7:0 bz2 gy4 bw7:0 bz3 bz4 rx5:0 gy3:0 gx4:0 bz0 gz3:0 bx4:0 bz1 by3:0 ry5:0 rz5:0 d4:0"},
+    {0x16, 8, {5, 6, 5}, true, 2, "rw7:0 bz0 by4 gw7:0 gy5 gy4 bw7:0 gz5 bz4 rx4:0 gz4 gy3:0 gx5:0 gz3:0 bx4:0 bz1 by3:0 ry4:0 bz2 rz4:0 bz3 d4:0"},
+    {0x1a, 8, {5, 5, 6}, true, 2, "rw7:0 bz1 by4 gw7:0 by5 gy4 bw7:0 bz5 bz4 rx4:0 gz4 gy3:0 gx4:0 bz0 gz3:0 bx5:0 by3:0 ry4:0 bz2 rz4:0 bz3 d4:0"},
+    {0x1e, 6, {6, 6, 6}, false, 2, "rw5:0 gz4 bz0 bz1 by4 gw5:0 gy5 by5 bz2 gy4 bw5:0 gz5 bz3 bz5 bz4 rx5:0 gy3:0 gx5:0 gz3:0 bx5:0 by3:0 ry5:0 rz5:0 d4:0"},
+    {0x03, 10, {10, 10, 10}, false, 1, "rw9:0 gw9:0 bw9:0 rx9:0 gx9:0 bx9:0"},
+    {0x07, 11, {9, 9, 9}, true, 1, "rw9:0 gw9:0 bw9:0 rx8:0 rw10 gx8:0 gw10 bx8:0 bw10"},
+    {0x0b, 12, {8, 8, 8}, true, 1, "rw9:0 gw9:0 bw9:0 rx7:0 rw11 rw10 gx7:0 gw11 gw10 bx7:0 bw11 bw10"},
+    {0x0f, 16, {4, 4, 4}, true, 1, "rw9:0 gw9:0 bw9:0 rx3:0 rw10:15 gx3:0 gw10:15 bx3:0 bw10:15"},
+};
+
+// One read step: channel (0..2 r g b, 3 = partition), endpoint (w x y z = 0..3), bit.
+struct Bc6Step {
+    uint8_t ch, ep, bit;
+};
+
+const std::vector<Bc6Step>& bc6Steps(int mode)
+{
+    static std::vector<Bc6Step> steps[14];
+    static bool built = false;
+    if (!built) {
+        for (int m = 0; m < 14; ++m) {
+            const QList<QByteArray> toks = QByteArray(kBc6Modes[m].layout).split(' ');
+            for (const QByteArray& t : toks) {
+                const uint8_t ch = t[0] == 'r' ? 0 : t[0] == 'g' ? 1 : t[0] == 'b' ? 2 : 3;
+                uint8_t ep = 0;
+                QByteArray range;
+                if (ch == 3) {
+                    range = t.mid(1);
+                } else {
+                    ep = uint8_t(t[1] == 'w' ? 0 : t[1] == 'x' ? 1 : t[1] == 'y' ? 2 : 3);
+                    range = t.mid(2);
+                }
+                const int colon = range.indexOf(':');
+                int first, last;
+                if (colon < 0) {
+                    first = last = range.toInt();
+                } else {
+                    // a:b reads bit b first, then towards a ("9:0" = bits 0..9, "10:15" = bits 15..10).
+                    last = range.left(colon).toInt();
+                    first = range.mid(colon + 1).toInt();
+                }
+                const int step = last >= first ? 1 : -1;
+                for (int b = first;; b += step) {
+                    steps[m].push_back({ch, ep, uint8_t(b)});
+                    if (b == last)
+                        break;
+                }
+            }
+        }
+        built = true;
+    }
+    return steps[mode];
+}
+
+int bc6SignExtend(int v, int bits) { return bits >= 32 ? v : int(uint32_t(v) << (32 - bits)) >> (32 - bits); }
+
+int bc6Unquantize(int v, int bits, bool sgn)
+{
+    if (!sgn) {
+        if (bits >= 15)
+            return v;
+        if (v == 0)
+            return 0;
+        if (v == (1 << bits) - 1)
+            return 0xFFFF;
+        return ((v << 16) + 0x8000) >> bits;
+    }
+    if (bits >= 16)
+        return v;
+    bool neg = false;
+    if (v < 0) {
+        neg = true;
+        v = -v;
+    }
+    int u;
+    if (v == 0)
+        u = 0;
+    else if (v >= (1 << (bits - 1)) - 1)
+        u = 0x7FFF;
+    else
+        u = ((v << 15) + 0x4000) >> (bits - 1);
+    return neg ? -u : u;
+}
+
+float halfToFloat(uint16_t h)
+{
+    const int s = h >> 15, e = (h >> 10) & 31, m = h & 1023;
+    float v;
+    if (e == 0)
+        v = m / 1024.f / 16384.f;
+    else if (e == 31)
+        v = m ? 0.f : 65504.f;
+    else
+        v = std::ldexp(1.f + m / 1024.f, e - 15);
+    return s ? -v : v;
+}
+
+// Decodes one 16-byte block into 16 RGB float triples.
+void bc6Block(const uint8_t* src, bool sgn, float* out)
+{
+    BitReader br(src);
+    int code = br.read(2);
+    if (code > 1)
+        code |= br.read(3) << 2;
+    int mode = -1;
+    for (int m = 0; m < 14; ++m)
+        if (kBc6Modes[m].code == code)
+            mode = m;
+    if (mode < 0) {
+        std::fill(out, out + 48, 0.f);
+        return;
+    }
+    const Bc6Mode& md = kBc6Modes[mode];
+    int ep[3][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+    int part = 0;
+    for (const Bc6Step& st : bc6Steps(mode)) {
+        const int bit = br.read(1);
+        if (st.ch == 3)
+            part |= bit << st.bit;
+        else
+            ep[st.ch][st.ep] |= bit << st.bit;
+    }
+    const int nEp = md.regions * 2;
+    for (int c = 0; c < 3; ++c) {
+        if (sgn)
+            ep[c][0] = bc6SignExtend(ep[c][0], md.epBits);
+        if (md.transformed || sgn)
+            for (int i = 1; i < nEp; ++i)
+                ep[c][i] = bc6SignExtend(ep[c][i], md.transformed ? md.delta[c] : md.epBits);
+        if (md.transformed)
+            for (int i = 1; i < nEp; ++i) {
+                ep[c][i] = (ep[c][i] + ep[c][0]) & ((1 << md.epBits) - 1);
+                if (sgn)
+                    ep[c][i] = bc6SignExtend(ep[c][i], md.epBits);
+            }
+        for (int i = 0; i < nEp; ++i)
+            ep[c][i] = bc6Unquantize(ep[c][i], md.epBits, sgn);
+    }
+    const int ib = md.regions == 2 ? 3 : 4;
+    const int* wt = weights(ib);
+    for (int idx = 0; idx < 16; ++idx) {
+        int subset = 0, anchorIdx = 0;
+        if (md.regions == 2) {
+            subset = (kP2[part] >> idx) & 1;
+            anchorIdx = subset ? kA2[part] : 0;
+        }
+        const int n = ib - (idx == anchorIdx ? 1 : 0);
+        const int w = wt[br.read(n)];
+        for (int c = 0; c < 3; ++c) {
+            const int a = ep[c][subset * 2], b = ep[c][subset * 2 + 1];
+            int v = (a * (64 - w) + b * w + 32) >> 6;
+            uint16_t h;
+            if (!sgn) {
+                h = uint16_t((v * 31) >> 6);
+            } else {
+                v = v < 0 ? -(((-v) * 31) >> 5) : (v * 31) >> 5;
+                h = uint16_t(v < 0 ? (0x8000 | -v) : v);
+            }
+            out[idx * 3 + c] = halfToFloat(h);
+        }
+    }
+}
+
+// BC6H texture -> picture. HDR values above 1 are clipped; shown through the sRGB curve.
+QImage bc6Decode(const Buf& d, long long off, int w, int h, bool sgn)
+{
+    const int bw = (w + 3) / 4, bh = (h + 3) / 4;
+    d.need(off + (long long)bw * bh * 16, "compressed pixel data");
+    std::vector<uint32_t> px(size_t(w) * h);
+    const bool linear = qEnvironmentVariableIsSet("PEP_BC6H_LINEAR"); // tests: plain 0..1 -> 0..255
+    float blk[48];
+    for (int by = 0; by < bh; ++by)
+        for (int bx = 0; bx < bw; ++bx) {
+            bc6Block(d.d + off + ((long long)by * bw + bx) * 16, sgn, blk);
+            for (int y = 0; y < 4; ++y) {
+                const int yy = by * 4 + y;
+                if (yy >= h)
+                    break;
+                for (int x = 0; x < 4; ++x) {
+                    const int xx = bx * 4 + x;
+                    if (xx >= w)
+                        continue;
+                    int c8[3];
+                    for (int c = 0; c < 3; ++c) {
+                        const float v = std::clamp(blk[(y * 4 + x) * 3 + c], 0.f, 1.f);
+                        c8[c] = linear ? int(v * 255.f)
+                                       : int(std::lround((v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f) * 255.f));
+                    }
+                    px[size_t(yy) * w + xx] = argb(255, c8[0], c8[1], c8[2]);
+                }
+            }
+        }
+    return toImage(w, h, px);
+}
+
 QImage dds(const QByteArray& data, QString* fmt)
 {
     const Buf d(data);
@@ -552,6 +766,9 @@ QImage dds(const QByteArray& data, QString* fmt)
             } else if (dx >= 27 && dx <= 29) {
                 if (fmt) *fmt = "DDS (R8G8B8A8)";
                 return ddsRaw(d, off, w, h, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000u, false);
+            } else if (dx >= 94 && dx <= 96) {
+                if (fmt) *fmt = dx == 96 ? "DDS (BC6H signed HDR)" : "DDS (BC6H HDR)";
+                return bc6Decode(d, off, w, h, dx == 96);
             } else if (dx >= 97 && dx <= 99) {
                 if (fmt) *fmt = "DDS (BC7)";
                 return toImage(w, h, blockDecode(d, off, w, h, 0, true));
