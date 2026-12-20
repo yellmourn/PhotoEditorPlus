@@ -1189,7 +1189,7 @@ void PanelArea::setSuspended(bool on)
 void PanelArea::startDrag(const Addr& from, int tab, const QPoint& global, const QPoint& hotSpot)
 {
     Group* g = groupAt(from);
-    if (!g)
+    if (!g || m_locked)
         return;
     m_drag = DragState();
     m_drag.active = true;

@@ -55,6 +55,7 @@
 #include "panels/ColorPanel.h"
 #include "panels/HistoryPanel.h"
 #include "AutoSave.h"
+#include "DocArea.h"
 #include "panels/InfoPanel.h"
 #include "panels/LayersPanel.h"
 #include "panels/NavigatorPanel.h"
@@ -85,6 +86,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSet>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QDesktopServices>
@@ -137,14 +139,10 @@ MainWindow::MainWindow(QWidget* parent)
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
     setDocumentMode(true);
 
-    m_tabs = new QTabWidget(this);
-    m_tabs->setObjectName("DocumentTabs");
-    m_tabs->setDocumentMode(true);
-    m_tabs->setTabsClosable(true);
-    m_tabs->setMovable(true);
-    m_tabs->setElideMode(Qt::ElideMiddle);
-    connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int i) { closeTab(i); });
-    connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::currentTabChanged);
+    m_tabs = new DocArea(this);
+    m_tabs->setShortcutSource(this);
+    connect(m_tabs, &DocArea::tabCloseRequested, this, [this](int i) { closeTab(i); });
+    connect(m_tabs, &DocArea::currentChanged, this, &MainWindow::currentTabChanged);
 
     m_central = new QStackedWidget(this);
     m_central->addWidget(createWelcomePage());
@@ -464,6 +462,7 @@ void MainWindow::restoreSettings()
     if (!restoreGeometry(s.value("window/geometry").toByteArray()))
         resize(1400, 860);
     restoreState(s.value("window/state").toByteArray(), kStateVersion);
+    m_panelArea->setLocked(s.value("workspace/locked", false).toBool());
     const QJsonDocument panels = QJsonDocument::fromJson(s.value("panels/layout").toByteArray());
     if (panels.isObject() && s.value("panels/version").toInt() == kStateVersion && !panels.object()["columns"].toArray().isEmpty())
         m_panelArea->setLayoutJson(panels.object());
@@ -933,13 +932,11 @@ void MainWindow::createMenus()
     ctb->setCheckable(true);
     connect(window, &QMenu::aboutToShow, ctb, [ctb] { ctb->setChecked(ContextTaskBar::enabled()); });
     connect(ctb, &QAction::toggled, this, [](bool on) { ContextTaskBar::setEnabled(on); });
+    QMenu* arrangeMenu = window->addMenu("Arrange");
+    buildArrangeMenu(arrangeMenu);
     QMenu* workspace = window->addMenu("Workspace");
-    workspace->addAction("Essentials (Default)", this, &MainWindow::resetWorkspace);
-    workspace->addAction("Painting", this, [this] { applyWorkspace(1); });
-    workspace->addAction("Photography", this, [this] { applyWorkspace(2); });
-    workspace->addAction("Motion", this, [this] { applyWorkspace(3); });
-    workspace->addSeparator();
-    workspace->addAction("Reset Workspace", this, &MainWindow::resetWorkspace);
+    connect(workspace, &QMenu::aboutToShow, this, [this, workspace] { fillWorkspaceMenu(workspace); });
+    fillWorkspaceMenu(workspace); // so the commands exist for shortcuts and search
     m_optionsBar->setWorkspaceMenu(workspace);
     window->addSeparator();
     QList<QDockWidget*> sorted = allDocks();
@@ -1112,10 +1109,18 @@ bool MainWindow::openFile(const QString& path)
 
 void MainWindow::addDocument(Document* doc, bool isNew)
 {
-    auto* view = new CanvasView(doc, &m_settings, m_tabs);
-    doc->setParent(view);
     doc->resetHistory(isNew ? "New" : "Open");
     m_autoSave->watch(doc);
+    CanvasView* view = createView(doc);
+    Q_UNUSED(view);
+}
+
+// A window on a document: the first one owns it; Window > Arrange > New Window adds more.
+CanvasView* MainWindow::createView(Document* doc)
+{
+    auto* view = new CanvasView(doc, &m_settings, m_tabs);
+    if (!doc->parent() || !qobject_cast<CanvasView*>(doc->parent()))
+        doc->setParent(view);
     view->setTool(m_toolBox->currentTool());
     connect(view, &CanvasView::statusMessage, this, [this](const QString& m) { statusBar()->showMessage(m, 4000); });
     connect(view, &CanvasView::transformChanged, this, [this, view] {
@@ -1204,6 +1209,7 @@ void MainWindow::addDocument(Document* doc, bool isNew)
     showHome(false);
     updateTabTitle(view);
     view->setFocus();
+    return view;
 }
 
 bool MainWindow::saveDocument(CanvasView* view)
@@ -1336,10 +1342,24 @@ bool MainWindow::maybeSave(CanvasView* view)
 bool MainWindow::closeTab(int index)
 {
     auto* view = static_cast<CanvasView*>(m_tabs->widget(index));
-    if (!view || !maybeSave(view))
+    if (!view)
+        return false;
+    // Another window on the same document (Window > Arrange > New Window) keeps it open.
+    CanvasView* sibling = nullptr;
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        auto* v = static_cast<CanvasView*>(m_tabs->widget(i));
+        if (v != view && v->document() == view->document())
+            sibling = v;
+    }
+    if (!sibling && !maybeSave(view))
         return false;
     m_tabs->removeTab(index);
-    m_autoSave->forget(view->document());
+    if (sibling) {
+        if (view->document()->parent() == view)
+            view->document()->setParent(sibling);
+    } else {
+        m_autoSave->forget(view->document());
+    }
     view->deleteLater();
     if (m_tabs->count() == 0)
         showHome(true);
@@ -1840,8 +1860,13 @@ void MainWindow::changeEvent(QEvent* event)
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    QSet<Document*> asked;
     for (int i = 0; i < m_tabs->count(); ++i) {
-        if (!maybeSave(static_cast<CanvasView*>(m_tabs->widget(i)))) {
+        auto* v = static_cast<CanvasView*>(m_tabs->widget(i));
+        if (asked.contains(v->document()))
+            continue;
+        asked.insert(v->document());
+        if (!maybeSave(v)) {
             event->ignore();
             return;
         }

@@ -1,6 +1,7 @@
 // File > Automate > Contact Sheet, File > Scripts > Image Processor / Browse (script files),
 // and Image > Variables > Data Sets (fill type layers, layer visibility and pictures from a CSV file).
 #include "MainWindow.h"
+#include "DocArea.h"
 #include "Actions.h"
 #include "AtnImport.h"
 #include "CanvasView.h"

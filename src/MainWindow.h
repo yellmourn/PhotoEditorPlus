@@ -31,12 +31,14 @@ class Layer;
 class CharacterPanel;
 class ParagraphPanel;
 
+class DocArea;
 class AutoSave;
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 public:
-    void recoverDocuments(); // offer auto-saved copies left by a crash
+    void recoverDocuments();
+    CanvasView* createView(Document* doc); // offer auto-saved copies left by a crash
     explicit MainWindow(QWidget* parent = nullptr);
 
     void openFiles(const QStringList& paths);
@@ -154,7 +156,7 @@ private:
     QAction* m_typeConvertAction = nullptr;
 
     QStackedWidget* m_central = nullptr;
-    QTabWidget* m_tabs = nullptr;
+    DocArea* m_tabs = nullptr; // open documents: tabs, tiled panes or floating windows
     HomePage* m_home = nullptr;
     QList<QPointer<QWidget>> m_hiddenForHome;
     bool m_homeHiding = false;
@@ -306,6 +308,13 @@ private:
     bool isPanelShown(QDockWidget* d) const;
     bool m_applyingLayout = false;
     void applyWorkspace(int which);
+    void buildArrangeMenu(QMenu* menu);
+    void fillWorkspaceMenu(QMenu* menu);
+    void newWorkspace();
+    void deleteWorkspace();
+    void applySavedWorkspace(const QString& name);
+    void matchViews(bool zoom, bool location);
+    void newWindowFor(CanvasView* view);
     void applyAdjustmentPreset(int index);
     void showCommandSearch();
     void setScreenMode(int mode);

@@ -35,7 +35,7 @@ void walk(QMenu* menu, const QString& path)
             continue;
         const QString id = path + "/" + name;
         if (a->menu()) {
-            if (id == "File/Open Recent")
+            if (id == "File/Open Recent" || id == "Window/Workspace")
                 continue; // changes all the time
             walk(a->menu(), id);
             continue;

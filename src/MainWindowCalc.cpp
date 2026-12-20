@@ -1,5 +1,6 @@
 // Image › Apply Image, Image › Calculations, Image › Adjustments › Match Color.
 #include "MainWindow.h"
+#include "DocArea.h"
 
 #include "CanvasView.h"
 #include "Channels.h"

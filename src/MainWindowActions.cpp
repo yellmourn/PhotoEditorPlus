@@ -1,5 +1,6 @@
 // Actions panel: recording and playing commands, and File > Automate > Batch.
 #include "MainWindow.h"
+#include "DocArea.h"
 #include "CrashLog.h"
 #include "ExtraFormats.h"
 #include "HighBit.h"

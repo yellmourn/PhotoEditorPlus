@@ -1,5 +1,6 @@
 // Type (text) commands of the main window: options bar, Character/Paragraph panels and the Type menu.
 #include "MainWindow.h"
+#include "DocArea.h"
 
 #include "CanvasView.h"
 #include "Document.h"

@@ -43,6 +43,9 @@ public:
     bool isPanelVisible(const QString& name) const; // its tab is the front one and not folded away
     void togglePanel(const QString& name);       // F5/F7…: show it, or hide it (fold a flyout, close otherwise)
     void closeFlyout();
+    // Window > Workspace > Lock Workspace: panels can't be dragged to new places.
+    void setLocked(bool on) { m_locked = on; }
+    bool isLocked() const { return m_locked; }
     void setSuspended(bool on);                // home screen: hide floating panels and flyouts
 
     // Used by the helper widgets.
@@ -157,4 +160,5 @@ private:
     QWidget* m_ghost = nullptr;
     bool m_suspended = false;
     bool m_rebuildPending = false;
+    bool m_locked = false;
 };

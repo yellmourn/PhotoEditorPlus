@@ -1,6 +1,7 @@
 // Batch D panels: Gradients, Patterns, Shapes, Styles, Glyphs, Character/Paragraph Styles, Tool Presets,
 // Clone Source, Notes and Measurement Log, plus the measuring tools' options-bar buttons.
 #include "MainWindow.h"
+#include "DocArea.h"
 #include "StyleLibrary.h"
 
 #include "Annotations.h"

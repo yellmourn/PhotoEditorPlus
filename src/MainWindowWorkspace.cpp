@@ -11,6 +11,15 @@
 #include "OptionsBar.h"
 #include "panels/AdjustmentsPanel.h"
 #include "PanelArea.h"
+#include "DocArea.h"
+#include "Shortcuts.h"
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QCheckBox>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QComboBox>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -219,12 +228,262 @@ void MainWindow::resetWorkspace()
 
 void MainWindow::applyWorkspace(int which)
 {
+    static const char* names[] = {"Essentials", "Painting", "Photography", "Motion"};
+    QSettings().setValue("workspace/current", names[std::clamp(which, 0, 3)]);
     resetWorkspace();
     m_panelArea->setLayoutJson(workspaceLayout(which));
     if (which == 3) {
         m_timelineDock->show();
         m_timelineDock->raise();
     }
+}
+
+// ---------------------------------------------------------------- Window > Arrange
+
+void MainWindow::buildArrangeMenu(QMenu* m)
+{
+    auto docs = [this] { return m_tabs->count() > 0; };
+    auto add = [this, m, docs](const QString& text, std::function<void()> fn) {
+        QAction* a = m->addAction(text, this, fn);
+        connect(m, &QMenu::aboutToShow, a, [a, docs] { a->setEnabled(docs()); });
+        return a;
+    };
+    add("Consolidate All to Tabs", [this] { m_tabs->arrange(DocArea::Tabs); });
+    m->addSeparator();
+    add("2-up Horizontal", [this] { m_tabs->arrange(DocArea::TwoUpHorizontal); });
+    add("2-up Vertical", [this] { m_tabs->arrange(DocArea::TwoUpVertical); });
+    add("3-up Horizontal", [this] { m_tabs->arrange(DocArea::ThreeUpHorizontal); });
+    add("3-up Vertical", [this] { m_tabs->arrange(DocArea::ThreeUpVertical); });
+    add("3-up Stacked", [this] { m_tabs->arrange(DocArea::ThreeUpStacked); });
+    add("4-up", [this] { m_tabs->arrange(DocArea::FourUp); });
+    add("6-up", [this] { m_tabs->arrange(DocArea::SixUp); });
+    m->addSeparator();
+    add("Tile All Vertically", [this] { m_tabs->arrange(DocArea::TileVertically); });
+    add("Tile All Horizontally", [this] { m_tabs->arrange(DocArea::TileHorizontally); });
+    add("Tile All in Grid", [this] { m_tabs->arrange(DocArea::TileGrid); });
+    m->addSeparator();
+    add("Cascade", [this] { m_tabs->cascade(); });
+    add("Tile", [this] { m_tabs->tileWindows(); });
+    QAction* flt = add("Float in Window", [this] {
+        if (CanvasView* v = currentView())
+            m_tabs->floatView(v);
+    });
+    connect(m, &QMenu::aboutToShow, flt, [this, flt] {
+        flt->setEnabled(currentView() && !m_tabs->isFloating(currentView()));
+    });
+    add("Float All in Windows", [this] { m_tabs->floatAll(); });
+    m->addSeparator();
+    add("Match Zoom", [this] { matchViews(true, false); });
+    add("Match Location", [this] { matchViews(false, true); });
+    add("Match All", [this] { matchViews(true, true); });
+    m->addSeparator();
+    QAction* nw = add("New Window", [this] { newWindowFor(currentView()); });
+    connect(m, &QMenu::aboutToShow, nw, [this, nw] {
+        CanvasView* v = currentView();
+        nw->setText(v ? "New Window for " + v->document()->displayName() : QString("New Window"));
+    });
+    m->addSeparator();
+    add("Minimize", [this] { m_tabs->minimizeCurrent(); });
+    add("Bring All to Front", [this] { m_tabs->bringAllToFront(); });
+}
+
+void MainWindow::matchViews(bool zoom, bool location)
+{
+    CanvasView* src = currentView();
+    if (!src)
+        return;
+    const QRectF vis = src->visibleImageRect();
+    const QSizeF size = src->document()->size();
+    const QPointF rel(vis.center().x() / std::max(1.0, size.width()), vis.center().y() / std::max(1.0, size.height()));
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        auto* v = static_cast<CanvasView*>(m_tabs->widget(i));
+        if (v == src)
+            continue;
+        if (zoom)
+            v->setZoomCentered(src->zoom());
+        if (location) {
+            const QSizeF s = v->document()->size();
+            v->centerOn(QPointF(rel.x() * s.width(), rel.y() * s.height()));
+        }
+    }
+}
+
+void MainWindow::newWindowFor(CanvasView* view)
+{
+    if (!view)
+        return;
+    CanvasView* v = createView(view->document());
+    v->setZoomCentered(view->zoom());
+    v->centerOn(view->visibleImageRect().center());
+}
+
+// ---------------------------------------------------------------- saved workspaces
+
+namespace {
+const QStringList kBuiltInWorkspaces = {"Essentials", "Painting", "Photography", "Motion"};
+
+QStringList savedWorkspaces()
+{
+    QSettings s;
+    s.beginGroup("workspaces");
+    QStringList names = s.childGroups();
+    s.endGroup();
+    QStringList out;
+    for (const QString& key : names)
+        out << QSettings().value("workspaces/" + key + "/name").toString();
+    out.removeAll(QString());
+    out.sort(Qt::CaseInsensitive);
+    return out;
+}
+
+QString workspaceKey(const QString& name)
+{
+    return QString::fromLatin1(name.toUtf8().toHex());
+}
+} // namespace
+
+void MainWindow::fillWorkspaceMenu(QMenu* m)
+{
+    m->clear();
+    const QString current = QSettings().value("workspace/current", "Essentials").toString();
+    auto addWs = [this, m, current](const QString& label, const QString& name, std::function<void()> fn) {
+        QAction* a = m->addAction(label, this, fn);
+        a->setCheckable(true);
+        a->setChecked(name == current);
+    };
+    addWs("Essentials (Default)", "Essentials", [this] { applyWorkspace(0); });
+    addWs("Painting", "Painting", [this] { applyWorkspace(1); });
+    addWs("Photography", "Photography", [this] { applyWorkspace(2); });
+    addWs("Motion", "Motion", [this] { applyWorkspace(3); });
+    const QStringList saved = savedWorkspaces();
+    if (!saved.isEmpty())
+        m->addSeparator();
+    for (const QString& n : saved)
+        addWs(n, n, [this, n] { applySavedWorkspace(n); });
+    m->addSeparator();
+    const QString shown = current == "Essentials" ? QString("Essentials") : current;
+    m->addAction("Reset " + shown, this, [this, current] {
+        const int builtIn = int(kBuiltInWorkspaces.indexOf(current));
+        if (builtIn >= 0)
+            applyWorkspace(builtIn);
+        else
+            applySavedWorkspace(current);
+    });
+    m->addAction("New Workspace...", this, &MainWindow::newWorkspace);
+    QAction* del = m->addAction("Delete Workspace...", this, &MainWindow::deleteWorkspace);
+    del->setEnabled(!saved.isEmpty());
+    m->addSeparator();
+    QAction* lock = m->addAction("Lock Workspace");
+    lock->setCheckable(true);
+    lock->setChecked(m_panelArea->isLocked());
+    connect(lock, &QAction::toggled, this, [this](bool on) {
+        m_panelArea->setLocked(on);
+        QSettings().setValue("workspace/locked", on);
+    });
+}
+
+void MainWindow::newWorkspace()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle("New Workspace");
+    auto* form = new QFormLayout(&dlg);
+    auto* name = new QLineEdit(&dlg);
+    auto* shortcuts = new QCheckBox("Keyboard Shortcuts", &dlg);
+    auto* tools = new QCheckBox("Toolbar and Options Bar", &dlg);
+    tools->setChecked(true);
+    auto* note = new QLabel("Panel locations will be saved in this workspace. Keyboard shortcuts are "
+                            "optional.", &dlg);
+    note->setWordWrap(true);
+    note->setStyleSheet("color: #9a9a9a;");
+    form->addRow("Name:", name);
+    form->addRow(note);
+    form->addRow("Capture:", shortcuts);
+    form->addRow("", tools);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dlg);
+    form->addRow(bb);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const QString n = name->text().trimmed();
+    if (n.isEmpty())
+        return;
+    if (kBuiltInWorkspaces.contains(n, Qt::CaseInsensitive)) {
+        QMessageBox::warning(this, "New Workspace", "That name is used by a built-in workspace. Choose another name.");
+        return;
+    }
+    if (savedWorkspaces().contains(n)
+        && QMessageBox::question(this, "New Workspace", "A workspace named \"" + n + "\" exists. Replace it?")
+               != QMessageBox::Yes)
+        return;
+    QSettings s;
+    const QString base = "workspaces/" + workspaceKey(n) + "/";
+    s.remove("workspaces/" + workspaceKey(n));
+    s.setValue(base + "name", n);
+    s.setValue(base + "panels", QJsonDocument(m_panelArea->layoutJson()).toJson(QJsonDocument::Compact));
+    s.setValue(base + "timeline", isPanelShown(m_timelineDock));
+    if (tools->isChecked()) {
+        s.setValue(base + "toolbar", m_toolBox->isVisible());
+        s.setValue(base + "optionsBar", m_optionsBar->isVisible());
+    }
+    if (shortcuts->isChecked()) {
+        // Every shortcut as it is now (menu path → key).
+        QJsonObject keys;
+        for (const Shortcuts::MenuCommand& c : Shortcuts::menuCommands()) {
+            QJsonArray list;
+            for (const QKeySequence& k : c.action->shortcuts())
+                list.append(k.toString(QKeySequence::PortableText));
+            keys[c.id] = list;
+        }
+        s.setValue(base + "shortcuts", QJsonDocument(keys).toJson(QJsonDocument::Compact));
+    }
+    s.setValue("workspace/current", n);
+    statusBar()->showMessage("Workspace \"" + n + "\" saved", 3000);
+}
+
+void MainWindow::applySavedWorkspace(const QString& name)
+{
+    QSettings s;
+    const QString base = "workspaces/" + workspaceKey(name) + "/";
+    const QJsonDocument panels = QJsonDocument::fromJson(s.value(base + "panels").toByteArray());
+    if (!panels.isObject())
+        return;
+    resetWorkspace();
+    m_panelArea->setLayoutJson(panels.object());
+    if (s.value(base + "timeline", false).toBool())
+        showPanel(m_timelineDock);
+    if (s.contains(base + "toolbar"))
+        m_toolBox->setVisible(s.value(base + "toolbar").toBool());
+    if (s.contains(base + "optionsBar"))
+        m_optionsBar->setVisible(s.value(base + "optionsBar").toBool());
+    const QJsonObject keys = QJsonDocument::fromJson(s.value(base + "shortcuts").toByteArray()).object();
+    if (!keys.isEmpty())
+        for (const Shortcuts::MenuCommand& c : Shortcuts::menuCommands()) {
+            if (!keys.contains(c.id))
+                continue;
+            QList<QKeySequence> list;
+            for (const QJsonValue& v : keys.value(c.id).toArray())
+                list << QKeySequence(v.toString(), QKeySequence::PortableText);
+            Shortcuts::setMenuShortcuts(c.id, list);
+        }
+    s.setValue("workspace/current", name);
+}
+
+void MainWindow::deleteWorkspace()
+{
+    const QStringList saved = savedWorkspaces();
+    if (saved.isEmpty())
+        return;
+    bool ok = false;
+    const QString n = QInputDialog::getItem(this, "Delete Workspace", "Workspace:", saved, 0, false, &ok);
+    if (!ok || n.isEmpty())
+        return;
+    if (QMessageBox::question(this, "Delete Workspace", "Delete the workspace \"" + n + "\"?") != QMessageBox::Yes)
+        return;
+    QSettings s;
+    s.remove("workspaces/" + workspaceKey(n));
+    if (s.value("workspace/current").toString() == n)
+        s.setValue("workspace/current", "Essentials");
 }
 
 // ---------------------------------------------------------------- adjustment presets
