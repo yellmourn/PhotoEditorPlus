@@ -59,6 +59,8 @@
 #include "BlurGallery.h"
 #include "Filters.h"
 #include "ExtraFormats.h"
+#include "CameraRaw.h"
+#include "RawDecode.h"
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { QTextStream(stdout) << "FAIL line " << __LINE__ << ": " #cond "\n"; ++failures; } } while (0)
@@ -2278,6 +2280,57 @@ int main(int argc, char* argv[])
         f.setValue(40);
         f.resetToDefault();
         CHECK(f.value() == 100);
+    }
+
+    // ---------------------------------------------------------- Camera Raw engine (Batch I)
+    {
+        QImage img(64, 48, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                img.setPixel(x, y, qRgb(x * 4, y * 5, 128));
+        const QImage same = CameraRaw::develop(img, QJsonObject{{"seed", 7}});
+        int worst = 0;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x) {
+                const QRgb a = img.pixel(x, y), b = same.pixel(x, y);
+                worst = std::max({worst, qAbs(qRed(a) - qRed(b)), qAbs(qGreen(a) - qGreen(b)), qAbs(qBlue(a) - qBlue(b))});
+            }
+        CHECK(same.format() == QImage::Format_ARGB32_Premultiplied && worst <= 1);
+        CHECK(CameraRaw::isIdentity(QJsonObject{{"seed", 7}, {"sharpenDetail", 25}}));
+        // 16 bits in, 16 bits out, unchanged values survive.
+        QImage deep = img.convertToFormat(QImage::Format_RGBA64_Premultiplied);
+        const QImage deepOut = CameraRaw::develop(deep, QJsonObject{});
+        CHECK(deepOut.depth() == 64);
+        const QRgba64 d0 = reinterpret_cast<const QRgba64*>(deep.constScanLine(10))[20];
+        const QRgba64 d1 = reinterpret_cast<const QRgba64*>(deepOut.constScanLine(10))[20];
+        CHECK(qAbs(int(d0.red()) - int(d1.red())) <= 2 && qAbs(int(d0.blue()) - int(d1.blue())) <= 2);
+        // Exposure +1 brightens; the colour mixer can take the colour out of reds.
+        QImage grey(8, 8, QImage::Format_ARGB32_Premultiplied);
+        grey.fill(qRgb(80, 80, 80));
+        CHECK(qRed(CameraRaw::develop(grey, QJsonObject{{"exposure", 1.0}}).pixel(4, 4)) > 140);
+        QImage red(8, 8, QImage::Format_ARGB32_Premultiplied);
+        red.fill(qRgb(200, 40, 40));
+        const QRgb desat = CameraRaw::develop(red, QJsonObject{{"sat_red", -100.0}}).pixel(4, 4);
+        CHECK(qAbs(qRed(desat) - qGreen(desat)) < 12);
+        // Colour grading: blue shadows make a dark grey bluer.
+        QImage dark(8, 8, QImage::Format_ARGB32_Premultiplied);
+        dark.fill(qRgb(40, 40, 40));
+        const QRgb graded = CameraRaw::develop(dark, QJsonObject{{"gradeShadowHue", 240.0}, {"gradeShadowSat", 100.0}}).pixel(4, 4);
+        CHECK(qBlue(graded) > qRed(graded) + 10);
+        double t = 0, n = 0;
+        QImage warm(32, 32, QImage::Format_ARGB32_Premultiplied);
+        warm.fill(qRgb(170, 130, 90));
+        CameraRaw::autoWhiteBalance(warm, &t, &n);
+        CHECK(t < -10); // a warm cast asks for a cooler setting
+    }
+    // Developer check: PEP_RAW_SAMPLE=<raw file> decodes it with LibRaw at 16 bits.
+    if (qEnvironmentVariableIsSet("PEP_RAW_SAMPLE")) {
+        QFile f(qEnvironmentVariable("PEP_RAW_SAMPLE"));
+        CHECK(f.open(QIODevice::ReadOnly));
+        QString why, fmt;
+        const QImage raw = RawDecode::decode(f.readAll(), &why, &fmt);
+        QTextStream(stdout) << "raw " << fmt << " " << raw.width() << "x" << raw.height() << " " << why << "\n";
+        CHECK(!raw.isNull() && raw.depth() == 64);
     }
 
     // ---------------------------------------------------------- Reference files (tests/fixtures)

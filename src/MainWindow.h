@@ -292,6 +292,9 @@ private:
     // Filters (MainWindowFilters.cpp)
     void createFilterMenu(QMenu* filter);
     void runFilter(const QString& id, bool showDialog, const QJsonObject& params = {});
+    bool m_filterAccepted = false;      // set when runFilter finished (not cancelled)
+    QString m_rawInfo;                  // camera name for the Camera Raw window of a RAW file being opened
+    QPointer<class Document> m_rawInfoDoc;
     void manageSmartFilters();
     void smartFilterQuick(int what); // 0 toggle all, 1 clear
     void vanishingPoint();

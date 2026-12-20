@@ -1,6 +1,7 @@
 // Batch D filters: Blur Gallery, Shape/Smart Blur, Shake Reduction, Adaptive Wide Angle, Lighting Effects,
 // Displace, Shear, Flame/Tree/Picture Frame, Extrude, Facet, Custom, HSB/HSL and the Video filters.
 #include "FilterUtil.h"
+#include "CameraRaw.h"
 #include "RawMath.h"
 #include "Patterns.h"
 #include "BlurGallery.h"
@@ -647,86 +648,8 @@ void addMoreFilters(std::vector<Def>& v)
          P("saturation", "Saturation", -100, 100, 0), P("sharpen", "Sharpening", 0, 150, 0), P("noise", "Noise Reduction", 0, 100, 0),
          P("vignette", "Vignette", -100, 100, 0), P("grain", "Grain", 0, 100, 0), S()},
         [](QImage& img, const QJsonObject& p, const Context& c) {
-            const double temp = num(p, "temp") / 100.0, tint = num(p, "tint") / 100.0;
-            const double expo = std::pow(2.0, num(p, "exposure"));
-            const double contrast = num(p, "contrast") / 100.0, hi = num(p, "highlights") / 100.0, sh = num(p, "shadows") / 100.0;
-            const double wh = num(p, "whites") / 100.0, bl = num(p, "blacks") / 100.0;
-            const double vib = num(p, "vibrance") / 100.0, sat = num(p, "saturation") / 100.0;
-            const double clarity = num(p, "clarity") / 100.0, texture = num(p, "texture") / 100.0, dehaze = num(p, "dehaze") / 100.0;
-            // Noise reduction first, so later sharpening doesn't boost the noise.
-            if (num(p, "noise") > 0) {
-                FImg f = toF(img);
-                FImg b = f;
-                blurF(b, num(p, "noise") / 40.0 + 0.3);
-                const float k = float(num(p, "noise") / 100.0);
-                for (size_t i = 0; i < f.d.size(); ++i)
-                    f.d[i] = f.d[i] * (1 - k) + b.d[i] * k;
-                fromF(f, img);
-            }
-            // Local contrast (clarity = large radius, texture = small radius) from a blurred copy.
-            std::vector<float> baseLum, broad, fine;
-            const bool local = clarity != 0 || texture != 0 || dehaze != 0;
-            if (local) {
-                baseLum = heights(img);
-                FImg l;
-                l.w = img.width();
-                l.h = img.height();
-                l.d.resize(size_t(l.w) * l.h * 4);
-                for (size_t i = 0; i < baseLum.size(); ++i)
-                    l.d[i * 4] = l.d[i * 4 + 1] = l.d[i * 4 + 2] = baseLum[i], l.d[i * 4 + 3] = 1;
-                FImg a = l, b = l;
-                blurF(a, RawMath::clarityRadius(l.w, l.h));
-                blurF(b, 2.0);
-                broad.resize(baseLum.size());
-                fine.resize(baseLum.size());
-                for (size_t i = 0; i < baseLum.size(); ++i) {
-                    broad[i] = a.d[i * 4];
-                    fine[i] = b.d[i * 4];
-                }
-            }
-            RawMath::Tone tone;
-            tone.contrast = float(contrast);
-            tone.highlights = float(hi);
-            tone.shadows = float(sh);
-            tone.whites = float(wh);
-            tone.blacks = float(bl);
-            perPixel(img, [&](float& r, float& g, float& b, int x, int y) {
-                const size_t i = size_t(y) * img.width() + x;
-                RawMath::whiteBalance(r, g, b, float(temp), float(tint));
-                r *= float(expo); g *= float(expo); b *= float(expo);
-                if (local) {
-                    const float detailBroad = baseLum[i] - broad[i], detailFine = baseLum[i] - fine[i];
-                    RawMath::clarity(r, g, b, float(clarity), detailBroad);
-                    const float add = float(texture * 1.5) * detailFine;
-                    r += add; g += add; b += add;
-                    RawMath::dehaze(r, g, b, float(dehaze));
-                }
-                tone.apply(r, g, b);
-                RawMath::vibranceSaturation(r, g, b, float(vib), float(sat));
-                r = std::clamp(r, 0.f, 1.f); g = std::clamp(g, 0.f, 1.f); b = std::clamp(b, 0.f, 1.f);
-            });
-            if (num(p, "sharpen") > 0)
-                unsharp(img, num(p, "sharpen") / 100.0, 1.0, 2);
-            const double vig = num(p, "vignette") / 100.0;
-            const double grain = num(p, "grain") / 100.0;
-            if (vig != 0 || grain > 0) {
-                const double cx = c.docSize.width() / 2.0 - c.offset.x(), cy = c.docSize.height() / 2.0 - c.offset.y();
-                const double rr = std::hypot(c.docSize.width() / 2.0, c.docSize.height() / 2.0);
-                const quint32 seed = seedOf(p);
-                perPixel(img, [&](float& r, float& g, float& b, int x, int y) {
-                    if (vig != 0) {
-                        const double d = std::hypot(x - cx, y - cy) / rr;
-                        const float k = float(1 + vig * 0.8 * smoothstep(0.35, 1.0, d));
-                        r = std::clamp(r * k, 0.f, 1.f); g = std::clamp(g * k, 0.f, 1.f); b = std::clamp(b * k, 0.f, 1.f);
-                    }
-                    if (grain > 0) {
-                        // Same grain as the Grain adjustment (size 25, roughness 50).
-                        const float n = RawMath::grainNoise(x + c.offset.x(), y + c.offset.y(), 0.25f, 0.5f, seed);
-                        RawMath::grain(r, g, b, float(grain), n);
-                        r = std::clamp(r, 0.f, 1.f); g = std::clamp(g, 0.f, 1.f); b = std::clamp(b, 0.f, 1.f);
-                    }
-                });
-            }
+            // The full engine (also used by the Camera Raw window and RAW files) lives in CameraRaw.
+            img = CameraRaw::develop(img, p, 1.0, c.offset, c.docSize);
         }, "Shift+Ctrl+A");
 
     // ================================================================ Render

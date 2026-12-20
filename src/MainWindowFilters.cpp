@@ -1,5 +1,8 @@
 // Filter menu: running filters on pixel layers, layer masks and smart objects (smart filters).
 #include "MainWindow.h"
+#include "HighBit.h"
+#include "dialogs/CameraRawDialog.h"
+#include "CameraRaw.h"
 #include "CrashLog.h"
 #include "Actions.h"
 #include "CanvasView.h"
@@ -258,6 +261,7 @@ void MainWindow::createFilterMenu(QMenu* filter)
 
 void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject& given)
 {
+    m_filterAccepted = false;
     CanvasView* v = currentView();
     const Filters::Def* def = Filters::find(id);
     if (!v || !def)
@@ -373,6 +377,26 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         params = pw.params();
         showDialog = false;
     }
+    bool deepCameraRaw = false;
+    if (showDialog && def->id == "cameraRaw") {
+        // The Camera Raw window works on the layer's 16-bit pixels when it has them.
+        QPoint off;
+        QImage src = sourcePixels(&off);
+        const bool deep = job.kind == FilterJob::Pixels && HighBit::has(*l) && !d->hasSelection();
+        if (deep)
+            src = HighBit::merged16(*l);
+        QString info = d->displayName();
+        if (!m_rawInfo.isEmpty() && d == m_rawInfoDoc)
+            info = m_rawInfo;
+        CameraRawDialog cr(src, off, d->size(), params, info, this);
+        if (d == m_rawInfoDoc)
+            cr.setOkText("Open");
+        if (cr.exec() != QDialog::Accepted)
+            return;
+        params = cr.params();
+        showDialog = false;
+        deepCameraRaw = deep;
+    }
     if (showDialog && def->id == "filterGallery") {
         QPoint off;
         const QImage src = sourcePixels(&off);
@@ -425,7 +449,13 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         params = dlg.params();
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    job.apply(*def, params);
+    if (deepCameraRaw || (def->id == "cameraRaw" && job.kind == FilterJob::Pixels && HighBit::has(*l) && !d->hasSelection())) {
+        // 16-bit layers keep 16 bits through Camera Raw.
+        HighBit::set16(l, CameraRaw::develop(HighBit::merged16(*l), params, 1.0, l->offset, d->size()));
+        d->refresh(l->bounds());
+    } else {
+        job.apply(*def, params);
+    }
     QApplication::restoreOverrideCursor();
     if (plugin && !Plugins::lastError().isEmpty()) {
         job.restore();
@@ -441,6 +471,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     m_lastFilterAction->setText("Last Filter (" + historyName + ")");
     ActionManager::get().record({"filter", def->id, historyName, params, true, false});
     m_lastFilterAction->setEnabled(true);
+    m_filterAccepted = true;
 }
 
 void MainWindow::smartFilterQuick(int what)

@@ -50,6 +50,7 @@
 
 #include "CanvasView.h"
 #include "ColorSwatches.h"
+#include "RawDecode.h"
 #include "dialogs/ReferenceImageWindow.h"
 #include "Document.h"
 #include "NewDocumentDialog.h"
@@ -76,6 +77,7 @@
 #include <QDockWidget>
 #include <QDragEnterEvent>
 #include <QFileDialog>
+#include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QImageWriter>
@@ -1146,7 +1148,25 @@ bool MainWindow::openFile(const QString& path)
     askAboutProfile(doc);
     if (ExtraFormats::isRaw(QFileInfo(path).suffix()) && m_quietOpen == 0 && !ActionManager::get().playing()) {
         // Camera RAW files open in the Camera Raw window first, like the reference app.
-        runFilter("cameraRaw", true);
+        // Each RAW file starts from the default settings; Cancel leaves the file closed.
+        QFile f(path);
+        m_rawInfo = QFileInfo(path).fileName();
+        if (f.open(QIODevice::ReadOnly)) {
+            const QString cam = RawDecode::cameraName(f.readAll());
+            if (!cam.isEmpty())
+                m_rawInfo += "  (" + cam + ")";
+        }
+        m_rawInfoDoc = doc;
+        runFilter("cameraRaw", true, QJsonObject{{"seed", 7}});
+        m_rawInfoDoc = nullptr;
+        if (!m_filterAccepted) {
+            for (int i = 0; i < m_tabs->count(); ++i)
+                if (static_cast<CanvasView*>(m_tabs->widget(i))->document() == doc) {
+                    closeTab(i);
+                    break;
+                }
+            return true;
+        }
     }
     if (!doc->loadWarnings().isEmpty())
         QMessageBox::information(this, "Open", QString("\"%1\" opened with some notes:\n\n• %2")
