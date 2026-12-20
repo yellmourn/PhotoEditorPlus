@@ -5,6 +5,7 @@
 #include "Document.h"
 #include "GifWriter.h"
 #include "Video.h"
+#include "VideoFFmpeg.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -92,13 +93,22 @@ void MainWindow::renderVideo()
     name->setText(QFileInfo(base).path() + "/" + QFileInfo(base).completeBaseName());
     auto* browse = new QPushButton("Select Folder…", &dlg);
     auto* format = new QComboBox(&dlg);
-    format->addItem("MP4 video (H.264)", "mp4");
+    if (VideoFFmpeg::available()) {
+        // The bundled FFmpeg: more codecs and better quality per megabyte.
+        for (const auto& c : VideoFFmpeg::codecs())
+            format->addItem(QString(c.name), QString("ff:") + c.id);
+    } else {
+        format->addItem("MP4 video (H.264)", "mp4");
+    }
     format->addItem("Animated GIF", "gif");
     format->addItem("PNG pictures (one per frame)", "png");
     if (!VideoIO::supported())
         format->setCurrentIndex(1);
     auto* quality = new QComboBox(&dlg);
-    quality->addItems({"Low (2 Mbps)", "Medium (6 Mbps)", "High (12 Mbps)", "Maximum (25 Mbps)"});
+    if (VideoFFmpeg::available())
+        quality->addItems({"Low (small file)", "Medium", "High", "Maximum"});
+    else
+        quality->addItems({"Low (2 Mbps)", "Medium (6 Mbps)", "High (12 Mbps)", "Maximum (25 Mbps)"});
     quality->setCurrentIndex(2);
     auto* scale = new QSpinBox(&dlg);
     scale->setRange(5, 100);
@@ -139,7 +149,10 @@ void MainWindow::renderVideo()
     form->addRow("Size:", scale);
     form->addRow("", sizeLabel);
     form->addRow("Range:", range);
-    connect(format, &QComboBox::currentIndexChanged, &dlg, [format, quality] { quality->setEnabled(format->currentData() == "mp4"); });
+    connect(format, &QComboBox::currentIndexChanged, &dlg, [format, quality] {
+        const QString k = format->currentData().toString();
+        quality->setEnabled(k == "mp4" || k.startsWith("ff:"));
+    });
     auto* box = new QDialogButtonBox(QDialogButtonBox::Cancel, &dlg);
     box->addButton("Render", QDialogButtonBox::AcceptRole);
     connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
@@ -152,9 +165,13 @@ void MainWindow::renderVideo()
         return;
 
     const QString kind = format->currentData().toString();
+    QString suffix = kind;
+    for (const auto& c : VideoFFmpeg::codecs())
+        if (kind == QString("ff:") + c.id)
+            suffix = c.suffix;
     QString path = name->text();
-    if (QFileInfo(path).suffix().compare(kind, Qt::CaseInsensitive) != 0)
-        path += "." + kind;
+    if (QFileInfo(path).suffix().compare(suffix, Qt::CaseInsensitive) != 0)
+        path += "." + suffix;
     const int a = std::min(from->value(), to->value()) - 1, b = std::max(from->value(), to->value()) - 1;
     const int count = b - a + 1;
     const QSize outSize = (d->size() * (scale->value() / 100.0)).expandedTo(QSize(2, 2));
@@ -176,7 +193,9 @@ void MainWindow::renderVideo()
     };
     QString why;
     bool ok = true;
-    if (kind == "mp4") {
+    if (kind.startsWith("ff:")) {
+        ok = VideoFFmpeg::write(path, kind.mid(3), count, Video::fps(d), outSize, quality->currentIndex(), frameAt, &why);
+    } else if (kind == "mp4") {
         const int kbps[] = {2000, 6000, 12000, 25000};
         ok = VideoIO::writeMp4(path, count, Video::fps(d), outSize, kbps[quality->currentIndex()], frameAt, &why);
     } else if (kind == "gif") {

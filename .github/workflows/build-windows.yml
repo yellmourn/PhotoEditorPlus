@@ -59,6 +59,24 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$out\Plug-ins" | Out-Null
           Copy-Item -Recurse codecs "$out\codecs"
           windeployqt --release --no-translations --no-compiler-runtime "$out\PhotoEditorPlus.exe"
+          # FFmpeg (GPL build, like the app) for wider video support: ffmpeg.exe/ffprobe.exe + their DLLs.
+          $ffUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-gpl-shared-7.1.zip"
+          $ok = $false
+          for ($i = 1; $i -le 4 -and -not $ok; $i++) {
+            try { Invoke-WebRequest -Uri $ffUrl -OutFile ffmpeg.zip -UseBasicParsing; $ok = $true }
+            catch { Write-Host "FFmpeg download attempt $i failed: $_"; Start-Sleep -Seconds (5 * $i) }
+          }
+          if ($ok) {
+            Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dl -Force
+            $bin = Get-ChildItem ffmpeg-dl -Recurse -Directory -Filter bin | Select-Object -First 1
+            New-Item -ItemType Directory -Force -Path "$out\ffmpeg" | Out-Null
+            Copy-Item "$($bin.FullName)\ffmpeg.exe", "$($bin.FullName)\ffprobe.exe" "$out\ffmpeg"
+            Get-ChildItem "$($bin.FullName)\*.dll" | Copy-Item -Destination "$out\ffmpeg"
+            $lic = Get-ChildItem ffmpeg-dl -Recurse -File -Filter LICENSE* | Select-Object -First 1
+            if ($lic) { Copy-Item $lic.FullName "$out\ffmpeg\LICENSE.txt" }
+          } else {
+            Write-Host "::warning::FFmpeg could not be downloaded; this build uses Windows' own video support only."
+          }
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out

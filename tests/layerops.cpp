@@ -61,6 +61,7 @@
 #include "ExtraFormats.h"
 #include "CameraRaw.h"
 #include "RawDecode.h"
+#include "VideoFFmpeg.h"
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { QTextStream(stdout) << "FAIL line " << __LINE__ << ": " #cond "\n"; ++failures; } } while (0)
@@ -1591,6 +1592,32 @@ int main(int argc, char* argv[])
             delete back;
         }
         delete doc;
+    }
+
+    // Bundled FFmpeg (an installed one on Linux): write every codec, read it back.
+    if (VideoFFmpeg::available()) {
+        for (const auto& c : VideoFFmpeg::codecs()) {
+            const QString path = QString("/tmp/pep_ff_test.") + c.suffix;
+            auto frame = [](int i) {
+                QImage img(64, 48, QImage::Format_ARGB32_Premultiplied);
+                img.fill(QColor::fromHsv((i * 36) % 360, 255, 255));
+                return img;
+            };
+            QString why;
+            const bool wrote = VideoFFmpeg::write(path, c.id, 10, 10, QSize(64, 48), 2, frame, &why);
+            if (!wrote)
+                QTextStream(stdout) << "ffmpeg write " << c.id << ": " << why << "\n";
+            CHECK(wrote);
+            std::vector<QImage> frames;
+            double fps = 0;
+            CHECK(VideoFFmpeg::read(path, 100, 0, &frames, &fps, &why) && frames.size() == 10 && std::abs(fps - 10) < 0.01);
+            CHECK(!frames.empty() && frames.front().size() == QSize(64, 48));
+            if (!frames.empty()) {
+                const QColor mid = QColor(frames[3].pixel(32, 24));
+                CHECK(std::abs(mid.hue() - 108) < 20 || c.id == QString("prores")); // frame 3 is green-ish
+            }
+            QFile::remove(path);
+        }
     }
 
     // Complex scripts: Arabic shaped (joined) on a path and right to left in a paragraph.

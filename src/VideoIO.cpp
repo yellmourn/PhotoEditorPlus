@@ -1,5 +1,6 @@
 // Video files through Windows Media Foundation (built into Windows 10/11, no extra downloads).
 #include "Video.h"
+#include "VideoFFmpeg.h"
 
 #include <QFileInfo>
 #include <QStringList>
@@ -61,17 +62,31 @@ bool supported()
 #ifdef Q_OS_WIN
     return true;
 #else
-    return false;
+    return VideoFFmpeg::available();
 #endif
 }
 
 QStringList readableSuffixes()
 {
+    if (VideoFFmpeg::available())
+        return VideoFFmpeg::readableSuffixes();
     return {"mp4", "m4v", "mov", "wmv", "avi", "3gp"};
 }
 
 bool read(const QString& path, int maxFrames, int maxSide, std::vector<QImage>* frames, double* fps, QString* error)
 {
+    // The bundled FFmpeg reads the most formats; Windows' own decoders are the fallback.
+    if (VideoFFmpeg::available()) {
+        QString why;
+        if (VideoFFmpeg::read(path, maxFrames, maxSide, frames, fps, &why))
+            return true;
+        frames->clear();
+#ifndef Q_OS_WIN
+        if (error)
+            *error = why;
+        return false;
+#endif
+    }
 #ifdef Q_OS_WIN
     MfSession mf;
     if (!mf.ok) {
