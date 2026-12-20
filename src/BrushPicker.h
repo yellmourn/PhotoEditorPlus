@@ -15,6 +15,8 @@ class BrushPicker : public QToolButton
 public:
     BrushPicker(BrushParams* params, QWidget* parent = nullptr);
     void refresh(); // re-read size/hardness
+    void openPanelAt(const QPoint& global); // e.g. right-click on the canvas
+    bool panelVisible() const;
 
 signals:
     void changed();
@@ -26,6 +28,7 @@ private:
 
     BrushParams* m_params;
     QFrame* m_panel = nullptr;
+    QPoint m_openAt;
     ScrubField* m_size = nullptr;
     ScrubField* m_hardness = nullptr;
     QSlider* m_sizeSlider = nullptr;

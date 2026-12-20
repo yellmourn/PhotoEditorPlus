@@ -66,6 +66,11 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     addCheck(f, "Overscroll (scroll the image past its edges)", &Prefs::overscroll);
     addCombo(f, "Pen tablet driver:", {"Windows Ink (recommended)", "Wintab (older tablet drivers)"}, &Prefs::tabletDriver);
     f->addRow(new QLabel("<i>Pick Wintab if pen pressure does not work with your tablet. Takes effect the next time the app starts.</i>", this));
+    addCombo(f, "Pen pressure response:", {"Soft (light touch paints more)", "Normal", "Firm (press harder)"},
+             &Prefs::penPressureCurve);
+    addCheck(f, "Use the pen's eraser end to switch to the Eraser tool", &Prefs::penEraserSwitch);
+    addCheck(f, "Pen side button opens the canvas menu (like a right-click)", &Prefs::penBarrelRightClick);
+    addCheck(f, "Touch gestures (two-finger pan and pinch zoom)", &Prefs::touchGestures);
 
     f = addPage("File Handling");
     addCheck(f, "Use lower case file extensions", &Prefs::lowerCaseExtension);

@@ -725,8 +725,14 @@ void MainWindow::createMenus()
     QMenu* newMenu = layer->addMenu("New");
     m_layerActions.newLayer = layerAction(newMenu, "Layer", QKeySequence("Shift+Ctrl+N"), [](Document* d) { d->addLayer(); });
     m_layerActions.newGroup = layerAction(newMenu, "Group", QKeySequence(), [](Document* d) { d->addGroup(); });
-    m_layerActions.duplicate = layerAction(layer, "Duplicate Layer", QKeySequence("Ctrl+J"),
-                                           [](Document* d) { d->duplicateLayer(d->activeLayer()); });
+    layerAction(newMenu, "Layer via Copy", QKeySequence(), [this](Document* d) { layerViaSelection(d, false); });
+    layerAction(newMenu, "Layer via Cut", QKeySequence("Shift+Ctrl+J"), [this](Document* d) { layerViaSelection(d, true); });
+    // Ctrl+J: with a selection, copy the selected pixels to a new layer (like the reference app).
+    m_layerActions.duplicate = layerAction(layer, "Duplicate Layer", QKeySequence("Ctrl+J"), [this](Document* d) {
+        if (d->hasSelection() && d->activeLayer() && !d->activeLayer()->isGroup && layerViaSelection(d, false))
+            return;
+        d->duplicateLayer(d->activeLayer());
+    });
     m_layerActions.remove = layerAction(layer, "Delete Layer", QKeySequence(),
                                         [](Document* d) { d->deleteSelectedLayers(); });
     layerAction(layer, "Rename Layer…", QKeySequence(), [this](Document* d) {
@@ -1132,6 +1138,10 @@ CanvasView* MainWindow::createView(Document* doc)
     });
     connect(view, &CanvasView::transformRequested, this, [this] { startTransform(0, false); });
     connect(view, &CanvasView::panelRequested, this, [this](const QString& name) { showPanelByName(name); });
+    connect(view, &CanvasView::canvasMenuRequested, this, [this, view](const QPoint& g, const QPointF& p) {
+        showCanvasMenu(view, g, p);
+    });
+    connect(view, &CanvasView::penEraserChanged, this, &MainWindow::penEraserSwitched);
     connect(view->document(), &Document::annotationsChanged, this, [this, view] {
         if (view == currentView())
             annotationsUpdated();

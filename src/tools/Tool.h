@@ -20,6 +20,10 @@ struct ToolEvent {
     Qt::MouseButton button = Qt::NoButton;
     Qt::MouseButtons buttons;
     qreal pressure = 1.0;          // pen pressure, 1 for a mouse
+    // Pen tablets (0 for a mouse): tilt in degrees (-60..60), barrel rotation in degrees,
+    // airbrush finger wheel (-1..1), and whether the eraser end of the pen is used.
+    qreal tiltX = 0, tiltY = 0, rotation = 0, wheel = 0;
+    bool fromPen = false;
 };
 
 // Base class for tools that work on the canvas.

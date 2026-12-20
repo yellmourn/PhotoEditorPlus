@@ -1,6 +1,7 @@
 #include "../Compositor.h"
 #include "tools/PaintTool.h"
 #include <QTransform>
+#include <QtMath>
 #include <QPainterPath>
 #include "Channels.h"
 #include <QTimer>
@@ -288,6 +289,8 @@ void PaintTool::beginStroke(const ToolEvent& e)
     m_last = start;
     m_smoothPos = start;
     m_lastPressure = e.pressure;
+    m_pen = e;
+    m_haveInitialAngle = false;
     dab(start, e.pressure);
     if (start != e.pos)
         strokeTo(e.pos, e.pressure);
@@ -409,6 +412,7 @@ void PaintTool::move(const ToolEvent& e)
         m_smoothPos += (e.pos - m_smoothPos) * k;
         target = m_smoothPos;
     }
+    m_pen = e;
     strokeTo(target, e.pressure);
     if (smudgeLike()) {
         m_view->viewport()->update();
@@ -462,13 +466,49 @@ void PaintTool::dab(const QPointF& center, qreal pressure)
     double scale = m_settings->pressureSize ? std::max<qreal>(0.05, pressure) : 1.0;
     double angle = tip.angle;
     double roundness = tip.roundness;
+    // Pen inputs as 0..1 for the Brush Settings "Control" menus.
+    const double tiltAmount = std::min(1.0, std::hypot(m_pen.tiltX, m_pen.tiltY) / 60.0);
+    const double upright = 1.0 - tiltAmount; // 1 = pen held straight up
+    const double wheel = std::clamp((m_pen.wheel + 1.0) / 2.0, 0.0, 1.0);
+    const double fade = std::max(0.0, 1.0 - double(m_dabIndex) / std::max(1, dyn.fadeSteps));
+    auto control = [&](int c) -> double {
+        switch (c) {
+        case 1: return pressure;
+        case 2: return fade;
+        case 3: return m_pen.fromPen ? upright : 1.0;
+        case 4: return m_pen.fromPen ? wheel : 1.0;
+        default: return 1.0;
+        }
+    };
     if (dyn.shapeOn) {
-        if (dyn.sizeControl == 2)
-            scale *= std::max(0.0, 1.0 - double(m_dabIndex) / std::max(1, dyn.fadeSteps));
+        if (dyn.sizeControl >= 2) // pressure is the options-bar pressure button above
+            scale *= control(dyn.sizeControl);
         scale *= 1.0 - dyn.sizeJitter / 100.0 * rnd();
         scale = std::max(scale, dyn.minDiameter / 100.0 * (m_settings->pressureSize ? pressure : 1.0));
         angle += (rnd() * 2 - 1) * dyn.angleJitter / 100.0 * 180.0;
+        const QLineF motion(m_last, center);
+        const double dirAngle = motion.length() > 0.5 ? -motion.angle() : (m_haveInitialAngle ? m_initialAngle : 0.0);
+        if (!m_haveInitialAngle && motion.length() > 0.5) {
+            m_initialAngle = dirAngle;
+            m_haveInitialAngle = true;
+        }
+        switch (dyn.angleControl) {
+        case 1: angle += pressure * 360.0; break;
+        case 2: angle += (1.0 - fade) * 360.0; break;
+        case 3: // the brush turns with the direction the pen leans
+            if (m_pen.fromPen && tiltAmount > 0.02)
+                angle += qRadiansToDegrees(std::atan2(m_pen.tiltY, m_pen.tiltX));
+            break;
+        case 4: angle += m_pen.rotation; break;
+        case 5: angle += m_haveInitialAngle ? m_initialAngle : 0.0; break;
+        case 6: angle += dirAngle; break;
+        default: break;
+        }
         roundness *= 1.0 - dyn.roundnessJitter / 100.0 * rnd();
+        if (dyn.roundnessControl == 5)
+            roundness *= std::abs(std::cos(qDegreesToRadians(m_pen.rotation)));
+        else if (dyn.roundnessControl > 0)
+            roundness *= control(dyn.roundnessControl);
         roundness = std::max(roundness, double(dyn.minRoundness));
     }
     const double radius = std::max(0.5, bp.size / 2.0 * scale);
@@ -476,6 +516,10 @@ void PaintTool::dab(const QPointF& center, qreal pressure)
     if (dyn.transferOn) {
         flow *= 1.f - dyn.flowJitter / 100.f * float(rnd());
         flow *= 1.f - dyn.opacityJitter / 100.f * float(rnd());
+        if (dyn.flowControl > 0)
+            flow *= float(control(dyn.flowControl));
+        if (dyn.opacityControl > 0 && !(dyn.opacityControl == 1 && m_settings->pressureOpacity))
+            flow *= float(control(dyn.opacityControl));
     }
     QColor color = m_color;
     if (dyn.colorOn && m_kind != ToolId::Eraser) {

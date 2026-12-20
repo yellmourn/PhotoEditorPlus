@@ -65,6 +65,9 @@ private:
     QPointF m_last;
     QPointF m_smoothPos;
     qreal m_lastPressure = 1;
+    ToolEvent m_pen;          // latest pen tilt / rotation / wheel
+    double m_initialAngle = 0; // stroke direction at the start (degrees)
+    bool m_haveInitialAngle = false;
     double m_carry = 0;
     int m_dabIndex = 0;
     QRect m_dirty;

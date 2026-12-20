@@ -25,6 +25,9 @@
 #include <QPainter>
 #include <QPixmapCache>
 #include <QScrollBar>
+#include <QTouchEvent>
+#include <QContextMenuEvent>
+#include <QPointingDevice>
 #include <QTabletEvent>
 #include <QTimer>
 #include <QWheelEvent>
@@ -370,6 +373,7 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
         emit viewChanged();
     });
     viewport()->setAttribute(Qt::WA_TabletTracking);
+    viewport()->setAttribute(Qt::WA_AcceptTouchEvents);
     m_antsTimer = new QTimer(this);
     m_antsTimer->setInterval(160);
     connect(m_antsTimer, &QTimer::timeout, this, [this] {
@@ -1246,24 +1250,109 @@ bool CanvasView::viewportEvent(QEvent* event)
             event->ignore(); // let Qt turn it into mouse events
             return false;
         }
-        const qreal pressure = std::clamp<qreal>(te->pressure(), 0.0, 1.0);
+        // Pressure response (Preferences > Tools): soft makes light strokes heavier, firm the opposite.
+        static const double curves[] = {0.6, 1.0, 1.6};
+        const double gamma = curves[std::clamp(Preferences::get().penPressureCurve, 0, 2)];
+        const qreal pressure = std::pow(std::clamp<qreal>(te->pressure(), 0.0, 1.0), gamma);
+        auto penEvent = [this, te](Qt::MouseButton button, qreal p) {
+            ToolEvent e = makeEvent(te->position(), te->modifiers(), button, te->buttons(), p);
+            e.tiltX = te->xTilt();
+            e.tiltY = te->yTilt();
+            e.rotation = te->rotation();
+            e.wheel = te->tangentialPressure();
+            e.fromPen = true;
+            return e;
+        };
+        // Turning the pen over (eraser end) switches to the Eraser tool and back.
+        const bool eraserEnd = te->pointerType() == QPointingDevice::PointerType::Eraser;
+        if (eraserEnd != m_penEraser && !m_tabletDown) {
+            m_penEraser = eraserEnd;
+            if (Preferences::get().penEraserSwitch)
+                emit penEraserChanged(eraserEnd);
+            t = currentTool();
+            if (!t) {
+                event->ignore();
+                return false;
+            }
+        }
+        // Side buttons: let Qt turn them into right/middle clicks (canvas menu, panning).
+        if (event->type() == QEvent::TabletPress && te->button() != Qt::LeftButton) {
+            if (te->button() == Qt::RightButton && !Preferences::get().penBarrelRightClick) {
+                event->accept(); // side button turned off for the canvas menu
+                return true;
+            }
+            event->ignore();
+            return false;
+        }
         if (event->type() == QEvent::TabletPress && te->button() == Qt::LeftButton) {
             setFocus();
             m_tabletDown = true;
-            toolPress(t, makeEvent(te->position(), te->modifiers(), Qt::LeftButton, te->buttons(), pressure));
+            toolPress(t, penEvent(Qt::LeftButton, pressure));
         } else if (event->type() == QEvent::TabletMove) {
-            toolMove(t, makeEvent(te->position(), te->modifiers(), Qt::NoButton, te->buttons(), m_tabletDown ? pressure : 1.0));
+            if (!m_tabletDown && (te->buttons() & (Qt::RightButton | Qt::MiddleButton))) {
+                event->ignore();
+                return false;
+            }
+            toolMove(t, penEvent(Qt::NoButton, m_tabletDown ? pressure : 1.0));
             const QPointF ip = viewToImage(te->position());
             const QPoint px(int(std::floor(ip.x())), int(std::floor(ip.y())));
             emit cursorMoved(px, QRect(0, 0, m_doc->width(), m_doc->height()).contains(px));
         } else if (event->type() == QEvent::TabletRelease && m_tabletDown) {
             m_tabletDown = false;
-            toolRelease(t, makeEvent(te->position(), te->modifiers(), Qt::LeftButton, te->buttons(), pressure));
+            toolRelease(t, penEvent(Qt::LeftButton, pressure));
+        } else if (event->type() == QEvent::TabletRelease) {
+            event->ignore();
+            return false;
+        }
+        event->accept();
+        return true;
+    }
+    // Touch screens and touch pads: two fingers pan and pinch-zoom the canvas.
+    if (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate
+        || event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel) {
+        auto* te = static_cast<QTouchEvent*>(event);
+        const auto& pts = te->points();
+        if (!Preferences::get().touchGestures || (pts.size() < 2 && !m_touching)) {
+            if (event->type() == QEvent::TouchBegin)
+                return false; // one finger: Qt sends mouse events instead
+            return QAbstractScrollArea::viewportEvent(event);
+        }
+        if (event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel || pts.size() < 2) {
+            m_touching = false;
+            event->accept();
+            return true;
+        }
+        const QPointF a = pts[0].position(), b = pts[1].position();
+        const QPointF center = (a + b) / 2;
+        const double dist = std::max(1.0, QLineF(a, b).length());
+        if (!m_touching) {
+            m_touching = true;
+            m_touchCenter = center;
+            m_touchDist = dist;
+        } else {
+            const QPointF d = center - m_touchCenter;
+            horizontalScrollBar()->setValue(horizontalScrollBar()->value() - int(std::round(d.x())));
+            verticalScrollBar()->setValue(verticalScrollBar()->value() - int(std::round(d.y())));
+            const double ratio = dist / m_touchDist;
+            if (std::abs(ratio - 1.0) > 0.02) {
+                setZoom(m_zoom * ratio, center);
+                m_touchDist = dist;
+            }
+            m_touchCenter = center;
         }
         event->accept();
         return true;
     }
     return QAbstractScrollArea::viewportEvent(event);
+}
+
+void CanvasView::contextMenuEvent(QContextMenuEvent* event)
+{
+    Tool* t = currentTool();
+    if ((t && t->capturesKeyboard()) || m_tabletDown || !m_doc)
+        return;
+    emit canvasMenuRequested(event->globalPos(), viewToImage(viewport()->mapFrom(this, event->pos())));
+    event->accept();
 }
 
 void CanvasView::keyPressEvent(QKeyEvent* event)

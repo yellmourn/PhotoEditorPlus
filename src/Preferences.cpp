@@ -42,7 +42,7 @@ qint64 Preferences::installedMemoryMB()
     X(maximizeCompatibility) X(recentFiles) X(saveInBackground) X(autoSaveMinutes) X(paintCursor) X(crosshairInBrush)  \
     X(otherCursor) X(checkerSize) X(checkerColors) X(rulerUnits) X(typeUnits) X(guideColor) X(guideStyle) X(gridColor) \
     X(gridStyle) X(gridEvery) X(gridUnits) X(gridSubdivisions) X(pluginFolder) X(smartQuotes) X(fontNamesInEnglish)    \
-    X(fontPreviewSize) X(smartGuideColor) X(tabletDriver)
+    X(fontPreviewSize) X(smartGuideColor) X(tabletDriver) X(penPressureCurve) X(penEraserSwitch) X(penBarrelRightClick) X(touchGestures)
 
 void Preferences::load()
 {

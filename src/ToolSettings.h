@@ -34,7 +34,11 @@ struct BrushTip {
 struct BrushDynamics {
     bool shapeOn = false;
     int sizeJitter = 0, minDiameter = 0, angleJitter = 0, roundnessJitter = 0, minRoundness = 25;
-    int sizeControl = 1;    // 0 off, 1 pen pressure, 2 fade
+    int sizeControl = 1;    // 0 off, 1 pen pressure, 2 fade, 3 pen tilt, 4 stylus wheel
+    int angleControl = 0;   // 0 off, 1 pen pressure, 2 fade, 3 pen tilt, 4 rotation, 5 initial direction, 6 direction
+    int roundnessControl = 0; // 0 off, 1 pen pressure, 2 fade, 3 pen tilt, 4 stylus wheel, 5 rotation
+    int opacityControl = 0; // Transfer: 0 off, 1 pen pressure, 2 fade, 3 pen tilt, 4 stylus wheel
+    int flowControl = 0;
     int fadeSteps = 25;
     bool scatterOn = false;
     int scatter = 0, count = 1, countJitter = 0;

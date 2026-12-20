@@ -1745,6 +1745,13 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+    // ---------------------------------------------------------- Pen tilt / wheel controls compile-time check
+    {
+        ToolEvent e;
+        e.tiltX = 30; e.tiltY = -10; e.rotation = 45; e.wheel = 0.5; e.fromPen = true;
+        CHECK(e.fromPen && e.rotation == 45);
+    }
+
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;
 }

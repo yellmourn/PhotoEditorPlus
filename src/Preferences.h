@@ -22,6 +22,10 @@ struct Prefs {
     // Tools
     bool useShiftForToolSwitch = true;
     bool overscroll = false;
+    int penPressureCurve = 1;       // 0 soft, 1 normal, 2 firm
+    bool penEraserSwitch = true;    // the pen's eraser end picks the Eraser tool
+    bool penBarrelRightClick = true; // pen side button = right-click menu on the canvas
+    bool touchGestures = true;      // two-finger pan and pinch zoom
     int tabletDriver = 0;           // 0 Windows Ink, 1 Wintab (older tablet drivers); needs a restart
     // History & cache / performance
     int historyStates = 50;

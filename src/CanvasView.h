@@ -102,6 +102,8 @@ signals:
     void panelRequested(const QString& name); // a tool wants a panel shown (Note tool: Notes)
     void puppetFinished(bool applied, const QJsonObject& params); // on-canvas Puppet Warp ended
     void typeStateChanged();  // type tool: editing started/ended, cursor or style changed
+    void penEraserChanged(bool eraserEnd); // the pen was turned over (eraser end) or back
+    void canvasMenuRequested(const QPoint& globalPos, const QPointF& imagePos); // right-click / pen button
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -119,6 +121,7 @@ protected:
     bool viewportEvent(QEvent* event) override;
     bool event(QEvent* event) override;
     bool focusNextPrevChild(bool next) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
 
 public:
     // View > Proof Colors / Gamut Warning (CMYK printing preview).
@@ -167,6 +170,11 @@ private:
     QPoint m_lastPanPos;
     bool m_hasBeenShown = false;
     bool m_tabletDown = false;
+    bool m_penEraser = false;
+    // Two-finger touch: pan and pinch zoom.
+    bool m_touching = false;
+    QPointF m_touchCenter;
+    double m_touchDist = 0;
 
     ToolSettings* m_settings = nullptr;
     std::map<int, std::unique_ptr<Tool>> m_tools;

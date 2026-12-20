@@ -79,7 +79,7 @@ QJsonObject dynJson(const BrushDynamics& d)
     QJsonObject o;
 #define PEP_DYN(f) o[#f] = d.f;
     PEP_DYN(shapeOn) PEP_DYN(sizeJitter) PEP_DYN(minDiameter) PEP_DYN(angleJitter) PEP_DYN(roundnessJitter)
-    PEP_DYN(minRoundness) PEP_DYN(sizeControl) PEP_DYN(fadeSteps) PEP_DYN(scatterOn) PEP_DYN(scatter) PEP_DYN(count)
+    PEP_DYN(minRoundness) PEP_DYN(sizeControl) PEP_DYN(angleControl) PEP_DYN(roundnessControl) PEP_DYN(opacityControl) PEP_DYN(flowControl) PEP_DYN(fadeSteps) PEP_DYN(scatterOn) PEP_DYN(scatter) PEP_DYN(count)
     PEP_DYN(countJitter) PEP_DYN(bothAxes) PEP_DYN(textureOn) PEP_DYN(textureScale) PEP_DYN(textureDepth)
     PEP_DYN(pattern) PEP_DYN(textureInvert) PEP_DYN(dualOn) PEP_DYN(dualSize) PEP_DYN(dualSpacing) PEP_DYN(dualScatter)
     PEP_DYN(colorOn) PEP_DYN(fgBgJitter) PEP_DYN(hueJitter) PEP_DYN(satJitter) PEP_DYN(brightJitter) PEP_DYN(purity)
@@ -103,7 +103,7 @@ void dynFrom(const QJsonObject& o, BrushDynamics& d)
 {
 #define PEP_DYN(f) readInto(o, #f, d.f);
     PEP_DYN(shapeOn) PEP_DYN(sizeJitter) PEP_DYN(minDiameter) PEP_DYN(angleJitter) PEP_DYN(roundnessJitter)
-    PEP_DYN(minRoundness) PEP_DYN(sizeControl) PEP_DYN(fadeSteps) PEP_DYN(scatterOn) PEP_DYN(scatter) PEP_DYN(count)
+    PEP_DYN(minRoundness) PEP_DYN(sizeControl) PEP_DYN(angleControl) PEP_DYN(roundnessControl) PEP_DYN(opacityControl) PEP_DYN(flowControl) PEP_DYN(fadeSteps) PEP_DYN(scatterOn) PEP_DYN(scatter) PEP_DYN(count)
     PEP_DYN(countJitter) PEP_DYN(bothAxes) PEP_DYN(textureOn) PEP_DYN(textureScale) PEP_DYN(textureDepth)
     PEP_DYN(pattern) PEP_DYN(textureInvert) PEP_DYN(dualOn) PEP_DYN(dualSize) PEP_DYN(dualSpacing) PEP_DYN(dualScatter)
     PEP_DYN(colorOn) PEP_DYN(fgBgJitter) PEP_DYN(hueJitter) PEP_DYN(satJitter) PEP_DYN(brightJitter) PEP_DYN(purity)

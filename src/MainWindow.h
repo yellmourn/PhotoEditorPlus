@@ -315,6 +315,10 @@ private:
     void applySavedWorkspace(const QString& name);
     void matchViews(bool zoom, bool location);
     void newWindowFor(CanvasView* view);
+    void showCanvasMenu(CanvasView* view, const QPoint& global, const QPointF& imagePos);
+    void penEraserSwitched(bool eraserEnd);
+    int m_penToolBeforeEraser = -1;
+    bool layerViaSelection(Document* d, bool cut);
     void applyAdjustmentPreset(int index);
     void showCommandSearch();
     void setScreenMode(int mode);

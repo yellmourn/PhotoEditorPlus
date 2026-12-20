@@ -80,6 +80,17 @@ void BrushPicker::refresh()
     }
 }
 
+void BrushPicker::openPanelAt(const QPoint& global)
+{
+    m_openAt = global;
+    openPanel();
+}
+
+bool BrushPicker::panelVisible() const
+{
+    return m_panel && m_panel->isVisible();
+}
+
 void BrushPicker::openPanel()
 {
     if (!m_panel) {
@@ -144,9 +155,13 @@ void BrushPicker::openPanel()
     }
     refresh();
     m_panel->adjustSize();
-    QPoint p = mapToGlobal(QPoint(0, height() + 2));
+    QPoint p = m_openAt.isNull() ? mapToGlobal(QPoint(0, height() + 2)) : m_openAt;
+    m_openAt = QPoint();
     if (QScreen* s = screen())
+    {
         p.setX(std::min(p.x(), s->availableGeometry().right() - m_panel->width()));
+        p.setY(std::min(p.y(), s->availableGeometry().bottom() - m_panel->height()));
+    }
     m_panel->move(p);
     m_panel->show();
 }

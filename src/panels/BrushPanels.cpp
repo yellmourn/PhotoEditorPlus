@@ -221,11 +221,17 @@ BrushSettingsPanel::BrushSettingsPanel(ToolSettings* settings, QWidget* parent) 
 
     p = page("Shape Dynamics");
     addSlider(p, "Size Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.sizeJitter; });
-    addCombo(p, "Control", {"Off", "Pen Pressure", "Fade"}, [&dyn]() -> int& { return dyn.sizeControl; });
+    addCombo(p, "Control", {"Off", "Pen Pressure", "Fade", "Pen Tilt", "Stylus Wheel"},
+             [&dyn]() -> int& { return dyn.sizeControl; });
     addSlider(p, "Fade Steps", 1, 9999, "", [&dyn]() -> int& { return dyn.fadeSteps; });
     addSlider(p, "Minimum Diameter", 0, 100, "%", [&dyn]() -> int& { return dyn.minDiameter; });
     addSlider(p, "Angle Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.angleJitter; });
+    addCombo(p, "Angle Control",
+             {"Off", "Pen Pressure", "Fade", "Pen Tilt", "Rotation", "Initial Direction", "Direction"},
+             [&dyn]() -> int& { return dyn.angleControl; });
     addSlider(p, "Roundness Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.roundnessJitter; });
+    addCombo(p, "Roundness Control", {"Off", "Pen Pressure", "Fade", "Pen Tilt", "Stylus Wheel", "Rotation"},
+             [&dyn]() -> int& { return dyn.roundnessControl; });
     addSlider(p, "Minimum Roundness", 1, 100, "%", [&dyn]() -> int& { return dyn.minRoundness; });
 
     p = page("Scattering");
@@ -259,7 +265,11 @@ BrushSettingsPanel::BrushSettingsPanel(ToolSettings* settings, QWidget* parent) 
 
     p = page("Transfer");
     addSlider(p, "Opacity Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.opacityJitter; });
+    addCombo(p, "Opacity Control", {"Off", "Pen Pressure", "Fade", "Pen Tilt", "Stylus Wheel"},
+             [&dyn]() -> int& { return dyn.opacityControl; });
     addSlider(p, "Flow Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.flowJitter; });
+    addCombo(p, "Flow Control", {"Off", "Pen Pressure", "Fade", "Pen Tilt", "Stylus Wheel"},
+             [&dyn]() -> int& { return dyn.flowControl; });
 
     p = page("Noise");
     p->layout()->addWidget(new QLabel("Adds random grain to the soft edges of the brush.", p));
