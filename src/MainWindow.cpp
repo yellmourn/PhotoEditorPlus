@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "Actions.h"
+#include "ColorProfiles.h"
 #include "FileFormats.h"
 #include "Channels.h"
 #include "LayerAlign.h"
@@ -551,6 +552,7 @@ void MainWindow::createMenus()
         QApplication::clipboard()->setImage(img.convertToFormat(QImage::Format_ARGB32));
         m_pasteOrigin = at;
         m_pasteSize = img.size();
+        m_pasteProfile = Channels::setup(v->document()).icc;
         if (v->document()->hasSelection())
             ImageOps::clearSelection(v->document(), m_settings.background);
     }));
@@ -563,6 +565,7 @@ void MainWindow::createMenus()
         QApplication::clipboard()->setImage(img.convertToFormat(QImage::Format_ARGB32));
         m_pasteOrigin = at;
         m_pasteSize = img.size();
+        m_pasteProfile = Channels::setup(v->document()).icc;
     }));
     docAction(edit->addAction("Copy Merged", QKeySequence("Shift+Ctrl+C"), this, [this] {
         auto* v = currentView();
@@ -572,6 +575,7 @@ void MainWindow::createMenus()
         QApplication::clipboard()->setImage(img.convertToFormat(QImage::Format_ARGB32));
         m_pasteOrigin = at;
         m_pasteSize = img.size();
+        m_pasteProfile = Channels::setup(v->document()).icc;
     }));
     edit->addAction("&Paste", QKeySequence::Paste, this, &MainWindow::editPaste);
     {
@@ -1062,7 +1066,7 @@ void MainWindow::newDocument()
     {
         ColorSetup cs;
         cs.mode = ColorMode(dlg.colorMode());
-        cs.icc = dlg.profile();
+        cs.icc = cs.mode == ColorMode::RGB ? dlg.profile() : QByteArray();
         if (cs.mode != ColorMode::RGB || !cs.icc.isEmpty()) {
             if (cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) {
                 // Start with a grey (or black / white) background.
@@ -1118,6 +1122,7 @@ bool MainWindow::openFile(const QString& path)
     }
     addDocument(doc, false);
     addRecentFile(abs);
+    askAboutProfile(doc);
     if (ExtraFormats::isRaw(QFileInfo(path).suffix()) && m_quietOpen == 0 && !ActionManager::get().playing()) {
         // Camera RAW files open in the Camera Raw window first, like the reference app.
         runFilter("cameraRaw", true);
@@ -1408,7 +1413,7 @@ bool MainWindow::closeAll()
 
 void MainWindow::editPaste()
 {
-    const QImage img = QApplication::clipboard()->image();
+    QImage img = QApplication::clipboard()->image();
     if (img.isNull()) {
         statusBar()->showMessage("The clipboard doesn't contain an image.", 3000);
         return;
@@ -1430,7 +1435,38 @@ void MainWindow::editPaste()
     QPoint at = m_pasteOrigin;
     if (!QRect(at, img.size()).intersects(QRect(QPoint(0, 0), d->size())) || img.size() != m_pasteSize)
         at = (v->visibleImageRect().center() - QPointF(img.width() / 2.0, img.height() / 2.0)).toPoint();
+    if (!pasteColors(img, d))
+        return;
     ImageOps::pasteAsLayer(d, img.convertToFormat(QImage::Format_ARGB32_Premultiplied), at);
+}
+
+bool MainWindow::pasteColors(QImage& img, Document* d)
+{
+    // Pictures from other programs are taken as sRGB.
+    const QByteArray from = img.size() == m_pasteSize ? m_pasteProfile : QByteArray();
+    const QByteArray to = Channels::setup(d).icc;
+    if (ColorProfiles::sameColors(from, to))
+        return true;
+    if (ColorProfiles::settings().askMismatchPaste && m_quietOpen == 0 && !ActionManager::get().playing()) {
+        QMessageBox box(QMessageBox::Question, "Paste Profile Mismatch",
+                        QString("The pasted picture's colour profile (%1) doesn't match this document's (%2).")
+                            .arg(Channels::profileName(from), Channels::profileName(to)), QMessageBox::NoButton, this);
+        QPushButton* conv = box.addButton("Convert (keep the look)", QMessageBox::AcceptRole);
+        QPushButton* keep = box.addButton("Don't Convert (keep the numbers)", QMessageBox::ActionRole);
+        box.addButton(QMessageBox::Cancel);
+        box.setDefaultButton(conv);
+        box.exec();
+        if (box.clickedButton() == keep)
+            return true;
+        if (box.clickedButton() != conv)
+            return false;
+    }
+    const ColorProfiles::Settings st = ColorProfiles::settings();
+    if (const auto t = ColorProfiles::transform(from, to, st.intent, st.blackPoint)) {
+        img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        ColorProfiles::convertImage(img, *t);
+    }
+    return true;
 }
 
 void MainWindow::editFill()

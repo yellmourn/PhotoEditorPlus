@@ -10,6 +10,10 @@
 #include "Adjustments.h"
 #include "dialogs/AdjustmentDialogs.h"
 #include "dialogs/ModeDialogs.h"
+#include "dialogs/ColorSettingsDialog.h"
+#include "ColorProfiles.h"
+#include "Actions.h"
+#include "ImageOps.h"
 #include "panels/ChannelsPanel.h"
 
 #include <QAction>
@@ -281,9 +285,21 @@ void MainWindow::changeMode(int target)
 
 void MainWindow::createColorEditActions(QMenu* edit)
 {
-    edit->addAction("Color Settings…", QKeySequence("Shift+Ctrl+K"), this, [this] { ModeDialogs::colorSettings(this); });
+    edit->addAction("Color Settings…", QKeySequence("Shift+Ctrl+K"), this, [this] {
+        if (ColorDialogs::colorSettings(this))
+            colorSettingsChanged();
+    });
     m_docActions << edit->addAction("Assign Profile…", this, [this] { profileCommand(false); });
     m_docActions << edit->addAction("Convert to Profile…", this, [this] { profileCommand(true); });
+}
+
+void MainWindow::colorSettingsChanged()
+{
+    for (CanvasView* v : findChildren<CanvasView*>())
+        v->viewport()->update();
+    statusBar()->showMessage(QString("Working spaces: %1, %2")
+                                 .arg(ColorProfiles::describe(ColorProfiles::workingRgb()),
+                                      ColorProfiles::describe(ColorProfiles::workingCmyk())), 5000);
 }
 
 void MainWindow::profileCommand(bool convert)
@@ -294,32 +310,166 @@ void MainWindow::profileCommand(bool convert)
     v->finishTool();
     Document* d = v->document();
     ColorSetup s = Channels::setup(d);
-    QByteArray chosen;
-    bool cmyk = false;
-    if (!ModeDialogs::profile(this, convert, s.icc, chosen, &cmyk))
-        return;
-    if (cmyk) {
-        changeMode(int(ColorMode::CMYK));
+    if (s.mode != ColorMode::RGB && s.mode != ColorMode::CMYK) {
+        QMessageBox::information(this, "PhotoEditorPlus", QString("%1 only works on RGB and CMYK documents.")
+                                                              .arg(convert ? "Convert to Profile" : "Assign Profile"));
         return;
     }
-    if (convert) {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        Channels::convertPixels(d, s.icc, chosen);
-        QApplication::restoreOverrideCursor();
+    if (!convert) {
+        QByteArray chosen;
+        if (s.mode == ColorMode::CMYK) {
+            QMessageBox::information(this, "Assign Profile", "CMYK documents use their CMYK profile. Use Convert to Profile "
+                                                             "to change it.");
+            return;
+        }
+        if (!ColorDialogs::assignProfile(this, s.icc, chosen, nullptr))
+            return;
+        s.icc = chosen;
+        d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+        d->refresh();
+        d->commit("Assign Profile");
+        statusBar()->showMessage(QString("Profile: %1").arg(Channels::profileName(chosen)), 4000);
+        return;
     }
-    s.icc = chosen;
+    const QByteArray source = s.mode == ColorMode::CMYK
+                                  ? (s.cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : s.cmykIcc) : s.icc;
+    ColorDialogs::Conversion c;
+    if (!ColorDialogs::convertProfile(this, source, c))
+        return;
+    if (c.flatten && d->root()->children.size() > 1) {
+        d->flatten();
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    if (c.toCmyk) {
+        QString why;
+        if (s.mode == ColorMode::CMYK) {
+            // CMYK -> another CMYK: the sRGB pixels go through the new press.
+            const auto ink = ColorProfiles::cmyk(c.destination);
+            ImageOps::forEachLayer(d->root(), [&ink](Layer* l) {
+                if (l->isGroup || l->image.isNull() || l->isSpecial())
+                    return;
+                for (int y = 0; y < l->image.height(); ++y) {
+                    QRgb* line = reinterpret_cast<QRgb*>(l->image.scanLine(y));
+                    for (int x = 0; x < l->image.width(); ++x) {
+                        if (!qAlpha(line[x]))
+                            continue;
+                        const QRgb u = qUnpremultiply(line[x]);
+                        int cc, m, yy, k;
+                        ink->toCmyk(qRed(u), qGreen(u), qBlue(u), cc, m, yy, k);
+                        const QRgb q = ink->toRgb(cc, m, yy, k);
+                        line[x] = qPremultiply(qRgba(qRed(q), qGreen(q), qBlue(q), qAlpha(u)));
+                    }
+                }
+            });
+            s.cmykIcc = c.destination == ColorProfiles::builtinCmyk() ? QByteArray() : c.destination;
+            d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+            d->refresh();
+            d->commit("Convert to Profile");
+        } else if (!Channels::convertMode(d, ColorMode::CMYK, this, &why, c.destination)) {
+            QApplication::restoreOverrideCursor();
+            QMessageBox::information(this, "PhotoEditorPlus", why);
+            return;
+        }
+    } else {
+        if (s.mode == ColorMode::CMYK) {
+            QString why;
+            Channels::convertMode(d, ColorMode::RGB, this, &why);
+            s = Channels::setup(d);
+        }
+        Channels::convertPixels(d, s.icc, c.destination, c.intent, c.blackPoint ? 1 : 0);
+        s.icc = c.destination;
+        d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+        d->refresh();
+        d->commit("Convert to Profile");
+    }
+    QApplication::restoreOverrideCursor();
+    d->notifyChannelsChanged();
+    updateColorActions();
+    updateWindowTitle();
+    statusBar()->showMessage(QString("Converted to %1").arg(Channels::profileName(c.destination)), 4000);
+}
+
+void MainWindow::askAboutProfile(Document* d)
+{
+    const int q = d->property("pepProfileQuestion").toInt();
+    d->setProperty("pepProfileQuestion", QVariant());
+    if (!q || m_quietOpen > 0 || ActionManager::get().playing())
+        return;
+    ColorSetup s = Channels::setup(d);
+    const QString name = d->displayName();
+    if (q == 1) {
+        const QByteArray embedded = s.icc;
+        const int choice = ColorDialogs::mismatch(this, name, embedded);
+        if (choice == 1) {
+            const QByteArray working = ColorProfiles::workingRgb();
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            Channels::convertPixels(d, embedded, working);
+            QApplication::restoreOverrideCursor();
+            s.icc = working;
+        } else if (choice == 2) {
+            s.icc.clear();
+        } else {
+            return;
+        }
+    } else {
+        const int choice = ColorDialogs::missing(this, name);
+        const QByteArray working = ColorProfiles::workingRgb();
+        if (choice == 1) {
+            s.icc = working;
+        } else if (choice == 2) {
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            Channels::convertPixels(d, QByteArray(), working);
+            QApplication::restoreOverrideCursor();
+            s.icc = working;
+        } else {
+            return;
+        }
+    }
     d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
     d->refresh();
-    d->commit(convert ? "Convert to Profile" : "Assign Profile");
-    statusBar()->showMessage(QString("Profile: %1").arg(Channels::profileName(chosen)), 4000);
+    d->resetHistory("Open");
 }
 
 void MainWindow::createProofActions(QMenu* view)
 {
     QMenu* setup = view->addMenu("Proof Setup");
-    QAction* cmyk = setup->addAction("Working CMYK");
-    cmyk->setCheckable(true);
-    cmyk->setChecked(true);
+    connect(setup, &QMenu::aboutToShow, this, [this, setup] {
+        setup->clear();
+        CanvasView* v = currentView();
+        const QByteArray current = v ? v->proofProfile() : QByteArray();
+        auto* group = new QActionGroup(setup);
+        QAction* working = setup->addAction("Working CMYK - " + ColorProfiles::describe(ColorProfiles::workingCmyk()));
+        working->setCheckable(true);
+        working->setChecked(current.isEmpty());
+        group->addAction(working);
+        connect(working, &QAction::triggered, this, [this] {
+            if (auto* cv = currentView())
+                cv->setProofProfile(QByteArray());
+        });
+        setup->addSeparator();
+        for (const ColorProfiles::Entry& e : ColorProfiles::list(ColorProfiles::Space::Cmyk)) {
+            QAction* a = setup->addAction(e.name);
+            a->setCheckable(true);
+            const QByteArray bytes = ColorProfiles::data(e.key);
+            a->setChecked(!current.isEmpty() && current == bytes);
+            group->addAction(a);
+            connect(a, &QAction::triggered, this, [this, bytes] {
+                if (auto* cv = currentView()) {
+                    cv->setProofProfile(bytes);
+                    if (!cv->proofColors()) {
+                        cv->setProofColors(true);
+                        updateColorActions();
+                    }
+                }
+            });
+        }
+        setup->addSeparator();
+        setup->addAction("Load Profiles…", this, [this] {
+            if (ColorDialogs::colorSettings(this))
+                colorSettingsChanged();
+        });
+    });
+    setup->addAction("Working CMYK"); // replaced when the menu opens
     m_proofAction = view->addAction("Proof Colors", QKeySequence("Ctrl+Y"), this, [this](bool on) {
         if (auto* v = currentView())
             v->setProofColors(on);

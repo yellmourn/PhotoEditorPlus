@@ -1,4 +1,6 @@
 #include "Channels.h"
+#include "ColorProfiles.h"
+#include "HighBit.h"
 #include <QJsonArray>
 
 #include "Document.h"
@@ -84,9 +86,8 @@ int luminance(QRgb px)
     return std::clamp((qRed(px) * 299 + qGreen(px) * 587 + qBlue(px) * 114 + 500) / 1000, 0, 255);
 }
 
-namespace {
 // Printing model: inks are not perfect (cyan absorbs some green, magenta some blue) and paper isn't pure white.
-void inkToRgb(double C, double M, double Y, double K, double& R, double& G, double& B)
+void simpleInkToRgb(double C, double M, double Y, double K, double& R, double& G, double& B)
 {
     R = (1 - C) * (1 - 0.06 * M) * (1 - K);
     G = (1 - M) * (1 - 0.10 * C) * (1 - 0.04 * Y) * (1 - K);
@@ -95,19 +96,19 @@ void inkToRgb(double C, double M, double Y, double K, double& R, double& G, doub
     G = 0.035 + G * 0.955;
     B = 0.04 + B * 0.94;
 }
-} // namespace
 
-void rgbToCmyk(int r, int g, int b, int& c, int& m, int& y, int& k)
+void simpleRgbToInk(double R, double G, double B, double& C, double& M, double& Y, double& K)
 {
-    const double R = r / 255.0, G = g / 255.0, B = b / 255.0;
     // Black generation "medium": black only replaces part of the darkness.
     const double K0 = 1.0 - std::max({R, G, B});
-    const double K = std::clamp(K0 * K0 * 0.85 + K0 * K0 * 0.15 * K0, 0.0, 1.0);
-    double C = 1 - R, M = 1 - G, Y = 1 - B;
+    K = std::clamp(K0 * K0 * 0.85 + K0 * K0 * 0.15 * K0, 0.0, 1.0);
+    C = 1 - R;
+    M = 1 - G;
+    Y = 1 - B;
     // Solve the printing model for C, M, Y with K fixed (a few correction steps).
     for (int it = 0; it < 12; ++it) {
         double r1, g1, b1;
-        inkToRgb(C, M, Y, K, r1, g1, b1);
+        simpleInkToRgb(C, M, Y, K, r1, g1, b1);
         const double er = r1 - R, eg = g1 - G, eb = b1 - B;
         if (std::abs(er) + std::abs(eg) + std::abs(eb) < 0.0005)
             break;
@@ -116,18 +117,16 @@ void rgbToCmyk(int r, int g, int b, int& c, int& m, int& y, int& k)
         M = std::clamp(M + eg * gain, 0.0, 1.0);
         Y = std::clamp(Y + eb * gain, 0.0, 1.0);
     }
-    c = int(std::lround(C * 255));
-    m = int(std::lround(M * 255));
-    y = int(std::lround(Y * 255));
-    k = int(std::lround(K * 255));
+}
+
+void rgbToCmyk(int r, int g, int b, int& c, int& m, int& y, int& k)
+{
+    ColorProfiles::workingCmykRef().toCmyk(r, g, b, c, m, y, k);
 }
 
 QRgb cmykToRgb(int c, int m, int y, int k)
 {
-    double R, G, B;
-    inkToRgb(c / 255.0, m / 255.0, y / 255.0, k / 255.0, R, G, B);
-    return qRgb(std::clamp(int(std::lround(R * 255)), 0, 255), std::clamp(int(std::lround(G * 255)), 0, 255),
-                std::clamp(int(std::lround(B * 255)), 0, 255));
+    return ColorProfiles::workingCmykRef().toRgb(c, m, y, k);
 }
 
 namespace {
@@ -434,7 +433,7 @@ bool needsDisplayPass(const Document* doc, const DisplayOptions& o)
     if (o.proof || o.gamutWarning || doc->showsSingleChannels())
         return true;
     const ColorSetup& s = setup(doc);
-    return !s.icc.isEmpty();
+    return !ColorProfiles::isSrgb(s.icc) || !ColorProfiles::monitorProfile().isEmpty();
 }
 
 QImage displayImage(const Document* doc, const QRect& srcRect, const QSize& outSize, const DisplayOptions& o)
@@ -467,13 +466,13 @@ QImage displayImage(const Document* doc, const QRect& srcRect, const QSize& outS
             a = a.scaled(outSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         alphaParts.push_back(a.convertToFormat(QImage::Format_Grayscale8));
     }
-    // Profile: show the document's colours on an sRGB screen.
-    std::unique_ptr<QColorTransform> toScreen;
-    if (!cs.icc.isEmpty()) {
-        const QColorSpace docSpace = QColorSpace::fromIccProfile(cs.icc);
-        if (docSpace.isValid() && docSpace != QColorSpace(QColorSpace::SRgb))
-            toScreen = std::make_unique<QColorTransform>(docSpace.transformationToColorSpace(QColorSpace(QColorSpace::SRgb)));
-    }
+    // Profile: show the document's colours through the monitor's profile (sRGB when unknown).
+    const ColorProfiles::Settings cms = ColorProfiles::settings();
+    const auto toScreen = ColorProfiles::transform(cs.icc, ColorProfiles::monitorProfile(), cms.intent, cms.blackPoint);
+    // Proofing: the document's RGB -> proof CMYK profile -> back.
+    std::shared_ptr<const ColorProfiles::Cmyk> proofInk;
+    if (o.proof || o.gamutWarning)
+        proofInk = ColorProfiles::cmyk(o.proofIcc, cs.icc);
     const bool allColor = int(shown.size()) == nc;
     const bool alphaAlone = shown.empty() && !overlays.empty();
     QImage out(base.size(), QImage::Format_ARGB32_Premultiplied);
@@ -486,8 +485,8 @@ QImage displayImage(const Document* doc, const QRect& srcRect, const QSize& outS
                 if (o.proof || o.gamutWarning) {
                     const QRgb u = qUnpremultiply(p);
                     int c, m, yy, k;
-                    rgbToCmyk(qRed(u), qGreen(u), qBlue(u), c, m, yy, k);
-                    const QRgb q = cmykToRgb(c, m, yy, k);
+                    proofInk->toCmyk(qRed(u), qGreen(u), qBlue(u), c, m, yy, k);
+                    const QRgb q = proofInk->toRgb(c, m, yy, k);
                     const int diff = std::abs(qRed(q) - qRed(u)) + std::abs(qGreen(q) - qGreen(u)) + std::abs(qBlue(q) - qBlue(u));
                     QRgb res = o.proof ? q : u;
                     if (o.gamutWarning && diff > 60)
@@ -533,74 +532,54 @@ QImage displayImage(const Document* doc, const QRect& srcRect, const QSize& outS
     return out;
 }
 
-QStringList rgbSpaceNames()
-{
-    return {"sRGB IEC61966-2.1", "Adobe RGB (1998)", "Display P3", "ProPhoto RGB"};
-}
-
-QByteArray rgbSpaceProfile(int index)
-{
-    switch (index) {
-    case 1: return QColorSpace(QColorSpace::AdobeRgb).iccProfile();
-    case 2: return QColorSpace(QColorSpace::DisplayP3).iccProfile();
-    case 3: return QColorSpace(QColorSpace::ProPhotoRgb).iccProfile();
-    default: return QByteArray();
-    }
-}
-
-int workingRgb() { return std::clamp(QSettings().value("color/workingRgb", 0).toInt(), 0, 3); }
-int rgbPolicy() { return std::clamp(QSettings().value("color/rgbPolicy", 1).toInt(), 0, 2); }
-
 QString profileName(const QByteArray& icc)
 {
-    if (icc.isEmpty())
-        return rgbSpaceNames().front();
-    const QColorSpace cs = QColorSpace::fromIccProfile(icc);
-    if (!cs.isValid())
-        return "Unknown profile";
-    for (int i = 1; i < 4; ++i)
-        if (cs == QColorSpace::fromIccProfile(rgbSpaceProfile(i)))
-            return rgbSpaceNames()[i];
-    if (cs == QColorSpace(QColorSpace::SRgb))
-        return rgbSpaceNames().front();
-    const QString d = cs.description();
-    return d.isEmpty() ? QString("Embedded profile") : d;
+    const QString d = ColorProfiles::describe(icc);
+    return d.isEmpty() ? QString("Unknown profile") : d;
 }
 
-void convertPixels(Document* doc, const QByteArray& fromIcc, const QByteArray& toIcc)
+void convertPixels(Document* doc, const QByteArray& fromIcc, const QByteArray& toIcc, int intent, int blackPoint)
 {
-    const QColorSpace from = fromIcc.isEmpty() ? QColorSpace(QColorSpace::SRgb) : QColorSpace::fromIccProfile(fromIcc);
-    const QColorSpace to = toIcc.isEmpty() ? QColorSpace(QColorSpace::SRgb) : QColorSpace::fromIccProfile(toIcc);
-    if (!from.isValid() || !to.isValid() || from == to)
+    const ColorProfiles::Settings st = ColorProfiles::settings();
+    const auto t = ColorProfiles::transform(fromIcc, toIcc, intent < 0 ? st.intent : intent,
+                                            blackPoint < 0 ? st.blackPoint : blackPoint != 0);
+    if (!t)
         return;
-    const QColorTransform t = from.transformationToColorSpace(to);
-    auto convert = [&t](QImage& img) {
-        for (int y = 0; y < img.height(); ++y) {
-            QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
-            for (int x = 0; x < img.width(); ++x)
-                if (qAlpha(line[x]))
-                    line[x] = qPremultiply(t.map(qUnpremultiply(line[x])));
-        }
-    };
     ImageOps::forEachLayer(doc->root(), [&](Layer* l) {
-        if (!l->isGroup && !l->image.isNull() && !l->isSpecial())
-            convert(l->image);
+        if (l->isGroup || l->image.isNull() || l->isSpecial())
+            return;
+        if (HighBit::has(*l)) {
+            QImage hi = HighBit::merged16(*l);
+            ColorProfiles::convertImage(hi, *t);
+            HighBit::set16(l, hi);
+        } else {
+            ColorProfiles::convertImage(l->image, *t);
+        }
     });
 }
 
-void applyOpenPolicy(Document* doc, const QByteArray& embedded)
+void applyOpenPolicy(Document* doc, const QByteArray& embeddedIn)
 {
-    if (embedded.isEmpty())
+    const ColorProfiles::Settings st = ColorProfiles::settings();
+    const QByteArray embedded = ColorProfiles::spaceOf(embeddedIn) == ColorProfiles::Space::Rgb ? embeddedIn : QByteArray();
+    const QByteArray working = ColorProfiles::workingRgb();
+    if (embeddedIn.isEmpty()) {
+        // Untagged: shown as sRGB (or the working space when that is what Color Settings says).
+        if (st.rgbPolicy != 0 && st.askMissing && !ColorProfiles::isSrgb(working))
+            doc->setProperty("pepProfileQuestion", 2);
         return;
-    const QColorSpace cs = QColorSpace::fromIccProfile(embedded);
-    if (!cs.isValid() || cs == QColorSpace(QColorSpace::SRgb))
+    }
+    if (ColorProfiles::sameColors(embedded, working) || (embedded.isEmpty() && working.isEmpty())) {
+        ColorSetup s = setup(doc);
+        s.icc = working;
+        doc->root()->colorSetup = std::make_shared<const ColorSetup>(s);
         return;
+    }
     ColorSetup s = setup(doc);
-    switch (rgbPolicy()) {
+    switch (st.rgbPolicy) {
     case 0: // off: ignore the profile
         return;
     case 2: { // convert to the working space
-        const QByteArray working = rgbSpaceProfile(workingRgb());
         convertPixels(doc, embedded, working);
         s.icc = working;
         doc->loadWarnings() << QString("The image's colour profile (%1) was converted to the working space (%2).")
@@ -609,10 +588,26 @@ void applyOpenPolicy(Document* doc, const QByteArray& embedded)
     }
     default:
         s.icc = embedded;
+        if (st.askMismatchOpen)
+            doc->setProperty("pepProfileQuestion", 1);
         break;
     }
     doc->root()->colorSetup = std::make_shared<const ColorSetup>(s);
     doc->refresh();
+}
+
+void applyOpenPolicyCmyk(Document* doc, const QByteArray& embedded)
+{
+    const ColorProfiles::Settings st = ColorProfiles::settings();
+    if (ColorProfiles::spaceOf(embedded) != ColorProfiles::Space::Cmyk || st.cmykPolicy == 0)
+        return;
+    ColorSetup s = setup(doc);
+    // The pixels were already decoded with the file's profile; "convert" just retags to the working CMYK.
+    if (st.cmykPolicy == 2 || ColorProfiles::sameColors(embedded, ColorProfiles::workingCmyk()))
+        s.cmykIcc.clear();
+    else
+        s.cmykIcc = embedded;
+    doc->root()->colorSetup = std::make_shared<const ColorSetup>(s);
 }
 
 QImage selectionOrAll(const Document* doc)
@@ -626,7 +621,7 @@ QImage selectionOrAll(const Document* doc)
 
 // ------------------------------------------------------------------ mode conversion
 
-bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why)
+bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why, const QByteArray& cmykIcc)
 {
     Q_UNUSED(parent);
     ColorSetup s = setup(doc);
@@ -661,15 +656,24 @@ bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why)
         if (from == ColorMode::Bitmap)
             history = "Grayscale";
         break;
-    case ColorMode::CMYK:
-        // Bring colours into the printable range.
-        eachPixelLayer([](QRgb& p) {
+    case ColorMode::CMYK: {
+        // CMYK documents keep sRGB pixels that show the printed result: convert from the document's
+        // RGB profile, then bring colours into the printable range of the CMYK profile.
+        if (!s.icc.isEmpty()) {
+            convertPixels(doc, s.icc, QByteArray());
+            s.icc.clear();
+        }
+        const QByteArray dest = cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : cmykIcc;
+        const auto ink = ColorProfiles::cmyk(dest);
+        eachPixelLayer([&ink](QRgb& p) {
             int c, m, y, k;
-            rgbToCmyk(qRed(p), qGreen(p), qBlue(p), c, m, y, k);
-            const QRgb q = cmykToRgb(c, m, y, k);
+            ink->toCmyk(qRed(p), qGreen(p), qBlue(p), c, m, y, k);
+            const QRgb q = ink->toRgb(c, m, y, k);
             p = qRgba(qRed(q), qGreen(q), qBlue(q), qAlpha(p));
         });
+        s.cmykIcc = dest == ColorProfiles::builtinCmyk() ? QByteArray() : dest;
         break;
+    }
     case ColorMode::Bitmap:
     case ColorMode::Duotone:
         if (from != ColorMode::Grayscale) {
@@ -690,6 +694,16 @@ bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why)
             if (!l->isGroup && !l->image.isNull() && !l->isSpecial())
                 applyModeLook(s, l->image, l->image.rect());
         });
+    }
+    if (from == ColorMode::CMYK && to != ColorMode::CMYK)
+        s.cmykIcc.clear();
+    if (from == ColorMode::CMYK && to == ColorMode::RGB) {
+        // Into the working RGB space, like the reference app.
+        const QByteArray working = ColorProfiles::workingRgb();
+        if (!ColorProfiles::isSrgb(working)) {
+            convertPixels(doc, QByteArray(), working);
+            s.icc = working;
+        }
     }
     s.mode = to;
     if (to != ColorMode::Indexed)

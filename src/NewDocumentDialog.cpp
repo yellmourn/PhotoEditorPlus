@@ -1,4 +1,5 @@
 #include "NewDocumentDialog.h"
+#include "ColorProfiles.h"
 #include "Channels.h"
 
 #include <QApplication>
@@ -623,8 +624,11 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
     adv->setContentsMargins(0, 0, 0, 0);
     adv->setSpacing(4);
     adv->addWidget(caption("Color Profile", m_advanced));
-    m_profile = combo(m_advanced, Channels::rgbSpaceNames() << "Don't Color Manage");
-    m_profile->setCurrentIndex(Channels::workingRgb());
+    m_profile = combo(m_advanced, {});
+    for (const ColorProfiles::Entry& e : ColorProfiles::list(ColorProfiles::Space::Rgb))
+        m_profile->addItem(e.name, e.key);
+    m_profile->addItem("Don't Color Manage", QString("none"));
+    m_profile->setCurrentIndex(std::max(0, m_profile->findData(ColorProfiles::settings().rgb)));
     adv->addWidget(m_profile);
     adv->addWidget(caption("Pixel Aspect Ratio", m_advanced));
     adv->addWidget(combo(m_advanced, {"Square Pixels"}));
@@ -960,6 +964,8 @@ int NewDocumentDialog::colorMode() const
 
 QByteArray NewDocumentDialog::profile() const
 {
-    const int i = m_profile ? m_profile->currentIndex() : 0;
-    return i >= 0 && i < 4 ? Channels::rgbSpaceProfile(i) : QByteArray();
+    if (!m_profile)
+        return ColorProfiles::workingRgb();
+    const QString key = m_profile->currentData().toString();
+    return key == "none" ? QByteArray() : ColorProfiles::data(key);
 }

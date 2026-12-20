@@ -9,6 +9,8 @@
 #include "Preferences.h"
 
 #include "Channels.h"
+#include "ColorProfiles.h"
+#include <QFile>
 #include "Compositor.h"
 #include "PsdFormat.h"
 
@@ -117,8 +119,12 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
             ColorSetup cs;
             cs.mode = ColorMode::Grayscale;
             doc->m_root->colorSetup = std::make_shared<const ColorSetup>(cs);
-        } else if (img.colorSpace().isValid()) {
-            Channels::applyOpenPolicy(doc, img.colorSpace().iccProfile());
+        } else {
+            QByteArray icc = ColorProfiles::readEmbedded(path);
+            if (icc.isEmpty() && img.colorSpace().isValid())
+                icc = img.colorSpace().iccProfile();
+            if (ColorProfiles::spaceOf(icc) == ColorProfiles::Space::Rgb || icc.isEmpty())
+                Channels::applyOpenPolicy(doc, icc);
         }
         if (img.depth() > 32 || img.format() == QImage::Format_Grayscale16) {
             // 16-bit PNG/TIFF: keep the 16-bit values.
@@ -180,8 +186,13 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
             if (cs.mode == ColorMode::Grayscale && !hasAlpha())
                 out = out.convertToFormat(QImage::Format_Grayscale16);
         }
-        if (!cs.icc.isEmpty())
-            out.setColorSpace(QColorSpace::fromIccProfile(cs.icc));
+        // PNG / JPEG: we add the profile to the file ourselves (Qt only writes simple ones).
+        const bool ownIcc = !cs.icc.isEmpty() && (suffix == "png" || suffix == "jpg" || suffix == "jpeg");
+        if (!cs.icc.isEmpty() && !ownIcc) {
+            const QColorSpace space = QColorSpace::fromIccProfile(cs.icc);
+            if (space.isValid())
+                out.setColorSpace(space);
+        }
         if ((cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) && !out.hasAlphaChannel() && !deep)
             out = out.convertToFormat(QImage::Format_Grayscale8);
         const int dpm = qRound(m_dpi / 0.0254);
@@ -192,6 +203,11 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         ok = writer.write(out);
         if (!ok && errorMessage)
             *errorMessage = writer.errorString();
+        if (ok && ownIcc) {
+            if (QFile* f = qobject_cast<QFile*>(writer.device()))
+                f->close();
+            ColorProfiles::embedInFile(writer.fileName().isEmpty() ? path : writer.fileName(), cs.icc);
+        }
     }
 
     if (ok && !asCopy) {

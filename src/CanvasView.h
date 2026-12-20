@@ -129,6 +129,9 @@ public:
     // View > Proof Colors / Gamut Warning (CMYK printing preview).
     bool proofColors() const { return m_proofColors; }
     void setProofColors(bool on) { m_proofColors = on; viewport()->update(); }
+    // View > Proof Setup: CMYK profile to simulate (empty = working CMYK).
+    QByteArray proofProfile() const { return m_proofIcc; }
+    void setProofProfile(const QByteArray& icc) { m_proofIcc = icc; viewport()->update(); }
     bool gamutWarning() const { return m_gamutWarning; }
     void setGamutWarning(bool on) { m_gamutWarning = on; viewport()->update(); }
 
@@ -164,6 +167,7 @@ private:
     int m_sampleRadius = 0;
     bool m_pixelGrid = true;
     bool m_proofColors = false;
+    QByteArray m_proofIcc;
     bool m_gamutWarning = false;
 
     bool m_spaceHeld = false;

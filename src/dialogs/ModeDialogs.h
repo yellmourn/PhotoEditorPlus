@@ -25,10 +25,6 @@ bool indexed(QWidget* parent, IndexedOptions& o);
 bool bitmap(QWidget* parent, int& method);
 bool duotone(QWidget* parent, std::vector<DuotoneInk>& inks);
 bool colorTable(QWidget* parent, std::vector<QRgb>& palette);
-bool colorSettings(QWidget* parent);
-// Assign Profile (convert = false) or Convert to Profile. Returns the chosen profile (empty = sRGB);
-// `cmyk` is set when converting to the working CMYK space.
-bool profile(QWidget* parent, bool convert, const QByteArray& current, QByteArray& chosen, bool* cmyk);
 
 struct SaveSelectionOptions {
     int channel = -1;   // -1 new channel, else alpha index

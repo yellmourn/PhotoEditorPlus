@@ -939,7 +939,7 @@ void CanvasView::paintEvent(QPaintEvent* event)
         // Only draw the part of the image that is on screen.
         const QRectF src((target.topLeft() - o) / m_zoom, target.size() / m_zoom);
         p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 1.0);
-        const Channels::DisplayOptions dopt{m_proofColors, m_gamutWarning};
+        const Channels::DisplayOptions dopt{m_proofColors, m_gamutWarning, m_proofIcc};
         if (Channels::needsDisplayPass(m_doc, dopt)) {
             // Channel views, proofing and colour profiles: convert just the part on screen.
             const QRect sr = src.toAlignedRect() & QRect(QPoint(0, 0), m_doc->size());

@@ -23,7 +23,7 @@
 void MainWindow::pasteSpecial(int kind)
 {
     CanvasView* v = currentView();
-    const QImage img = QApplication::clipboard()->image();
+    QImage img = QApplication::clipboard()->image();
     if (!v || img.isNull()) {
         statusBar()->showMessage("The clipboard doesn't contain an image.", 3000);
         return;
@@ -39,6 +39,8 @@ void MainWindow::pasteSpecial(int kind)
     } else if (kind == 0 && img.size() != m_pasteSize) {
         at = (v->visibleImageRect().center() - QPointF(img.width() / 2.0, img.height() / 2.0)).toPoint();
     }
+    if (!pasteColors(img, d))
+        return;
     ImageOps::pasteAsLayer(d, img.convertToFormat(QImage::Format_ARGB32_Premultiplied), at);
     if (kind == 0 || sel.isNull())
         return;

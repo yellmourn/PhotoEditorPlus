@@ -1,6 +1,7 @@
 #include "PsdFormat.h"
 #include "HighBit.h"
 #include "Channels.h"
+#include "ColorProfiles.h"
 #include "SmartObject.h"
 #include "VectorPath.h"
 #include <QHash>
@@ -287,6 +288,7 @@ struct Context {
     std::vector<QRgb> palette; // indexed mode
     double dpi = 72.0;
     QStringList warnings;
+    std::shared_ptr<const ColorProfiles::Cmyk> cmyk; // CMYK files: the file's profile (or the working CMYK)
 };
 
 QRgb pixelFromChannels(const Context& ctx, const uchar* c0, const uchar* c1, const uchar* c2,
@@ -307,6 +309,8 @@ QRgb pixelFromChannels(const Context& ctx, const uchar* c0, const uchar* c1, con
     case CMYK: {
         // Stored inverted: 255 means no ink.
         const int c = c0 ? c0[i] : 255, m = c1 ? c1[i] : 255, y = c2 ? c2[i] : 255, k = c3 ? c3[i] : 255;
+        if (ctx.cmyk)
+            return ctx.cmyk->toRgb(255 - c, 255 - m, 255 - y, 255 - k);
         return Channels::cmykToRgb(255 - c, 255 - m, 255 - y, 255 - k);
     }
     case Lab: {
@@ -1295,6 +1299,7 @@ QRect opaqueBounds(const QImage& img)
 }
 
 thread_local int t_writeMode = 3; // PsdMode of the file being written
+thread_local const ColorProfiles::Cmyk* t_writeCmyk = nullptr; // CMYK files: the document's CMYK profile
 
 // Channel values of one (unpremultiplied) pixel in the file's colour mode.
 int pixelToPlanes(int mode, QRgb u, uchar* out)
@@ -1305,7 +1310,10 @@ int pixelToPlanes(int mode, QRgb u, uchar* out)
         return 1;
     case CMYK: {
         int c, m, y, k;
-        Channels::rgbToCmyk(qRed(u), qGreen(u), qBlue(u), c, m, y, k);
+        if (t_writeCmyk)
+            t_writeCmyk->toCmyk(qRed(u), qGreen(u), qBlue(u), c, m, y, k);
+        else
+            Channels::rgbToCmyk(qRed(u), qGreen(u), qBlue(u), c, m, y, k);
         out[0] = uchar(255 - c); out[1] = uchar(255 - m); out[2] = uchar(255 - y); out[3] = uchar(255 - k);
         return 4;
     }
@@ -1735,6 +1743,11 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             r.seek(dataEnd + (size % 2));
         }
         r.seek(resEnd);
+        if (h.mode == CMYK) {
+            const bool fileProfile = ColorProfiles::spaceOf(iccProfile) == ColorProfiles::Space::Cmyk
+                                     && ColorProfiles::settings().cmykPolicy != 0;
+            ctx.cmyk = ColorProfiles::cmyk(fileProfile ? iccProfile : QByteArray());
+        }
         ctx.dpi = dpi;
 
         // Layer and mask information
@@ -1902,8 +1915,10 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             }
             if (cs.mode != ColorMode::RGB || cs.depth != 8)
                 doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
-            if (!iccProfile.isEmpty() && (cs.mode == ColorMode::RGB))
+            if (cs.mode == ColorMode::RGB)
                 Channels::applyOpenPolicy(doc, iccProfile);
+            else if (cs.mode == ColorMode::CMYK)
+                Channels::applyOpenPolicyCmyk(doc, iccProfile);
         }
         doc->refresh();
         doc->loadWarnings() << ctx.warnings;
@@ -2037,6 +2052,9 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     default: mode = RGB; break;
     }
     t_writeMode = mode;
+    const std::shared_ptr<const ColorProfiles::Cmyk> writeCmyk = mode == CMYK ? ColorProfiles::cmyk(cs.cmykIcc) : nullptr;
+    t_writeCmyk = writeCmyk.get();
+    struct CmykReset { ~CmykReset() { t_writeCmyk = nullptr; } } cmykReset;
     const bool layered = mode != Indexed && mode != Bitmap; // those modes keep a single flat image
     t_write16 = cs.depth == 16 && (mode == RGB || mode == Grayscale);
     const int nColor = colorChannelCount(mode);
@@ -2091,6 +2109,11 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         };
         if (mode == RGB && !cs.icc.isEmpty())
             resource(1039, cs.icc);
+        else if (mode == CMYK) {
+            const QByteArray ci = cs.cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : cs.cmykIcc;
+            if (ci != ColorProfiles::builtinCmyk()) // the built-in press needs no profile in the file
+                resource(1039, ci);
+        }
         if (!alphaChannels.empty()) {
             Writer names, uni, info;
             info.u32(1);

@@ -240,6 +240,10 @@ private:
     void createModeMenu(QMenu* mode);
     void createColorEditActions(QMenu* edit);
     void createProofActions(QMenu* view);
+    void colorSettingsChanged();
+    void askAboutProfile(Document* d); // embedded profile mismatch / missing profile after opening
+    bool pasteColors(QImage& img, Document* d); // converts pasted pixels to the document's profile (false = cancelled)
+    QByteArray m_pasteProfile;              // profile of the document the clipboard picture came from
     void createChannelSelectActions(QMenu* select);
     void createChannelsDock(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
     void updateColorActions();

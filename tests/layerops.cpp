@@ -35,6 +35,7 @@
 #include <QtEndian>
 #include "TextEngine.h"
 #include "Channels.h"
+#include "ColorProfiles.h"
 #include "Adjustments.h"
 #include <cstring>
 #include <QFile>
@@ -993,11 +994,38 @@ int main(int argc, char* argv[])
         {
             Document* d = makeDoc();
             ColorSetup cs;
-            cs.icc = Channels::rgbSpaceProfile(1);
+            cs.icc = ColorProfiles::builtinRgb("adobergb");
             d->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
             CHECK(d->save(path, 90, &why));
             Document* r = Document::load(path, &why);
-            CHECK(r && Channels::profileName(Channels::setup(r).icc) == "Adobe RGB (1998)");
+            CHECK(r && Channels::profileName(Channels::setup(r).icc) == "Adobe RGB (1998) compatible");
+            CHECK(r && r->property("pepProfileQuestion").toInt() == 1); // differs from the working sRGB: ask
+            delete r;
+            // PNG and JPEG keep it too.
+            for (const char* ext : {"png", "jpg"}) {
+                const QString p2 = QDir::temp().filePath(QString("pep_prof.") + ext);
+                CHECK(d->save(p2, 90, &why));
+                Document* r2 = Document::load(p2, &why);
+                CHECK(r2 && ColorProfiles::sameColors(Channels::setup(r2).icc, cs.icc));
+                delete r2;
+            }
+            delete d;
+        }
+        // CMYK with a profile: Convert to CMYK, save, reopen.
+        {
+            Document* d = makeDoc();
+            QString why2;
+            CHECK(Channels::convertMode(d, ColorMode::CMYK, nullptr, &why2));
+            CHECK(Channels::setup(d).mode == ColorMode::CMYK && Channels::setup(d).cmykIcc.isEmpty());
+            const QRgb before = d->image().pixel(15, 15);
+            CHECK(d->save(path, 90, &why));
+            Document* r = Document::load(path, &why);
+            CHECK(r && Channels::setup(r).mode == ColorMode::CMYK);
+            if (r) {
+                const QRgb after = r->image().pixel(15, 15);
+                CHECK(qAbs(qRed(after) - qRed(before)) <= 4 && qAbs(qGreen(after) - qGreen(before)) <= 4
+                      && qAbs(qBlue(after) - qBlue(before)) <= 4);
+            }
             delete r;
             delete d;
         }
@@ -1781,6 +1809,98 @@ int main(int argc, char* argv[])
             BlurGallery::render(o2, one, fx, QPoint(), 1.0);
             CHECK(!o2.isNull() && o2.size() == img.size());
         }
+    }
+
+
+    // ---------------------------------------------------------- Colour profiles (Little CMS)
+    {
+        namespace CP = ColorProfiles;
+        const QByteArray adobe = CP::builtinRgb("adobergb");
+        CHECK(!adobe.isEmpty() && CP::spaceOf(adobe) == CP::Space::Rgb);
+        CHECK(CP::describe(adobe).contains("1998"));
+        CHECK(CP::isSrgb(QByteArray()) && !CP::isSrgb(adobe));
+        CHECK(CP::sameColors(adobe, CP::builtinRgb("adobergb")));
+        const QByteArray press = CP::builtinCmyk();
+        CHECK(CP::spaceOf(press) == CP::Space::Cmyk);
+        CHECK(CP::spaceOf(CP::builtinGray(2.2)) == CP::Space::Gray);
+        CHECK(CP::keyFor(adobe) == "builtin:adobergb");
+        // sRGB -> Adobe RGB: pure sRGB red is less saturated there; and back again.
+        auto t = CP::transform(QByteArray(), adobe, CP::RelativeColorimetric, true);
+        CHECK(t != nullptr);
+        if (t) {
+            const QRgb r = t->map(qRgba(255, 0, 0, 200));
+            CHECK(qRed(r) < 230 && qRed(r) > 200 && qGreen(r) < 20 && qAlpha(r) == 200);
+            auto back = CP::transform(adobe, QByteArray(), CP::RelativeColorimetric, true);
+            const QRgb b = back->map(r);
+            CHECK(qAbs(qRed(b) - 255) <= 2 && qGreen(b) <= 3);
+            QImage img(4, 4, QImage::Format_RGBA64_Premultiplied);
+            img.fill(QColor(255, 0, 0));
+            CP::convertImage(img, *t);
+            CHECK(qAbs(QColor(img.pixel(1, 1)).red() - qRed(r)) <= 2);
+        }
+        CHECK(CP::transform(QByteArray(), QByteArray(), 1, true) == nullptr);
+        // CMYK through the built-in press profile matches the old formulas closely.
+        auto ck = CP::cmyk(press);
+        int c, m, y, k;
+        ck->toCmyk(255, 255, 255, c, m, y, k);
+        CHECK(c <= 3 && m <= 3 && y <= 3 && k <= 3);
+        ck->toCmyk(0, 0, 0, c, m, y, k);
+        CHECK(k > 200);
+        double dc, dm, dy, dk;
+        Channels::simpleRgbToInk(40 / 255.0, 120 / 255.0, 200 / 255.0, dc, dm, dy, dk);
+        ck->toCmyk(40, 120, 200, c, m, y, k);
+        CHECK(qAbs(c - int(dc * 255)) <= 12 && qAbs(m - int(dm * 255)) <= 12 && qAbs(y - int(dy * 255)) <= 12);
+        const QRgb back = ck->toRgb(c, m, y, k);
+        CHECK(qAbs(qRed(back) - 40) <= 10 && qAbs(qGreen(back) - 120) <= 10 && qAbs(qBlue(back) - 200) <= 10);
+        // PNG / JPEG embedding of a profile Qt can't describe on its own.
+        for (const char* ext : {"png", "jpg"}) {
+            const QString f = QDir::temp().filePath(QString("pep_icc.") + ext);
+            QImage im(8, 8, QImage::Format_RGB32);
+            im.fill(Qt::green);
+            CHECK(im.save(f));
+            CHECK(CP::embedInFile(f, press));
+            CHECK(CP::readEmbedded(f) == press);
+            QImage again(f);
+            CHECK(!again.isNull() && again.width() == 8);
+        }
+    }
+
+
+    // A real CMYK profile from disk (PEP_CMYK_ICC=<file.icc>): import, convert, save, reopen.
+    if (qEnvironmentVariableIsSet("PEP_CMYK_ICC")) {
+        namespace CP = ColorProfiles;
+        QStringList errs;
+        CHECK(CP::importFiles({qEnvironmentVariable("PEP_CMYK_ICC")}, &errs) == 1);
+        QFile f(qEnvironmentVariable("PEP_CMYK_ICC"));
+        CHECK(f.open(QIODevice::ReadOnly));
+        const QByteArray icc = f.readAll();
+        bool listed = false;
+        for (const CP::Entry& e : CP::list(CP::Space::Cmyk))
+            listed = listed || e.user;
+        CHECK(listed);
+        QTextStream(stdout) << "CMYK profile: " << CP::describe(icc) << "\n";
+        QImage base(40, 40, QImage::Format_ARGB32_Premultiplied);
+        base.fill(qRgb(20, 160, 230));
+        Document* d = new Document(base);
+        QString why;
+        CHECK(Channels::convertMode(d, ColorMode::CMYK, nullptr, &why, icc));
+        const QRgb before = d->image().pixel(5, 5);
+        QTextStream(stdout) << "after CMYK: " << qRed(before) << "," << qGreen(before) << "," << qBlue(before) << "\n";
+        const QString path = QDir::temp().filePath("pep_cmyk_real.psd");
+        CHECK(d->save(path, 90, &why));
+        Document* r = Document::load(path, &why);
+        CHECK(r && CP::sameColors(Channels::setup(r).cmykIcc, icc));
+        if (r) {
+            const QRgb after = r->image().pixel(5, 5);
+            CHECK(qAbs(qRed(after) - qRed(before)) <= 4 && qAbs(qGreen(after) - qGreen(before)) <= 4 && qAbs(qBlue(after) - qBlue(before)) <= 4);
+        }
+        Channels::DisplayOptions o;
+        o.proof = true;
+        o.proofIcc = icc;
+        const QImage proof = Channels::displayImage(d, QRect(0, 0, 40, 40), QSize(40, 40), o);
+        CHECK(!proof.isNull());
+        delete r;
+        delete d;
     }
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";

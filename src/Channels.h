@@ -42,7 +42,8 @@ struct DuotoneInk {
 struct ColorSetup {
     ColorMode mode = ColorMode::RGB;
     int depth = 8;                // 8, 16 or 32: kept for saving (editing works at 8 bits)
-    QByteArray icc;               // embedded RGB profile; empty = working space (sRGB)
+    QByteArray icc;               // RGB profile of the pixels; empty = sRGB
+    QByteArray cmykIcc;           // CMYK documents: their CMYK profile; empty = working CMYK
     std::vector<QRgb> palette;    // indexed colour table
     QColor duotone = QColor(0, 0, 0); // ink colour for Duotone (monotone)
     std::vector<DuotoneInk> inks;     // Duotone: 1..4 inks (empty = one ink of colour `duotone`)
@@ -66,7 +67,10 @@ QString compositeName(ColorMode m);         // "RGB", "CMYK", "Lab" ... (empty f
 // Value of colour channel `c` (as listed by colorChannelNames) for a pixel.
 int channelValue(ColorMode m, QRgb px, int c);
 
-// Simple conversions used for modes, proofing and the Info panel.
+// Conversions used for modes, proofing and the Info panel. CMYK goes through the working CMYK
+// profile (Edit > Color Settings); the simple* functions are the built-in press model (0..1 values).
+void simpleInkToRgb(double c, double m, double y, double k, double& r, double& g, double& b);
+void simpleRgbToInk(double r, double g, double b, double& c, double& m, double& y, double& k);
 void rgbToCmyk(int r, int g, int b, int& c, int& m, int& y, int& k); // 0..255 ink amounts
 QRgb cmykToRgb(int c, int m, int y, int k);
 void rgbToLab(int r, int g, int b, double& L, double& A, double& B);
@@ -74,7 +78,8 @@ QRgb labToRgb(double L, double A, double B);
 int luminance(QRgb px); // Photoshop-like grey value
 
 // Converts the document's pixels to another mode (with undo). Returns false and sets `why` if not possible.
-bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why);
+// cmykIcc: destination CMYK profile for CMYK (empty = working CMYK).
+bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why, const QByteArray& cmykIcc = QByteArray());
 // Builds an indexed colour table for an image: kind 0 exact, 1 uniform (web 216), 2 adaptive (median cut).
 std::vector<QRgb> buildPalette(const QImage& img, int kind, int colors);
 QImage mapToPalette(const QImage& img, const std::vector<QRgb>& palette, bool dither);
@@ -94,20 +99,21 @@ void remap(Document* doc, const std::function<QImage(const QImage&)>& fn);
 struct DisplayOptions {
     bool proof = false;        // View > Proof Colors (simulate CMYK printing)
     bool gamutWarning = false; // View > Gamut Warning (grey over colours that can't be printed)
+    QByteArray proofIcc;       // View > Proof Setup: CMYK profile to simulate (empty = working CMYK)
 };
 bool needsDisplayPass(const Document* doc, const DisplayOptions& o);
 QImage displayImage(const Document* doc, const QRect& src, const QSize& outSize, const DisplayOptions& o);
 
-// Edit > Color Settings (stored in QSettings "color/...").
-QStringList rgbSpaceNames();              // "sRGB IEC61966-2.1", "Adobe RGB (1998)", "Display P3", "ProPhoto RGB"
-QByteArray rgbSpaceProfile(int index);    // ICC data (empty for sRGB = the default)
-int workingRgb();                         // index into rgbSpaceNames
-int rgbPolicy();                          // 0 off, 1 preserve embedded profiles, 2 convert to working RGB
+// Colour profiles (see ColorProfiles.h for the profile list and Edit > Color Settings).
 QString profileName(const QByteArray& icc); // description of a profile ("sRGB IEC61966-2.1" when empty)
-// Converts every pixel layer from one RGB profile to another (empty = sRGB).
-void convertPixels(Document* doc, const QByteArray& fromIcc, const QByteArray& toIcc);
-// What to do with the profile of an opened file (asks nothing; follows the policy).
+// Converts every pixel layer (8 and 16 bit) from one RGB profile to another (empty = sRGB).
+// intent < 0 = Color Settings' intent and black point compensation.
+void convertPixels(Document* doc, const QByteArray& fromIcc, const QByteArray& toIcc, int intent = -1, int blackPoint = -1);
+// What to do with the profile of an opened RGB file (empty = untagged), following Color Settings.
+// When Color Settings asks about mismatches / missing profiles, the document gets the property
+// "pepProfileQuestion" (1 = mismatch, 2 = missing) for MainWindow to ask after opening.
 void applyOpenPolicy(Document* doc, const QByteArray& embedded);
+void applyOpenPolicyCmyk(Document* doc, const QByteArray& embedded);
 
 // Duotone inks.
 const std::vector<double>& duotoneInputs();          // 0, 5, 10, 20 .. 90, 95, 100
