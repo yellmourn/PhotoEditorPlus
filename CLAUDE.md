@@ -114,4 +114,10 @@
   "cameraRaw" uses it), `dialogs/CameraRawDialog`; RAW opens there (Cancel closes the file, OK = "Open").
   Type on a path draws shaped glyph runs (`PGlyph`). `VideoFFmpeg` drives a bundled ffmpeg/ffprobe (CI downloads the
   BtbN GPL shared build into `ffmpeg/` next to the exe; Linux uses an installed one; `PEP_NO_FFMPEG`).
+- Batch J modules: `Clones` (Layer::cloneOf/cloneDelta, synced in Document::structureChanged, PSD own["cloneOf"]),
+  nested adjustments (params["stack"] on an adjustment layer, `Processor::canNest`, PropertiesPanel `buildNested`),
+  Smart Filter Inspector (`SmartObjects::setStepHook`, filter "blend" key), linked smart objects
+  (`SmartObjectData::linkedPath/linkedTime`, MainWindow `checkLinkedFiles` timer every 2 s, `linkedAction`),
+  `XcfFormat` (GIMP .xcf reader; fixtures tests/fixtures/gimp*.xcf made with GIMP 2.10), `Cage` + `tools/CageTool`
+  (Edit > Cage Warp, filter id "cageWarp"), `FilterRemove.cpp` ("removeWires", "relight").
 - kStateVersion is 14.
