@@ -151,6 +151,7 @@ struct ToolSettings {
     int puppetDensity = 1;       // 0 fewer points, 1 normal, 2 more points
     int puppetExpansion = 2;     // px
     bool puppetShowMesh = true;
+    bool cageClearOriginal = false; // Cage Warp: clear the area inside the original cage
     // Blur Gallery on the canvas
     int blurKind = 0;            // pin added by a click: 0 field, 1 iris, 2 tilt-shift, 3 path, 4 spin
     int blurValue = 15;          // selected pin: blur px (spin: degrees, path: speed)

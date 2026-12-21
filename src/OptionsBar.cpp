@@ -1269,6 +1269,33 @@ QWidget* OptionsBar::buildPuppetPage()
     return w;
 }
 
+QWidget* OptionsBar::buildCagePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(10);
+    QCheckBox* clear = boolControl(w, "Clear Original Area", &m_settings->cageClearOriginal, m_refreshers);
+    clear->setToolTip("Make the area inside the original cage transparent, so only the bent copy shows");
+    connect(clear, &QCheckBox::toggled, this, [this] { emit cageRequested(0); });
+    lay->addWidget(clear);
+    lay->addWidget(vline(w));
+    auto* again = smallButton("Start Again", w);
+    connect(again, &QPushButton::clicked, this, [this] { emit cageRequested(1); });
+    lay->addWidget(again);
+    lay->addSpacing(12);
+    auto* cancel = smallButton("✕ Cancel", w);
+    auto* commit = smallButton("✓ Apply", w);
+    cancel->setToolTip("Cancel Cage Warp (Esc)");
+    commit->setToolTip("Apply Cage Warp (Enter)");
+    connect(cancel, &QPushButton::clicked, this, [this] { emit cageRequested(2); });
+    connect(commit, &QPushButton::clicked, this, [this] { emit cageRequested(3); });
+    lay->addWidget(cancel);
+    lay->addWidget(commit);
+    lay->addWidget(hintLabel("Click around an area to build the cage, click the first point to close it, then drag its points.", w));
+    lay->addStretch();
+    return w;
+}
+
 // Blur Gallery on the canvas: which blur a click adds, the selected pin's amount, the effects,
 // and OK / Cancel (like the reference app's Blur Tools and Effects).
 QWidget* OptionsBar::buildBlurGalleryPage()
@@ -1572,6 +1599,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Gradient: w = buildGradientPage(); break;
     case ToolId::Transform: w = buildTransformPage(); break;
     case ToolId::PuppetWarp: w = buildPuppetPage(); break;
+    case ToolId::CageWarp: w = buildCagePage(); break;
     case ToolId::BlurGallery: w = buildBlurGalleryPage(); break;
     case ToolId::Type: w = buildTypePage(); break;
     case ToolId::Pen: w = buildPenPage(false); break;

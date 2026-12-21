@@ -72,6 +72,7 @@ public:
     class TransformTool* transformTool(); // created on first use
     class BlurGalleryTool* blurGalleryTool();
     class PuppetTool* puppetTool();
+    class CageTool* cageTool();
     class TextTool* textTool();           // created on first use
     void setPixelGridVisible(bool visible);
 
@@ -107,6 +108,7 @@ signals:
     void transformRequested(); // Move tool: a transform-control handle was clicked
     void panelRequested(const QString& name); // a tool wants a panel shown (Note tool: Notes)
     void puppetFinished(bool applied, const QJsonObject& params); // on-canvas Puppet Warp ended
+    void cageFinished(bool applied, const QJsonObject& params);   // on-canvas Cage Warp ended
     void blurGalleryFinished(bool applied, const QJsonObject& params); // on-canvas Blur Gallery ended
     void typeStateChanged();  // type tool: editing started/ended, cursor or style changed
     void penEraserChanged(bool eraserEnd); // the pen was turned over (eraser end) or back

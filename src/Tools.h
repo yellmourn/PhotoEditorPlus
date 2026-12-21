@@ -58,6 +58,7 @@ enum class ToolId {
     BlurGallery, // Filter > Blur Gallery on the canvas; not shown in the tool bar
     SelectionBrush,  // paints a selection
     AdjustmentBrush, // paints where an adjustment layer applies (its mask)
+    CageWarp,        // Edit > Cage Warp on the canvas; not shown in the tool bar
 };
 
 struct ToolInfo {
@@ -122,6 +123,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::RotateView,  "Rotate View Tool",         ":/icons/rotate-view.svg", QKeySequence("R"), false, false},
         {ToolId::SelectionBrush, "Selection Brush Tool",  ":/icons/selection-brush.svg", QKeySequence("W"), true, false},
         {ToolId::AdjustmentBrush, "Adjustment Brush Tool", ":/icons/adjustment-brush.svg", QKeySequence("B"), true, false},
+        {ToolId::CageWarp,    "Cage Warp",                ":/icons/move.svg",       QKeySequence(), true, false},
     };
     return tools;
 }

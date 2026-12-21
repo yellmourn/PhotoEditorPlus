@@ -66,6 +66,7 @@ private:
     void showHome(bool on);
     bool startTransform(int mode, bool selectionOnly);
     void startPuppetWarp();
+    void startCageWarp();
     void colorRange();
     void modifySelection(int kind); // 0 border, 1 smooth, 2 expand, 3 contract, 4 feather
     void growSelection(bool contiguous);

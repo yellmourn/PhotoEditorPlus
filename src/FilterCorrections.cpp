@@ -1,5 +1,6 @@
 // Lens Correction (and other correction filters that sit at the top of the Filter menu).
 #include "FilterUtil.h"
+#include "Cage.h"
 #include "Liquify.h"
 #include "Puppet.h"
 
@@ -112,6 +113,21 @@ void addCorrectionFilters(std::vector<Def>& v)
         img = out;
     };
     v.push_back(pw);
+
+    // Cage Warp result (cage corners before/after, document coordinates).
+    Def cw;
+    cw.menu = "Hidden";
+    cw.id = "cageWarp";
+    cw.name = "Cage Warp";
+    cw.run = [](QImage& img, const QJsonObject& p, const Context& c) {
+        QPolygonF cage, moved;
+        bool clear = false;
+        Cage::fromJson(p, &cage, &moved, &clear);
+        if (cage.size() < 3)
+            return;
+        img = Cage::render(img, c.offset, cage, moved, clear, 3);
+    };
+    v.push_back(cw);
 }
 
 } // namespace Filters

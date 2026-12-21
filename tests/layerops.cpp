@@ -25,6 +25,7 @@
 #include "Puppet.h"
 #include "SelectOps.h"
 #include "SmartObject.h"
+#include "Cage.h"
 #include "LayerAlign.h"
 #include "LayerComps.h"
 #include "VectorPath.h"
@@ -2465,6 +2466,33 @@ int main(int argc, char* argv[])
             CHECK((QByteArray(name) == "/gimp8.xcf") == (Channels::setup(d).depth == 8));
         }
         delete d;
+    }
+
+    // Cage warp: weights are exact at corners, an unmoved cage changes nothing, a moved cage moves the inside.
+    {
+        QPolygonF cage({QPointF(10, 10), QPointF(50, 10), QPointF(50, 50), QPointF(10, 50)});
+        std::vector<double> w;
+        Cage::weights(cage, QPointF(50, 10), w);
+        CHECK(w.size() == 4 && std::abs(w[1] - 1) < 1e-9);
+        Cage::weights(cage, QPointF(30, 30), w);
+        CHECK(std::abs(w[0] - 0.25) < 1e-6 && std::abs(w[2] - 0.25) < 1e-6);
+        QImage img(60, 60, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::white);
+        for (int y = 25; y < 35; ++y)
+            for (int x = 25; x < 35; ++x)
+                img.setPixel(x, y, qRgb(255, 0, 0));
+        const QImage same = Cage::render(img, QPoint(0, 0), cage, cage, false);
+        CHECK(same.pixel(30, 30) == qRgb(255, 0, 0) && same.pixel(20, 20) == qRgb(255, 255, 255));
+        const QImage moved = Cage::render(img, QPoint(0, 0), cage, cage.translated(5, 0), true);
+        CHECK(moved.pixel(37, 30) == qRgb(255, 0, 0) && moved.pixel(27, 30) == qRgb(255, 255, 255));
+        CHECK(qAlpha(moved.pixel(12, 30)) == 0); // cleared original strip
+        // Through the filter, with an offset layer.
+        QImage part = img.copy(5, 5, 50, 50);
+        Filters::Context fc;
+        fc.offset = QPoint(5, 5);
+        fc.docSize = QSize(60, 60);
+        Filters::run("cageWarp", part, Cage::toJson(cage, cage.translated(0, 4), false), fc);
+        CHECK(part.pixel(25, 29) == qRgb(255, 0, 0) && part.pixel(25, 21) == qRgb(255, 255, 255));
     }
 
     // ---------------------------------------------------------- Camera Raw engine (Batch I)

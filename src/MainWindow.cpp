@@ -30,6 +30,7 @@
 #include "HomePage.h"
 #include "tools/TransformTool.h"
 #include "tools/PuppetTool.h"
+#include "tools/CageTool.h"
 #include "tools/BlurGalleryTool.h"
 #include "SelectOps.h"
 #include "dialogs/SelectDialogs.h"
@@ -227,6 +228,20 @@ MainWindow::MainWindow(QWidget* parent)
             t->optionsChanged();
         else if (what == 1)
             t->removeAllPins();
+        else if (what == 2)
+            t->cancel();
+        else
+            t->apply();
+    });
+    connect(m_optionsBar, &OptionsBar::cageRequested, this, [this](int what) {
+        CanvasView* v = currentView();
+        if (!v)
+            return;
+        CageTool* t = v->cageTool();
+        if (what == 0)
+            t->optionsChanged();
+        else if (what == 1)
+            t->reset();
         else if (what == 2)
             t->cancel();
         else
@@ -642,6 +657,7 @@ void MainWindow::createMenus()
     docAction(edit->addAction("Auto-Align Layers…", this, [this] { autoAlignLayers(); }));
     docAction(edit->addAction("Auto-Blend Layers…", this, [this] { autoBlendLayers(); }));
     docAction(edit->addAction("Puppet Warp", this, [this] { startPuppetWarp(); }))->setProperty("pepSelfRecord", true);
+    docAction(edit->addAction("Cage Warp", this, [this] { startCageWarp(); }))->setProperty("pepSelfRecord", true);
     docAction(edit->addAction("Perspective Warp", this, [this] { perspectiveWarp(); }));
     docAction(edit->addAction("Free &Transform", QKeySequence("Ctrl+T"), this, [this] { startTransform(0, false); }));
     QMenu* tr = edit->addMenu("Transfor&m");
@@ -1244,6 +1260,13 @@ CanvasView* MainWindow::createView(Document* doc)
             onToolChanged(m_toolBox->currentTool());
         if (applied && view == currentView())
             runFilter("blurGallery", false, params);
+    });
+    connect(view, &CanvasView::cageFinished, this, [this, view](bool applied, const QJsonObject& params) {
+        view->setTool(m_toolBox->currentTool());
+        if (view == currentView())
+            onToolChanged(m_toolBox->currentTool());
+        if (applied && view == currentView())
+            runFilter("cageWarp", false, params);
     });
     connect(view, &CanvasView::puppetFinished, this, [this, view](bool applied, const QJsonObject& params) {
         view->setTool(m_toolBox->currentTool());
@@ -1925,6 +1948,30 @@ void MainWindow::startPuppetWarp()
         return;
     v->setTool(ToolId::PuppetWarp);
     m_optionsBar->setTool(ToolId::PuppetWarp);
+    m_optionsBar->refresh();
+}
+
+// Edit > Cage Warp: a cage drawn on the canvas bends what is inside it.
+void MainWindow::startCageWarp()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    const bool onMask = l && d->maskEditing() && !l->mask.isNull();
+    if (!l || onMask || d->editingAlpha() >= 0 || l->text || l->shape || l->isGroup || l->isSpecial()) {
+        statusBar()->showMessage("Cage Warp works on a layer with pixels (or a smart object). Rasterize type and shapes first.", 6000);
+        return;
+    }
+    CageTool* t = v->cageTool();
+    if (t->active())
+        return;
+    v->finishTool();
+    if (!t->begin())
+        return;
+    v->setTool(ToolId::CageWarp);
+    m_optionsBar->setTool(ToolId::CageWarp);
     m_optionsBar->refresh();
 }
 
