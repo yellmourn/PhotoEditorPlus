@@ -59,6 +59,7 @@ struct Precision {
         return 1;
     }
     bool deep() const { return comp != Comp::U8; }
+    bool isFloat() const { return comp == Comp::Half || comp == Comp::Float || comp == Comp::Double; }
 };
 
 class Reader {
@@ -141,7 +142,7 @@ double toLinearGamma(double v, bool linear)
     // Linear values are shown as sRGB-encoded (the app works in sRGB).
     if (!linear)
         return v;
-    v = std::clamp(v, 0.0, 1.0);
+    v = std::max(v, 0.0); // float images may be brighter than white (kept in 32-bit documents)
     return v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1.0 / 2.4) - 0.055;
 }
 
@@ -398,7 +399,8 @@ QImage toImage(const QByteArray& raw, int w, int h, int type, const Ctx& c, bool
     const bool indexed = type == 4 || type == 5;
     const Precision pr = indexed ? Precision{} : c.prec;
     const int cb = pr.bytes(), bpp = comps * cb;
-    QImage img(w, h, deep ? QImage::Format_RGBA64 : QImage::Format_ARGB32);
+    const bool fl = deep && pr.isFloat(); // float file: a 32-bit document (values above 1.0 kept)
+    QImage img(w, h, fl ? QImage::Format_RGBA32FPx4_Premultiplied : deep ? QImage::Format_RGBA64 : QImage::Format_ARGB32);
     const uchar* s = reinterpret_cast<const uchar*>(raw.constData());
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
@@ -423,10 +425,18 @@ QImage toImage(const QByteArray& raw, int w, int h, int type, const Ctx& c, bool
                 if (comps == 2)
                     aa = component(p + cb, pr);
             }
+            aa = std::clamp(aa, 0.0, 1.0);
+            if (fl) {
+                float* o = reinterpret_cast<float*>(img.scanLine(y)) + size_t(x) * 4;
+                o[0] = float(std::max(rr, 0.0) * aa);
+                o[1] = float(std::max(gg, 0.0) * aa);
+                o[2] = float(std::max(bb, 0.0) * aa);
+                o[3] = float(aa);
+                continue;
+            }
             rr = std::clamp(rr, 0.0, 1.0);
             gg = std::clamp(gg, 0.0, 1.0);
             bb = std::clamp(bb, 0.0, 1.0);
-            aa = std::clamp(aa, 0.0, 1.0);
             if (deep)
                 reinterpret_cast<QRgba64*>(img.scanLine(y))[x] =
                     QRgba64::fromRgba64(quint16(qRound(rr * 65535)), quint16(qRound(gg * 65535)),
@@ -436,6 +446,8 @@ QImage toImage(const QByteArray& raw, int w, int h, int type, const Ctx& c, bool
                     qRgba(qRound(rr * 255), qRound(gg * 255), qRound(bb * 255), qRound(aa * 255));
         }
     }
+    if (fl)
+        return img;
     return img.convertToFormat(deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
 }
 
@@ -655,7 +667,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         doc->root()->channels = std::make_shared<const ChannelList>(chans);
     if (deep) {
         ColorSetup cs = Channels::setup(doc);
-        cs.depth = 16;
+        cs.depth = c.prec.isFloat() ? 32 : 16;
         doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
     }
     doc->setActiveLayer(top.front()->layer.get());

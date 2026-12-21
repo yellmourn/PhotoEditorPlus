@@ -121,7 +121,23 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
                 *errorMessage = why;
             return nullptr;
         }
-        doc = new Document(img, parent);
+        QImage first = img;
+        if (HighBit::isFloatImage(img) || img.depth() > 32) {
+            // An opaque HDR / 16-bit picture becomes a Background layer like any other opaque file.
+            const QImage probe = img.convertToFormat(QImage::Format_ARGB32);
+            bool opaque = true;
+            for (int y = 0; y < probe.height() && opaque; ++y) {
+                const QRgb* l = reinterpret_cast<const QRgb*>(probe.constScanLine(y));
+                for (int x = 0; x < probe.width(); ++x)
+                    if (qAlpha(l[x]) != 255) {
+                        opaque = false;
+                        break;
+                    }
+            }
+            if (opaque && img.hasAlphaChannel())
+                first = probe.convertToFormat(QImage::Format_RGB32);
+        }
+        doc = new Document(first, parent);
         QByteArray grayIcc;
         if (img.format() == QImage::Format_Grayscale8 || img.format() == QImage::Format_Grayscale16) {
             ColorSetup cs;

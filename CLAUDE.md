@@ -157,5 +157,14 @@
   `installer/SetupBootstrap.iss` (Inno unpacks dist to {tmp}\pep, hides itself, runs PEPSetup); the classic
   `PhotoEditorPlus.iss` still builds as PhotoEditorPlus-Setup-Classic. CI writes dist\version.txt. On Linux the setup
   runs against ~/.local/share/PhotoEditorPlus-test-install for screenshots.
+- Batch L (high bit depth): `Layer::hi` is RGBA64 in 16-bit docs and Format_RGBA32FPx4_Premultiplied (gamma-encoded floats,
+  may exceed 1.0) in 32-bit docs (`HighBit::setHi/mergedHi/mergedFloat/pixelF`, `HighBit::fromLinear/toLinear` = gamma 2.2;
+  HDR files store linear light). `Compositor::render32`, `renderView` (32-bit preview exposure, status bar slider,
+  `setViewExposure`; files use `Document::composite8()`). Filters get deep pixels through `HighBit::FilterScope` hooked into
+  `Filters::util::toF/fromF` (filters that write scanlines directly stay 8-bit there). `HdrFormats` = own OpenEXR (scanline,
+  none/RLE/ZIPS/ZIP; no PIZ/tiled), Radiance .hdr, PFM; 32-bit PSD (Lr32, ZIP-predict layer channels, raw merged), float TIFF,
+  GIMP float .xcf. PaintTool paints/smudges/clones/heals deep (`pxFromDeep/pxToDeep`, `RetouchOps::healDeep`, t_pxMax).
+  Gray profiles: `ColorSetup::grayIcc` (empty = numbers as they are); Grayscale pixels keep the shown grey, files store
+  `ColorProfiles::grayLut` device values (save PNG/JPEG/TIFF/PSD, open, Assign/Convert in `profileCommand`); Dot Gain 10-30%.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

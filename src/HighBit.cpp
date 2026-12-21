@@ -150,7 +150,7 @@ void set16(Layer* l, const QImage& deep)
 void convert(Document* doc, int bits, double exposure, double gamma)
 {
     const int from = depth(doc);
-    const float mul = float(std::pow(2.0, exposure));
+    const float mul = float(std::pow(2.0, exposure / 2.2)); // stops of light, on gamma-encoded values
     const float invGamma = float(1.0 / std::max(0.1, gamma));
     const bool tone = from == 32 && bits < 32 && (std::abs(exposure) > 1e-6 || std::abs(gamma - 1.0) > 1e-6);
     ImageOps::forEachLayer(doc->root(), [bits, tone, mul, invGamma](Layer* l) {

@@ -2980,8 +2980,8 @@ int main(int argc, char* argv[])
         };
         CHECK(maxOf(Compositor::render32(*doc->root(), doc->size())) > 3.9f);
         CHECK(doc->image().pixel(63, 0) == qRgb(255, 255, 255) && qRed(doc->image().pixel(8, 0)) > 100);
-        // Preview exposure -2 stops: the brightest pixel is no longer clipped; files don't change.
-        Compositor::setViewExposure(-2.f);
+        // Preview exposure -4 stops: mid-bright pixels are no longer clipped; files don't change.
+        Compositor::setViewExposure(-4.f);
         doc->refresh();
         CHECK(qRed(doc->image().pixel(63, 0)) == 255 && qRed(doc->image().pixel(40, 0)) < 255);
         CHECK(qRed(doc->composite8().pixel(40, 0)) == 255);
@@ -3019,8 +3019,8 @@ int main(int argc, char* argv[])
                 QTextStream(stdout) << "  load " << ext << ": " << err << "\n";
             }
         }
-        // Down to 16 bits at -2 stops: the brightest pixel becomes white, the gradient stays smooth.
-        HighBit::convert(doc, 16, -2.0, 1.0);
+        // Down to 16 bits at -4 stops: the brightest pixel becomes white, the gradient stays smooth.
+        HighBit::convert(doc, 16, -4.0, 1.0);
         CHECK(HighBit::depth(doc) == 16 && !HighBit::isFloatImage(doc->root()->children[0]->hi));
         CHECK(qRed(doc->image().pixel(63, 0)) == 255 && qRed(doc->image().pixel(40, 0)) < 255);
         delete doc;

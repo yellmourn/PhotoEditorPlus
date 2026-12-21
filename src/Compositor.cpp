@@ -668,7 +668,7 @@ void renderTile(const Layer& root, QImage& target, const QRect& tile, const Laye
     }
     if (exposure != 0.f && target.format() == QImage::Format_ARGB32_Premultiplied) {
         // 32-bit preview exposure (View only).
-        const float mul = std::pow(2.f, exposure);
+        const float mul = std::pow(2.f, exposure / 2.2f); // stops of light, on gamma-encoded values
         for (int y = 0; y < tile.height(); ++y) {
             QRgb* line = reinterpret_cast<QRgb*>(target.scanLine(tile.top() - off.y() + y)) + tile.left() - off.x();
             const Px* p = &buf[size_t(y) * tile.width()];
