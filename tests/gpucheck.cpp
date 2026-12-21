@@ -3,7 +3,10 @@
 // Prints one line per check and "GPU CHECK PASSED" / "GPU CHECK FAILED n" at the end.
 // Exit code 0 also when no graphics card is usable (prints "GPU CHECK SKIPPED").
 
+#include "CameraRaw.h"
+#include "Compositor.h"
 #include "Filters.h"
+#include "Layer.h"
 #include "gpu/GpuCompute.h"
 #include "gpu/GpuDevice.h"
 
@@ -79,11 +82,97 @@ void check(const QString& id, const QJsonObject& params, int tolMax, double tolM
         << " ms, graphics card " << gpuMs << " ms\n";
     out.flush();
 }
+// Layer stacks: every blend mode, masks, clipping, groups (isolated and pass-through), Dissolve.
+void checkComposite()
+{
+    const int W = 1200, H = 900;
+    for (int round = 0; round < 3; ++round) {
+        LayerPtr root = Layer::createGroup("root");
+        root->children.push_back(Layer::createPixelLayer("bg", testImage(W, H)));
+        const int modes = 28;
+        for (int m = 1; m < modes; ++m) {
+            if ((m + round) % 3 != 0 && round < 2)
+                continue;
+            QImage img = testImage(500, 400);
+            img = img.mirrored(m % 2 == 1, m % 3 == 1);
+            LayerPtr l = Layer::createPixelLayer(QString("L%1").arg(m), img, QPoint((m * 37) % (W - 400), (m * 53) % (H - 300)));
+            l->blend = BlendMode(m);
+            l->opacity = 140 + (m * 17) % 115;
+            l->fillOpacity = m % 4 == 0 ? 180 : 255;
+            if (m % 5 == 0) {
+                QImage mask(300, 200, QImage::Format_Grayscale8);
+                for (int y = 0; y < mask.height(); ++y)
+                    for (int x = 0; x < mask.width(); ++x)
+                        mask.scanLine(y)[x] = uchar((x + y) % 256);
+                l->mask.image = mask;
+                l->mask.offset = l->offset + QPoint(50, 40);
+                l->mask.defaultColor = m % 2 ? 0 : 255;
+            }
+            if (m % 7 == 3)
+                l->clipped = true;
+            if (m % 6 == 2 && round == 1) {
+                // Put it in a group: isolated (with opacity) or pass-through.
+                LayerPtr g = Layer::createGroup("G");
+                g->blend = m % 4 == 2 ? BlendMode::PassThrough : BlendMode::Screen;
+                g->opacity = m % 4 == 2 ? 255 : 200;
+                LayerPtr inner = Layer::createPixelLayer("in", testImage(300, 300).mirrored(true, true), l->offset + QPoint(30, 30));
+                inner->blend = BlendMode::Multiply;
+                g->children.push_back(l);
+                g->children.push_back(inner);
+                root->children.push_back(g);
+                continue;
+            }
+            root->children.push_back(l);
+        }
+        QImage cpu(W, H, QImage::Format_ARGB32_Premultiplied), gpu = cpu;
+        cpu.fill(Qt::transparent);
+        gpu.fill(Qt::transparent);
+        QElapsedTimer t;
+        GpuCompute::setDisabled(true);
+        t.start();
+        Compositor::render(*root, cpu, cpu.rect());
+        const qint64 cpuMs = t.elapsed();
+        GpuCompute::setDisabled(false);
+        Compositor::render(*root, gpu, gpu.rect()); // first: sends the layers
+        t.start();
+        Compositor::render(*root, gpu, gpu.rect()); // again: layers already on the card
+        const qint64 gpuMs = t.elapsed();
+        int maxDiff;
+        double mean;
+        compare(cpu, gpu, maxDiff, mean);
+        const bool ok = maxDiff <= 2 && mean <= 0.05;
+        if (!ok)
+            ++failures;
+        out << (ok ? "ok   " : "FAIL ") << "composite round " << round << " (" << root->children.size() << " layers): max diff "
+            << maxDiff << ", mean " << QString::number(mean, 'f', 4) << ", processor " << cpuMs << " ms, graphics card " << gpuMs
+            << " ms\n";
+        out.flush();
+    }
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     qputenv("PEP_GPU_FORCE", "1");
+    if (qEnvironmentVariableIsSet("PEP_TIME_RAW")) {
+        QApplication app(argc, argv);
+        for (QSize sz : {QSize(1500, 1000), QSize(6000, 4000)}) {
+            const QImage img = testImage(sz.width(), sz.height());
+            const QJsonObject basic{{"exposure", 0.5}, {"contrast", 20}, {"highlights", -30}, {"shadows", 30}, {"vibrance", 20}};
+            QJsonObject full = basic;
+            for (auto kv : {std::pair<const char*, double>{"clarity", 25}, {"texture", 10}, {"dehaze", 10}, {"noise", 20},
+                            {"sharpen", 40}, {"vignette", -20}, {"grain", 10}})
+                full[kv.first] = kv.second;
+            for (const QJsonObject& p : {basic, full}) {
+                QElapsedTimer t;
+                t.start();
+                CameraRaw::develop(img, p);
+                out << sz.width() << "x" << sz.height() << (p.size() > 5 ? " full " : " basic ") << t.elapsed() << " ms\n";
+                out.flush();
+            }
+        }
+        return 0;
+    }
     if (argc > 1)
         qputenv("PEP_GPU_API", argv[1]);
     QApplication app(argc, argv);
@@ -97,6 +186,7 @@ int main(int argc, char** argv)
         QImage w = testImage(64, 64);
         GpuCompute::blur(w, 5);
     }
+    checkComposite();
     check("gaussianBlur", {{"radius", 2.0}}, 2);
     check("gaussianBlur", {{"radius", 25.0}}, 2);
     check("radialBlur", {{"amount", 20.0}, {"method", 0}}, 3);

@@ -34,6 +34,17 @@ bool radialBlur(QImage& img, int kind, double amount, double cx, double cy, int 
 // Filter > Blur > Surface Blur: radius, threshold (0..255 levels).
 bool surfaceBlur(QImage& img, int radius, double threshold);
 
+// Layer compositing (Compositor::render) for trees of pixel layers, groups, masks and clipping:
+// steps has 16 ints per step (see composite.comp); images/masks are indexed by the steps
+// (field 3 / field 9) and are kept on the card between calls, so only changed layers are sent.
+struct CompositeInput {
+    std::vector<qint32> steps;
+    std::vector<const QImage*> images; // ARGB32 premultiplied
+    std::vector<const QImage*> masks;  // Grayscale8 (may be null images: mask default only)
+    QRect area;                         // part of the document to render
+};
+bool composite(const CompositeInput& in, QImage& target);
+
 // A compute job: storage buffers, dispatches, one read-back at the end.
 class Job
 {
@@ -54,9 +65,11 @@ public:
     // Finishes the job and copies a buffer back.
     bool read(int buffer, void* dst, qint64 bytes);
 
-private:
     struct Impl;
+
+private:
     std::unique_ptr<Impl> d;
+    friend bool composite(const CompositeInput& in, QImage& target);
 };
 
 } // namespace GpuCompute

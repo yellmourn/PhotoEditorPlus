@@ -1,0 +1,197 @@
+#version 440
+// Layer compositing on the graphics card: the same maths as Compositor.cpp (compositeChildren,
+// blendBuffer, renderTile) for pixel layers, groups, masks and clipping masks. One thread per pixel
+// walks a list of steps (16 ints each) made from the layer tree.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Pool { uint pool[]; };   // layer pixels, ARGB32 premultiplied
+layout(std430, binding = 1) readonly buffer Masks { uint masks[]; }; // mask bytes, 4 per uint
+layout(std430, binding = 2) readonly buffer Ins { int ins[]; };
+layout(std430, binding = 3) writeonly buffer Out { uint outp[]; };
+layout(std140, binding = 4) uniform P { ivec4 area; ivec4 info; };
+
+float clamp01(float v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
+float bColorBurn(float b, float s)
+{
+    if (b >= 1.0) return 1.0;
+    if (s <= 0.0) return 0.0;
+    return 1.0 - min(1.0, (1.0 - b) / s);
+}
+float bColorDodge(float b, float s)
+{
+    if (b <= 0.0) return 0.0;
+    if (s >= 1.0) return 1.0;
+    return min(1.0, b / (1.0 - s));
+}
+float bHardLight(float b, float s) { return s <= 0.5 ? b * 2.0 * s : 1.0 - (1.0 - b) * (1.0 - (2.0 * s - 1.0)); }
+float bSoftLight(float b, float s)
+{
+    if (s <= 0.5)
+        return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+    return b + (2.0 * s - 1.0) * (sqrt(b) - b);
+}
+float blendChannel(int m, float b, float s)
+{
+    switch (m) {
+    case 3: return min(b, s);
+    case 4: return b * s;
+    case 5: return bColorBurn(b, s);
+    case 6: return max(0.0, b + s - 1.0);
+    case 8: return max(b, s);
+    case 9: return b + s - b * s;
+    case 10: return bColorDodge(b, s);
+    case 11: return min(1.0, b + s);
+    case 13: return bHardLight(s, b);
+    case 14: return bSoftLight(b, s);
+    case 15: return bHardLight(b, s);
+    case 16: return s <= 0.5 ? bColorBurn(b, 2.0 * s) : bColorDodge(b, 2.0 * (s - 0.5));
+    case 17: return clamp01(b + 2.0 * s - 1.0);
+    case 18: return s <= 0.5 ? min(b, 2.0 * s) : max(b, 2.0 * s - 1.0);
+    case 19: return (b + s) >= 1.0 ? 1.0 : 0.0;
+    case 20: return abs(b - s);
+    case 21: return b + s - 2.0 * b * s;
+    case 22: return max(0.0, b - s);
+    case 23: return s <= 0.0 ? (b <= 0.0 ? 0.0 : 1.0) : min(1.0, b / s);
+    default: return s;
+    }
+}
+float lum(vec3 c) { return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; }
+vec3 clipColor(vec3 c)
+{
+    float l = lum(c);
+    float n = min(min(c.r, c.g), c.b);
+    float x = max(max(c.r, c.g), c.b);
+    if (n < 0.0) {
+        float d = l - n;
+        if (d > 1e-6) c = vec3(l) + (c - vec3(l)) * l / d;
+    }
+    if (x > 1.0) {
+        float d = x - l;
+        if (d > 1e-6) c = vec3(l) + (c - vec3(l)) * (1.0 - l) / d;
+    }
+    return c;
+}
+vec3 setLum(vec3 c, float l) { return clipColor(c + vec3(l - lum(c))); }
+float sat(vec3 c) { return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b); }
+vec3 setSat(vec3 c, float s)
+{
+    float mx = max(max(c.r, c.g), c.b), mn = min(min(c.r, c.g), c.b);
+    vec3 o = vec3(0.0);
+    if (mx > mn) {
+        // the largest becomes s, the smallest 0, the middle one scaled between them
+        for (int i = 0; i < 3; ++i) {
+            float v = c[i];
+            o[i] = v == mx ? s : (v == mn ? 0.0 : (v - mn) * s / (mx - mn));
+        }
+        // two equal largest values both become s; two equal smallest both 0 (as the sorted version)
+    }
+    return o;
+}
+vec3 blendPixel(int m, vec3 bd, vec3 src)
+{
+    if (m == 24) return setLum(setSat(src, sat(bd)), lum(bd));
+    if (m == 25) return setLum(setSat(bd, sat(src)), lum(bd));
+    if (m == 26) return setLum(src, lum(bd));
+    if (m == 27) return setLum(bd, lum(src));
+    if (m == 7) return lum(src) < lum(bd) ? src : bd;
+    if (m == 12) return lum(src) > lum(bd) ? src : bd;
+    return vec3(blendChannel(m, bd.r, src.r), blendChannel(m, bd.g, src.g), blendChannel(m, bd.b, src.b));
+}
+float hashNoise(int x, int y)
+{
+    uint h = uint(x) * 374761393u + uint(y) * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= h >> 16;
+    return float(h & 0xFFFFFFu) / 16777216.0;
+}
+vec4 blendInto(vec4 d, vec4 s, int m, int x, int y)
+{
+    if (s.a <= 0.0)
+        return d;
+    if (m == 2) {
+        if (hashNoise(x, y) >= s.a)
+            return d;
+        s.a = 1.0;
+    }
+    float ao = s.a + d.a * (1.0 - s.a);
+    if (m == 1 || m == 2 || m == 0 || d.a <= 0.0) {
+        float kd = d.a * (1.0 - s.a);
+        return vec4((s.rgb * s.a + d.rgb * kd) / ao, ao);
+    }
+    vec3 bl = blendPixel(m, d.rgb, s.rgb);
+    float k1 = (1.0 - d.a) * s.a, k2 = s.a * d.a, k3 = (1.0 - s.a) * d.a;
+    vec3 c = (k1 * s.rgb + k2 * bl + k3 * d.rgb) / ao;
+    return vec4(clamp01(c.r), clamp01(c.g), clamp01(c.b), ao);
+}
+float maskAt(int k, int x, int y)
+{
+    int off = ins[k + 9];
+    if (off < 0)
+        return 1.0;
+    int lx = x - ins[k + 10], ly = y - ins[k + 11];
+    if (lx < 0 || ly < 0 || lx >= ins[k + 12] || ly >= ins[k + 13])
+        return float(ins[k + 14]) / 255.0;
+    int i = off + ly * ins[k + 12] + lx;
+    return float((masks[i >> 2] >> uint((i & 3) * 8)) & 255u) / 255.0;
+}
+
+void main()
+{
+    int idx = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    if (idx >= area.z * area.w)
+        return;
+    int x = area.x + idx % area.z, y = area.y + idx / area.z;
+    vec4 dst[8];
+    float clip[16];
+    int dl = 0, cl = 0;
+    dst[0] = vec4(0.0);
+    clip[0] = 0.0;
+    for (int s = 0; s < info.x; ++s) {
+        int k = s * 16;
+        int kind = ins[k];
+        if (kind == 5) {            // a new clipping base starts: nothing to clip to yet
+            clip[cl] = 0.0;
+        } else if (kind == 3) {     // pass-through group: its own clipping, same pixels
+            ++cl;
+            clip[cl] = 0.0;
+        } else if (kind == 4) {
+            --cl;
+            clip[cl] = 0.0;
+        } else if (kind == 1) {     // isolated group starts
+            ++dl;
+            dst[dl] = vec4(0.0);
+            ++cl;
+            clip[cl] = 0.0;
+        } else {                    // 0: pixel layer, 2: isolated group ends
+            vec4 src;
+            float op = intBitsToFloat(ins[k + 8]);
+            if (kind == 2) {
+                src = dst[dl];
+                --dl;
+                --cl;
+                if (src.a > 0.0)
+                    src.a = src.a * op * maskAt(k, x, y);
+            } else {
+                src = vec4(0.0);
+                int lx = x - ins[k + 4], ly = y - ins[k + 5];
+                if (lx >= 0 && ly >= 0 && lx < ins[k + 6] && ly < ins[k + 7]) {
+                    uint p = pool[ins[k + 3] + ly * ins[k + 6] + lx];
+                    uint a = p >> 24;
+                    if (a != 0u) {
+                        float inv = 1.0 / float(a);
+                        src = vec4(min(1.0, float((p >> 16) & 255u) * inv), min(1.0, float((p >> 8) & 255u) * inv),
+                                   min(1.0, float(p & 255u) * inv), float(a) / 255.0 * op * maskAt(k, x, y));
+                    }
+                }
+            }
+            if (ins[k + 2] != 0)
+                src.a *= clip[cl];
+            else
+                clip[cl] = src.a;
+            dst[dl] = blendInto(dst[dl], src, ins[k + 1], x, y);
+        }
+    }
+    vec4 o = dst[0];
+    float a = clamp01(o.a);
+    uint ai = uint(a * 255.0 + 0.5);
+    outp[idx] = (ai << 24) | (uint(o.r * a * 255.0 + 0.5) << 16) | (uint(o.g * a * 255.0 + 0.5) << 8) | uint(o.b * a * 255.0 + 0.5);
+}

@@ -1,4 +1,7 @@
 #include "Compositor.h"
+#include "gpu/GpuCompute.h"
+
+#include <cstring>
 #include "HighBit.h"
 #include "VectorPath.h"
 #include "Preferences.h"
@@ -666,6 +669,114 @@ void renderTile(const Layer& root, QImage& target, const QRect& tile, const Laye
     }
 }
 
+// Graphics card ---------------------------------------------------------------------
+// The same compositing as compositeChildren, written as a list of steps for composite.comp.
+// Only trees of plain pixel layers, groups, layer masks and clipping masks: anything else
+// (adjustments, fills, styles, vector masks, Blend If, 16-bit, artboards...) stays on the processor.
+struct GpuSteps {
+    GpuCompute::CompositeInput in;
+    int depth = 0, clipDepth = 0;
+    bool ok = true;
+};
+
+void gpuStep(GpuSteps& g, int kind, const Layer* l, bool clipped)
+{
+    qint32 st[16] = {kind, 0, clipped ? 1 : 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 255, 0};
+    if (l && (kind == 0 || kind == 2)) {
+        const BlendMode m = l->blend == BlendMode::PassThrough ? BlendMode::Normal : l->blend;
+        st[1] = int(m);
+        const float op = kind == 0 ? 1.f * (l->opacity / 255.f * l->timeOpacity) * (l->fillOpacity / 255.f)
+                                   : (l->opacity / 255.f * l->timeOpacity) * (l->fillOpacity / 255.f);
+        std::memcpy(&st[8], &op, 4);
+        if (kind == 0) {
+            st[3] = int(g.in.images.size());
+            g.in.images.push_back(&l->image);
+            st[4] = l->offset.x();
+            st[5] = l->offset.y();
+            st[6] = l->image.width();
+            st[7] = l->image.height();
+        }
+        if (l->mask.enabled && !l->mask.isNull()) {
+            if (!l->mask.image.isNull() && l->mask.image.format() != QImage::Format_Grayscale8) {
+                g.ok = false;
+                return;
+            }
+            st[9] = int(g.in.masks.size());
+            g.in.masks.push_back(&l->mask.image);
+            st[10] = l->mask.offset.x();
+            st[11] = l->mask.offset.y();
+            st[12] = l->mask.image.width();
+            st[13] = l->mask.image.height();
+            st[14] = l->mask.defaultColor;
+        }
+    }
+    g.in.steps.insert(g.in.steps.end(), st, st + 16);
+}
+
+void gpuChildren(GpuSteps& g, const Layer& group)
+{
+    bool baseVisible = false;
+    for (size_t i = 0; i < group.children.size() && g.ok; ++i) {
+        const Layer& layer = *group.children[i];
+        const bool isClipped = layer.clipped && i > 0;
+        if (!isClipped) {
+            baseVisible = layer.visible && layer.timeOpacity > 0.f;
+            gpuStep(g, 5, nullptr, false);
+        }
+        if (!layer.visible || layer.timeOpacity <= 0.f || (isClipped && !baseVisible))
+            continue;
+        if (layer.adjustment || layer.fill || layer.style || layer.isArtboard() || (layer.vmask && layer.vmask->enabled) ||
+            layer.blendIfActive() || layer.linearBlend || HighBit::has(layer)) {
+            g.ok = false;
+            return;
+        }
+        if (!layer.isGroup && layer.image.isNull())
+            continue;
+        if (!layer.isGroup && layer.image.format() != QImage::Format_ARGB32_Premultiplied) {
+            g.ok = false;
+            return;
+        }
+        const bool passThrough = layer.isGroup && layer.blend == BlendMode::PassThrough && layer.opacity == 255 &&
+                                 layer.timeOpacity >= 1.f && layer.fillOpacity == 255 && !hasMask(layer);
+        if (passThrough && !isClipped) {
+            if (++g.clipDepth >= 15) {
+                g.ok = false;
+                return;
+            }
+            gpuStep(g, 3, nullptr, false);
+            gpuChildren(g, layer);
+            gpuStep(g, 4, nullptr, false);
+            --g.clipDepth;
+            continue;
+        }
+        if (layer.isGroup) {
+            if (++g.depth >= 7 || ++g.clipDepth >= 15) {
+                g.ok = false;
+                return;
+            }
+            gpuStep(g, 1, nullptr, false);
+            gpuChildren(g, layer);
+            gpuStep(g, 2, &layer, isClipped);
+            --g.depth;
+            --g.clipDepth;
+        } else {
+            gpuStep(g, 0, &layer, isClipped);
+        }
+    }
+}
+
+bool renderOnGpu(const Layer& root, QImage& target, const QRect& area)
+{
+    if (target.format() != QImage::Format_ARGB32_Premultiplied || !GpuCompute::usable(qint64(area.width()) * area.height()))
+        return false;
+    GpuSteps g;
+    g.in.area = area;
+    gpuChildren(g, root);
+    if (!g.ok || g.in.steps.empty())
+        return false;
+    return GpuCompute::composite(g.in, target);
+}
+
 // Clarity guides ------------------------------------------------------------------
 
 void hashMix(quint64& h, quint64 v)
@@ -835,6 +946,8 @@ void render(const Layer& root, QImage& target, const QRect& rect)
         quint64 h = 0, hs = 0;
         prepareGuides(root, root, h, hs);
     }
+    if (renderOnGpu(root, target, area))
+        return;
     // Tile size follows Preferences > Performance > Cache Tile Size.
     const int kb = Preferences::get().cacheTileKB;
     const int kTile = kb <= 256 ? 128 : 256;

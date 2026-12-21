@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QRect>
 #include <QThread>
 
 #include <algorithm>
@@ -94,6 +95,7 @@ struct Job::Impl {
     bool inFrame = false;
     bool failed = false;
     std::vector<std::unique_ptr<QRhiBuffer>> bufs;
+    std::vector<QRhiBuffer*> kept; // buffers that outlive the job (ids from 100000 on)
     std::vector<std::unique_ptr<QRhiBuffer>> ubufs;
     std::vector<std::unique_ptr<QRhiShaderResourceBindings>> srbs;
     QRhiResourceUpdateBatch* pending = nullptr;
@@ -211,11 +213,16 @@ void Job::run(const QString& name, const std::vector<Use>& uses, const void* par
     QVarLengthArray<QRhiShaderResourceBinding, 8> b;
     for (size_t i = 0; i < uses.size(); ++i) {
         const int id = uses[i].buffer;
-        if (id < 0 || id >= int(d->bufs.size())) {
+        QRhiBuffer* buf = nullptr;
+        if (id >= 100000 && id - 100000 < int(d->kept.size()))
+            buf = d->kept[size_t(id - 100000)];
+        else if (id >= 0 && id < int(d->bufs.size()))
+            buf = d->bufs[size_t(id)].get();
+        if (!buf) {
             d->failed = true;
             return;
         }
-        b.append(storage(int(i), d->bufs[size_t(id)].get(), uses[i].mode));
+        b.append(storage(int(i), buf, uses[i].mode));
     }
     b.append(QRhiShaderResourceBinding::uniformBuffer(int(uses.size()), QRhiShaderResourceBinding::ComputeStage, ub.get()));
     std::unique_ptr<QRhiShaderResourceBindings> srb(d->rhi->newShaderResourceBindings());
@@ -254,7 +261,140 @@ bool Job::read(int buffer, void* dst, qint64 bytes)
     return true;
 }
 
+namespace {
+// Layer pixels and masks kept on the card between renders.
+struct Pool {
+    struct Slot {
+        qint64 key = 0;
+        QSize size;
+        qint64 offset = 0; // in bytes
+    };
+    std::unique_ptr<QRhiBuffer> buf;
+    std::vector<Slot> cells;
+    qint64 bytes = 0;
+};
+Pool& pool(int which)
+{
+    static Pool s[2];
+    static bool hooked = false;
+    if (!hooked) {
+        hooked = true;
+        QObject::connect(Gpu::Notifier::instance(), &Gpu::Notifier::aboutToReset, [] {
+            for (Pool& p : s) {
+                p.buf.reset();
+                p.cells.clear();
+                p.bytes = 0;
+            }
+        });
+    }
+    return s[which];
+}
+
+// Brings a pool up to date with these images (bytesPer = 4 for pixels, 1 for masks).
+// Returns the byte offset of each image, or an empty list if it couldn't.
+std::vector<qint64> syncPool(QRhi* rhi, QRhiResourceUpdateBatch* u, Pool& p, const std::vector<const QImage*>& imgs, int bytesPer)
+{
+    std::vector<Pool::Slot> want;
+    qint64 total = 0;
+    for (const QImage* img : imgs) {
+        Pool::Slot sl;
+        sl.key = img->isNull() ? 0 : img->cacheKey();
+        sl.size = img->size();
+        sl.offset = total;
+        total += (qint64(img->width()) * img->height() * bytesPer + 3) / 4 * 4;
+        want.push_back(sl);
+    }
+    total = std::max<qint64>(total, 16);
+    if (total > qint64(1) << 30)
+        return {}; // more than 1 GB of layers: the processor does it
+    bool sameLayout = p.buf && p.bytes == total && p.cells.size() == want.size();
+    for (size_t i = 0; sameLayout && i < want.size(); ++i)
+        sameLayout = p.cells[i].size == want[i].size;
+    if (!sameLayout) {
+        p.buf.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, quint32(total)));
+        if (!p.buf->create()) {
+            p.buf.reset();
+            p.cells.clear();
+            return {};
+        }
+        p.bytes = total;
+        p.cells.assign(want.size(), Pool::Slot());
+    }
+    std::vector<qint64> offsets;
+    for (size_t i = 0; i < want.size(); ++i) {
+        const QImage* img = imgs[i];
+        offsets.push_back(want[i].offset);
+        if (img->isNull() || (p.cells[i].key == want[i].key && p.cells[i].size == want[i].size))
+            continue;
+        const qint64 rowBytes = qint64(img->width()) * bytesPer;
+        const qint64 n = rowBytes * img->height();
+        if (img->bytesPerLine() == rowBytes) {
+            u->uploadStaticBuffer(p.buf.get(), quint32(want[i].offset), quint32(n), img->constBits());
+        } else {
+            QByteArray tight(int(n), 0);
+            for (int y = 0; y < img->height(); ++y)
+                std::memcpy(tight.data() + y * rowBytes, img->constScanLine(y), size_t(rowBytes));
+            u->uploadStaticBuffer(p.buf.get(), quint32(want[i].offset), quint32(n), tight.constData());
+        }
+        p.cells[i] = want[i];
+    }
+    return offsets;
+}
+} // namespace
+
+bool composite(const CompositeInput& in, QImage& target)
+{
+    const QRect a = in.area & target.rect();
+    const qint64 n = qint64(a.width()) * a.height();
+    if (a.isEmpty() || in.steps.empty() || target.format() != QImage::Format_ARGB32_Premultiplied || !usable(n))
+        return false;
+    Job job;
+    if (!job.ok())
+        return false;
+    Job::Impl& d = *job.d;
+    const std::vector<qint64> imgOff = syncPool(d.rhi, d.pending, pool(0), in.images, 4);
+    const std::vector<qint64> maskOff = syncPool(d.rhi, d.pending, pool(1), in.masks, 1);
+    if ((imgOff.empty() && !in.images.empty()) || (maskOff.empty() && !in.masks.empty()))
+        return false;
+    std::vector<qint32> steps = in.steps;
+    for (size_t k = 0; k + 15 < steps.size(); k += 16) {
+        if (steps[k] == 0) {
+            const int i = steps[k + 3];
+            if (i < 0 || i >= int(imgOff.size()))
+                return false;
+            steps[k + 3] = qint32(imgOff[size_t(i)] / 4);
+        }
+        if ((steps[k] == 0 || steps[k] == 2) && steps[k + 9] >= 0) {
+            const int i = steps[k + 9];
+            if (i >= int(maskOff.size()))
+                return false;
+            steps[k + 9] = qint32(maskOff[size_t(i)]);
+        }
+    }
+    d.kept = {pool(0).buf.get(), pool(1).buf.get()};
+    const int stepBuf = job.buffer(qint64(steps.size()) * 4, steps.data());
+    const int out = job.buffer(n * 4);
+    struct {
+        qint32 area[4];
+        qint32 info[4];
+    } p{{a.x(), a.y(), a.width(), a.height()}, {qint32(steps.size() / 16), 0, 0, 0}};
+    int gx, gy;
+    Job::groupsFor(n, gx, gy);
+    job.run("composite", {{100000, 'r'}, {100001, 'r'}, {stepBuf, 'r'}, {out, 'w'}}, &p, sizeof(p), gx, gy);
+    if (!job.ok())
+        return false;
+    std::vector<quint32> px(static_cast<size_t>(n));
+    if (!job.read(out, px.data(), n * 4))
+        return false;
+    for (int y = 0; y < a.height(); ++y)
+        std::memcpy(target.scanLine(a.y() + y) + size_t(a.x()) * 4, px.data() + size_t(y) * size_t(a.width()),
+                    size_t(a.width()) * 4);
+    return true;
+}
+
 #else
+
+bool composite(const CompositeInput&, QImage&) { return false; }
 
 struct Job::Impl {};
 Job::Job() : d(std::make_unique<Impl>()) {}
