@@ -259,7 +259,9 @@ QImage developOnGpu(const QImage& src, const QJsonObject& p, double scale, QPoin
     int f = job.buffer(N * 16);
     const int P0 = job.buffer(N * 4), P1 = job.buffer(N * 4), P2 = job.buffer(N * 4), P3 = job.buffer(N * 4),
               T = job.buffer(N * 4);
-    const int dummy = job.buffer(16);
+    // Placeholders for unused planes: one per slot, since Direct3D 11 drops a step that has
+    // the same buffer in two slots.
+    const int dummy = job.buffer(16), dummy2 = job.buffer(16), dummy3 = job.buffer(16);
     GpuP base{{W, H, 0, 0}, {}};
     job.run("rawin", {{pix, 'r'}, {f, 'w'}}, &base, sizeof(base), gx, gy);
 
@@ -294,7 +296,7 @@ QImage developOnGpu(const QImage& src, const QJsonObject& p, double scale, QPoin
     const bool local = clarity != 0 || texture != 0 || dehaze != 0;
     if (local) {
         GpuP sp{{W, H, 0, 0}, {}};
-        job.run("rawsplit", {{f, 'r'}, {P0, 'w'}, {dummy, 'w'}, {dummy, 'w'}}, &sp, sizeof(sp), gx, gy);
+        job.run("rawsplit", {{f, 'r'}, {P0, 'w'}, {dummy, 'w'}, {dummy2, 'w'}}, &sp, sizeof(sp), gx, gy);
         gpuCopyPlane(job, P0, P1, N);
         gpuCopyPlane(job, P0, P2, N);
         gpuBlurPlane(job, P1, T, W, H, RawMath::clarityRadius(int(W / scale), int(H / scale)) * scale);
@@ -355,14 +357,14 @@ QImage developOnGpu(const QImage& src, const QJsonObject& p, double scale, QPoin
     std::copy(c, c + 4, tp.c);
     std::copy(d, d + 4, tp.d);
     tp.e[0] = sat;
-    job.run("rawtone", {{f, 'b'}, {local ? P0 : dummy, 'r'}, {local ? P1 : dummy, 'r'}, {local ? P2 : dummy, 'r'}}, &tp,
+    job.run("rawtone", {{f, 'b'}, {local ? P0 : dummy, 'r'}, {local ? P1 : dummy2, 'r'}, {local ? P2 : dummy3, 'r'}}, &tp,
             sizeof(tp), gx, gy);
 
     // Sharpening.
     const double sharpen = num(p, "sharpen") / 100.0;
     if (sharpen > 0) {
         GpuP sp{{W, H, 0, 0}, {}};
-        job.run("rawsplit", {{f, 'r'}, {P0, 'w'}, {dummy, 'w'}, {dummy, 'w'}}, &sp, sizeof(sp), gx, gy);
+        job.run("rawsplit", {{f, 'r'}, {P0, 'w'}, {dummy, 'w'}, {dummy2, 'w'}}, &sp, sizeof(sp), gx, gy);
         gpuCopyPlane(job, P0, P1, N);
         gpuBlurPlane(job, P1, T, W, H, num(p, "sharpenRadius", 1.0) * scale);
         GpuP shp{{W, H, 0, 0},

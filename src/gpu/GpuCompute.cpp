@@ -244,6 +244,13 @@ void Job::run(const QString& name, const std::vector<Use>& uses, const void* par
         std::memcpy(block.data(), params, size_t(paramBytes));
     d->pending->updateDynamicBuffer(ub.get(), 0, quint32(ubSize), block.constData());
     QVarLengthArray<QRhiShaderResourceBinding, 8> b;
+    for (size_t i = 0; i < uses.size(); ++i)
+        for (size_t j = 0; j < i; ++j)
+            if (uses[i].buffer == uses[j].buffer) {
+                // Direct3D 11 silently skips a step with one buffer in two slots: refuse it everywhere.
+                d->fail(name + ": the same buffer is used twice");
+                return;
+            }
     for (size_t i = 0; i < uses.size(); ++i) {
         const int id = uses[i].buffer;
         QRhiBuffer* buf = nullptr;
