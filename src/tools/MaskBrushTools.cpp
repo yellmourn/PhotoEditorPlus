@@ -341,7 +341,7 @@ void AdjustmentBrushTool::release(const ToolEvent&)
     m_painting = false;
     if (m_pixelLayer) {
         if (HighBit::has(*m_pixelLayer))
-            HighBit::set16(m_pixelLayer, HighBit::merged16(*m_pixelLayer)); // keep the 16-bit copy in step
+            HighBit::set16(m_pixelLayer, HighBit::mergedHi(*m_pixelLayer)); // keep the deep copy in step
         m_pixelLayer = nullptr;
         m_base = m_adjusted = m_amount = QImage();
         if (!m_strokeRect.isEmpty())

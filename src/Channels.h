@@ -44,6 +44,7 @@ struct ColorSetup {
     int depth = 8;                // 8, 16 or 32: kept for saving (editing works at 8 bits)
     QByteArray icc;               // RGB profile of the pixels; empty = sRGB
     QByteArray cmykIcc;           // CMYK documents: their CMYK profile; empty = working CMYK
+    QByteArray grayIcc;           // Grayscale documents: what the saved grey numbers mean; empty = used as they are
     std::vector<QRgb> palette;    // indexed colour table
     QColor duotone = QColor(0, 0, 0); // ink colour for Duotone (monotone)
     std::vector<DuotoneInk> inks;     // Duotone: 1..4 inks (empty = one ink of colour `duotone`)
@@ -76,6 +77,12 @@ QRgb cmykToRgb(int c, int m, int y, int k);
 void rgbToLab(int r, int g, int b, double& L, double& A, double& B);
 QRgb labToRgb(double L, double A, double B);
 int luminance(QRgb px); // Photoshop-like grey value
+
+// Grayscale documents and gray profiles: a file's grey numbers -> the grey shown (opening, Assign Profile),
+// or the other way. Changes every pixel layer (8 and 16 bits); the caller records history.
+void mapGray(Document* doc, const QByteArray& grayIcc, bool toDisplay);
+// Opening a grayscale file with a gray profile: keep the profile, show its greys.
+void applyGrayOpen(Document* doc, const QByteArray& grayIcc);
 
 // Converts the document's pixels to another mode (with undo). Returns false and sets `why` if not possible.
 // cmykIcc: destination CMYK profile for CMYK (empty = working CMYK).

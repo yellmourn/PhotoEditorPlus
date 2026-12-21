@@ -122,10 +122,14 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
             return nullptr;
         }
         doc = new Document(img, parent);
+        QByteArray grayIcc;
         if (img.format() == QImage::Format_Grayscale8 || img.format() == QImage::Format_Grayscale16) {
             ColorSetup cs;
             cs.mode = ColorMode::Grayscale;
             doc->m_root->colorSetup = std::make_shared<const ColorSetup>(cs);
+            grayIcc = ColorProfiles::readEmbedded(path);
+            if (grayIcc.isEmpty() && img.colorSpace().isValid())
+                grayIcc = img.colorSpace().iccProfile();
         } else {
             QByteArray icc = ColorProfiles::readEmbedded(path);
             if (icc.isEmpty() && img.colorSpace().isValid())
@@ -148,6 +152,8 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
             doc->m_root->colorSetup = std::make_shared<const ColorSetup>(cs);
             doc->refresh();
         }
+        if (ColorProfiles::spaceOf(grayIcc) == ColorProfiles::Space::Gray)
+            Channels::applyGrayOpen(doc, grayIcc); // the file's gray profile: show its greys
     }
     if (doc)
         doc->m_filePath = QFileInfo(path).absoluteFilePath();
@@ -225,15 +231,35 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
             if (cs.mode == ColorMode::Grayscale && !hasAlpha())
                 out = out.convertToFormat(QImage::Format_Grayscale16);
         }
+        if ((cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) && !out.hasAlphaChannel() && !deep)
+            out = out.convertToFormat(QImage::Format_Grayscale8);
+        // Grayscale with a gray profile: save the profile's grey numbers and embed it.
+        QByteArray icc = cs.icc;
+        if (cs.mode == ColorMode::Grayscale) {
+            icc.clear();
+            const bool grayFile = out.format() == QImage::Format_Grayscale8 || out.format() == QImage::Format_Grayscale16;
+            if (const auto lut = grayFile ? ColorProfiles::grayLut(cs.grayIcc) : nullptr) {
+                for (int y = 0; y < out.height(); ++y) {
+                    if (out.format() == QImage::Format_Grayscale8) {
+                        uchar* l = out.scanLine(y);
+                        for (int x = 0; x < out.width(); ++x)
+                            l[x] = lut->toDevice[l[x]];
+                    } else {
+                        quint16* l = reinterpret_cast<quint16*>(out.scanLine(y));
+                        for (int x = 0; x < out.width(); ++x)
+                            l[x] = lut->toDevice16[l[x]];
+                    }
+                }
+                icc = cs.grayIcc;
+            }
+        }
         // PNG / JPEG: we add the profile to the file ourselves (Qt only writes simple ones).
-        const bool ownIcc = !cs.icc.isEmpty() && (suffix == "png" || suffix == "jpg" || suffix == "jpeg");
-        if (!cs.icc.isEmpty() && !ownIcc) {
-            const QColorSpace space = QColorSpace::fromIccProfile(cs.icc);
+        const bool ownIcc = !icc.isEmpty() && (suffix == "png" || suffix == "jpg" || suffix == "jpeg");
+        if (!icc.isEmpty() && !ownIcc) {
+            const QColorSpace space = QColorSpace::fromIccProfile(icc);
             if (space.isValid())
                 out.setColorSpace(space);
         }
-        if ((cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) && !out.hasAlphaChannel() && !deep)
-            out = out.convertToFormat(QImage::Format_Grayscale8);
         const int dpm = qRound(m_dpi / 0.0254);
         out.setDotsPerMeterX(dpm);
         out.setDotsPerMeterY(dpm);
@@ -245,7 +271,7 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         if (ok && ownIcc) {
             if (QFile* f = qobject_cast<QFile*>(writer.device()))
                 f->close();
-            ColorProfiles::embedInFile(writer.fileName().isEmpty() ? path : writer.fileName(), cs.icc);
+            ColorProfiles::embedInFile(writer.fileName().isEmpty() ? path : writer.fileName(), icc);
         }
     }
 

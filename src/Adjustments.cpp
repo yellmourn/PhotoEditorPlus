@@ -1117,11 +1117,14 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
     const double shAmt = num(d.params, "shadows", 35) / 100.0, hiAmt = num(d.params, "highlights", 0) / 100.0;
 
     // 16-bit layers: work from (and keep) the 16-bit values.
+    // 32-bit layers: floats, colours above 1.0 kept where the adjustment allows.
     const bool deep = layer && HighBit::has(*layer) && base.size() == layer->image.size();
-    QImage out16 = deep ? HighBit::merged16(*layer, base) : QImage();
+    const bool fl = deep && HighBit::isFloatImage(layer->hi);
+    QImage out16 = deep ? (fl ? HighBit::mergedFloat(*layer, base) : HighBit::merged16(*layer, base)) : QImage();
     for (int y = 0; y < h; ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(out.scanLine(y));
-        QRgba64* line16 = deep ? reinterpret_cast<QRgba64*>(out16.scanLine(y)) : nullptr;
+        QRgba64* line16 = deep && !fl ? reinterpret_cast<QRgba64*>(out16.scanLine(y)) : nullptr;
+        float* lineF = fl ? reinterpret_cast<float*>(out16.scanLine(y)) : nullptr;
         for (int x = 0; x < w; ++x) {
             const QRgb px = line[x];
             const int a = qAlpha(px);
@@ -1131,7 +1134,12 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
             if (sw <= 0.f)
                 continue;
             float r0 = qRed(px) / float(a), g0 = qGreen(px) / float(a), b0 = qBlue(px) / float(a);
-            if (deep && line16[x].alpha()) {
+            if (fl && lineF[x * 4 + 3] > 0.f) {
+                const float af = lineF[x * 4 + 3];
+                r0 = lineF[x * 4] / af;
+                g0 = lineF[x * 4 + 1] / af;
+                b0 = lineF[x * 4 + 2] / af;
+            } else if (line16 && line16[x].alpha()) {
                 const float a16 = line16[x].alpha();
                 r0 = std::min(1.f, line16[x].red() / a16);
                 g0 = std::min(1.f, line16[x].green() / a16);
@@ -1189,6 +1197,14 @@ QImage apply(const QImage& base, const AdjustmentData& d, const Layer* layer, co
             r = r0 + (r - r0) * sw;
             g = g0 + (g - g0) * sw;
             b = b0 + (b - b0) * sw;
+            if (fl) {
+                float* q = lineF + x * 4;
+                q[0] = std::max(0.f, r) * q[3];
+                q[1] = std::max(0.f, g) * q[3];
+                q[2] = std::max(0.f, b) * q[3];
+                line[x] = HighBit::to8(q);
+                continue;
+            }
             if (deep) {
                 const quint16 a16 = line16[x].alpha();
                 line16[x] = qRgba64(quint16(clamp01(r) * a16 + 0.5f), quint16(clamp01(g) * a16 + 0.5f),

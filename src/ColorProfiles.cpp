@@ -1,4 +1,5 @@
 #include "ColorProfiles.h"
+#include <QMap>
 
 #include "Channels.h"
 
@@ -243,6 +244,8 @@ void addBuiltins()
     add("builtin:cmyk", Space::Cmyk, builtinCmyk());
     add("builtin:gray22", Space::Gray, builtinGray(2.2));
     add("builtin:gray18", Space::Gray, builtinGray(1.8));
+    for (int pct : {10, 15, 20, 25, 30})
+        add(QString("builtin:dotgain%1").arg(pct), Space::Gray, builtinDotGain(pct));
 }
 
 void scanFolder(const QString& folder, bool user)
@@ -489,6 +492,74 @@ QByteArray builtinGray(double gamma)
     return finishProfile(h, gamma < 2 ? "Gray Gamma 1.8" : "Gray Gamma 2.2");
 }
 
+QByteArray builtinDotGain(int percent)
+{
+    static QMap<int, QByteArray> cache;
+    static QMutex m;
+    QMutexLocker lock(&m);
+    if (cache.contains(percent))
+        return cache.value(percent);
+    // Grey number 0 = black. Ink k = 1 - value spreads on paper: k' = k + 4 g k (1 - k) (g at 50% ink).
+    const float g = percent / 100.f;
+    std::vector<float> t(4096);
+    for (int i = 0; i < 4096; ++i) {
+        const float v = i / 4095.f, k = 1.f - v;
+        t[size_t(i)] = std::clamp(1.f - (k + 4.f * g * k * (1.f - k)), 0.f, 1.f);
+    }
+    cmsToneCurve* c = cmsBuildTabulatedToneCurveFloat(nullptr, 4096, t.data());
+    cmsHPROFILE h = cmsCreateGrayProfile(cmsD50_xyY(), c);
+    cmsFreeToneCurve(c);
+    const QByteArray out = finishProfile(h, QString("Dot Gain %1%").arg(percent).toLatin1().constData());
+    cache.insert(percent, out);
+    return out;
+}
+
+std::shared_ptr<const GrayLut> grayLut(const QByteArray& grayIcc)
+{
+    if (grayIcc.isEmpty() || spaceOf(grayIcc) != Space::Gray)
+        return nullptr;
+    static QMutex m;
+    static QHash<QByteArray, std::shared_ptr<const GrayLut>> cache;
+    QMutexLocker lock(&m);
+    const QByteArray key = QCryptographicHash::hash(grayIcc, QCryptographicHash::Md5);
+    if (auto it = cache.find(key); it != cache.end())
+        return it.value();
+    ProfileHandle gray(grayIcc);
+    const QByteArray srgbIcc;
+    ProfileHandle srgb(srgbIcc);
+    if (!gray.h || !srgb.h)
+        return nullptr;
+    cmsHTRANSFORM t = cmsCreateTransform(gray.h, TYPE_GRAY_16, srgb.h, TYPE_RGB_16, INTENT_RELATIVE_COLORIMETRIC,
+                                         cmsFLAGS_NOCACHE | cmsFLAGS_BLACKPOINTCOMPENSATION);
+    if (!t)
+        return nullptr;
+    auto lut = std::make_shared<GrayLut>();
+    lut->toDisplay16.resize(65536);
+    lut->toDevice16.resize(65536);
+    std::vector<quint16> in(65536), rgb(65536 * 3);
+    for (int i = 0; i < 65536; ++i)
+        in[size_t(i)] = quint16(i);
+    cmsDoTransform(t, in.data(), rgb.data(), 65536);
+    cmsDeleteTransform(t);
+    for (int i = 0; i < 65536; ++i)
+        lut->toDisplay16[size_t(i)] = rgb[size_t(i) * 3 + 1]; // neutral: green carries the grey
+    // Make it increase, then invert it.
+    for (int i = 1; i < 65536; ++i)
+        lut->toDisplay16[size_t(i)] = std::max(lut->toDisplay16[size_t(i)], lut->toDisplay16[size_t(i - 1)]);
+    int dev = 0;
+    for (int v = 0; v < 65536; ++v) {
+        while (dev < 65535 && lut->toDisplay16[size_t(dev)] < v)
+            ++dev;
+        lut->toDevice16[size_t(v)] = quint16(dev);
+    }
+    for (int i = 0; i < 256; ++i) {
+        lut->toDisplay[i] = uchar((lut->toDisplay16[size_t(i * 257)] + 128) / 257);
+        lut->toDevice[i] = uchar((lut->toDevice16[size_t(i * 257)] + 128) / 257);
+    }
+    cache.insert(key, lut);
+    return lut;
+}
+
 QList<Entry> list(Space space)
 {
     QMutexLocker lock(&g_mutex);
@@ -522,6 +593,8 @@ QByteArray data(const QString& key)
         return builtinCmyk();
     if (key.startsWith("builtin:gray"))
         return builtinGray(key.endsWith("18") ? 1.8 : 2.2);
+    if (key.startsWith("builtin:dotgain"))
+        return builtinDotGain(key.mid(15).toInt());
     if (key.startsWith("builtin:"))
         return builtinRgb(key.mid(8));
     {

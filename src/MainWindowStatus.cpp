@@ -189,6 +189,8 @@ QString MainWindow::statusInfoText(int which) const
             prof = ColorProfiles::describe(cs.cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : cs.cmykIcc);
         else if (cs.mode == ColorMode::RGB)
             prof = ColorProfiles::describe(cs.icc);
+        else if (cs.mode == ColorMode::Grayscale && !cs.grayIcc.isEmpty())
+            prof = ColorProfiles::describe(cs.grayIcc);
         else
             prof = Channels::modeName(cs.mode);
         return QString("%1 (%2bpc)").arg(prof).arg(cs.depth);

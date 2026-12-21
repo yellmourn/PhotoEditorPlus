@@ -14,6 +14,7 @@
 #include <QStringList>
 
 #include <memory>
+#include <vector>
 
 namespace ColorProfiles {
 
@@ -50,6 +51,18 @@ int importFiles(const QStringList& files, QStringList* errors);
 QByteArray builtinRgb(const QString& id); // "srgb", "adobergb", "p3", "prophoto", "rec2020"
 QByteArray builtinCmyk();                 // "Generic Coated Press" (the app's simple press model)
 QByteArray builtinGray(double gamma);     // Gray Gamma 2.2 / 1.8
+QByteArray builtinDotGain(int percent);   // Dot Gain 10 / 15 / 20 / 25 / 30 % (ink on paper)
+
+// Grayscale documents keep the grey you see (sRGB grey) in their pixels, like CMYK documents keep
+// the printed look. A gray profile says what the file's grey numbers mean: tables between the two.
+struct GrayLut {
+    uchar toDisplay[256];               // file value -> pixel value
+    uchar toDevice[256];                // pixel value -> file value
+    std::vector<quint16> toDisplay16;   // the same at 16 bits (65536 entries)
+    std::vector<quint16> toDevice16;
+};
+// null for an empty profile (grey numbers used as they are) or a non-gray profile.
+std::shared_ptr<const GrayLut> grayLut(const QByteArray& grayIcc);
 
 // Edit > Color Settings (QSettings "color/...").
 struct Settings {

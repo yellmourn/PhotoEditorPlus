@@ -3048,6 +3048,54 @@ int main(int argc, char* argv[])
         delete doc;
     }
 
+
+    // ---------------------------------------------------------- Gray profiles (Dot Gain, open / save / assign)
+    {
+        QTemporaryDir tmp;
+        const QByteArray dg20 = ColorProfiles::builtinDotGain(20);
+        CHECK(ColorProfiles::spaceOf(dg20) == ColorProfiles::Space::Gray);
+        const auto lut = ColorProfiles::grayLut(dg20);
+        CHECK(lut && lut->toDevice[128] < 116 && // ink spreads: mid grey needs more ink (a darker number)
+               qAbs(int(lut->toDisplay[lut->toDevice[128]]) - 128) <= 2);
+        CHECK(!ColorProfiles::grayLut(QByteArray()));
+        QImage g(32, 8, QImage::Format_ARGB32_Premultiplied);
+        for (int x = 0; x < 32; ++x)
+            for (int y = 0; y < 8; ++y)
+                g.setPixel(x, y, qRgb(x * 8, x * 8, x * 8));
+        Document* doc = new Document(g);
+        QString why;
+        CHECK(Channels::convertMode(doc, ColorMode::Grayscale, nullptr, &why));
+        ColorSetup cs = Channels::setup(doc);
+        cs.grayIcc = dg20; // Convert to Profile: same look, saved for Dot Gain 20%
+        doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+        const int shown = qRed(doc->image().pixel(16, 0));
+        for (const char* ext : {"png", "psd", "jpg"}) {
+            const QString path = tmp.filePath(QString("gray.") + ext);
+            CHECK(doc->save(path, 100, &why, true));
+            if (QString(ext) == "png") {
+                const QImage raw(path);
+                CHECK(raw.format() == QImage::Format_Grayscale8 && qGray(raw.pixel(16, 0)) < shown - 10); // darker numbers (more ink)
+                CHECK(ColorProfiles::sameColors(ColorProfiles::readEmbedded(path), dg20));
+            }
+            Document* back = Document::load(path, &why, nullptr);
+            CHECK(back && Channels::setup(back).mode == ColorMode::Grayscale);
+            if (back) {
+                CHECK(ColorProfiles::sameColors(Channels::setup(back).grayIcc, dg20));
+                const int v = qRed(back->image().pixel(16, 0));
+                if (qAbs(v - shown) > 3)
+                    QTextStream(stdout) << "  gray " << ext << " shown " << shown << " back " << v << "\n";
+                CHECK(qAbs(v - shown) <= 3);
+                delete back;
+            }
+        }
+        // Assign Dot Gain 20% instead of none: the same numbers look lighter (ink spreads on paper).
+        cs.grayIcc.clear();
+        doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+        Channels::mapGray(doc, dg20, true);
+        CHECK(qRed(doc->image().pixel(16, 0)) > shown + 10);
+        delete doc;
+    }
+
     // ---------------------------------------------------------- Reference files (tests/fixtures)
     {
         // BC6H HDR texture: must match another decoder's output (plain 0..1 mapping for the comparison).

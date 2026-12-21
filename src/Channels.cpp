@@ -619,6 +619,58 @@ QImage selectionOrAll(const Document* doc)
     return all;
 }
 
+// ------------------------------------------------------------------ gray profiles
+
+void mapGray(Document* doc, const QByteArray& grayIcc, bool toDisplay)
+{
+    const auto lut = ColorProfiles::grayLut(grayIcc);
+    if (!lut)
+        return;
+    const uchar* t8 = toDisplay ? lut->toDisplay : lut->toDevice;
+    const std::vector<quint16>& t16 = toDisplay ? lut->toDisplay16 : lut->toDevice16;
+    ImageOps::forEachLayer(doc->root(), [&](Layer* l) {
+        if (l->isGroup || l->image.isNull() || l->isSpecial())
+            return;
+        if (HighBit::has(*l) && !HighBit::isFloatImage(l->hi)) {
+            QImage hi = HighBit::merged16(*l).convertToFormat(QImage::Format_RGBA64);
+            for (int y = 0; y < hi.height(); ++y) {
+                QRgba64* line = reinterpret_cast<QRgba64*>(hi.scanLine(y));
+                for (int x = 0; x < hi.width(); ++x) {
+                    const quint16 v = t16[line[x].green()];
+                    line[x] = qRgba64(v, v, v, line[x].alpha());
+                }
+            }
+            HighBit::set16(l, hi.convertToFormat(QImage::Format_RGBA64_Premultiplied));
+            return;
+        }
+        QImage& img = l->image;
+        for (int y = 0; y < img.height(); ++y) {
+            QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = 0; x < img.width(); ++x) {
+                if (!qAlpha(line[x]))
+                    continue;
+                const QRgb u = qUnpremultiply(line[x]);
+                const int v = t8[luminance(u)];
+                line[x] = qPremultiply(qRgba(v, v, v, qAlpha(u)));
+            }
+        }
+        if (HighBit::has(*l))
+            l->hi = QImage(); // 32-bit grey: the mapped 8-bit values are used
+    });
+    doc->refresh();
+}
+
+void applyGrayOpen(Document* doc, const QByteArray& grayIcc)
+{
+    ColorSetup s = setup(doc);
+    if (s.mode != ColorMode::Grayscale || ColorProfiles::spaceOf(grayIcc) != ColorProfiles::Space::Gray)
+        return;
+    mapGray(doc, grayIcc, true);
+    s.grayIcc = grayIcc;
+    doc->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+    doc->refresh();
+}
+
 // ------------------------------------------------------------------ mode conversion
 
 bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why, const QByteArray& cmykIcc)
@@ -655,6 +707,11 @@ bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why, con
             });
         if (from == ColorMode::Bitmap)
             history = "Grayscale";
+        if (from != ColorMode::Bitmap && from != ColorMode::Duotone) {
+            // The working gray profile says how the greys are saved (Gray Gamma 2.2 = as they are).
+            const QByteArray wg = ColorProfiles::workingGray();
+            s.grayIcc = ColorProfiles::sameColors(wg, ColorProfiles::builtinGray(2.2)) ? QByteArray() : wg;
+        }
         break;
     case ColorMode::CMYK: {
         // CMYK documents keep sRGB pixels that show the printed result: convert from the document's
@@ -697,6 +754,8 @@ bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why, con
     }
     if (from == ColorMode::CMYK && to != ColorMode::CMYK)
         s.cmykIcc.clear();
+    if (to != ColorMode::Grayscale && to != ColorMode::Duotone && to != ColorMode::Bitmap)
+        s.grayIcc.clear();
     if (from == ColorMode::CMYK && to == ColorMode::RGB) {
         // Into the working RGB space, like the reference app.
         const QByteArray working = ColorProfiles::workingRgb();

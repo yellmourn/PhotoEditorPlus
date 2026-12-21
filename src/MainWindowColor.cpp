@@ -17,6 +17,11 @@
 #include "ImageOps.h"
 #include "panels/ChannelsPanel.h"
 
+#include <QDialog>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QVBoxLayout>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -314,8 +319,46 @@ void MainWindow::profileCommand(bool convert)
     v->finishTool();
     Document* d = v->document();
     ColorSetup s = Channels::setup(d);
+    if (s.mode == ColorMode::Grayscale) {
+        // Gray profiles: Assign changes how the saved grey numbers look, Convert keeps the look.
+        QDialog dlg(this);
+        dlg.setWindowTitle(convert ? "Convert to Profile" : "Assign Profile");
+        auto* lay = new QVBoxLayout(&dlg);
+        auto* info = new QLabel(convert ? "Keep how the image looks and save its greys for this gray profile."
+                                        : "Show the image's grey numbers the way this gray profile describes them.", &dlg);
+        info->setWordWrap(true);
+        lay->addWidget(info);
+        auto* box = new QComboBox(&dlg);
+        box->addItem("None (grey numbers used as they are)", QString());
+        int cur = 0;
+        for (const ColorProfiles::Entry& e : ColorProfiles::list(ColorProfiles::Space::Gray)) {
+            box->addItem(e.name, e.key);
+            if (!s.grayIcc.isEmpty() && ColorProfiles::sameColors(ColorProfiles::data(e.key), s.grayIcc))
+                cur = box->count() - 1;
+        }
+        box->setCurrentIndex(cur);
+        lay->addWidget(box);
+        auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        lay->addWidget(bb);
+        if (dlg.exec() != QDialog::Accepted)
+            return;
+        const QString key = box->currentData().toString();
+        const QByteArray chosen = key.isEmpty() ? QByteArray() : ColorProfiles::data(key);
+        if (!convert) {
+            Channels::mapGray(d, s.grayIcc, false); // back to the grey numbers
+            Channels::mapGray(d, chosen, true);     // shown through the new profile
+        }
+        s.grayIcc = chosen;
+        d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+        d->refresh();
+        d->commit(convert ? "Convert to Profile" : "Assign Profile");
+        statusBar()->showMessage(QString("Gray profile: %1").arg(chosen.isEmpty() ? QString("None") : ColorProfiles::describe(chosen)), 4000);
+        return;
+    }
     if (s.mode != ColorMode::RGB && s.mode != ColorMode::CMYK) {
-        QMessageBox::information(this, "PhotoEditorPlus", QString("%1 only works on RGB and CMYK documents.")
+        QMessageBox::information(this, "PhotoEditorPlus", QString("%1 only works on RGB, CMYK and Grayscale documents.")
                                                               .arg(convert ? "Convert to Profile" : "Assign Profile"));
         return;
     }

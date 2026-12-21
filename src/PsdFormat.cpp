@@ -1436,11 +1436,15 @@ thread_local int t_writeMode = 3; // PsdMode of the file being written
 thread_local const ColorProfiles::Cmyk* t_writeCmyk = nullptr; // CMYK files: the document's CMYK profile
 
 // Channel values of one (unpremultiplied) pixel in the file's colour mode.
+thread_local const ColorProfiles::GrayLut* t_grayLut = nullptr; // writing a grayscale file with a gray profile
+
 int pixelToPlanes(int mode, QRgb u, uchar* out)
 {
     switch (mode) {
     case Grayscale:
         out[0] = uchar(Channels::luminance(u));
+        if (t_grayLut)
+            out[0] = t_grayLut->toDevice[out[0]];
         return 1;
     case CMYK: {
         int c, m, y, k;
@@ -1689,6 +1693,8 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                         qa[i] = v.alpha();
                         if (nColor == 1) {
                             qc[0][i] = quint16(std::clamp((v.red() * 299LL + v.green() * 587LL + v.blue() * 114LL + 500) / 1000, 0LL, 65535LL));
+                            if (t_grayLut)
+                                qc[0][i] = t_grayLut->toDevice16[qc[0][i]];
                         } else {
                             qc[0][i] = v.red();
                             qc[1][i] = v.green();
@@ -2089,6 +2095,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             }
             if (cs.mode != ColorMode::RGB || cs.depth != 8)
                 doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+            if (cs.mode == ColorMode::Grayscale && h.depth < 32)
+                Channels::applyGrayOpen(doc, iccProfile); // keeps a gray profile and shows its greys
             if (cs.mode == ColorMode::RGB)
                 Channels::applyOpenPolicy(doc, iccProfile);
             else if (cs.mode == ColorMode::CMYK)
@@ -2248,6 +2256,10 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     const bool layered = mode != Indexed && mode != Bitmap; // those modes keep a single flat image
     t_write16 = cs.depth >= 16 && (mode == RGB || mode == Grayscale);
     t_writeBits = t_write16 ? cs.depth : 8;
+    const std::shared_ptr<const ColorProfiles::GrayLut> grayLut =
+        mode == Grayscale && t_writeBits < 32 ? ColorProfiles::grayLut(cs.grayIcc) : nullptr;
+    t_grayLut = grayLut.get();
+    struct GrayReset { ~GrayReset() { t_grayLut = nullptr; } } grayReset;
     const int nColor = colorChannelCount(mode);
     const bool alpha = layered && doc.hasAlpha();
     const auto& alphaChannels = Channels::list(&doc).list;
@@ -2300,6 +2312,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         };
         if (mode == RGB && !cs.icc.isEmpty())
             resource(1039, cs.icc);
+        if (mode == Grayscale && t_grayLut)
+            resource(1039, cs.grayIcc);
         else if (mode == CMYK) {
             const QByteArray ci = cs.cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : cs.cmykIcc;
             if (ci != ColorProfiles::builtinCmyk()) // the built-in press needs no profile in the file
@@ -2629,6 +2643,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
                     const size_t i = size_t(y) * width + x;
                     if (nColor == 1) {
                         q[0][i] = quint16(std::clamp((r * 299 + g * 587 + b * 114 + 500) / 1000, 0LL, 65535LL));
+                        if (t_grayLut)
+                            q[0][i] = t_grayLut->toDevice16[q[0][i]];
                     } else {
                         q[0][i] = quint16(r);
                         q[1][i] = quint16(g);
