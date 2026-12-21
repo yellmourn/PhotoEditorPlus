@@ -151,6 +151,8 @@ public:
     mutable std::shared_ptr<const std::vector<float>> adjGuide;
     mutable QSize adjGuideSize;
     mutable quint64 adjGuideKey = 0;
+    mutable quint64 adjGuideStructKey = 0;                    // the same without pixel contents
+    mutable std::shared_ptr<const std::vector<float>> adjGuideRaw; // before blurring (patched in place)
 
     // Artboards are groups with their own frame: children are cut off at the frame, which is
     // filled with a background colour (alpha 0 = transparent).

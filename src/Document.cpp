@@ -15,6 +15,7 @@
 #include <QFile>
 #include "Compositor.h"
 #include "Adjustments.h"
+#include "RawMath.h"
 #include "PsdFormat.h"
 
 #include <algorithm>
@@ -385,13 +386,12 @@ void Document::structureChanged(const QString& historyName)
 
 void Document::commitRegion(const QString& historyName, const QRect& rect)
 {
-    bool clones = false;
+    bool clones = false, clarity = false;
     std::function<void(const Layer*)> walk = [&](const Layer* g) {
         for (const auto& c : g->children) {
-            // Clone layers, layer styles (shadows reach outside the stroke) and Clarity layers (they look at
-            // a blurred copy of everything below) need the whole image redrawn.
-            clones = clones || c->cloneOf || c->style
-                     || (c->adjustment && c->adjustment->kind == AdjKind::ClarityDehaze);
+            // Clone layers and layer styles (shadows reach outside the stroke) need the whole image redrawn.
+            clones = clones || c->cloneOf || c->style;
+            clarity = clarity || (c->adjustment && c->adjustment->kind == AdjKind::ClarityDehaze);
             if (c->isGroup)
                 walk(c.get());
         }
@@ -401,7 +401,10 @@ void Document::commitRegion(const QString& historyName, const QRect& rect)
         structureChanged(historyName);
         return;
     }
-    refresh(rect); // cheap: the painted part only (keeps every listener in step)
+    // Clarity layers look at a blurred copy of what's below: the stroke changes the picture a little
+    // way around it too (as far as that blur reaches).
+    const int reach = clarity ? int(RawMath::clarityRadius(width(), height()) * 3) + 12 : 0;
+    refresh(rect.adjusted(-reach, -reach, reach, reach)); // cheap: the painted part only
     setModified(true);
     pushHistory(historyName);
     emit layersChanged();

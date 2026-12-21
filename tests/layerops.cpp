@@ -2116,6 +2116,84 @@ int main(int argc, char* argv[])
         d->refresh();
         CHECK(d->root()->children.size() == 2 && d->root()->children.back()->isGroup);
         CHECK(qRed(d->image().pixel(102, 60)) > 175);
+        // Painting under a Clarity layer patches its guide in the painted part only; the result matches a
+        // full rebuild (Batch K).
+        {
+            QImage big(640, 480, QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < big.height(); ++y)
+                for (int x = 0; x < big.width(); ++x)
+                    big.setPixel(x, y, qRgb((x * 3 + y) % 200 + 30, (x / 8 % 2) ? 170 : 70, (y * 2) % 230));
+            Document* pd = new Document(big);
+            auto pcl = Layer::createPixelLayer("Clarity 1", QImage());
+            pcl->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{AdjKind::ClarityDehaze, cp});
+            pd->insertLayer(pcl);
+            pd->refresh();
+            Layer* pbg = pd->root()->children.front().get();
+            QImage edited = pbg->image;
+            const QRect dab(300, 200, 40, 30);
+            {
+                QPainter p(&edited);
+                p.fillRect(dab, QColor(250, 250, 250));
+            }
+            pbg->image = edited;
+            QElapsedTimer pt;
+            pt.start();
+            pd->refresh(dab.adjusted(-2, -2, 2, 2));
+            const qint64 partMs = pt.elapsed();
+            const QImage patched = pd->image().copy();
+            Document* fd = new Document(edited);
+            auto fcl = Layer::createPixelLayer("Clarity 1", QImage());
+            fcl->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{AdjKind::ClarityDehaze, cp});
+            fd->insertLayer(fcl);
+            fd->refresh();
+            int worst = 0;
+            for (int y = 0; y < big.height(); ++y)
+                for (int x = 0; x < big.width(); ++x) {
+                    // Outside the redrawn part the screen keeps the old look until the stroke ends (full redraw).
+                    if (!dab.adjusted(-2, -2, 2, 2).contains(x, y))
+                        continue;
+                    const QRgb a = patched.pixel(x, y), b = fd->image().pixel(x, y);
+                    worst = std::max({worst, qAbs(qRed(a) - qRed(b)), qAbs(qGreen(a) - qGreen(b)), qAbs(qBlue(a) - qBlue(b))});
+                }
+            CHECK(worst <= 1);
+            // The guide itself matches everywhere, so the full redraw after the stroke is right too.
+            pd->refresh();
+            int worstAll = 0;
+            for (int y = 0; y < big.height(); ++y)
+                for (int x = 0; x < big.width(); ++x) {
+                    const QRgb a = pd->image().pixel(x, y), b = fd->image().pixel(x, y);
+                    worstAll = std::max({worstAll, qAbs(qRed(a) - qRed(b)), qAbs(qGreen(a) - qGreen(b)), qAbs(qBlue(a) - qBlue(b))});
+                }
+            CHECK(worstAll <= 1);
+            if (qEnvironmentVariableIsSet("PEP_BENCH_CLARITY"))
+                std::printf("clarity dab refresh 640x480: %lld ms\n", partMs);
+            delete fd;
+            delete pd;
+        }
+        if (qEnvironmentVariableIsSet("PEP_BENCH_CLARITY")) {
+            QImage huge(6000, 4000, QImage::Format_ARGB32_Premultiplied);
+            huge.fill(qRgb(120, 140, 160));
+            Document* hd = new Document(huge);
+            auto hcl = Layer::createPixelLayer("Clarity 1", QImage());
+            hcl->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{AdjKind::ClarityDehaze, cp});
+            hd->insertLayer(hcl);
+            QElapsedTimer ht;
+            ht.start();
+            hd->refresh();
+            std::printf("clarity 6000x4000 full: %lld ms\n", ht.restart());
+            Layer* hbg = hd->root()->children.front().get();
+            for (int i = 0; i < 5; ++i) {
+                QImage e = hbg->image;
+                QPainter p(&e);
+                p.fillRect(QRect(1000 + i * 30, 1000, 40, 40), Qt::white);
+                p.end();
+                hbg->image = e;
+                ht.restart();
+                hd->refresh(QRect(1000 + i * 30, 1000, 40, 40));
+                std::printf("clarity 6000x4000 dab: %lld ms\n", ht.elapsed());
+            }
+            delete hd;
+        }
         // Saved and opened again (PSD keeps our own settings).
         QString why;
         const QString cpath = tmp.filePath("clarity.psd");

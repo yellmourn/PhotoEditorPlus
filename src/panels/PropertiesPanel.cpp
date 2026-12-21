@@ -56,6 +56,14 @@ PropertiesPanel::PropertiesPanel(QWidget* parent) : QWidget(parent)
     lay->setContentsMargins(8, 6, 8, 6);
     lay->addWidget(m_title);
     lay->addWidget(scroll, 1);
+    // Slider drags send many changes; redraw once for all that arrived meanwhile (big pictures take a while).
+    m_refreshTimer = new QTimer(this);
+    m_refreshTimer->setSingleShot(true);
+    m_refreshTimer->setInterval(0);
+    connect(m_refreshTimer, &QTimer::timeout, this, [this] {
+        if (m_doc)
+            m_doc->refresh();
+    });
     m_commitTimer = new QTimer(this);
     m_commitTimer->setSingleShot(true);
     m_commitTimer->setInterval(700);
@@ -71,6 +79,10 @@ PropertiesPanel::PropertiesPanel(QWidget* parent) : QWidget(parent)
 
 void PropertiesPanel::setDocument(Document* doc)
 {
+    if (m_refreshTimer->isActive() && m_doc) {
+        m_refreshTimer->stop();
+        m_doc->refresh();
+    }
     if (m_commitTimer->isActive() && m_doc) {
         m_commitTimer->stop();
         m_doc->commit(m_commitName);
@@ -178,7 +190,7 @@ void PropertiesPanel::buildAdjustment(Layer* l)
         if (layer->adjustment->params.contains("stack")) // keep the nested adjustments
             nd.params["stack"] = layer->adjustment->params.value("stack");
         layer->adjustment = std::make_shared<AdjustmentData>(nd);
-        m_doc->refresh();
+        m_refreshTimer->start();
         scheduleCommit("Modify " + Adjustments::name(m_editor->kind()) + " Layer");
     });
     connect(m_editor, &AdjustmentEditor::committed, this, [this] {

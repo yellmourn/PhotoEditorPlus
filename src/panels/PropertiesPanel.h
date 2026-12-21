@@ -44,6 +44,7 @@ private:
     int m_shownKind = -1;          // what the body shows (to avoid rebuilding while editing)
     AdjustmentEditor* m_editor = nullptr;
     QTimer* m_commitTimer = nullptr;
+    QTimer* m_refreshTimer = nullptr; // coalesces redraws while a slider is dragged
     QString m_commitName;
     bool m_committing = false;
 };
