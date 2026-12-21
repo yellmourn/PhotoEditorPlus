@@ -24,6 +24,8 @@ void setDisabled(bool off);
 QString describe();
 // Why the last graphics-card job failed (for check logs).
 QString lastError();
+// How many graphics-card jobs have finished in this run (checks use it to see the card did the work).
+int jobsDone();
 
 // Box blur (radius, passes) or Gaussian (sigma) of an 8-bit premultiplied image, the same
 // maths as Filters::util::blurF (three box passes for sigma > 3).

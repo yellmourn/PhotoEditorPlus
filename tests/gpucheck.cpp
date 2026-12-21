@@ -38,6 +38,15 @@ QImage testImage(int w, int h)
     return img;
 }
 
+// True when a graphics-card job finished since `before` (otherwise the processor did the work).
+bool ranOnCard(int before)
+{
+    if (GpuCompute::jobsDone() > before)
+        return true;
+    out << "     (the graphics card didn't do this one: " << GpuCompute::lastError() << ")\n";
+    return false;
+}
+
 // Largest and mean channel difference.
 void compare(const QImage& a, const QImage& b, int& maxDiff, double& mean)
 {
@@ -69,13 +78,14 @@ void check(const QString& id, const QJsonObject& params, int tolMax, double tolM
     Filters::run(id, cpu, params, ctx);
     const qint64 cpuMs = t.elapsed();
     GpuCompute::setDisabled(false);
+    const int jobs = GpuCompute::jobsDone();
     t.start();
     Filters::run(id, gpu, params, ctx);
     const qint64 gpuMs = t.elapsed();
     int maxDiff;
     double mean;
     compare(cpu, gpu, maxDiff, mean);
-    const bool ok = maxDiff <= tolMax && mean <= tolMean && cpu != src;
+    const bool ok = maxDiff <= tolMax && mean <= tolMean && cpu != src && ranOnCard(jobs);
     if (!ok)
         ++failures;
     out << (ok ? "ok   " : "FAIL ") << id << " " << QString::fromUtf8(QJsonDocument(params).toJson(QJsonDocument::Compact))
@@ -134,6 +144,7 @@ void checkComposite()
         Compositor::render(*root, cpu, cpu.rect());
         const qint64 cpuMs = t.elapsed();
         GpuCompute::setDisabled(false);
+        const int jobs = GpuCompute::jobsDone();
         Compositor::render(*root, gpu, gpu.rect()); // first: sends the layers
         t.start();
         Compositor::render(*root, gpu, gpu.rect()); // again: layers already on the card
@@ -141,7 +152,7 @@ void checkComposite()
         int maxDiff;
         double mean;
         compare(cpu, gpu, maxDiff, mean);
-        const bool ok = maxDiff <= 2 && mean <= 0.05;
+        const bool ok = maxDiff <= 2 && mean <= 0.05 && ranOnCard(jobs);
         if (!ok)
             ++failures;
         out << (ok ? "ok   " : "FAIL ") << "composite round " << round << " (" << root->children.size() << " layers): max diff "
@@ -168,6 +179,7 @@ void checkWarp(const QString& name, bool fold)
     const QImage cpu = WarpMesh::render(src, g, QRect(), &oc);
     const qint64 cpuMs = t.elapsed();
     GpuCompute::setDisabled(false);
+    const int jobs = GpuCompute::jobsDone();
     t.start();
     const QImage gpu = WarpMesh::render(src, g, QRect(), &og);
     const qint64 gpuMs = t.elapsed();
@@ -176,7 +188,7 @@ void checkWarp(const QString& name, bool fold)
     if (cpu.size() == gpu.size() && oc == og)
         compare(cpu, gpu, maxDiff, mean);
     // (Overlapping pixels can pick a different but equally opaque triangle: allow a few.)
-    const bool ok = (fold ? mean <= 0.05 : maxDiff <= 2 && mean <= 0.01);
+    const bool ok = (fold ? mean <= 0.05 : maxDiff <= 2 && mean <= 0.01) && ranOnCard(jobs);
     if (!ok)
         ++failures;
     out << (ok ? "ok   " : "FAIL ") << "mesh warp " << name << ": max diff " << maxDiff << ", mean " << QString::number(mean, 'f', 4)

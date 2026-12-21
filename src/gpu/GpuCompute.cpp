@@ -30,6 +30,14 @@ QString lastError()
     return s_lastError;
 }
 
+namespace {
+int s_jobsDone = 0;
+}
+int jobsDone()
+{
+    return s_jobsDone;
+}
+
 void setDisabled(bool off)
 {
     s_disabled = off;
@@ -136,7 +144,8 @@ struct Job::Impl {
             cp.dummies.back()->create();
             b.append(storage(int(i), cp.dummies.back().get(), uses[i].mode));
         }
-        cp.dummies.emplace_back(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::UniformBuffer,
+        // (Uniform buffers must be Dynamic: Direct3D refuses the other kinds.)
+        cp.dummies.emplace_back(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
                                                quint32(std::max(16, (paramBytes + 15) / 16 * 16))));
         cp.dummies.back()->create();
         b.append(QRhiShaderResourceBinding::uniformBuffer(int(uses.size()), QRhiShaderResourceBinding::ComputeStage,
@@ -223,7 +232,7 @@ void Job::run(const QString& name, const std::vector<Use>& uses, const void* par
     }
     d->current = name;
     const int ubSize = std::max(16, (paramBytes + 15) / 16 * 16);
-    std::unique_ptr<QRhiBuffer> ub(d->rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::UniformBuffer, quint32(ubSize)));
+    std::unique_ptr<QRhiBuffer> ub(d->rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, quint32(ubSize)));
     if (!ub->create()) {
         d->fail(name + ": parameter buffer not created");
         return;
@@ -231,7 +240,7 @@ void Job::run(const QString& name, const std::vector<Use>& uses, const void* par
     QByteArray block(ubSize, 0);
     if (params && paramBytes > 0)
         std::memcpy(block.data(), params, size_t(paramBytes));
-    d->pending->uploadStaticBuffer(ub.get(), 0, quint32(ubSize), block.constData());
+    d->pending->updateDynamicBuffer(ub.get(), 0, quint32(ubSize), block.constData());
     QVarLengthArray<QRhiShaderResourceBinding, 8> b;
     for (size_t i = 0; i < uses.size(); ++i) {
         const int id = uses[i].buffer;
@@ -282,6 +291,7 @@ bool Job::read(int buffer, void* dst, qint64 bytes)
         return false;
     }
     std::memcpy(dst, result.data.constData(), size_t(bytes));
+    ++s_jobsDone;
     return true;
 }
 
