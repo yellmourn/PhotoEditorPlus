@@ -3,6 +3,7 @@
 #include <QTimer>
 
 #include <map>
+#include <memory>
 
 #include <QPointer>
 #include <QWidget>
@@ -47,6 +48,7 @@ private:
     QMetaObject::Connection m_conn;
     // Step thumbnails (≡ menu): made a few at a time after the list is shown, cached by state.
     std::map<const void*, QIcon> m_thumbs;
+    std::map<const void*, std::pair<std::weak_ptr<class Layer>, QIcon>> m_snapThumbs; // snapshot previews, made once
     QTimer* m_thumbTimer = nullptr;
     void fillThumbs();
     bool m_updating = false;
