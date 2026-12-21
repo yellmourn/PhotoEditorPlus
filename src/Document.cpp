@@ -150,8 +150,11 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
     const QString suffix = QFileInfo(path).suffix().toLower();
     bool ok = false;
 
+    m_saveNotes.clear();
     if (suffix == "psd" || suffix == "psb") {
         ok = Psd::write(*this, path, errorMessage);
+    } else if (suffix == "xcf") {
+        ok = Xcf::write(*this, path, errorMessage, &m_saveNotes);
     } else if (suffix == "gif") {
         // Every Timeline frame when there is an animation.
         std::vector<double> delays;

@@ -64,6 +64,8 @@ public:
     void setDpi(double dpi) { m_dpi = dpi; }
     bool hasAlpha() const;
     QStringList& loadWarnings() { return m_loadWarnings; }
+    // Plain notes about what the last save had to change (e.g. layers flattened for a .xcf file).
+    QStringList& saveNotes() { return m_saveNotes; }
 
     QColor sampleColor(int x, int y, int radius = 0) const;
 
@@ -229,6 +231,7 @@ private:
     QString m_filePath;
     QString m_untitledName;
     QStringList m_loadWarnings;
+    QStringList m_saveNotes;
     bool m_modified = false;
     double m_dpi = 72.0;
     QJsonObject m_meta;

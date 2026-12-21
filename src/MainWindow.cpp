@@ -1448,6 +1448,9 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
     }
     statusBar()->showMessage(QString("Saved %1").arg(QFileInfo(path).fileName()), 3000);
     addRecentFile(QFileInfo(path).absoluteFilePath());
+    if (!doc->saveNotes().isEmpty())
+        QMessageBox::information(this, "Save", "The file was saved. A few things were changed to fit the format:\n\n• "
+                                                   + doc->saveNotes().join("\n• "));
     return true;
 }
 

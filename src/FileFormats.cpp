@@ -23,6 +23,7 @@ const QList<Format>& writable()
         const QList<QByteArray> qt = QImageWriter::supportedImageFormats();
         l.append({"Photoshop", "psd", {"psd"}, true});
         l.append({"Large Document Format", "psb", {"psb"}, true});
+        l.append({"GIMP", "xcf", {"xcf"}, true});
         l.append({"PNG", "png", {"png"}, false});
         l.append({"JPEG", "jpg", {"jpg", "jpeg", "jpe"}, false});
         l.append({"GIF", "gif", {"gif"}, false});

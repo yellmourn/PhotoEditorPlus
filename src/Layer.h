@@ -99,6 +99,7 @@ public:
     int fillOpacity = 255;      // 0..255
     BlendMode blend = BlendMode::Normal;
     bool clipped = false;       // clipping mask onto the layer below
+    bool linearBlend = false;   // GIMP-style: mixed with what's below in linear light (layers from .xcf files)
     bool isGroup = false;
     bool expanded = true;       // groups: open in the Layers panel
     bool isBackground = false;

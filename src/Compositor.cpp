@@ -210,6 +210,61 @@ void blendBuffer(Buffer& dst, const Buffer& src, BlendMode m, const QRect& tile)
     }
 }
 
+// GIMP-style layers: the colours are mixed in linear light (sRGB decoded), then encoded again.
+inline float toLin(float v)
+{
+    static const std::vector<float> lut = [] {
+        std::vector<float> t(4097);
+        for (int i = 0; i <= 4096; ++i) {
+            const double c = i / 4096.0;
+            t[size_t(i)] = float(c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4));
+        }
+        return t;
+    }();
+    const float f = clamp01(v) * 4096.f;
+    const int i = std::min(4095, int(f));
+    return lut[size_t(i)] + (lut[size_t(i + 1)] - lut[size_t(i)]) * (f - i);
+}
+
+inline float toGamma(float v)
+{
+    // Looked up on a square-root scale, which is dense near black where the curve is steep.
+    static const std::vector<float> lut = [] {
+        std::vector<float> t(4097);
+        for (int i = 0; i <= 4096; ++i) {
+            const double c = (i / 4096.0) * (i / 4096.0);
+            t[size_t(i)] = float(c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055);
+        }
+        return t;
+    }();
+    const float f = std::sqrt(clamp01(v)) * 4096.f;
+    const int i = std::min(4095, int(f));
+    return clamp01(lut[size_t(i)] + (lut[size_t(i + 1)] - lut[size_t(i)]) * (f - i));
+}
+
+void blendBufferLinear(Buffer& dst, Buffer src, BlendMode m, const QRect& tile)
+{
+    std::vector<uchar> touched(dst.size(), 0);
+    for (size_t i = 0; i < dst.size(); ++i) {
+        if (src[i].a <= 0.f)
+            continue;
+        touched[i] = 1;
+        src[i].r = toLin(src[i].r);
+        src[i].g = toLin(src[i].g);
+        src[i].b = toLin(src[i].b);
+        dst[i].r = toLin(dst[i].r);
+        dst[i].g = toLin(dst[i].g);
+        dst[i].b = toLin(dst[i].b);
+    }
+    blendBuffer(dst, src, m, tile);
+    for (size_t i = 0; i < dst.size(); ++i)
+        if (touched[i]) {
+            dst[i].r = toGamma(dst[i].r);
+            dst[i].g = toGamma(dst[i].g);
+            dst[i].b = toGamma(dst[i].b);
+        }
+}
+
 // Fill and adjustment layers have no pixel bounds: groups holding them can't be skipped by area.
 bool unbounded(const Layer& l)
 {
@@ -567,7 +622,10 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
 
         if (layer.blendIfActive())
             applyBlendIf(layer, dst, src);
-        blendBuffer(dst, src, layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend, tile);
+        if (layer.linearBlend)
+            blendBufferLinear(dst, src, layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend, tile);
+        else
+            blendBuffer(dst, src, layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend, tile);
         if (t_hit)
             return; // the stop layer was inside this group: nothing above it is drawn
     }
@@ -620,7 +678,8 @@ void hashLayer(quint64& h, const Layer& l)
     hashMix(h, quint64(l.image.cacheKey()));
     hashMix(h, quint64(quint32(l.offset.x())) << 32 | quint32(l.offset.y()));
     hashMix(h, quint64(l.visible) | quint64(l.opacity) << 8 | quint64(l.fillOpacity) << 16 | quint64(int(l.blend)) << 24
-                   | quint64(l.clipped) << 40 | quint64(l.isGroup) << 41 | quint64(l.mask.enabled) << 42);
+                   | quint64(l.clipped) << 40 | quint64(l.isGroup) << 41 | quint64(l.mask.enabled) << 42
+                   | quint64(l.linearBlend) << 43);
     hashMix(h, quint64(l.timeOpacity * 65535.f));
     hashMix(h, quint64(l.mask.image.cacheKey()));
     hashMix(h, quint64(quint32(l.mask.offset.x())) << 32 | quint32(l.mask.offset.y()) | quint64(l.mask.defaultColor) << 24);

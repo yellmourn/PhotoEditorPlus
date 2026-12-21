@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 class Document;
 class QObject;
@@ -12,5 +13,10 @@ namespace Xcf {
 
 bool isXcf(const QString& path);
 Document* read(const QString& path, QString* errorMessage, QObject* parent = nullptr);
+
+// Saves layers, groups, masks, opacity, visibility, blend modes (with GIMP's linear or perceptual mixing),
+// alpha channels and resolution. Type, shapes and smart objects become pixels; effects and fill layers are
+// baked in; adjustment layers are left out. `notes` gets one plain sentence per thing that changed.
+bool write(const Document& doc, const QString& path, QString* errorMessage, QStringList* notes = nullptr);
 
 } // namespace Xcf

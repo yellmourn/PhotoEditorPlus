@@ -2464,6 +2464,28 @@ int main(int argc, char* argv[])
             const QImage comp = d->image();
             CHECK(comp.pixel(90, 50) == qRgb(0, 0, 255) && comp.pixel(72, 42) == qRgb(255, 255, 255));
             CHECK((QByteArray(name) == "/gimp8.xcf") == (Channels::setup(d).depth == 8));
+            // GIMP mixes this half-see-through Multiply layer in linear light: 188, not 128.
+            CHECK(red->linearBlend && std::abs(qGreen(comp.pixel(20, 20)) - 188) <= 2);
+            // Save as .xcf and read it back: same layers, same picture.
+            const QString out = QDir::temp().filePath("pep_roundtrip.xcf");
+            QString werr;
+            CHECK(d->save(out, 90, &werr));
+            Document* back = Document::load(out, &werr);
+            CHECK(back && back->root()->children.size() == 3);
+            if (back && back->root()->children.size() == 3) {
+                CHECK(back->root()->children[2]->isGroup && back->root()->children[2]->children.size() == 1);
+                CHECK(back->root()->children[1]->linearBlend && back->root()->children[1]->opacity == 128);
+                int worst = 0;
+                for (int y = 0; y < comp.height(); ++y)
+                    for (int x = 0; x < comp.width(); ++x) {
+                        const QRgb a = comp.pixel(x, y), b = back->image().pixel(x, y);
+                        worst = std::max({worst, std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                                          std::abs(qBlue(a) - qBlue(b)), std::abs(qAlpha(a) - qAlpha(b))});
+                    }
+                CHECK(worst <= 1);
+                CHECK((QByteArray(name) == "/gimp8.xcf") == (Channels::setup(back).depth == 8));
+            }
+            delete back;
         }
         delete d;
     }

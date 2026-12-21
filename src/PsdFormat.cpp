@@ -877,6 +877,8 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         layer->colorLabel = std::clamp(own.value("label").toInt(), 0, 7);
     if (own.contains("link"))
         layer->linkId = own.value("link").toString().toULongLong();
+    if (own.value("linear").toBool())
+        layer->linearBlend = true;
     if (own.contains("cloneOf")) {
         // Saved layer id for now; changed to the loaded layer's id once every layer is read.
         layer->cloneOf = own.value("cloneOf").toString().toULongLong();
@@ -1482,6 +1484,8 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 own["label"] = l.colorLabel;
             if (l.linkId)
                 own["link"] = QString::number(l.linkId);
+            if (l.linearBlend)
+                own["linear"] = true;
             if (l.cloneOf) {
                 own["cloneOf"] = QString::number(l.cloneOf);
                 own["cloneDelta"] = QJsonArray{l.cloneDelta.x(), l.cloneDelta.y()};

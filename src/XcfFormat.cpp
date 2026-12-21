@@ -4,6 +4,7 @@
 #include "HighBit.h"
 #include "Channels.h"
 #include "Layer.h"
+#include "Compositor.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -36,6 +37,10 @@ enum Prop : quint32 {
     PropGroupItem = 29,
     PropItemPath = 30,
     PropFloatOpacity = 33,
+    PropColor = 16,
+    PropResolution = 19,
+    PropCompositeSpace = 36,
+    PropBlendSpace = 37,
 };
 
 enum class Comp { U8, U16, U32, Half, Float, Double };
@@ -175,6 +180,7 @@ struct Ctx {
     int compression = 1;    // 0 none, 1 RLE, 2 zlib
     Precision prec;
     std::vector<QRgb> colormap;
+    double dpi = 0;
 };
 
 // Reads a hierarchy into raw interleaved pixels (w*h*bpp bytes, file byte order).
@@ -324,7 +330,10 @@ struct LayerProps {
     bool group = false;
     bool hasMode = false;
     quint32 mode = 0;
+    int compositeSpace = 0; // GIMP: 0 auto, 1 linear, 2 perceptual (negative = auto, saved with its default)
+    int blendSpace = 0;
     QPoint offset;
+    QColor color;
     std::vector<quint32> path;
 };
 
@@ -346,8 +355,17 @@ bool readProps(Reader& r, LayerProps* lp, Ctx* image)
                 const int cr = r.u8(), cg = r.u8(), cb = r.u8();
                 image->colormap.push_back(qRgb(cr, cg, cb));
             }
+        } else if (image && type == PropResolution) {
+            image->dpi = r.f32();
         } else if (lp) {
             switch (type) {
+            case PropCompositeSpace: lp->compositeSpace = r.i32(); break;
+            case PropBlendSpace: lp->blendSpace = r.i32(); break;
+            case PropColor: {
+                const int cr = r.u8(), cg = r.u8(), cb = r.u8();
+                lp->color = QColor(cr, cg, cb);
+                break;
+            }
             case PropOpacity: lp->opacity = int(std::min<quint32>(255, r.u32())); break;
             case PropFloatOpacity: lp->opacity = qBound(0, qRound(r.f32() * 255.0f), 255); break;
             case PropMode: lp->mode = r.u32(); lp->hasMode = true; break;
@@ -489,8 +507,18 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         layerPtrs.push_back(p);
     }
 
+    std::vector<quint64> channelPtrs;
+    for (;;) {
+        const quint64 p = r.ptr(c.wide);
+        if (!r.ok() || p == 0)
+            break;
+        channelPtrs.push_back(p);
+    }
+
     const bool deep = c.prec.deep();
     auto* doc = new Document(QSize(w, h), parent);
+    if (c.dpi > 1 && c.dpi < 100000)
+        doc->setDpi(c.dpi);
     // Layers are listed top first, depth first; an item path places each one in its group.
     struct Node {
         LayerPtr layer;
@@ -537,6 +565,14 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         layer->opacity = lp.opacity;
         layer->visible = lp.visible;
         layer->blend = lp.hasMode ? blendFromGimp(lp.mode) : (lp.group ? BlendMode::PassThrough : BlendMode::Normal);
+        // GIMP 2.10's own modes mix in linear light unless the layer says otherwise; the older
+        // ("legacy") modes mix like this app does.
+        if (lp.hasMode && lp.mode > 22 && lp.mode != 61) {
+            const int cs = std::abs(lp.compositeSpace), bs = std::abs(lp.blendSpace);
+            layer->linearBlend = cs != 2 || (bs != 2 && layer->blend != BlendMode::Normal);
+            if (layer->blend == BlendMode::Normal || layer->blend == BlendMode::Dissolve)
+                layer->linearBlend = cs != 2;
+        }
         if (maskPtr && !lp.group) {
             Reader mr(c.data);
             mr.seek(qint64(maskPtr));
@@ -589,6 +625,34 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         delete doc;
         return fail("No layers could be read from this .xcf file.");
     }
+    // Saved selections / channels become alpha channels.
+    ChannelList chans;
+    for (quint64 cp : channelPtrs) {
+        Reader cr(c.data);
+        cr.seek(qint64(cp));
+        const int cw = int(cr.u32()), ch = int(cr.u32());
+        AlphaChannel ac;
+        ac.name = cr.str();
+        LayerProps cprops;
+        if (!cr.ok() || !readProps(cr, &cprops, nullptr) || cw != w || ch != h)
+            continue;
+        const quint64 hp = cr.ptr(c.wide);
+        QByteArray raw;
+        if (!cr.ok() || !readHierarchy(c, hp, cw, ch, c.prec.bytes(), &raw))
+            continue;
+        ac.image = QImage(cw, ch, QImage::Format_Grayscale8);
+        const uchar* s8 = reinterpret_cast<const uchar*>(raw.constData());
+        for (int y = 0; y < ch; ++y)
+            for (int x = 0; x < cw; ++x)
+                ac.image.scanLine(y)[x] = uchar(qRound(std::clamp(
+                    component(s8 + (qint64(y) * cw + x) * c.prec.bytes(), c.prec), 0.0, 1.0) * 255));
+        if (cprops.color.isValid())
+            ac.color = cprops.color;
+        ac.opacity = qRound(cprops.opacity * 100.0 / 255);
+        chans.list.push_back(ac);
+    }
+    if (!chans.list.empty())
+        doc->root()->channels = std::make_shared<const ChannelList>(chans);
     if (deep) {
         ColorSetup cs = Channels::setup(doc);
         cs.depth = 16;
@@ -599,6 +663,418 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
     if (skipped && errorMessage)
         *errorMessage = QString("%1 layer(s) could not be read.").arg(skipped);
     return doc;
+}
+
+// ------------------------------------------------------------------ writing
+
+namespace {
+
+class Writer {
+public:
+    QByteArray d;
+    void u8(int v) { d.append(char(v)); }
+    void u32(quint32 v)
+    {
+        uchar b[4];
+        qToBigEndian(v, b);
+        d.append(reinterpret_cast<const char*>(b), 4);
+    }
+    void i32(qint32 v) { u32(quint32(v)); }
+    void f32(float f)
+    {
+        quint32 v;
+        std::memcpy(&v, &f, 4);
+        u32(v);
+    }
+    void u64(quint64 v)
+    {
+        uchar b[8];
+        qToBigEndian(v, b);
+        d.append(reinterpret_cast<const char*>(b), 8);
+    }
+    void str(const QString& s)
+    {
+        const QByteArray u = s.toUtf8();
+        u32(quint32(u.size() + 1));
+        d.append(u);
+        d.append('\0');
+    }
+    qint64 pos() const { return d.size(); }
+    void patch64(qint64 at, quint64 v) { qToBigEndian(v, reinterpret_cast<uchar*>(d.data() + at)); }
+    void prop(quint32 type, const QByteArray& payload)
+    {
+        u32(type);
+        u32(quint32(payload.size()));
+        d.append(payload);
+    }
+    void propU32(quint32 type, quint32 v)
+    {
+        u32(type);
+        u32(4);
+        u32(v);
+    }
+};
+
+quint32 gimpMode(BlendMode m, bool group)
+{
+    switch (m) {
+    case BlendMode::PassThrough: return group ? 61 : 28;
+    case BlendMode::Dissolve: return 1;
+    case BlendMode::Darken: return 35;
+    case BlendMode::Multiply: return 30;
+    case BlendMode::ColorBurn: return 43;
+    case BlendMode::LinearBurn: return 53;
+    case BlendMode::DarkerColor: return 54;
+    case BlendMode::Lighten: return 36;
+    case BlendMode::Screen: return 31;
+    case BlendMode::ColorDodge: return 42;
+    case BlendMode::LinearDodge: return 33;
+    case BlendMode::LighterColor: return 55;
+    case BlendMode::Overlay: return 23;
+    case BlendMode::SoftLight: return 45;
+    case BlendMode::HardLight: return 44;
+    case BlendMode::VividLight: return 48;
+    case BlendMode::LinearLight: return 50;
+    case BlendMode::PinLight: return 49;
+    case BlendMode::HardMix: return 51;
+    case BlendMode::Difference: return 32;
+    case BlendMode::Exclusion: return 52;
+    case BlendMode::Subtract: return 34;
+    case BlendMode::Divide: return 41;
+    case BlendMode::Hue: return 24;
+    case BlendMode::Saturation: return 25;
+    case BlendMode::Color: return 26;
+    case BlendMode::Luminosity: return 27;
+    default: return 28;
+    }
+}
+
+// Pixels (non-premultiplied, big-endian components) as GIMP tiles; returns the hierarchy's offset.
+qint64 writeHierarchy(Writer& wr, const QByteArray& raw, int w, int h, int bpp)
+{
+    const qint64 hier = wr.pos();
+    wr.u32(quint32(w));
+    wr.u32(quint32(h));
+    wr.u32(quint32(bpp));
+    const qint64 levelPtr = wr.pos();
+    wr.u64(0);
+    wr.u64(0); // no smaller levels
+    const qint64 level = wr.pos();
+    wr.patch64(levelPtr, quint64(level));
+    wr.u32(quint32(w));
+    wr.u32(quint32(h));
+    const int tx = (w + 63) / 64, ty = (h + 63) / 64;
+    const qint64 table = wr.pos();
+    for (int i = 0; i <= tx * ty; ++i)
+        wr.u64(0);
+    QByteArray tile;
+    for (int i = 0; i < tx * ty; ++i) {
+        const int x0 = (i % tx) * 64, y0 = (i / tx) * 64;
+        const int tw = std::min(64, w - x0), th = std::min(64, h - y0);
+        tile.resize(tw * th * bpp);
+        for (int y = 0; y < th; ++y)
+            std::memcpy(tile.data() + y * tw * bpp, raw.constData() + (qint64(y0 + y) * w + x0) * bpp, size_t(tw) * size_t(bpp));
+        wr.patch64(table + i * 8, quint64(wr.pos()));
+        const QByteArray z = qCompress(tile, 6);
+        wr.d.append(z.constData() + 4, z.size() - 4); // zlib stream without Qt's length prefix
+    }
+    return hier;
+}
+
+// Layer pixels as raw bytes: RGBA, 8 or 16 bits per component.
+QByteArray rawPixels(const QImage& img8, const QImage& img16, bool deep)
+{
+    QByteArray raw;
+    if (deep) {
+        const QImage s = img16.convertToFormat(QImage::Format_RGBA64);
+        raw.resize(qsizetype(s.width()) * s.height() * 8);
+        uchar* o = reinterpret_cast<uchar*>(raw.data());
+        for (int y = 0; y < s.height(); ++y) {
+            const QRgba64* row = reinterpret_cast<const QRgba64*>(s.constScanLine(y));
+            for (int x = 0; x < s.width(); ++x, o += 8) {
+                qToBigEndian<quint16>(row[x].red(), o);
+                qToBigEndian<quint16>(row[x].green(), o + 2);
+                qToBigEndian<quint16>(row[x].blue(), o + 4);
+                qToBigEndian<quint16>(row[x].alpha(), o + 6);
+            }
+        }
+    } else {
+        const QImage s = img8.convertToFormat(QImage::Format_RGBA8888);
+        raw.resize(qsizetype(s.width()) * s.height() * 4);
+        for (int y = 0; y < s.height(); ++y)
+            std::memcpy(raw.data() + qint64(y) * s.width() * 4, s.constScanLine(y), size_t(s.width()) * 4);
+    }
+    return raw;
+}
+
+QByteArray rawGray(const QImage& g8, bool deep)
+{
+    QByteArray raw;
+    const int bpp = deep ? 2 : 1;
+    raw.resize(qsizetype(g8.width()) * g8.height() * bpp);
+    uchar* o = reinterpret_cast<uchar*>(raw.data());
+    for (int y = 0; y < g8.height(); ++y) {
+        const uchar* row = g8.constScanLine(y);
+        for (int x = 0; x < g8.width(); ++x) {
+            if (deep) {
+                qToBigEndian<quint16>(quint16(row[x] * 257), o);
+                o += 2;
+            } else {
+                *o++ = row[x];
+            }
+        }
+    }
+    return raw;
+}
+
+struct OutLayer {
+    const Layer* layer;
+    std::vector<quint32> path;
+};
+
+void collect(const Layer& parent, std::vector<quint32> prefix, std::vector<OutLayer>& out)
+{
+    quint32 idx = 0;
+    for (auto it = parent.children.rbegin(); it != parent.children.rend(); ++it) {
+        std::vector<quint32> path = prefix;
+        path.push_back(idx++);
+        out.push_back({it->get(), path});
+        if ((*it)->isGroup)
+            collect(**it, path, out);
+    }
+}
+
+QRect alphaBounds(const QImage& img)
+{
+    int x0 = img.width(), y0 = img.height(), x1 = -1, y1 = -1;
+    for (int y = 0; y < img.height(); ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        for (int x = 0; x < img.width(); ++x)
+            if (qAlpha(row[x])) {
+                x0 = std::min(x0, x);
+                x1 = std::max(x1, x);
+                y0 = std::min(y0, y);
+                y1 = std::max(y1, y);
+            }
+    }
+    return x1 < 0 ? QRect() : QRect(QPoint(x0, y0), QPoint(x1, y1));
+}
+
+} // namespace
+
+bool write(const Document& doc, const QString& path, QString* errorMessage, QStringList* notes)
+{
+    QStringList said;
+    auto note = [&said](const QString& n) {
+        if (!said.contains(n))
+            said << n;
+    };
+    const bool deep = Channels::setup(&doc).depth >= 16;
+    const QSize size = doc.size();
+    Writer wr;
+    wr.d.append("gimp xcf v011", 13);
+    wr.u8(0);
+    wr.u32(quint32(size.width()));
+    wr.u32(quint32(size.height()));
+    wr.u32(0); // RGB
+    wr.u32(deep ? 250 : 150); // 16-bit or 8-bit, perceptual (gamma) values
+    {
+        QByteArray one(1, char(2));
+        wr.prop(PropCompression, one); // zlib
+        Writer res;
+        res.f32(float(doc.dpi()));
+        res.f32(float(doc.dpi()));
+        wr.prop(PropResolution, res.d);
+        wr.prop(PropEnd, {});
+    }
+    std::vector<OutLayer> layers;
+    collect(*doc.root(), {}, layers);
+    // Adjustment layers have no GIMP equivalent.
+    std::vector<OutLayer> kept;
+    for (const OutLayer& o : layers) {
+        if (o.layer->adjustment) {
+            note(QString("Adjustment layers were left out (GIMP has none), e.g. \u201c%1\u201d.").arg(o.layer->name));
+            continue;
+        }
+        kept.push_back(o);
+    }
+    const qint64 layerTable = wr.pos();
+    for (size_t i = 0; i <= kept.size(); ++i)
+        wr.u64(0);
+    const ChannelList* chans = doc.root()->channels.get();
+    const int nChans = chans ? int(chans->list.size()) : 0;
+    const qint64 channelTable = wr.pos();
+    for (int i = 0; i <= nChans; ++i)
+        wr.u64(0);
+
+    for (size_t li = 0; li < kept.size(); ++li) {
+        const Layer& l = *kept[li].layer;
+        QImage img8, img16;
+        QPoint off = l.offset;
+        bool writeMask = !l.mask.isNull() && !l.isGroup;
+        if (!l.isGroup) {
+            // The layer a clipped layer is clipped to (the nearest unclipped one below it).
+            const Layer* clipBase = nullptr;
+            if (l.clipped && l.parent) {
+                const int idx = l.indexInParent();
+                for (int k = idx - 1; k >= 0; --k)
+                    if (!l.parent->children[size_t(k)]->clipped) {
+                        clipBase = l.parent->children[size_t(k)].get();
+                        break;
+                    }
+            }
+            const bool bake = l.style || l.fill || l.vmask || l.blendIfActive() || l.frameShape || clipBase;
+            if (l.text || l.shape || l.smart)
+                note("Type, shape and smart object layers were saved as pixels.");
+            if (clipBase)
+                note("Clipping masks were baked in (GIMP 2.10 has none), so clipped layers keep their look but no longer follow the layer below.");
+            if (bake) {
+                note("Layer effects, fill layers and vector masks were baked into pixels.");
+                Layer root;
+                LayerPtr copy = l.shallowClone();
+                copy->blend = BlendMode::Normal;
+                copy->opacity = 255;
+                copy->visible = true;
+                copy->clipped = false;
+                copy->linearBlend = false;
+                copy->blendThis = Layer().blendThis;
+                copy->blendUnder = Layer().blendUnder;
+                root.addChild(copy);
+                QImage flat = Compositor::render(root, size);
+                if (clipBase) {
+                    Layer baseRoot;
+                    LayerPtr bc = clipBase->shallowClone();
+                    bc->blend = BlendMode::Normal;
+                    bc->opacity = 255;
+                    bc->visible = true;
+                    bc->style.reset();
+                    baseRoot.addChild(bc);
+                    const QImage shape = Compositor::render(baseRoot, size);
+                    for (int y = 0; y < size.height(); ++y) {
+                        QRgb* o = reinterpret_cast<QRgb*>(flat.scanLine(y));
+                        const QRgb* sh = reinterpret_cast<const QRgb*>(shape.constScanLine(y));
+                        for (int x = 0; x < size.width(); ++x) {
+                            const int a = qAlpha(sh[x]);
+                            if (a == 255)
+                                continue;
+                            o[x] = qRgba(qRed(o[x]) * a / 255, qGreen(o[x]) * a / 255, qBlue(o[x]) * a / 255,
+                                         qAlpha(o[x]) * a / 255);
+                        }
+                    }
+                }
+                const QRect b = alphaBounds(flat);
+                img8 = b.isEmpty() ? QImage() : flat.copy(b);
+                off = b.topLeft();
+                writeMask = false;
+            } else {
+                img8 = l.image;
+                if (deep && HighBit::has(l))
+                    img16 = HighBit::merged16(l);
+            }
+            if (img8.isNull()) {
+                img8 = QImage(1, 1, QImage::Format_ARGB32_Premultiplied);
+                img8.fill(Qt::transparent);
+                off = QPoint();
+                writeMask = false;
+            }
+            if (deep && img16.isNull())
+                img16 = img8.convertToFormat(QImage::Format_RGBA64_Premultiplied);
+        }
+        const int w = l.isGroup ? 1 : img8.width(), h = l.isGroup ? 1 : img8.height();
+        wr.patch64(layerTable + qint64(li) * 8, quint64(wr.pos()));
+        wr.u32(quint32(w));
+        wr.u32(quint32(h));
+        wr.u32(1); // RGBA
+        wr.str(l.name);
+        if (kept[li].path.size() > 1) {
+            Writer pp;
+            for (quint32 v : kept[li].path)
+                pp.u32(v);
+            wr.prop(PropItemPath, pp.d);
+        }
+        if (l.isGroup)
+            wr.prop(PropGroupItem, {});
+        if (&l == doc.activeLayer())
+            wr.prop(2, {}); // active layer
+        wr.propU32(PropOpacity, quint32(l.opacity));
+        {
+            Writer f;
+            f.f32(l.opacity / 255.f);
+            wr.prop(PropFloatOpacity, f.d);
+        }
+        wr.propU32(PropVisible, l.visible ? 1 : 0);
+        {
+            Writer o;
+            o.i32(l.isGroup ? 0 : off.x());
+            o.i32(l.isGroup ? 0 : off.y());
+            wr.prop(PropOffsets, o.d);
+        }
+        if (writeMask)
+            wr.propU32(PropApplyMask, l.mask.enabled ? 1 : 0);
+        wr.propU32(PropMode, gimpMode(l.blend, l.isGroup));
+        // How GIMP mixes: 1 = linear light, 2 = perceptual (like this app).
+        wr.propU32(PropBlendSpace, l.linearBlend ? 1 : 2);
+        wr.propU32(PropCompositeSpace, l.linearBlend ? 1 : 2);
+        wr.prop(PropEnd, {});
+        const qint64 ptrs = wr.pos();
+        wr.u64(0); // hierarchy
+        wr.u64(0); // mask
+        QByteArray raw;
+        if (l.isGroup) {
+            raw = QByteArray(deep ? 8 : 4, '\0');
+        } else {
+            raw = rawPixels(img8, img16, deep);
+        }
+        wr.patch64(ptrs, quint64(writeHierarchy(wr, raw, w, h, deep ? 8 : 4)));
+        if (writeMask) {
+            QImage m(w, h, QImage::Format_Grayscale8);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    m.scanLine(y)[x] = l.mask.valueAt(off.x() + x, off.y() + y);
+            wr.patch64(ptrs + 8, quint64(wr.pos()));
+            wr.u32(quint32(w));
+            wr.u32(quint32(h));
+            wr.str(l.name + " mask");
+            wr.propU32(PropOpacity, 255);
+            wr.propU32(PropVisible, 0);
+            wr.prop(PropEnd, {});
+            const qint64 hp = wr.pos();
+            wr.u64(0);
+            wr.patch64(hp, quint64(writeHierarchy(wr, rawGray(m, deep), w, h, deep ? 2 : 1)));
+        }
+    }
+    for (int ci = 0; ci < nChans; ++ci) {
+        const AlphaChannel& ac = chans->list[size_t(ci)];
+        QImage g = ac.image.convertToFormat(QImage::Format_Grayscale8);
+        if (g.size() != size)
+            g = g.scaled(size);
+        wr.patch64(channelTable + qint64(ci) * 8, quint64(wr.pos()));
+        wr.u32(quint32(size.width()));
+        wr.u32(quint32(size.height()));
+        wr.str(ac.name);
+        wr.propU32(PropOpacity, quint32(qBound(0, qRound(ac.opacity * 2.55), 255)));
+        wr.propU32(PropVisible, 0);
+        {
+            Writer col;
+            col.u8(ac.color.red());
+            col.u8(ac.color.green());
+            col.u8(ac.color.blue());
+            wr.prop(PropColor, col.d);
+        }
+        wr.prop(PropEnd, {});
+        const qint64 hp = wr.pos();
+        wr.u64(0);
+        wr.patch64(hp, quint64(writeHierarchy(wr, rawGray(g, deep), size.width(), size.height(), deep ? 2 : 1)));
+    }
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly) || f.write(wr.d) != wr.d.size()) {
+        if (errorMessage)
+            *errorMessage = f.errorString();
+        return false;
+    }
+    if (notes)
+        *notes = said;
+    return true;
 }
 
 } // namespace Xcf
