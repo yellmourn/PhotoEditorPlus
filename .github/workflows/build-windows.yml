@@ -124,9 +124,13 @@ jobs:
         run: Compress-Archive -Path dist\PhotoEditorPlus\* -DestinationPath "dist\PhotoEditorPlus-Portable-$env:APP_VERSION.zip"
 
       - name: Upload build
+        # Optional copy for branch checks (the release below has the same files); a full
+        # artifact storage quota must not stop the release.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: PhotoEditorPlus-${{ env.APP_VERSION }}
+          retention-days: 3
           path: |
             dist/*.exe
             dist/*.zip
