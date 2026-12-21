@@ -119,6 +119,86 @@ void heal(QImage& out, const QImage& base, const QImage& src, const std::vector<
     }
 }
 
+void healDeep(QImage& out, const QImage& base, const QImage& src, const std::vector<float>& mask, const QRect& region)
+{
+    const bool fl = base.format() == QImage::Format_RGBA32FPx4_Premultiplied;
+    auto get = [fl](const QImage& img, int x, int y, float* v) {
+        if (fl) {
+            const float* p = reinterpret_cast<const float*>(img.constScanLine(y)) + size_t(x) * 4;
+            std::copy(p, p + 4, v);
+        } else {
+            const QRgba64 p = reinterpret_cast<const QRgba64*>(img.constScanLine(y))[x];
+            v[0] = p.red() / 65535.f;
+            v[1] = p.green() / 65535.f;
+            v[2] = p.blue() / 65535.f;
+            v[3] = p.alpha() / 65535.f;
+        }
+    };
+    const int bw = base.width();
+    const int extent = std::max(region.width(), region.height());
+    const int pad = std::max(6, extent / 2);
+    const QRect R = region.adjusted(-pad, -pad, pad, pad) & base.rect();
+    if (R.isEmpty())
+        return;
+    const int w = R.width(), h = R.height();
+    std::vector<float> diff(size_t(w) * h * 4, 0.f), known(size_t(w) * h, 0.f);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int lx = R.left() + x;
+            if (mask[size_t(R.top() + y) * bw + lx] > 0.02f)
+                continue;
+            float a[4], b[4];
+            get(base, lx, R.top() + y, a);
+            get(src, lx, R.top() + y, b);
+            float* df = &diff[(size_t(y) * w + x) * 4];
+            for (int k = 0; k < 4; ++k)
+                df[k] = a[k] - b[k];
+            known[size_t(y) * w + x] = 1.f;
+        }
+    std::vector<float> fineD = diff, fineK = known, coarseD = diff, coarseK = known;
+    blurPlanes(fineD, w, h, 4, 3);
+    blurPlanes(fineK, w, h, 1, 3);
+    const int big = std::max(4, extent / 2 + 4);
+    blurPlanes(coarseD, w, h, 4, big);
+    blurPlanes(coarseK, w, h, 1, big);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int lx = R.left() + x, ly = R.top() + y;
+            const float m = std::clamp(mask[size_t(ly) * bw + lx], 0.f, 1.f);
+            float dp[4];
+            get(base, lx, ly, dp);
+            float res[4] = {dp[0], dp[1], dp[2], dp[3]};
+            if (m > 0.f) {
+                const size_t i = size_t(y) * w + x;
+                const float kf = fineK[i], kc = std::max(1e-4f, coarseK[i]);
+                const float wf = std::clamp(kf / 0.5f, 0.f, 1.f);
+                float c[4], sp[4];
+                for (int k = 0; k < 4; ++k) {
+                    const float nf = kf > 1e-4f ? fineD[i * 4 + k] / kf : 0.f;
+                    const float nc = coarseD[i * 4 + k] / kc;
+                    c[k] = wf * nf + (1 - wf) * nc;
+                }
+                get(src, lx, ly, sp);
+                const float alpha = std::clamp(sp[3] + c[3], 0.f, 1.f);
+                for (int k = 0; k < 3; ++k) {
+                    float v = std::max(0.f, sp[k] + c[k]);
+                    if (!fl)
+                        v = std::min(v, alpha);
+                    res[k] = dp[k] + (v - dp[k]) * m;
+                }
+                res[3] = dp[3] + (alpha - dp[3]) * m;
+            }
+            if (fl) {
+                std::copy(res, res + 4, reinterpret_cast<float*>(out.scanLine(ly)) + size_t(lx) * 4);
+            } else {
+                auto q = [](float v) { return quint16(std::clamp(int(v * 65535.f + 0.5f), 0, 65535)); };
+                const quint16 a = q(res[3]);
+                reinterpret_cast<QRgba64*>(out.scanLine(ly))[lx] =
+                    qRgba64(std::min(q(res[0]), a), std::min(q(res[1]), a), std::min(q(res[2]), a), a);
+            }
+        }
+}
+
 QPoint findSourceOffset(const QImage& base, const std::vector<float>& mask, const QRect& bounds, bool thorough)
 {
     const int bw = base.width();

@@ -51,6 +51,7 @@
 #include "SmartGuides.h"
 #include <algorithm>
 #include "tools/Tool.h"
+#include "tools/PaintTool.h"
 
 #include <QApplication>
 #include <QKeyEvent>
@@ -2027,6 +2028,70 @@ int main(int argc, char* argv[])
         CHECK(c.red() < 25750 && c.red() > 24000);         // painted at 16-bit precision
         CHECK(c.red() % 257 != 0);                         // not just an 8-bit value
         CHECK(qAbs(qRed(bg->image.pixel(30, 30)) - c.red() / 257) <= 1);
+        delete d;
+    }
+
+    // ---------------------------------------------------------- 32-bit painting, smudge and healing keep HDR values
+    {
+        QImage base(60, 60, QImage::Format_ARGB32_Premultiplied);
+        base.fill(qRgb(255, 255, 255));
+        Document* d = new Document(base);
+        HighBit::convert(d, 32);
+        Layer* bg = d->root()->children.front().get();
+        QImage f = HighBit::mergedFloat(*bg, bg->image);
+        for (int y = 0; y < 60; ++y)
+            for (int x = 0; x < 60; ++x) {
+                float* p = reinterpret_cast<float*>(f.scanLine(y)) + x * 4;
+                p[0] = p[1] = p[2] = x < 30 ? 3.f : 0.5f; // left half 3x brighter than white
+                p[3] = 1.f;
+            }
+        HighBit::setHi(bg, f, 32);
+        d->refresh();
+        ToolSettings settings;
+        settings.foreground = QColor(0, 0, 0);
+        CanvasView view(d, &settings);
+        d->setActiveLayer(bg);
+        auto stroke = [&](ToolId t, QPointF a, QPointF b) {
+            view.setTool(t);
+            ToolEvent e;
+            e.pos = a;
+            e.button = Qt::LeftButton;
+            e.buttons = Qt::LeftButton;
+            e.pressure = 1.0;
+            view.currentTool()->press(e);
+            e.pos = b;
+            view.currentTool()->move(e);
+            view.currentTool()->release(e);
+        };
+        auto at = [&](int x, int y) {
+            Layer* l = d->root()->children.front().get();
+            const QImage m = HighBit::mergedFloat(*l, l->image);
+            return reinterpret_cast<const float*>(m.constScanLine(y))[x * 4];
+        };
+        settings.brush.size = 6;
+        settings.brush.hardness = 100;
+        settings.brush.opacity = 50;
+        stroke(ToolId::Brush, QPointF(10, 50), QPointF(10, 50));
+        CHECK(at(10, 50) > 1.3f && at(10, 50) < 1.7f); // half black over 3.0 = 1.5 (8 bits would give 0.5)
+        CHECK(at(20, 10) > 2.9f);                     // untouched HDR pixel
+        // Smudge drags the bright half into the dark half.
+        PaintTool::paramsFor(&settings, ToolId::Smudge).size = 8;
+        PaintTool::paramsFor(&settings, ToolId::Smudge).hardness = 100;
+        stroke(ToolId::Smudge, QPointF(26, 20), QPointF(36, 20));
+        CHECK(at(31, 20) > 1.0f);
+        // Spot healing over a dark spot inside the bright half keeps it brighter than white.
+        bg = d->root()->children.front().get();
+        f = HighBit::mergedFloat(*bg, bg->image);
+        for (int y = 8; y < 12; ++y)
+            for (int x = 8; x < 12; ++x) {
+                float* p = reinterpret_cast<float*>(f.scanLine(y)) + x * 4;
+                p[0] = p[1] = p[2] = 0.f;
+            }
+        HighBit::setHi(bg, f, 32);
+        d->refresh();
+        PaintTool::paramsFor(&settings, ToolId::SpotHeal).size = 10;
+        stroke(ToolId::SpotHeal, QPointF(10, 10), QPointF(10, 10));
+        CHECK(at(10, 10) > 2.0f);
         delete d;
     }
 

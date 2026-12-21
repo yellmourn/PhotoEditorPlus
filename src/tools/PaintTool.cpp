@@ -5,6 +5,8 @@
 #include <QPainterPath>
 #include <QRgba64>
 #include "HighBit.h"
+#include "Compositor.h"
+#include <cstring>
 #include "Channels.h"
 #include <QTimer>
 
@@ -59,6 +61,22 @@ struct PxF {
 };
 inline PxF pxFrom8(QRgb p) { return {float(qRed(p)), float(qGreen(p)), float(qBlue(p)), float(qAlpha(p))}; }
 inline PxF pxFrom64(QRgba64 p) { return {p.red() / 257.f, p.green() / 257.f, p.blue() / 257.f, p.alpha() / 257.f}; }
+// Highest colour value while painting: 255 (white), or far above it in 32-bit (HDR) documents.
+thread_local float t_pxMax = 255.f;
+// Deep pixels (RGBA64 in 16-bit documents, floats in 32-bit ones) on the 0..255 scale.
+inline PxF pxFromDeep(const uchar* line, int x, bool fl)
+{
+    if (fl) {
+        const float* f = reinterpret_cast<const float*>(line) + size_t(x) * 4;
+        return {f[0] * 255.f, f[1] * 255.f, f[2] * 255.f, f[3] * 255.f};
+    }
+    return pxFrom64(reinterpret_cast<const QRgba64*>(line)[x]);
+}
+inline void copyDeep(const uchar* from, uchar* to, int x, bool fl)
+{
+    const size_t n = fl ? 16 : 8;
+    std::memcpy(to + size_t(x) * n, from + size_t(x) * n, n);
+}
 inline PxF pxScale(PxF p, float k) { return {p.r * k, p.g * k, p.b * k, p.a * k}; }
 inline PxF pxLerp(PxF a, PxF b, float t)
 {
@@ -78,7 +96,7 @@ inline void pxUnpremul(PxF p, float& r, float& g, float& b)
 inline PxF pxPremul(float r, float g, float b, float a)
 {
     const float k = a / 255.f;
-    return {std::clamp(r, 0.f, 255.f) * k, std::clamp(g, 0.f, 255.f) * k, std::clamp(b, 0.f, 255.f) * k, a};
+    return {std::clamp(r, 0.f, t_pxMax) * k, std::clamp(g, 0.f, t_pxMax) * k, std::clamp(b, 0.f, t_pxMax) * k, a};
 }
 inline QRgb pxTo8(PxF p)
 {
@@ -91,6 +109,21 @@ inline QRgba64 pxTo64(PxF p)
     auto c = [](float v) { return quint16(std::clamp(int(v * 257.f + 0.5f), 0, 65535)); };
     const quint16 a = c(p.a);
     return QRgba64::fromRgba64(std::min(c(p.r), a), std::min(c(p.g), a), std::min(c(p.b), a), a);
+}
+// Writes a deep pixel and returns its 8-bit value.
+inline QRgb pxToDeep(PxF p, uchar* line, int x, bool fl)
+{
+    if (fl) {
+        float* f = reinterpret_cast<float*>(line) + size_t(x) * 4;
+        f[3] = std::clamp(p.a / 255.f, 0.f, 1.f);
+        f[0] = std::max(0.f, p.r / 255.f);
+        f[1] = std::max(0.f, p.g / 255.f);
+        f[2] = std::max(0.f, p.b / 255.f);
+        return HighBit::to8(f);
+    }
+    const QRgba64 v = pxTo64(p);
+    reinterpret_cast<QRgba64*>(line)[x] = v;
+    return v.toArgb32();
 }
 
 // Similarity 0..1 of two colours for the given tolerance (0..255).
@@ -278,12 +311,16 @@ void PaintTool::beginStroke(const ToolEvent& e)
     m_layer = layer;
     m_base = layer->image;
     layer->image = m_base.copy();
-    // 16-bit document: paint at 16 bits (not for masks / Quick Mask, healing or smudging).
+    // 16/32-bit document: paint at full depth (not for masks / Quick Mask).
     m_base16 = QImage();
     m_hi16 = QImage();
-    if (!m_quickMaskLayer && HighBit::isDeep(d) && m_kind != ToolId::Heal && m_kind != ToolId::SpotHeal && !smudgeLike()) {
-        m_base16 = HighBit::merged16(*layer, m_base);
+    m_sourceF = QImage();
+    t_pxMax = 255.f;
+    if (!m_quickMaskLayer && HighBit::isDeep(d)) {
+        m_base16 = HighBit::isFloat(d) ? HighBit::mergedFloat(*layer, m_base) : HighBit::merged16(*layer, m_base);
         m_hi16 = m_base16.copy();
+        if (HighBit::isFloat(d))
+            t_pxMax = 65504.f * 255.f;
     }
     m_mask.assign(size_t(m_base.width()) * m_base.height(), 0.f);
     m_colorBuf = QImage();
@@ -361,8 +398,26 @@ void PaintTool::prepareSource()
             QPainter p(&m_source);
             p.setCompositionMode(QPainter::CompositionMode_Source);
             p.drawImage(-off, d->image());
+            if (!m_base16.isNull()) {
+                // Deep "sample all layers" source.
+                const QImage all = Compositor::renderDeep(*d->root(), d->size(), HighBit::depth(d));
+                m_sourceF = QImage(m_base16.size(), m_base16.format());
+                m_sourceF.fill(Qt::transparent);
+                const QImage conv = all.convertToFormat(m_base16.format());
+                const int bpp = HighBit::isFloatImage(m_base16) ? 16 : 8;
+                for (int y = 0; y < m_sourceF.height(); ++y) {
+                    const int dy = y + off.y();
+                    if (dy < 0 || dy >= conv.height())
+                        continue;
+                    const int x0 = std::max(0, -off.x()), x1 = std::min(m_sourceF.width(), conv.width() - off.x());
+                    if (x1 > x0)
+                        std::memcpy(m_sourceF.scanLine(y) + size_t(x0) * bpp, conv.constScanLine(dy) + size_t(x0 + off.x()) * bpp,
+                                    size_t(x1 - x0) * bpp);
+                }
+            }
         } else {
             m_source = m_base;
+            m_sourceF = m_base16;
         }
         break;
     case ToolId::HistoryBrush: {
@@ -436,6 +491,30 @@ QRgb PaintTool::sourceAt(int lx, int ly) const
             return 0;
     }
     return reinterpret_cast<const QRgb*>(m_source.constScanLine(sy))[sx];
+}
+
+bool PaintTool::sourceAtDeep(int lx, int ly, float* out) const
+{
+    if (m_sourceF.isNull() || m_kind == ToolId::PatternStamp)
+        return false;
+    int sx = lx, sy = ly;
+    const ToolSettings::CloneSlot& slot = m_settings->cloneSlots[m_settings->cloneSlot];
+    if (m_kind == ToolId::CloneStamp && !slot.identity())
+        return false; // scaled / rotated source: 8-bit sampling
+    if (m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal) {
+        sx += m_sourceOffset.x();
+        sy += m_sourceOffset.y();
+    }
+    if (sx < 0 || sy < 0 || sx >= m_sourceF.width() || sy >= m_sourceF.height()) {
+        out[0] = out[1] = out[2] = out[3] = 0.f;
+        return true;
+    }
+    const PxF p = pxFromDeep(m_sourceF.constScanLine(sy), sx, HighBit::isFloatImage(m_sourceF));
+    out[0] = p.r;
+    out[1] = p.g;
+    out[2] = p.b;
+    out[3] = p.a;
+    return true;
 }
 
 void PaintTool::move(const ToolEvent& e)
@@ -857,8 +936,16 @@ void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
             for (int i = 0; i < n; ++i) {
                 float* b = &m_smudgeBuf[(size_t(j) * n + i) * 4];
                 const int lx = cx - m_smudgeR + i, ly = cy - m_smudgeR + j;
-                QRgb p = (lx >= 0 && ly >= 0 && lx < m_base.width() && ly < m_base.height())
-                    ? m_layer->image.pixel(lx, ly) : 0;
+                const bool inside = lx >= 0 && ly >= 0 && lx < m_base.width() && ly < m_base.height();
+                if (inside && !loadColor && !m_hi16.isNull()) {
+                    const PxF dp = pxFromDeep(m_hi16.constScanLine(ly), lx, HighBit::isFloatImage(m_hi16));
+                    b[0] = dp.r;
+                    b[1] = dp.g;
+                    b[2] = dp.b;
+                    b[3] = dp.a;
+                    continue;
+                }
+                QRgb p = inside ? m_layer->image.pixel(lx, ly) : 0;
                 if (loadColor)
                     p = fg.rgb();
                 b[0] = qRed(p);
@@ -876,12 +963,15 @@ void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
     const float mixFlow = params().flow / 100.f;
     const QColor fg = m_settings->foreground;
     const float res[4] = {float(fg.red()), float(fg.green()), float(fg.blue()), 255.f};
+    const bool deep = !m_hi16.isNull();
+    const bool fl = deep && HighBit::isFloatImage(m_hi16);
     QRect touched;
     for (int j = 0; j < n; ++j) {
         const int ly = cy - R + j;
         if (ly < 0 || ly >= m_base.height())
             continue;
         QRgb* row = reinterpret_cast<QRgb*>(m_layer->image.scanLine(ly));
+        uchar* row16 = deep ? m_hi16.scanLine(ly) : nullptr;
         const int dyDoc = ly + off.y();
         const uchar* s = (hasSel && dyDoc >= 0 && dyDoc < sel.height()) ? sel.constScanLine(dyDoc) : nullptr;
         for (int i = 0; i < n; ++i) {
@@ -895,7 +985,8 @@ void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
             }
             float* b = &m_smudgeBuf[(size_t(j) * n + i) * 4];
             const QRgb p = row[lx];
-            const float px[4] = {float(qRed(p)), float(qGreen(p)), float(qBlue(p)), float(qAlpha(p))};
+            const PxF dp = deep ? pxFromDeep(row16, lx, fl) : pxFrom8(p);
+            const float px[4] = {dp.r, dp.g, dp.b, dp.a};
             float out[4];
             if (!mixer) {
                 for (int k = 0; k < 4; ++k) {
@@ -910,7 +1001,10 @@ void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
                     out[k] = px[k] + (paint - px[k]) * t * mixFlow;
                 }
             }
-            if (t > 0.f) {
+            if (t > 0.f && deep) {
+                row[lx] = pxToDeep(PxF{out[0], out[1], out[2], out[3]}, row16, lx, fl);
+                touched |= QRect(lx, ly, 1, 1);
+            } else if (t > 0.f) {
                 const int a = std::clamp(int(out[3] + 0.5f), 0, 255);
                 row[lx] = qRgba(std::clamp(int(out[0] + 0.5f), 0, a), std::clamp(int(out[1] + 0.5f), 0, a),
                                 std::clamp(int(out[2] + 0.5f), 0, a), a);
@@ -948,14 +1042,15 @@ void PaintTool::composite(QRect layerRect)
     fg.getHslF(&fgH, &fgS, &fgL);
     if (fgH < 0)
         fgH = 0;
-    // 16-bit documents: work from the 16-bit pixels and keep the 16-bit result (m_hi16).
+    // 16/32-bit documents: work from the deep pixels and keep the deep result (m_hi16).
     const bool deep = !m_base16.isNull();
+    const bool fl = deep && HighBit::isFloatImage(m_base16);
 
     for (int y = layerRect.top(); y <= layerRect.bottom(); ++y) {
         const QRgb* b = reinterpret_cast<const QRgb*>(m_base.constScanLine(y));
         QRgb* o = reinterpret_cast<QRgb*>(m_layer->image.scanLine(y));
-        const QRgba64* b16 = deep ? reinterpret_cast<const QRgba64*>(m_base16.constScanLine(y)) : nullptr;
-        QRgba64* o16 = deep ? reinterpret_cast<QRgba64*>(m_hi16.scanLine(y)) : nullptr;
+        const uchar* b16 = deep ? m_base16.constScanLine(y) : nullptr;
+        uchar* o16 = deep ? m_hi16.scanLine(y) : nullptr;
         const float* m = &m_mask[size_t(y) * w];
         const QRgb* colorRow = m_colorBuf.isNull() ? nullptr : reinterpret_cast<const QRgb*>(m_colorBuf.constScanLine(y));
         const int dy = y + off.y();
@@ -969,10 +1064,10 @@ void PaintTool::composite(QRect layerRect)
             if (a <= 0.f) {
                 o[x] = b[x];
                 if (deep)
-                    o16[x] = b16[x];
+                    copyDeep(b16, o16, x, fl);
                 continue;
             }
-            const PxF p = deep ? pxFrom64(b16[x]) : pxFrom8(b[x]);
+            const PxF p = deep ? pxFromDeep(b16, x, fl) : pxFrom8(b[x]);
             PxF out = p;
             switch (m_kind) {
             case ToolId::Brush:
@@ -1135,13 +1230,17 @@ void PaintTool::composite(QRect layerRect)
                 out = pxLerp(p, m_kind == ToolId::Blur ? pxFrom8(t) : tt, a);
                 break;
             }
-            default: // clone, pattern stamp, healing (preview), history brush
-                out = pxLerp(p, pxFrom8(sourceAt(x, y)), a);
+            default: { // clone, pattern stamp, healing (preview), history brush
+                float sf[4];
+                if (deep && sourceAtDeep(x, y, sf))
+                    out = pxLerp(p, PxF{sf[0], sf[1], sf[2], sf[3]}, a);
+                else
+                    out = pxLerp(p, pxFrom8(sourceAt(x, y)), a);
                 break;
             }
+            }
             if (deep) {
-                o16[x] = pxTo64(out);
-                o[x] = o16[x].toArgb32();
+                o[x] = pxToDeep(out, o16, x, fl);
             } else {
                 o[x] = pxTo8(out);
             }
@@ -1153,7 +1252,7 @@ void PaintTool::composite(QRect layerRect)
         for (int y = layerRect.top(); y <= layerRect.bottom(); ++y) {
             QRgb* o = reinterpret_cast<QRgb*>(m_layer->image.scanLine(y));
             const QRgb* b = reinterpret_cast<const QRgb*>(m_base.constScanLine(y));
-            QRgba64* o16 = deep ? reinterpret_cast<QRgba64*>(m_hi16.scanLine(y)) : nullptr;
+            uchar* o16 = deep ? m_hi16.scanLine(y) : nullptr;
             for (int x = layerRect.left(); x <= layerRect.right(); ++x) {
                 if (o[x] == b[x])
                     continue;
@@ -1162,7 +1261,7 @@ void PaintTool::composite(QRect layerRect)
                 o[x] = qPremultiply(qRgba(single == 0 ? qRed(n) : qRed(u), single == 1 ? qGreen(n) : qGreen(u),
                                           single == 2 ? qBlue(n) : qBlue(u), a));
                 if (o16)
-                    o16[x] = QRgba64::fromArgb32(o[x]);
+                    pxToDeep(pxFrom8(o[x]), o16, x, fl);
             }
         }
     }
@@ -1255,7 +1354,33 @@ void PaintTool::endStroke()
                 o[x] = (sx >= 0 && sx < from->width()) ? f[sx] : reinterpret_cast<const QRgb*>(m_base.constScanLine(y))[x];
             }
         }
-        RetouchOps::heal(m_layer->image, m_base, src, mask, layerBounds);
+        if (!m_hi16.isNull()) {
+            // Deep healing: the same blend on the deep pixels; the 8-bit copy follows.
+            const QImage* fromF = m_kind == ToolId::SpotHeal || m_sourceF.isNull() ? &m_base16 : &m_sourceF;
+            QImage srcF = m_base16.copy();
+            const int bpp = HighBit::isFloatImage(m_base16) ? 16 : 8;
+            const QImage fromConv = fromF->format() == m_base16.format() ? *fromF : fromF->convertToFormat(m_base16.format());
+            for (int y = region.top(); y <= region.bottom(); ++y) {
+                const int sy = y + offset.y();
+                if (sy < 0 || sy >= fromConv.height())
+                    continue;
+                for (int x = region.left(); x <= region.right(); ++x) {
+                    const int sx = x + offset.x();
+                    if (sx >= 0 && sx < fromConv.width())
+                        std::memcpy(srcF.scanLine(y) + size_t(x) * bpp, fromConv.constScanLine(sy) + size_t(sx) * bpp, size_t(bpp));
+                }
+            }
+            RetouchOps::healDeep(m_hi16, m_base16, srcF, mask, layerBounds);
+            for (int y = region.top(); y <= region.bottom(); ++y) {
+                QRgb* o = reinterpret_cast<QRgb*>(m_layer->image.scanLine(y));
+                const uchar* h = m_hi16.constScanLine(y);
+                for (int x = region.left(); x <= region.right(); ++x)
+                    o[x] = bpp == 16 ? HighBit::to8(reinterpret_cast<const float*>(h) + size_t(x) * 4)
+                                     : HighBit::to8(reinterpret_cast<const QRgba64*>(h)[x]);
+            }
+        } else {
+            RetouchOps::heal(m_layer->image, m_base, src, mask, layerBounds);
+        }
         if (m_quickMaskLayer)
             updateQuickMask(region);
         else
@@ -1268,9 +1393,11 @@ void PaintTool::endStroke()
     m_smudgeBuf.clear();
     m_base = QImage();
     if (!m_hi16.isNull() && m_layer && !m_quickMaskLayer && !m_strokeBounds.isEmpty())
-        HighBit::set16(m_layer, m_hi16); // the stroke's 16-bit result (8-bit pixels already match it)
+        HighBit::setHi(m_layer, m_hi16, HighBit::depth(d)); // the stroke's deep result (8-bit pixels already match it)
     m_base16 = QImage();
     m_hi16 = QImage();
+    m_sourceF = QImage();
+    t_pxMax = 255.f;
     if (m_quickMaskLayer) {
         m_quickMaskLayer.reset();
         m_layer = nullptr;
