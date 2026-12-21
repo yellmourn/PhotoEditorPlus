@@ -202,6 +202,8 @@ void checkRaw(const QString& name, const QJsonObject& params, double scale = 1.0
     double mean = 99;
     if (!gpu.isNull())
         compare(cpu, gpu, maxDiff, mean);
+    else
+        out << "     (graphics card didn't run it: " << GpuCompute::lastError() << ")\n";
     const bool ok = maxDiff <= tolMax && mean <= 0.3;
     if (!ok)
         ++failures;

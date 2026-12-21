@@ -65,9 +65,10 @@ jobs:
           $env:QT_PLUGIN_PATH = "$env:QT_ROOT_DIR\plugins"
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
           $env:PEP_GPU_SOFTWARE = "1"
+          $env:QT_FORCE_STDERR_LOGGING = "1"
           foreach ($api in @("d3d11", "d3d12")) {
             Write-Host "=== $api"
-            .\build\gpucheck.exe $api
+            .\build\gpucheck.exe $api 2>&1 | Out-Host
             if ($LASTEXITCODE -ne 0) { Write-Host "::warning::gpucheck $api failed" }
           }
 

@@ -22,6 +22,8 @@ bool usable(qint64 pixels);
 void setDisabled(bool off);
 // Name of the graphics system and card used, for check logs.
 QString describe();
+// Why the last graphics-card job failed (for check logs).
+QString lastError();
 
 // Box blur (radius, passes) or Gaussian (sigma) of an 8-bit premultiplied image, the same
 // maths as Filters::util::blurF (three box passes for sigma > 3).

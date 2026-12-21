@@ -22,6 +22,12 @@ namespace GpuCompute {
 
 namespace {
 bool s_disabled = false;
+QString s_lastError;
+}
+
+QString lastError()
+{
+    return s_lastError;
 }
 
 void setDisabled(bool off)
@@ -90,6 +96,12 @@ QRhiShaderResourceBinding storage(int binding, QRhiBuffer* b, char mode)
 } // namespace
 
 struct Job::Impl {
+    void fail(const QString& why)
+    {
+        if (!failed)
+            s_lastError = why;
+        failed = true;
+    }
     QRhi* rhi = nullptr;
     QRhiCommandBuffer* cb = nullptr;
     bool inFrame = false;
@@ -99,6 +111,7 @@ struct Job::Impl {
     std::vector<std::unique_ptr<QRhiBuffer>> ubufs;
     std::vector<std::unique_ptr<QRhiShaderResourceBindings>> srbs;
     QRhiResourceUpdateBatch* pending = nullptr;
+    QString current;
 
     QRhiComputePipeline* pipeline(const QString& name, const std::vector<Use>& uses, int paramBytes)
     {
@@ -107,11 +120,15 @@ struct Job::Impl {
         if (it != cache.end())
             return it->second.pipeline.get();
         QFile f(":/shaders/" + name + ".comp.qsb");
-        if (!f.open(QIODevice::ReadOnly))
+        if (!f.open(QIODevice::ReadOnly)) {
+            s_lastError = name + ": shader file missing";
             return nullptr;
+        }
         const QShader cs = QShader::fromSerialized(f.readAll());
-        if (!cs.isValid())
+        if (!cs.isValid()) {
+            s_lastError = name + ": shader not valid";
             return nullptr;
+        }
         CachedPipeline cp;
         QVarLengthArray<QRhiShaderResourceBinding, 8> b;
         for (size_t i = 0; i < uses.size(); ++i) {
@@ -126,13 +143,17 @@ struct Job::Impl {
                                                           cp.dummies.back().get()));
         cp.layout.reset(rhi->newShaderResourceBindings());
         cp.layout->setBindings(b.cbegin(), b.cend());
-        if (!cp.layout->create())
+        if (!cp.layout->create()) {
+            s_lastError = name + ": binding layout not created";
             return nullptr;
+        }
         cp.pipeline.reset(rhi->newComputePipeline());
         cp.pipeline->setShaderStage({QRhiShaderStage::Compute, cs});
         cp.pipeline->setShaderResourceBindings(cp.layout.get());
-        if (!cp.pipeline->create())
+        if (!cp.pipeline->create()) {
+            s_lastError = name + ": pipeline not created (shader didn't compile for this graphics system)";
             return nullptr;
+        }
         QRhiComputePipeline* out = cp.pipeline.get();
         cache.emplace(name, std::move(cp));
         return out;
@@ -144,11 +165,11 @@ Job::Job()
 {
     d->rhi = Gpu::rhi();
     if (!d->rhi || !d->rhi->isFeatureSupported(QRhi::Compute) || QThread::currentThread() != qApp->thread()) {
-        d->failed = true;
+        d->fail("no compute-capable device on this thread");
         return;
     }
     if (d->rhi->beginOffscreenFrame(&d->cb) != QRhi::FrameOpSuccess) {
-        d->failed = true;
+        d->fail("could not start an offscreen frame");
         return;
     }
     d->inFrame = true;
@@ -177,12 +198,12 @@ int Job::buffer(qint64 bytes, const void* initial)
     if (d->failed)
         return -1;
     if (bytes <= 0 || bytes > qint64(0x7fffffff)) {
-        d->failed = true;
+        d->fail(QString("buffer size %1 not allowed").arg(bytes));
         return -1;
     }
     std::unique_ptr<QRhiBuffer> b(d->rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, quint32(bytes)));
     if (!b->create()) {
-        d->failed = true; // (not enough graphics memory)
+        d->fail(QString("buffer of %1 bytes not created (graphics memory)").arg(bytes));
         return -1;
     }
     if (initial)
@@ -200,10 +221,11 @@ void Job::run(const QString& name, const std::vector<Use>& uses, const void* par
         d->failed = true;
         return;
     }
+    d->current = name;
     const int ubSize = std::max(16, (paramBytes + 15) / 16 * 16);
     std::unique_ptr<QRhiBuffer> ub(d->rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::UniformBuffer, quint32(ubSize)));
     if (!ub->create()) {
-        d->failed = true;
+        d->fail(name + ": parameter buffer not created");
         return;
     }
     QByteArray block(ubSize, 0);
@@ -219,7 +241,7 @@ void Job::run(const QString& name, const std::vector<Use>& uses, const void* par
         else if (id >= 0 && id < int(d->bufs.size()))
             buf = d->bufs[size_t(id)].get();
         if (!buf) {
-            d->failed = true;
+            d->fail(name + QString(": buffer %1 unknown").arg(id));
             return;
         }
         b.append(storage(int(i), buf, uses[i].mode));
@@ -228,7 +250,7 @@ void Job::run(const QString& name, const std::vector<Use>& uses, const void* par
     std::unique_ptr<QRhiShaderResourceBindings> srb(d->rhi->newShaderResourceBindings());
     srb->setBindings(b.cbegin(), b.cend());
     if (!srb->create()) {
-        d->failed = true;
+        d->fail(name + ": bindings not created");
         return;
     }
     d->cb->beginComputePass(d->pending);
@@ -255,8 +277,10 @@ bool Job::read(int buffer, void* dst, qint64 bytes)
         Gpu::deviceLost("device lost during image work");
         return false;
     }
-    if (r != QRhi::FrameOpSuccess || result.data.size() < bytes)
+    if (r != QRhi::FrameOpSuccess || result.data.size() < bytes) {
+        s_lastError = QString("read-back failed (%1, %2 of %3 bytes)").arg(int(r)).arg(result.data.size()).arg(bytes);
         return false;
+    }
     std::memcpy(dst, result.data.constData(), size_t(bytes));
     return true;
 }
