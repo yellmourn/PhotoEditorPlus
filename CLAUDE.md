@@ -140,7 +140,9 @@
   `CameraRaw::developOnGpu` (8-bit; the dialog runs it on the main thread). Every GPU function returns false/null when it
   can't run and the caller does the processor version. Shaders: resources/shaders/*.comp|vert|frag, compiled .qsb files
   committed, rebuild with `tools/build-shaders.sh <qsb>` (LC_ALL=C.UTF-8), then regenerate resources/shaders.qrc.
-  Binding modes must match the shader (readonly 'r', writeonly 'w', both 'b') or D3D11 fails.
+  Binding modes must match the shader (readonly 'r', writeonly 'w', both 'b') or D3D11 fails. D3D11 also needs Dynamic
+  uniform buffers in 256-byte steps and never one buffer in two slots of a step (Job::run refuses it); otherwise it
+  silently skips the work. gpucheck fails a check when `GpuCompute::jobsDone()` didn't grow (card didn't do it).
   Checks: `gpucheck [d3d11|d3d12|vulkan|opengl]` compares GPU vs processor (CI runs d3d11/d3d12 on WARP);
   env PEP_GPU_API, PEP_GPU_SOFTWARE, PEP_GPU_FORCE, PEP_GPU_DEBUG, PEP_GPU_VSYNC, PEP_NO_GPU, PEP_TIME_RAW.
   Local Qt 6.8 for RHI checks: micromamba env /opt/qt68 (conda-forge qt6-main + mesa lavapipe), build dir /tmp/b68;
