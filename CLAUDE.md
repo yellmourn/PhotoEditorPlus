@@ -148,5 +148,14 @@
   Local Qt 6.8 for RHI checks: micromamba env /opt/qt68 (conda-forge qt6-main + mesa lavapipe), build dir /tmp/b68;
   run with LD_LIBRARY_PATH=/opt/qt68/lib, VK_ICD_FILENAMES=lavapipe icd, QT_XCB_GL_INTEGRATION=none for Vulkan.
   Brushes, Liquify and Cage stay on the processor (they redraw small areas; ~1 ms per brush move).
+- Batch Setup: the installer is our own Qt program `setup/` (target PEPSetup, not in pepcore): `SystemCheck` (CPU, RAM,
+  DXGI card + VRAM, QRhi probes per API, disk), `Installer` (copy from the folder beside PEPSetup.exe or env
+  PEP_SETUP_SOURCE, install-files.txt list = the only files uninstall deletes, HKCU Uninstall\PhotoEditorPlus key,
+  shortcuts via IShellLink, Open-with entries, first settings prefs/gpuApi + prefs/memoryPercent + setup/aiTier +
+  setup/uiStyle; replaces the classic Inno entry {6C1E...}_is1), `SetupWindow` (frameless pages; install/update/uninstall).
+  `--uninstall` copies PEPSetup + Qt DLLs to %TEMP% and reruns with `--uninstall-from <dir>`. Shipped as one file by
+  `installer/SetupBootstrap.iss` (Inno unpacks dist to {tmp}\pep, hides itself, runs PEPSetup); the classic
+  `PhotoEditorPlus.iss` still builds as PhotoEditorPlus-Setup-Classic. CI writes dist\version.txt. On Linux the setup
+  runs against ~/.local/share/PhotoEditorPlus-test-install for screenshots.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
