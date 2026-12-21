@@ -106,9 +106,7 @@
   CanvasView), History thumbs/compact (QSettings history/*), ParaStyle list/direction, dynamic text codes
   (`TextEngine::expandDynamic`), `dialogs/FontBrowserDialog`, `MainWindow::exportAs` (scales table), Wavelet Sharpen,
   Swatches recent row (QSettings swatches/recent), `dialogs/ReferenceImageWindow` (View > Reference Image).
-  GPU canvas: CanvasView viewport = QOpenGLWidget when Prefs.useGpu && `gpuAvailable()` (probe; QSettings gpu/crashGuard
-  turns it off after a failed start; `PEP_NO_GPU`), doc image drawn as 512px tiles (`drawDocImage`, cache by memcmp);
-  connect to `viewport()` only through lambdas (the viewport is replaced). AA_ShareOpenGLContexts is set in main.cpp.
+  (GPU canvas: see the GPU batch notes below.)
   LibRaw vendored in `third_party/libraw` (static lib `libraw`, USE_X3FTOOLS): `RawDecode` (16-bit sRGB), ExtraFormats
   falls back to the embedded preview. `CameraRaw::develop` = Camera Raw engine (8/16 bit, all sections; filter id
   "cameraRaw" uses it), `dialogs/CameraRawDialog`; RAW opens there (Cancel closes the file, OK = "Open").
@@ -131,5 +129,22 @@
   `adjGuideStructKey`, Compositor `updateGuide` with `s_renderArea`), Blur Gallery smart filters re-edited on canvas
   (`MainWindow::reeditBlurGallery`, `m_blurReedit`), Adjustment Brush "Onto: Layer Pixels" (`adjBrushPixels`),
   PropertiesPanel Document page (`buildDocument`, uses `findMenuAction` via `setActionFinder`), Image > Trim
-  (`MainWindow::trimDocument`). Prefs.useGpu defaults to false (OpenGL canvas lags while painting on real PCs).
+  (`MainWindow::trimDocument`). Prefs.useGpu is unused now (old switch).
+- GPU batch (Qt RHI, needs Qt >= 6.6 + Qt6::GuiPrivate, define PEP_HAVE_RHI; Qt 6.4 builds the processor path only):
+  `gpu/GpuDevice` (Gpu::Api Automatic/D3D11/D3D12/Vulkan/OpenGL/Off = Prefs.gpuApi, shared QRhi on the main thread,
+  crash guard QSettings gpu/starting -> gpu/bad, `Notifier` aboutToReset/changed), `gpu/GpuCanvas` (own QWindow in a
+  window container on CanvasView's viewport: 2048px tiles per zoom level, only changed rects uploaded, overlay texture;
+  keys re-injected to the top-level window), `gpu/GpuCompute` (`usable(pixels)`: main thread, >= 1 MP unless
+  PEP_GPU_FORCE, Drawing Mode not Basic; `Job` = storage buffers + compute passes + one read-back; blur, variableBlur,
+  radial/surface blur, composite (Compositor::renderOnGpu, pools kept between calls), meshWarp (WarpMesh::warpImage)),
+  `CameraRaw::developOnGpu` (8-bit; the dialog runs it on the main thread). Every GPU function returns false/null when it
+  can't run and the caller does the processor version. Shaders: resources/shaders/*.comp|vert|frag, compiled .qsb files
+  committed, rebuild with `tools/build-shaders.sh <qsb>` (LC_ALL=C.UTF-8), then regenerate resources/shaders.qrc.
+  Binding modes must match the shader (readonly 'r', writeonly 'w', both 'b') or D3D11 fails.
+  Checks: `gpucheck [d3d11|d3d12|vulkan|opengl]` compares GPU vs processor (CI runs d3d11/d3d12 on WARP);
+  env PEP_GPU_API, PEP_GPU_SOFTWARE, PEP_GPU_FORCE, PEP_GPU_DEBUG, PEP_GPU_VSYNC, PEP_NO_GPU, PEP_TIME_RAW.
+  Local Qt 6.8 for RHI checks: micromamba env /opt/qt68 (conda-forge qt6-main + mesa lavapipe), build dir /tmp/b68;
+  run with LD_LIBRARY_PATH=/opt/qt68/lib, VK_ICD_FILENAMES=lavapipe icd, QT_XCB_GL_INTEGRATION=none for Vulkan.
+  Brushes, Liquify and Cage stay on the processor (they redraw small areas; ~1 ms per brush move).
+- Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
