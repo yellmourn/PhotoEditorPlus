@@ -104,6 +104,11 @@ public:
     bool isBackground = false;
     int colorLabel = 0;         // Layers panel colour tag: 0 none, 1 red, 2 orange, 3 yellow, 4 green, 5 blue, 6 violet, 7 gray
     quint64 linkId = 0;         // linked layers share a non-zero id and move together
+    // Clone layer: shows another layer's pixels (kept up to date by Clones::sync), with its own
+    // position, mask, opacity, blend mode and style. 0 = not a clone.
+    quint64 cloneOf = 0;
+    QPoint cloneDelta;          // offset from the source layer
+    QPoint cloneSeen;           // source offset at the last sync (tells a moved clone from a moved source)
     int frameShape = 0;         // Frame tool: 0 not a frame, 1 rectangle, 2 ellipse
     QRect frameRect;            // the frame's area (document coordinates)
     LayerMask mask;

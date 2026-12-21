@@ -50,6 +50,7 @@
 
 #include "CanvasView.h"
 #include "ColorSwatches.h"
+#include "Clones.h"
 #include "RawDecode.h"
 #include "dialogs/ReferenceImageWindow.h"
 #include "Document.h"
@@ -749,6 +750,23 @@ void MainWindow::createMenus()
     m_layerActions.newGroup = layerAction(newMenu, "Group", QKeySequence(), [](Document* d) { d->addGroup(); });
     layerAction(newMenu, "Layer via Copy", QKeySequence(), [this](Document* d) { layerViaSelection(d, false); });
     layerAction(newMenu, "Layer via Cut", QKeySequence("Shift+Ctrl+J"), [this](Document* d) { layerViaSelection(d, true); });
+    layerAction(newMenu, "Clone Layer", QKeySequence(), [this](Document* d) {
+        Layer* l = d->activeLayer();
+        if (!l || l->isGroup || l->isSpecial()) {
+            statusBar()->showMessage("Select a pixel, type, shape or smart object layer to clone.", 5000);
+            return;
+        }
+        Clones::create(d, l);
+        statusBar()->showMessage("The clone follows the original: paint on the original and the clone updates.", 6000);
+    });
+    layerAction(newMenu, "Unlink Clone", QKeySequence(), [this](Document* d) {
+        Layer* l = d->activeLayer();
+        if (!l || !l->cloneOf) {
+            statusBar()->showMessage("The selected layer is not a clone.", 4000);
+            return;
+        }
+        Clones::unlink(d, l);
+    });
     // Ctrl+J: with a selection, copy the selected pixels to a new layer (like the reference app).
     m_layerActions.duplicate = layerAction(layer, "Duplicate Layer", QKeySequence("Ctrl+J"), [this](Document* d) {
         if (d->hasSelection() && d->activeLayer() && !d->activeLayer()->isGroup && layerViaSelection(d, false))

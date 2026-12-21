@@ -60,6 +60,7 @@
 #include "Filters.h"
 #include "ExtraFormats.h"
 #include "CameraRaw.h"
+#include "Clones.h"
 #include "RawDecode.h"
 #include "VideoFFmpeg.h"
 
@@ -2334,6 +2335,51 @@ int main(int argc, char* argv[])
         f.setValue(40);
         f.resetToDefault();
         CHECK(f.value() == 100);
+    }
+
+    // ---------------------------------------------------------- Clone layers (Batch J)
+    {
+        QImage base(40, 30, QImage::Format_ARGB32_Premultiplied);
+        base.fill(Qt::white);
+        Document* d = new Document(base);
+        QImage px(10, 10, QImage::Format_ARGB32_Premultiplied);
+        px.fill(Qt::red);
+        auto src = Layer::createPixelLayer("Src", px, QPoint(2, 2));
+        Layer* s0 = src.get();
+        d->root()->addChild(src);
+        d->setActiveLayer(s0);
+        d->commit("add");
+        Layer* cl = Clones::create(d, s0);
+        CHECK(cl && cl->cloneOf == s0->id() && cl->image.pixel(5, 5) == qRgb(255, 0, 0));
+        // Paint the source: the clone follows on the next history step.
+        s0 = Clones::sourceOf(d, d->activeLayer());
+        s0->image.fill(Qt::blue);
+        d->commit("paint");
+        cl = d->activeLayer();
+        CHECK(cl->image.pixel(5, 5) == qRgb(0, 0, 255));
+        // Move the clone, then the source: the clone keeps its own distance.
+        cl->offset += QPoint(15, 5);
+        d->commit("move clone");
+        Layer* s1 = Clones::sourceOf(d, d->activeLayer());
+        s1->offset += QPoint(1, 1);
+        d->commit("move source");
+        cl = d->activeLayer();
+        CHECK(cl->offset == QPoint(18, 8));
+        // PSD keeps the link.
+        const QString path = QDir::temp().filePath("pep_clone.psd");
+        QString err;
+        CHECK(d->save(path, 90, &err));
+        Document* d2 = Document::load(path, &err);
+        CHECK(d2);
+        if (d2) {
+            Layer* c2 = nullptr;
+            for (const auto& c : d2->root()->children)
+                if (c->cloneOf)
+                    c2 = c.get();
+            CHECK(c2 && Clones::sourceOf(d2, c2) && Clones::sourceOf(d2, c2)->name == "Src" && c2->cloneDelta == QPoint(15, 5));
+            delete d2;
+        }
+        delete d;
     }
 
     // ---------------------------------------------------------- Camera Raw engine (Batch I)

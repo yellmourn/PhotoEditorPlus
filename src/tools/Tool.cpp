@@ -40,6 +40,18 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
         emit view->statusMessage("The selected layer is hidden. Show it first to edit it.");
         return nullptr;
     }
+    if (l->cloneOf) {
+        const auto answer = QMessageBox::question(view, "Unlink Clone",
+            "This is a clone layer: it shows another layer's pixels. To paint on it, it must be unlinked and become a "
+            "normal layer that no longer follows the original.\n\nUnlink the clone?", QMessageBox::Ok | QMessageBox::Cancel,
+            QMessageBox::Ok);
+        if (answer == QMessageBox::Ok) {
+            l->cloneOf = 0;
+            doc->commit("Unlink Clone");
+            emit view->statusMessage("The clone is now a normal pixel layer.");
+        }
+        return nullptr;
+    }
     if (l->shape) {
         const auto answer = QMessageBox::question(view, "Rasterize Shape",
             "This shape layer must be rasterized before you can paint on it. It will no longer be an editable shape.\n\n"

@@ -877,6 +877,12 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         layer->colorLabel = std::clamp(own.value("label").toInt(), 0, 7);
     if (own.contains("link"))
         layer->linkId = own.value("link").toString().toULongLong();
+    if (own.contains("cloneOf")) {
+        // Saved layer id for now; changed to the loaded layer's id once every layer is read.
+        layer->cloneOf = own.value("cloneOf").toString().toULongLong();
+        const QJsonArray d = own.value("cloneDelta").toArray();
+        layer->cloneDelta = QPoint(d.at(0).toInt(), d.at(1).toInt());
+    }
     if (own.contains("frame")) {
         const QJsonArray f = own.value("frame").toArray();
         layer->frameShape = f.at(0).toInt();
@@ -1476,6 +1482,10 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 own["label"] = l.colorLabel;
             if (l.linkId)
                 own["link"] = QString::number(l.linkId);
+            if (l.cloneOf) {
+                own["cloneOf"] = QString::number(l.cloneOf);
+                own["cloneDelta"] = QJsonArray{l.cloneDelta.x(), l.cloneDelta.y()};
+            }
             if (l.frameShape)
                 own["frame"] = QJsonArray{l.frameShape, l.frameRect.x(), l.frameRect.y(), l.frameRect.width(), l.frameRect.height()};
             if (l.shape)
@@ -1958,6 +1968,22 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 Channels::applyOpenPolicy(doc, iccProfile);
             else if (cs.mode == ColorMode::CMYK)
                 Channels::applyOpenPolicyCmyk(doc, iccProfile);
+        }
+        {
+            // Clone layers: saved source ids -> loaded layers.
+            std::function<void(Layer*)> fixClones = [&](Layer* g) {
+                for (const auto& c : g->children) {
+                    if (c->cloneOf) {
+                        Layer* src = t_pidMap.value(qint64(c->cloneOf), nullptr);
+                        c->cloneOf = src ? src->id() : 0;
+                        if (src)
+                            c->cloneSeen = src->offset;
+                    }
+                    if (c->isGroup)
+                        fixClones(c.get());
+                }
+            };
+            fixClones(doc->root());
         }
         doc->refresh();
         doc->loadWarnings() << ctx.warnings;

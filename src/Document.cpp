@@ -2,6 +2,7 @@
 #include "ExtraFormats.h"
 #include "Video.h"
 #include "HighBit.h"
+#include "Clones.h"
 
 #include "Animation.h"
 #include "GifWriter.h"
@@ -366,6 +367,7 @@ void Document::refresh(const QRect& rect)
 
 void Document::structureChanged(const QString& historyName)
 {
+    Clones::sync(this); // clone layers follow their sources
     refresh();
     setModified(true);
     pushHistory(historyName);
