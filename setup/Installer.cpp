@@ -1,0 +1,472 @@
+#include "Installer.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QUuid>
+
+#include <algorithm>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#endif
+
+namespace Setup {
+
+namespace {
+const char* kUninstallKey = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PhotoEditorPlus";
+const char* kOldKeyName = "{6C1E7B52-3F7A-4C35-9B7E-2E5B3C9A1F40}_is1";
+const char* kExe = "PhotoEditorPlus.exe";
+const QStringList kTypes = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".psd", ".psb", ".gif", ".xcf"};
+
+QString cleanDir(const QString& d)
+{
+    return QDir::cleanPath(QDir::fromNativeSeparators(d));
+}
+
+QString shortcutPath(bool desktop)
+{
+    const QString base = QStandardPaths::writableLocation(desktop ? QStandardPaths::DesktopLocation
+                                                                  : QStandardPaths::ApplicationsLocation);
+    return base + "/PhotoEditorPlus.lnk";
+}
+
+#ifdef Q_OS_WIN
+bool makeShortcut(const QString& link, const QString& target, const QString& workDir)
+{
+    QDir().mkpath(QFileInfo(link).absolutePath());
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellLinkW* sl = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW,
+                                   reinterpret_cast<void**>(&sl)))) {
+        sl->SetPath(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(target).utf16()));
+        sl->SetWorkingDirectory(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(workDir).utf16()));
+        sl->SetIconLocation(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(target).utf16()), 0);
+        sl->SetDescription(L"PhotoEditorPlus image editor");
+        IPersistFile* pf = nullptr;
+        if (SUCCEEDED(sl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&pf)))) {
+            ok = SUCCEEDED(pf->Save(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(link).utf16()), TRUE));
+            pf->Release();
+        }
+        sl->Release();
+    }
+    if (SUCCEEDED(init))
+        CoUninitialize();
+    return ok;
+}
+#else
+bool makeShortcut(const QString& link, const QString& target, const QString&)
+{
+    // (Test systems: a small text file stands in for the shortcut.)
+    QDir().mkpath(QFileInfo(link).absolutePath());
+    QFile f(link);
+    if (!f.open(QIODevice::WriteOnly))
+        return false;
+    f.write(target.toUtf8());
+    return true;
+}
+#endif
+
+void notifyShell()
+{
+#ifdef Q_OS_WIN
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+#endif
+}
+
+QStringList listFiles(const QString& dir)
+{
+    QStringList out;
+    QDirIterator it(dir, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext())
+        out << it.next();
+    return out;
+}
+} // namespace
+
+Existing findExisting()
+{
+    Existing e;
+#ifdef Q_OS_WIN
+    {
+        QSettings ours(kUninstallKey, QSettings::NativeFormat);
+        const QString dir = ours.value("InstallLocation").toString();
+        if (!dir.isEmpty() && QFile::exists(dir + "/" + kExe)) {
+            e.found = true;
+            e.dir = cleanDir(dir);
+            e.version = ours.value("DisplayVersion").toString();
+            return e;
+        }
+    }
+    for (const char* root : {"HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"}) {
+        QSettings old(QString("%1\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%2").arg(root, kOldKeyName),
+                      QSettings::NativeFormat);
+        QString dir = old.value("InstallLocation").toString();
+        if (dir.isEmpty())
+            dir = old.value("Inno Setup: App Path").toString();
+        if (!dir.isEmpty() && QFile::exists(dir + "/" + kExe)) {
+            e.found = true;
+            e.oldInstaller = true;
+            e.dir = cleanDir(dir);
+            e.version = old.value("DisplayVersion").toString();
+            return e;
+        }
+    }
+#else
+    // Test systems: a marker file in the default folder.
+    QFile f(defaultInstallDir() + "/version.txt");
+    if (f.open(QIODevice::ReadOnly)) {
+        e.found = true;
+        e.dir = defaultInstallDir();
+        e.version = QString::fromUtf8(f.readAll()).trimmed();
+    }
+#endif
+    return e;
+}
+
+QString defaultInstallDir()
+{
+#ifdef Q_OS_WIN
+    // Per-user programs folder (no administrator prompt), like the previous installer.
+    return cleanDir(qEnvironmentVariable("LOCALAPPDATA") + "/Programs/PhotoEditorPlus");
+#else
+    return QDir::homePath() + "/.local/share/PhotoEditorPlus-test-install";
+#endif
+}
+
+QString setupVersion()
+{
+    QFile f(sourceDir() + "/version.txt");
+    if (f.open(QIODevice::ReadOnly))
+        return QString::fromUtf8(f.readAll()).trimmed();
+    return QStringLiteral(APP_VERSION);
+}
+
+QString sourceDir()
+{
+    const QString env = qEnvironmentVariable("PEP_SETUP_SOURCE");
+    return cleanDir(env.isEmpty() ? QCoreApplication::applicationDirPath() : env);
+}
+
+qint64 sourceSize()
+{
+    qint64 total = 0;
+    for (const QString& f : listFiles(sourceDir()))
+        total += QFileInfo(f).size();
+    return total;
+}
+
+bool appRunning(const QString& dir)
+{
+    const QString exe = dir + "/" + kExe;
+    if (!QFile::exists(exe))
+        return false;
+#ifdef Q_OS_WIN
+    // A running program's file can't be renamed on Windows.
+    const QString tmp = exe + ".check";
+    if (!QFile::rename(exe, tmp))
+        return true;
+    QFile::rename(tmp, exe);
+#endif
+    return false;
+}
+
+bool writable(const QString& dir)
+{
+    QString d = dir;
+    while (!QFileInfo::exists(d)) {
+        const QString up = QFileInfo(d).absolutePath();
+        if (up == d)
+            return false;
+        d = up;
+    }
+    QFile probe(d + "/.pep-setup-" + QUuid::createUuid().toString(QUuid::Id128));
+    if (!probe.open(QIODevice::WriteOnly))
+        return false;
+    probe.close();
+    probe.remove();
+    return true;
+}
+
+int savedSetting(const QString& key)
+{
+    QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
+    return s.contains(key) ? s.value(key).toInt() : -1;
+}
+
+// ---- install
+
+InstallJob::InstallJob(const Options& o, QObject* parent)
+    : QObject(parent)
+    , m_o(o)
+{
+    m_o.dir = cleanDir(o.dir);
+}
+
+void InstallJob::copyFiles()
+{
+    const QString src = sourceDir();
+    const QStringList files = listFiles(src);
+    qint64 total = 0, done = 0;
+    for (const QString& f : files)
+        total += QFileInfo(f).size();
+    if (!QDir().mkpath(m_o.dir)) {
+        m_error = "The folder " + QDir::toNativeSeparators(m_o.dir) + " couldn't be created.";
+        emit copied(false);
+        return;
+    }
+    if (src == m_o.dir) {
+        emit progress(100, "");
+        emit copied(true);
+        return;
+    }
+    int lastPct = -1;
+    QStringList installed;
+    for (const QString& f : files) {
+        const QString rel = f.mid(src.size() + 1);
+        installed << rel;
+        const QString dst = m_o.dir + "/" + rel;
+        QDir().mkpath(QFileInfo(dst).absolutePath());
+        // Replace: remove the old copy first (QFile::copy doesn't overwrite).
+        if (QFile::exists(dst) && !QFile::remove(dst)) {
+            // A file in use: move it aside so the new one can go in.
+            const QString aside = dst + ".old-" + QUuid::createUuid().toString(QUuid::Id128).left(8);
+            if (!QFile::rename(dst, aside)) {
+                m_error = "Couldn't replace " + QDir::toNativeSeparators(dst) + ". Is PhotoEditorPlus still open?";
+                emit copied(false);
+                return;
+            }
+        }
+        if (!QFile::copy(f, dst)) {
+            m_error = "Couldn't copy " + rel + " to " + QDir::toNativeSeparators(m_o.dir) + ". Is the disk full?";
+            emit copied(false);
+            return;
+        }
+        done += QFileInfo(f).size();
+        const int pct = total > 0 ? int(done * 95 / total) : 95;
+        if (pct != lastPct) {
+            lastPct = pct;
+            emit progress(pct, rel);
+        }
+    }
+    // The list of installed files: uninstalling removes exactly these, nothing else in the folder.
+    installed << "version.txt" << "install-files.txt";
+    installed.removeDuplicates();
+    QFile list(m_o.dir + "/install-files.txt");
+    if (list.open(QIODevice::WriteOnly))
+        list.write(installed.join('\n').toUtf8());
+    emit copied(true);
+}
+
+bool InstallJob::finish(QString* error)
+{
+    const QString exe = m_o.dir + "/" + kExe;
+    emit progress(96, "Shortcuts");
+    makeShortcut(shortcutPath(false), exe, m_o.dir);
+    if (m_o.desktopShortcut)
+        makeShortcut(shortcutPath(true), exe, m_o.dir);
+    else
+        QFile::remove(shortcutPath(true));
+
+    emit progress(97, "Windows entries");
+    QFile ver(m_o.dir + "/version.txt");
+    if (ver.open(QIODevice::WriteOnly))
+        ver.write(setupVersion().toUtf8());
+#ifdef Q_OS_WIN
+    {
+        QSettings u(kUninstallKey, QSettings::NativeFormat);
+        u.setValue("DisplayName", "PhotoEditorPlus");
+        u.setValue("DisplayVersion", setupVersion());
+        u.setValue("Publisher", "PhotoEditorPlus");
+        u.setValue("DisplayIcon", QDir::toNativeSeparators(exe));
+        u.setValue("InstallLocation", QDir::toNativeSeparators(m_o.dir));
+        u.setValue("UninstallString", "\"" + QDir::toNativeSeparators(m_o.dir + "/PEPSetup.exe") + "\" --uninstall");
+        u.setValue("EstimatedSize", int(sourceSize() / 1024));
+        u.setValue("NoModify", 1);
+        u.setValue("NoRepair", 1);
+    }
+    // The previous installer's entry and uninstaller are replaced by ours.
+    {
+        QSettings old(QString("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%1").arg(kOldKeyName),
+                      QSettings::NativeFormat);
+        if (old.contains("DisplayName")) {
+            old.remove("");
+            for (const QString& f : QDir(m_o.dir).entryList({"unins*.exe", "unins*.dat", "unins*.msg"}, QDir::Files))
+                QFile::remove(m_o.dir + "/" + f);
+        }
+    }
+    {
+        QSettings cls("HKEY_CURRENT_USER\\Software\\Classes", QSettings::NativeFormat);
+        if (m_o.openWith) {
+            cls.setValue("Applications/PhotoEditorPlus.exe/shell/open/command/.",
+                         "\"" + QDir::toNativeSeparators(exe) + "\" \"%1\"");
+            cls.setValue("Applications/PhotoEditorPlus.exe/FriendlyAppName", "PhotoEditorPlus");
+            for (const QString& t : kTypes) {
+                cls.setValue("Applications/PhotoEditorPlus.exe/SupportedTypes/" + t, "");
+                cls.setValue(t + "/OpenWithList/PhotoEditorPlus.exe/.", "");
+            }
+        }
+    }
+    notifyShell();
+#endif
+
+    emit progress(98, "Settings");
+    if (m_o.writeSettings) {
+        QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
+        s.setValue("prefs/gpuApi", m_o.graphics);
+        s.setValue("prefs/memoryPercent", m_o.memoryPercent);
+        s.setValue("setup/aiTier", m_o.aiTier);
+        s.setValue("setup/uiStyle", m_o.uiStyle);
+        // A new graphics choice starts fresh (forget earlier failures).
+        s.remove("gpu/bad");
+        s.remove("gpu/starting");
+        s.sync();
+        if (s.status() != QSettings::NoError && error) {
+            *error = "Settings couldn't be saved.";
+            return false;
+        }
+    }
+    // Files that were in use during an update are cleaned up now when possible.
+    for (const QString& f : listFiles(m_o.dir))
+        if (f.contains(".old-"))
+            QFile::remove(f);
+    emit progress(100, "Done");
+    return true;
+}
+
+// ---- uninstall
+
+UninstallJob::UninstallJob(const QString& dir, bool removeSettings, QObject* parent)
+    : QObject(parent)
+    , m_dir(cleanDir(dir))
+    , m_removeSettings(removeSettings)
+{
+}
+
+void UninstallJob::run()
+{
+    if (m_dir.isEmpty() || !QFile::exists(m_dir + "/" + kExe)) {
+        emit done(false, "PhotoEditorPlus wasn't found in " + QDir::toNativeSeparators(m_dir) + ".");
+        return;
+    }
+    // Only the files the installer put there (install-files.txt). Copies made by the previous
+    // installer have no list: then only the program's own files and folders are removed.
+    QStringList files;
+    QFile list(m_dir + "/install-files.txt");
+    if (list.open(QIODevice::ReadOnly)) {
+        for (const QString& rel : QString::fromUtf8(list.readAll()).split('\n', Qt::SkipEmptyParts))
+            if (!rel.contains("..") && !QDir::isAbsolutePath(rel))
+                files << m_dir + "/" + rel.trimmed();
+        list.close();
+    } else {
+        for (const QString& f : listFiles(m_dir)) {
+            const QString rel = f.mid(m_dir.size() + 1);
+            const QString name = QFileInfo(f).fileName();
+            const bool program = rel.contains('/') ? !rel.startsWith("Plug-ins/") : (name.endsWith(".exe", Qt::CaseInsensitive) ||
+                                 name.endsWith(".dll", Qt::CaseInsensitive) || name.startsWith("unins") || name == "version.txt");
+            if (program)
+                files << f;
+        }
+    }
+    int n = 0;
+    bool allGone = true;
+    for (const QString& f : files) {
+        if (QFile::exists(f) && !QFile::remove(f))
+            allGone = false;
+        if (++n % 20 == 0)
+            emit progress(int(n * 90LL / std::max<qsizetype>(1, files.size())), f.mid(m_dir.size() + 1));
+    }
+    // Remove folders that are now empty (deepest first), and the install folder if empty.
+    QStringList dirs;
+    QDirIterator it(m_dir, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext())
+        dirs << it.next();
+    std::sort(dirs.begin(), dirs.end(), [](const QString& a, const QString& b) { return a.size() > b.size(); });
+    for (const QString& d : dirs)
+        QDir().rmdir(d);
+    QDir().rmdir(m_dir);
+    emit progress(92, "Shortcuts");
+    QFile::remove(shortcutPath(false));
+    QFile::remove(shortcutPath(true));
+    emit progress(95, "Windows entries");
+#ifdef Q_OS_WIN
+    {
+        QSettings u(kUninstallKey, QSettings::NativeFormat);
+        u.remove("");
+    }
+    {
+        QSettings cls("HKEY_CURRENT_USER\\Software\\Classes", QSettings::NativeFormat);
+        cls.remove("Applications/PhotoEditorPlus.exe");
+        for (const QString& t : kTypes)
+            cls.remove(t + "/OpenWithList/PhotoEditorPlus.exe");
+    }
+    notifyShell();
+#endif
+    if (m_removeSettings) {
+        emit progress(97, "Settings");
+        QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
+        s.clear();
+        // Presets, crash reports and recovery files.
+        // (This program uses the app's organisation and name, so these are the app's own folders.)
+        for (auto loc : {QStandardPaths::AppDataLocation, QStandardPaths::AppLocalDataLocation}) {
+            const QString base = QStandardPaths::writableLocation(loc);
+            if (base.endsWith("PhotoEditorPlus/PhotoEditorPlus"))
+                QDir(base).removeRecursively();
+        }
+    }
+    emit progress(100, "Done");
+    emit done(true, allGone ? QString() : QString("A few files were in use and stay until the next restart."));
+}
+
+bool relaunchForUninstall(const QString& installDir)
+{
+    const QString tmp = QDir::tempPath() + "/PEPUninstall-" + QUuid::createUuid().toString(QUuid::Id128).left(8);
+    if (!QDir().mkpath(tmp + "/platforms"))
+        return false;
+    const QString here = QCoreApplication::applicationDirPath();
+    QStringList need = {QFileInfo(QCoreApplication::applicationFilePath()).fileName()};
+    for (const QString& f : QDir(here).entryList({"Qt6Core*.dll", "Qt6Gui*.dll", "Qt6Widgets*.dll", "Qt6Svg*.dll",
+                                                   "msvcp140*.dll", "vcruntime140*.dll", "concrt140.dll"},
+                                                  QDir::Files))
+        need << f;
+    for (const QString& f : need)
+        if (!QFile::copy(here + "/" + f, tmp + "/" + f) && !QFile::exists(tmp + "/" + f))
+            return false;
+    for (const QString& f : QDir(here + "/platforms").entryList({"qwindows*.dll", "*.so"}, QDir::Files))
+        QFile::copy(here + "/platforms/" + f, tmp + "/platforms/" + f);
+    if (QDir(here + "/styles").exists()) {
+        QDir().mkpath(tmp + "/styles");
+        for (const QString& f : QDir(here + "/styles").entryList(QDir::Files))
+            QFile::copy(here + "/styles/" + f, tmp + "/styles/" + f);
+    }
+    return QProcess::startDetached(tmp + "/" + need.first(), {"--uninstall-from", installDir, "--temp-copy"}, tmp);
+}
+
+void scheduleSelfCleanup()
+{
+#ifdef Q_OS_WIN
+    const QString dir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
+    if (!dir.contains("PEPUninstall-"))
+        return;
+    QProcess p;
+    p.setProgram("cmd.exe");
+    p.setNativeArguments(QString("/c timeout /t 3 /nobreak > nul & rmdir /s /q \"%1\"").arg(dir));
+    p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* a) { a->flags |= CREATE_NO_WINDOW; });
+    p.startDetached();
+#endif
+}
+
+} // namespace Setup

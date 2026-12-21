@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/setup">
+        <file alias="app.png">../resources/icons/app.png</file>
+    </qresource>
+</RCC>

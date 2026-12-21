@@ -80,6 +80,22 @@ if(WIN32)
     endif()
 endif()
 
+# The installer (setup, update, uninstall): its own small program using only Qt Widgets.
+add_executable(PEPSetup WIN32 setup/SetupMain.cpp setup/SetupWindow.cpp setup/Installer.cpp setup/SystemCheck.cpp
+               setup/setup.qrc ${PLATFORM_RESOURCES})
+target_link_libraries(PEPSetup PRIVATE Qt6::Widgets)
+target_compile_definitions(PEPSetup PRIVATE APP_VERSION="${PROJECT_VERSION}")
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.6 AND TARGET Qt6::GuiPrivate)
+    target_link_libraries(PEPSetup PRIVATE Qt6::GuiPrivate)
+    target_compile_definitions(PEPSetup PRIVATE PEP_HAVE_RHI=1)
+endif()
+if(WIN32)
+    target_link_libraries(PEPSetup PRIVATE dxgi ole32 shell32 uuid)
+endif()
+if(MSVC)
+    target_compile_options(PEPSetup PRIVATE /W4 /permissive- /utf-8)
+endif()
+
 # Graphics-card checks (GPU results against the processor), also run by CI with software rendering.
 option(PEP_BUILD_GPUCHECK "Build the gpucheck tool" OFF)
 if(PEP_BUILD_TOOLS OR PEP_BUILD_GPUCHECK)

@@ -1,0 +1,259 @@
+#include "SystemCheck.h"
+
+#include <QFile>
+#include <QGuiApplication>
+#include <QOperatingSystemVersion>
+#include <QSettings>
+#include <QStorageInfo>
+#include <QSysInfo>
+#include <QThread>
+
+#ifdef PEP_HAVE_RHI
+#include <QOffscreenSurface>
+#include <rhi/qrhi.h>
+#if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
+#define PEP_VULKAN 1
+#include <QVulkanInstance>
+#endif
+#endif
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <dxgi.h>
+#include <windows.h>
+#endif
+
+#include <memory>
+
+namespace Setup {
+
+namespace {
+
+#ifdef PEP_HAVE_RHI
+// Tries to start a graphics system; returns the card name it reports ("" when it can't start).
+QString probe(QRhi::Implementation impl)
+{
+    std::unique_ptr<QRhi> rhi;
+    switch (impl) {
+#ifdef Q_OS_WIN
+    case QRhi::D3D11: {
+        QRhiD3D11InitParams p;
+        rhi.reset(QRhi::create(QRhi::D3D11, &p));
+        break;
+    }
+    case QRhi::D3D12: {
+        QRhiD3D12InitParams p;
+        rhi.reset(QRhi::create(QRhi::D3D12, &p));
+        break;
+    }
+#endif
+#ifdef PEP_VULKAN
+    case QRhi::Vulkan: {
+        static QVulkanInstance inst;
+        static bool tried = false;
+        if (!tried) {
+            tried = true;
+            inst.setApiVersion(QVersionNumber(1, 1));
+            inst.create();
+        }
+        if (!inst.isValid())
+            return {};
+        QRhiVulkanInitParams p;
+        p.inst = &inst;
+        rhi.reset(QRhi::create(QRhi::Vulkan, &p));
+        break;
+    }
+#endif
+    case QRhi::OpenGLES2: {
+        static QOffscreenSurface* surface = nullptr;
+        if (!surface)
+            surface = QRhiGles2InitParams::newFallbackSurface();
+        QRhiGles2InitParams p;
+        p.fallbackSurface = surface;
+        rhi.reset(QRhi::create(QRhi::OpenGLES2, &p));
+        break;
+    }
+    default:
+        break;
+    }
+    if (!rhi)
+        return {};
+    const QString name = QString::fromUtf8(rhi->driverInfo().deviceName);
+    return name.isEmpty() ? QStringLiteral("graphics card") : name;
+}
+#endif
+
+QString cpuName()
+{
+#ifdef Q_OS_WIN
+    QSettings reg("HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", QSettings::NativeFormat);
+    const QString n = reg.value("ProcessorNameString").toString().simplified();
+    if (!n.isEmpty())
+        return n;
+#else
+    QFile f("/proc/cpuinfo");
+    if (f.open(QIODevice::ReadOnly))
+        for (const QByteArray& line : f.readAll().split('\n'))
+            if (line.startsWith("model name"))
+                return QString::fromUtf8(line.mid(line.indexOf(':') + 1)).simplified();
+#endif
+    return QSysInfo::currentCpuArchitecture();
+}
+
+qint64 ramMB()
+{
+#ifdef Q_OS_WIN
+    MEMORYSTATUSEX st;
+    st.dwLength = sizeof(st);
+    if (GlobalMemoryStatusEx(&st))
+        return qint64(st.ullTotalPhys / (1024 * 1024));
+#else
+    QFile f("/proc/meminfo");
+    if (f.open(QIODevice::ReadOnly)) {
+        const QList<QByteArray> parts = f.readLine().simplified().split(' ');
+        if (parts.size() >= 2)
+            return parts[1].toLongLong() / 1024;
+    }
+#endif
+    return 0;
+}
+
+#ifdef Q_OS_WIN
+// The graphics card with the most memory of its own (DXGI); software adapters only if nothing else.
+void dxgiBest(QString& name, qint64& vramMB, bool& software)
+{
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))))
+        return;
+    IDXGIAdapter1* adapter = nullptr;
+    SIZE_T best = 0;
+    bool found = false;
+    for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+        DXGI_ADAPTER_DESC1 d;
+        if (SUCCEEDED(adapter->GetDesc1(&d))) {
+            const bool sw = (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+            if (!found || (!sw && (software || d.DedicatedVideoMemory > best))) {
+                found = true;
+                software = sw;
+                best = d.DedicatedVideoMemory;
+                name = QString::fromWCharArray(d.Description).simplified();
+            }
+        }
+        adapter->Release();
+    }
+    factory->Release();
+    vramMB = qint64(best / (1024 * 1024));
+}
+#endif
+
+} // namespace
+
+SystemInfo check()
+{
+    SystemInfo s;
+    const QOperatingSystemVersion v = QOperatingSystemVersion::current();
+#ifdef Q_OS_WIN
+    const int build = v.microVersion();
+    s.os = QString("%1 (build %2)").arg(build >= 22000 ? "Windows 11" : "Windows 10").arg(build);
+    s.osOk = build >= 17763 && QSysInfo::currentCpuArchitecture() == "x86_64";
+#else
+    s.os = QSysInfo::prettyProductName() + " (test system)";
+    Q_UNUSED(v);
+#endif
+    s.cpu = cpuName();
+    s.threads = QThread::idealThreadCount();
+    s.ramMB = ramMB();
+#ifdef Q_OS_WIN
+    dxgiBest(s.gpu, s.vramMB, s.softwareGpu);
+#endif
+#ifdef PEP_HAVE_RHI
+#ifdef Q_OS_WIN
+    s.d3d11 = !probe(QRhi::D3D11).isEmpty();
+    s.d3d12 = !probe(QRhi::D3D12).isEmpty();
+#endif
+#ifdef PEP_VULKAN
+    const QString vk = probe(QRhi::Vulkan);
+    s.vulkan = !vk.isEmpty();
+#endif
+    const QString gl = probe(QRhi::OpenGLES2);
+    s.opengl = !gl.isEmpty();
+    if (s.gpu.isEmpty()) {
+#ifdef PEP_VULKAN
+        s.gpu = vk.isEmpty() ? gl : vk;
+#else
+        s.gpu = gl;
+#endif
+        s.softwareGpu = s.gpu.contains("llvmpipe", Qt::CaseInsensitive) || s.gpu.contains("Basic Render", Qt::CaseInsensitive);
+    }
+#endif
+    if (s.gpu.contains("Basic Render", Qt::CaseInsensitive))
+        s.softwareGpu = true;
+    if (s.gpu.isEmpty())
+        s.gpu = QStringLiteral("not found");
+    return s;
+}
+
+qint64 diskFreeMB(const QString& folder)
+{
+    QString f = folder;
+    // The folder may not exist yet: use the nearest existing parent.
+    while (!f.isEmpty() && !QFile::exists(f)) {
+        const int cut = f.lastIndexOf('/', f.size() - 2);
+        if (cut <= 0)
+            break;
+        f = f.left(cut);
+    }
+    QStorageInfo st(f);
+    return st.isValid() ? st.bytesAvailable() / (1024 * 1024) : -1;
+}
+
+int recommendedGraphics(const SystemInfo& s)
+{
+    if (s.softwareGpu || !(s.d3d11 || s.d3d12 || s.vulkan || s.opengl))
+        return 5; // Off: no real graphics card
+    return 0;     // Automatic (DirectX 11 first on Windows, then the others)
+}
+
+QString graphicsReason(const SystemInfo& s)
+{
+    if (recommendedGraphics(s) == 5)
+        return QStringLiteral("No graphics card that can help was found, so the processor does all the work.");
+    QStringList apis;
+    if (s.d3d11) apis << "DirectX 11";
+    if (s.d3d12) apis << "DirectX 12";
+    if (s.vulkan) apis << "Vulkan";
+    if (s.opengl) apis << "OpenGL";
+    return QString("Your graphics card works with %1. Automatic picks the best one and falls back by itself.")
+        .arg(apis.join(", "));
+}
+
+int recommendedMemoryPercent(const SystemInfo& s)
+{
+    if (s.ramMB > 0 && s.ramMB <= 8 * 1024)
+        return 60; // leave room for Windows on smaller PCs
+    return 70;
+}
+
+const QList<AiTier>& aiTiers()
+{
+    static const QList<AiTier> t = {
+        {"Basic", "Select Subject, Object Selection, Select Sky", "8 GB memory (runs on the processor)", 0, 8 * 1024, false},
+        {"Standard", "Basic tools plus Remove Tool and AI Upscale", "Graphics card with 4 GB of its own memory", 4 * 1024, 8 * 1024, true},
+        {"Advanced", "Standard tools plus Generative Fill", "Graphics card with 8 GB, 16 GB memory", 8 * 1024, 16 * 1024, true},
+        {"Maximum", "Everything, with the largest and best models", "Graphics card with 12 GB, 32 GB memory", 12 * 1024, 32 * 1024, true},
+    };
+    return t;
+}
+
+bool tierFits(const SystemInfo& s, const AiTier& t)
+{
+    if (s.ramMB < t.minRamMB)
+        return false;
+    if (t.needsGpu && (s.softwareGpu || s.vramMB < t.minVramMB))
+        return false;
+    return true;
+}
+
+} // namespace Setup

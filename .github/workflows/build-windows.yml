@@ -79,6 +79,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           Copy-Item build\PhotoEditorPlus.exe $out
           Copy-Item build\pep8bf.exe $out
+          Copy-Item build\PEPSetup.exe $out
+          Set-Content -Path "$out\version.txt" -Value $env:APP_VERSION -NoNewline
           New-Item -ItemType Directory -Force -Path "$out\Plug-ins" | Out-Null
           Copy-Item -Recurse codecs "$out\codecs"
           windeployqt --release --no-translations --no-compiler-runtime "$out\PhotoEditorPlus.exe"
@@ -117,6 +119,9 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=$env:APP_VERSION installer\SetupBootstrap.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # The classic installer stays available as a fallback for now.
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=$env:APP_VERSION installer\PhotoEditorPlus.iss
 
       - name: Portable zip
@@ -143,7 +148,8 @@ jobs:
           name: PhotoEditorPlus ${{ env.APP_VERSION }}
           body: |
             Automatic build from commit ${{ github.sha }}.
-            Download **PhotoEditorPlus-Setup-${{ env.APP_VERSION }}.exe** to install, or the Portable zip to run without installing.
+            Download **PhotoEditorPlus-Setup-${{ env.APP_VERSION }}.exe** to install or update, or the Portable zip to run without installing.
+            PhotoEditorPlus-Setup-Classic is the previous installer, kept as a fallback.
           files: |
             dist/PhotoEditorPlus-Setup-*.exe
             dist/PhotoEditorPlus-Portable-*.zip

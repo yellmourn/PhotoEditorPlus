@@ -1,0 +1,89 @@
+#pragma once
+
+// The installer's work: copying the program, shortcuts, the Windows "Installed apps" entry,
+// "Open with" entries, first settings, and removing all of it again (uninstall).
+
+#include <QObject>
+#include <QString>
+#include <QStringList>
+
+namespace Setup {
+
+// An installed copy found on this PC (ours or one from the older installer).
+struct Existing {
+    bool found = false;
+    QString dir, version;
+    bool oldInstaller = false; // installed by the previous (classic) installer
+};
+Existing findExisting();
+
+QString defaultInstallDir();
+// The version this setup installs (from version.txt beside it, or the build number).
+QString setupVersion();
+// Folder the program files come from (beside this setup program).
+QString sourceDir();
+// Bytes the program needs.
+qint64 sourceSize();
+// True when PhotoEditorPlus.exe in `dir` is running (its file can't be renamed).
+bool appRunning(const QString& dir);
+// True when the folder can be written without administrator rights.
+bool writable(const QString& dir);
+
+struct Options {
+    QString dir;
+    bool desktopShortcut = true;
+    bool openWith = true;
+    // Settings for the app (written only when `writeSettings`).
+    bool writeSettings = true;
+    int graphics = 0;
+    int memoryPercent = 70;
+    int aiTier = 0;   // remembered for the Offline AI update
+    int uiStyle = 0;  // remembered for the UI styles update
+};
+
+// Settings already saved by the app (to prefill the choices when updating); -1 when missing.
+int savedSetting(const QString& key);
+
+class InstallJob : public QObject
+{
+    Q_OBJECT
+public:
+    explicit InstallJob(const Options& o, QObject* parent = nullptr);
+    // Runs in a worker thread: copies the files.
+    void copyFiles();
+    // Runs on the main thread after copyFiles(): shortcuts, registry, settings.
+    bool finish(QString* error);
+    QString error() const { return m_error; }
+
+signals:
+    void progress(int percent, const QString& what);
+    void copied(bool ok);
+
+private:
+    Options m_o;
+    QString m_error;
+};
+
+class UninstallJob : public QObject
+{
+    Q_OBJECT
+public:
+    UninstallJob(const QString& dir, bool removeSettings, QObject* parent = nullptr);
+    void run(); // worker thread
+signals:
+    void progress(int percent, const QString& what);
+    void done(bool ok, const QString& error);
+
+private:
+    QString m_dir;
+    bool m_removeSettings;
+};
+
+// Uninstall from a program inside the install folder: copies this setup program and the
+// files it needs to a temporary folder and starts it from there (a running program can't
+// delete its own folder). Returns false when that failed.
+bool relaunchForUninstall(const QString& installDir);
+// After an uninstall run from the temporary folder: deletes that folder once this program exits.
+void scheduleSelfCleanup();
+
+} // namespace Setup

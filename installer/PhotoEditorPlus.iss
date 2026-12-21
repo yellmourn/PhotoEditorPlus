@@ -1,4 +1,4 @@
-; Inno Setup script for the PhotoEditorPlus Windows installer.
+; The classic (Inno Setup) installer, kept as a fallback beside the new setup (SetupBootstrap.iss).
 ; Built automatically by .github/workflows/build-windows.yml
 
 #ifndef AppVersion
@@ -23,7 +23,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\dist
-OutputBaseFilename=PhotoEditorPlus-Setup-{#AppVersion}
+OutputBaseFilename=PhotoEditorPlus-Setup-Classic-{#AppVersion}
 SetupIconFile=..\resources\app.ico
 UninstallDisplayIcon={app}\PhotoEditorPlus.exe
 Compression=lzma2/max
