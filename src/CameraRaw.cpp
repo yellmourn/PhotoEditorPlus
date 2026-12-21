@@ -1,11 +1,15 @@
 #include "CameraRaw.h"
 
+#include "LensProfiles.h"
 #include "RawMath.h"
 #include "gpu/GpuCompute.h"
 
+#include <QJsonArray>
+#include <QPainter>
 #include <QtConcurrent>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numeric>
 #include <vector>
@@ -200,6 +204,251 @@ void hueTint(double hueDeg, float& r, float& g, float& b)
 }
 
 
+// ---- Masks (local adjustments). Geometry is stored in fractions of the document size, so the same
+// settings work on previews and on the full picture.
+struct MaskComp {
+    enum Type { Linear, Radial, Brush, Luminance, Color } type = Linear;
+    enum Op { Add, Subtract, Intersect } op = Add;
+    bool invert = false;
+    double x0 = 0, y0 = 0, x1 = 0, y1 = 0;            // linear: full effect at 0, none at 1 (document px)
+    double cx = 0, cy = 0, rx = 1, ry = 1, angle = 0, feather = 0.5; // radial (document px)
+    float lo = 0, hi = 1, smooth = 0.1f;                // luminance
+    std::vector<std::array<float, 3>> samples;          // colour range (a, b, L)
+    float tol = 0.2f;
+    std::vector<float> plane;                           // brush, rasterised at the buffer size
+};
+
+struct LocalAdj {
+    float temp = 0, tint = 0, exposure = 0, texture = 0, clarity = 0, dehaze = 0, saturation = 0, sharpness = 0;
+    float colorR = 0, colorG = 0, colorB = 0, colorSat = 0;
+    RawMath::Tone tone;
+    bool needsLocal() const { return texture != 0 || clarity != 0 || dehaze != 0; }
+};
+
+struct LocalMask {
+    std::vector<MaskComp> comps;
+    LocalAdj adj;
+    float amount = 1;
+};
+
+std::array<float, 3> colorKey(float r, float g, float b)
+{
+    return {r - g, 0.5f * (r + g) - b, RawMath::lum(r, g, b)};
+}
+
+float smooth01(float t)
+{
+    t = std::clamp(t, 0.f, 1.f);
+    return t * t * (3 - 2 * t);
+}
+
+// Paints one brush component's strokes into a plane of the buffer's size.
+void rasterBrush(MaskComp& c, const QJsonArray& strokes, int W, int H, double scale, QPoint offset, QSize doc)
+{
+    c.plane.assign(size_t(W) * H, 0.f);
+    for (const QJsonValue& sv : strokes) {
+        const QJsonObject st = sv.toObject();
+        const QJsonArray pts = st.value("pts").toArray();
+        const double size = std::max(0.5, st.value("size").toDouble(0.05) * doc.width() * scale);
+        const double rad = size / 2, inner = rad * (1 - std::clamp(st.value("feather").toDouble(50) / 100.0, 0.0, 1.0));
+        const float flow = float(std::clamp(st.value("flow").toDouble(100) / 100.0, 0.01, 1.0));
+        const bool erase = st.value("erase").toBool();
+        std::vector<QPointF> path;
+        for (int i = 0; i + 1 < pts.size(); i += 2)
+            path.push_back(QPointF((pts[i].toDouble() * doc.width() - offset.x()) * scale,
+                                   (pts[i + 1].toDouble() * doc.height() - offset.y()) * scale));
+        std::vector<QPointF> dabs;
+        const double step = std::max(0.5, size * 0.12);
+        for (size_t i = 0; i < path.size(); ++i) {
+            if (i == 0) {
+                dabs.push_back(path[0]);
+                continue;
+            }
+            const QPointF a = path[i - 1], b = path[i];
+            const double len = std::hypot(b.x() - a.x(), b.y() - a.y());
+            const int n = std::max(1, int(len / step));
+            for (int k = 1; k <= n; ++k)
+                dabs.push_back(a + (b - a) * (double(k) / n));
+        }
+        for (const QPointF& d : dabs) {
+            const int x0 = std::max(0, int(d.x() - rad - 1)), x1 = std::min(W - 1, int(d.x() + rad + 1));
+            const int y0 = std::max(0, int(d.y() - rad - 1)), y1 = std::min(H - 1, int(d.y() + rad + 1));
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    const double dist = std::hypot(x + 0.5 - d.x(), y + 0.5 - d.y());
+                    if (dist >= rad)
+                        continue;
+                    const float f = dist <= inner ? 1.f : smooth01(float((rad - dist) / std::max(1e-6, rad - inner)));
+                    const float a = f * flow;
+                    float& v = c.plane[size_t(y) * W + x];
+                    v = erase ? v * (1 - a) : v + a * (1 - v);
+                }
+        }
+    }
+}
+
+std::vector<LocalMask> parseMasks(const QJsonObject& p, int W, int H, double scale, QPoint offset, QSize doc)
+{
+    std::vector<LocalMask> out;
+    const double dw = doc.width(), dh = doc.height();
+    for (const QJsonValue& mv : p.value("masks").toArray()) {
+        const QJsonObject m = mv.toObject();
+        if (m.value("hidden").toBool())
+            continue;
+        LocalMask lm;
+        lm.amount = float(m.value("amount").toDouble(100) / 100.0);
+        const QJsonObject a = m.value("adj").toObject();
+        auto v = [&a](const char* k) { return float(a.value(k).toDouble() / 100.0); };
+        lm.adj.temp = v("temp");
+        lm.adj.tint = v("tint");
+        lm.adj.exposure = float(a.value("exposure").toDouble());
+        lm.adj.tone.contrast = v("contrast");
+        lm.adj.tone.highlights = v("highlights");
+        lm.adj.tone.shadows = v("shadows");
+        lm.adj.tone.whites = v("whites");
+        lm.adj.tone.blacks = v("blacks");
+        lm.adj.texture = v("texture");
+        lm.adj.clarity = v("clarity");
+        lm.adj.dehaze = v("dehaze");
+        lm.adj.saturation = v("saturation");
+        lm.adj.sharpness = v("sharpness");
+        lm.adj.colorSat = v("colorSat");
+        hueTint(a.value("colorHue").toDouble(), lm.adj.colorR, lm.adj.colorG, lm.adj.colorB);
+        for (const QJsonValue& cv : m.value("components").toArray()) {
+            const QJsonObject c = cv.toObject();
+            MaskComp mc;
+            const QString type = c.value("type").toString();
+            const QString op = c.value("op").toString();
+            mc.op = op == "subtract" ? MaskComp::Subtract : op == "intersect" ? MaskComp::Intersect : MaskComp::Add;
+            mc.invert = c.value("invert").toBool();
+            if (type == "linear") {
+                mc.type = MaskComp::Linear;
+                mc.x0 = c.value("x0").toDouble() * dw;
+                mc.y0 = c.value("y0").toDouble() * dh;
+                mc.x1 = c.value("x1").toDouble() * dw;
+                mc.y1 = c.value("y1").toDouble() * dh;
+            } else if (type == "radial") {
+                mc.type = MaskComp::Radial;
+                mc.cx = c.value("cx").toDouble(0.5) * dw;
+                mc.cy = c.value("cy").toDouble(0.5) * dh;
+                mc.rx = std::max(1.0, c.value("rx").toDouble(0.25) * dw);
+                mc.ry = std::max(1.0, c.value("ry").toDouble(0.25) * dh);
+                mc.angle = c.value("angle").toDouble() * kPi / 180.0;
+                mc.feather = std::clamp(c.value("feather").toDouble(50) / 100.0, 0.0, 1.0);
+            } else if (type == "brush") {
+                mc.type = MaskComp::Brush;
+                rasterBrush(mc, c.value("strokes").toArray(), W, H, scale, offset, doc);
+            } else if (type == "luminance") {
+                mc.type = MaskComp::Luminance;
+                mc.lo = float(c.value("lo").toDouble(50) / 100.0);
+                mc.hi = float(c.value("hi").toDouble(100) / 100.0);
+                mc.smooth = float(std::max(0.005, c.value("smooth").toDouble(10) / 100.0));
+            } else if (type == "color") {
+                mc.type = MaskComp::Color;
+                for (const QJsonValue& sv : c.value("samples").toArray()) {
+                    const QJsonArray s3 = sv.toArray();
+                    mc.samples.push_back(colorKey(float(s3.at(0).toDouble()), float(s3.at(1).toDouble()), float(s3.at(2).toDouble())));
+                }
+                mc.tol = float(0.03 + c.value("amount").toDouble(50) / 100.0 * 0.35);
+            } else {
+                continue;
+            }
+            lm.comps.push_back(std::move(mc));
+        }
+        if (!lm.comps.empty())
+            out.push_back(std::move(lm));
+    }
+    return out;
+}
+
+// Weight of one component for buffer pixel i at document point (X, Y) with colour (r, g, b).
+float compWeight(const MaskComp& c, size_t i, double X, double Y, float r, float g, float b)
+{
+    float w = 0;
+    switch (c.type) {
+    case MaskComp::Linear: {
+        const double dx = c.x1 - c.x0, dy = c.y1 - c.y0, len2 = dx * dx + dy * dy;
+        const double t = len2 > 0 ? ((X - c.x0) * dx + (Y - c.y0) * dy) / len2 : 0;
+        w = 1 - smooth01(float(t));
+        break;
+    }
+    case MaskComp::Radial: {
+        const double ca = std::cos(c.angle), sa = std::sin(c.angle);
+        const double u = (X - c.cx) * ca + (Y - c.cy) * sa, v = -(X - c.cx) * sa + (Y - c.cy) * ca;
+        const double d = std::sqrt((u / c.rx) * (u / c.rx) + (v / c.ry) * (v / c.ry));
+        const double inner = 1 - c.feather;
+        w = d <= inner ? 1.f : d >= 1 ? 0.f : smooth01(float((1 - d) / std::max(1e-6, 1 - inner)));
+        break;
+    }
+    case MaskComp::Brush:
+        w = i < c.plane.size() ? c.plane[i] : 0.f;
+        break;
+    case MaskComp::Luminance: {
+        const float L = std::clamp(RawMath::lum(r, g, b), 0.f, 1.f);
+        if (L >= c.lo && L <= c.hi)
+            w = 1;
+        else
+            w = 1 - smooth01((L < c.lo ? c.lo - L : L - c.hi) / c.smooth);
+        break;
+    }
+    case MaskComp::Color: {
+        const auto k = colorKey(r, g, b);
+        for (const auto& s : c.samples) {
+            const float d = std::sqrt((k[0] - s[0]) * (k[0] - s[0]) + (k[1] - s[1]) * (k[1] - s[1]) + 0.15f * (k[2] - s[2]) * (k[2] - s[2]));
+            w = std::max(w, 1 - smooth01((d - c.tol * 0.5f) / (c.tol * 0.5f)));
+        }
+        break;
+    }
+    }
+    return c.invert ? 1 - w : w;
+}
+
+float maskWeight(const LocalMask& m, size_t i, double X, double Y, float r, float g, float b)
+{
+    float w = 0;
+    bool first = true;
+    for (const MaskComp& c : m.comps) {
+        const float cw = compWeight(c, i, X, Y, r, g, b);
+        if (first) {
+            w = c.op == MaskComp::Subtract ? 0.f : cw;
+            first = false;
+            continue;
+        }
+        if (c.op == MaskComp::Add)
+            w = std::max(w, cw);
+        else if (c.op == MaskComp::Subtract)
+            w *= 1 - cw;
+        else
+            w *= cw;
+    }
+    return std::clamp(w * m.amount, 0.f, 1.f);
+}
+
+void applyLocal(const LocalAdj& a, float& r, float& g, float& b, float baseMinusBroad, float baseMinusFine)
+{
+    if (a.temp != 0 || a.tint != 0)
+        RawMath::whiteBalance(r, g, b, a.temp, a.tint);
+    if (a.exposure != 0)
+        RawMath::exposure(r, g, b, a.exposure);
+    if (a.clarity != 0)
+        RawMath::clarity(r, g, b, a.clarity, baseMinusBroad);
+    if (a.texture != 0) {
+        const float add = a.texture * 1.5f * baseMinusFine;
+        r += add; g += add; b += add;
+    }
+    if (a.dehaze != 0)
+        RawMath::dehaze(r, g, b, a.dehaze);
+    if (a.tone.active())
+        a.tone.apply(r, g, b);
+    if (a.saturation != 0)
+        RawMath::vibranceSaturation(r, g, b, 0.f, a.saturation);
+    if (a.colorSat != 0) {
+        const float k = 0.6f * a.colorSat;
+        r += a.colorR * k; g += a.colorG * k; b += a.colorB * k;
+    }
+}
+
+
 // ---- The same develop on the graphics card (8-bit pictures only). Each step matches the
 // processor code above it in develop(); gpucheck compares the two.
 struct GpuP {
@@ -236,6 +485,9 @@ void gpuCopyPlane(GpuCompute::Job& job, int from, int to, qint64 n)
 QImage developOnGpu(const QImage& src, const QJsonObject& p, double scale, QPoint offset, QSize docSize)
 {
     if (src.isNull() || src.depth() == 64)
+        return {};
+    // Lens profiles and masks are done by the processor only.
+    if (num(p, "lensProfile") != 0 || num(p, "removeCA") != 0 || !p.value("masks").toArray().isEmpty())
         return {};
     const int W = src.width(), H = src.height();
     const qint64 N = qint64(W) * H;
@@ -421,12 +673,15 @@ bool isIdentity(const QJsonObject& p)
 {
     for (auto it = p.begin(); it != p.end(); ++it) {
         if (it.key() == "seed" || it.key() == "wb" || it.key() == "sharpenRadius" || it.key() == "sharpenDetail"
-            || it.key() == "vignetteMidpoint" || it.key() == "grainSize" || it.key() == "gradeBlending")
+            || it.key() == "vignetteMidpoint" || it.key() == "grainSize" || it.key() == "gradeBlending"
+            || it.key().startsWith("lens") || it.key().startsWith("crop"))
             continue;
+        if (it.key() == "masks" && !it.value().toArray().isEmpty())
+            return false;
         if (it.value().isDouble() && it.value().toDouble() != 0)
             return false;
     }
-    return true;
+    return num(p, "lensProfile") == 0;
 }
 
 QImage develop(const QImage& src, const QJsonObject& p, double scale, QPoint offset, QSize docSize)
@@ -477,6 +732,59 @@ QImage develop(const QImage& src, const QJsonObject& p, double scale, QPoint off
         }
     }
 
+    // ---- Optics: lens profile corrections (vignetting, then distortion and colour fringes).
+    if (num(p, "lensProfile") != 0 || num(p, "removeCA") != 0) {
+        const int li = LensProfiles::lensIndex(p.value("lensModel").toString());
+        LensProfiles::Correction lc;
+        const bool prof = num(p, "lensProfile") != 0;
+        if (li >= 0 && lc.init(LensProfiles::lenses()[size_t(li)], num(p, "lensFocal"), num(p, "lensAperture"), num(p, "lensDistance"),
+                               num(p, "lensCrop"), docSize.width(), docSize.height(), prof ? num(p, "lensDistortionAmt", 100) / 100.0 : 0.0,
+                               prof ? num(p, "lensVignetteAmt", 100) / 100.0 : 0.0, num(p, "removeCA") != 0)) {
+            auto docX = [&](int x) { return (x + 0.5) / scale + offset.x(); };
+            auto docY = [&](int y) { return (y + 0.5) / scale + offset.y(); };
+            if (lc.vignetting()) {
+                rows(H, [&](int y) {
+                    for (int x = 0; x < W; ++x) {
+                        const size_t i = size_t(y) * W + x;
+                        const float g = std::pow(lc.vignetteGain(docX(x), docY(y)), 1.f / 2.2f);
+                        f.r[i] *= g;
+                        f.g[i] *= g;
+                        f.b[i] *= g;
+                    }
+                });
+            }
+            if (lc.geometry()) {
+                Buf o = f;
+                const double dw = docSize.width(), dh = docSize.height();
+                rows(H, [&](int y) {
+                    double src3[6];
+                    for (int x = 0; x < W; ++x) {
+                        const size_t i = size_t(y) * W + x;
+                        lc.source(docX(x), docY(y), src3);
+                        if (src3[2] < 0 || src3[3] < 0 || src3[2] > dw || src3[3] > dh) {
+                            o.a[i] = 0;
+                            continue;
+                        }
+                        auto sample = [&](const std::vector<float>& v, double X, double Y) {
+                            const double bx = std::clamp((X - offset.x()) * scale - 0.5, 0.0, double(W - 1));
+                            const double by = std::clamp((Y - offset.y()) * scale - 0.5, 0.0, double(H - 1));
+                            const int x0 = int(bx), y0 = int(by), x1 = std::min(x0 + 1, W - 1), y1 = std::min(y0 + 1, H - 1);
+                            const float tx = float(bx - x0), ty = float(by - y0);
+                            const float a = v[size_t(y0) * W + x0] * (1 - tx) + v[size_t(y0) * W + x1] * tx;
+                            const float b = v[size_t(y1) * W + x0] * (1 - tx) + v[size_t(y1) * W + x1] * tx;
+                            return a * (1 - ty) + b * ty;
+                        };
+                        o.r[i] = sample(f.r, src3[0], src3[1]);
+                        o.g[i] = sample(f.g, src3[2], src3[3]);
+                        o.b[i] = sample(f.b, src3[4], src3[5]);
+                        o.a[i] = sample(f.a, src3[2], src3[3]);
+                    }
+                });
+                f = std::move(o);
+            }
+        }
+    }
+
     // ---- Optics: lens distortion and lens vignetting.
     const double distortion = num(p, "distortion") / 100.0, lensVig = num(p, "lensVignette") / 100.0;
     const double rr = std::hypot(W / 2.0, H / 2.0);
@@ -513,7 +821,24 @@ QImage develop(const QImage& src, const QJsonObject& p, double scale, QPoint off
     // ---- Local contrast (Clarity / Texture / Dehaze) from blurred copies of the brightness.
     const double clarity = num(p, "clarity") / 100.0, texture = num(p, "texture") / 100.0, dehaze = num(p, "dehaze") / 100.0;
     std::vector<float> base, broad, fine;
-    const bool local = clarity != 0 || texture != 0 || dehaze != 0;
+    const std::vector<LocalMask> masks = parseMasks(p, W, H, scale, offset, docSize);
+    bool maskLocal = false, maskSharp = false;
+    for (const LocalMask& m : masks) {
+        maskLocal = maskLocal || m.adj.needsLocal();
+        maskSharp = maskSharp || m.adj.sharpness != 0;
+    }
+    std::vector<float> sharpLocal;
+    if (maskSharp)
+        sharpLocal.assign(N, 0.f);
+    // Unchanged colours for colour / brightness range masks.
+    std::vector<float> rangeR, rangeG, rangeB;
+    if (!masks.empty()) {
+        rangeR = f.r;
+        rangeG = f.g;
+        rangeB = f.b;
+    }
+    const bool globalLocal = clarity != 0 || texture != 0 || dehaze != 0;
+    const bool local = globalLocal || maskLocal;
     if (local) {
         base.resize(N);
         for (size_t i = 0; i < N; ++i)
@@ -573,7 +898,7 @@ QImage develop(const QImage& src, const QJsonObject& p, double scale, QPoint off
                 const float k = float(1 + lensVig * 0.9 * d * d);
                 r *= k; g *= k; b *= k;
             }
-            if (local) {
+            if (globalLocal) {
                 RawMath::clarity(r, g, b, float(clarity), base[i] - broad[i]);
                 const float add = float(texture * 1.5) * (base[i] - fine[i]);
                 r += add; g += add; b += add;
@@ -624,6 +949,24 @@ QImage develop(const QImage& src, const QJsonObject& p, double scale, QPoint off
                 const float dl = 0.25f * (gS.lumAdj * wsS + gM.lumAdj * wm + gH.lumAdj * whS);
                 r += dl; g += dl; b += dl;
             }
+            if (!masks.empty()) {
+                // Local adjustments: each mask blends its own settings in by its weight. Colour and
+                // brightness ranges look at the picture as it came in (stable while sliders move).
+                const double X = (x + 0.5) / scale + offset.x(), Y = (y + 0.5) / scale + offset.y();
+                const float r0 = rangeR[i], g0 = rangeG[i], b0 = rangeB[i];
+                for (const LocalMask& m : masks) {
+                    const float w = maskWeight(m, i, X, Y, r0, g0, b0);
+                    if (w <= 0)
+                        continue;
+                    float lr = r, lg = g, lb = b;
+                    applyLocal(m.adj, lr, lg, lb, local ? base[i] - broad[i] : 0.f, local ? base[i] - fine[i] : 0.f);
+                    r += (lr - r) * w;
+                    g += (lg - g) * w;
+                    b += (lb - b) * w;
+                    if (maskSharp)
+                        sharpLocal[i] += w * m.adj.sharpness;
+                }
+            }
             f.r[i] = std::clamp(r, 0.f, 1.f);
             f.g[i] = std::clamp(g, 0.f, 1.f);
             f.b[i] = std::clamp(b, 0.f, 1.f);
@@ -632,7 +975,7 @@ QImage develop(const QImage& src, const QJsonObject& p, double scale, QPoint off
 
     // ---- Detail: sharpening on brightness only, with radius, detail and edge masking.
     const double sharpen = num(p, "sharpen") / 100.0;
-    if (sharpen > 0) {
+    if (sharpen > 0 || maskSharp) {
         std::vector<float> L(N);
         for (size_t i = 0; i < N; ++i)
             L[i] = RawMath::lum(f.r[i], f.g[i], f.b[i]);
@@ -654,7 +997,8 @@ QImage develop(const QImage& src, const QJsonObject& p, double scale, QPoint off
                     const float edge = std::min(1.f, std::hypot(gx, gy) * 6);
                     m = std::clamp((edge - masking * 0.8f) / 0.2f + 0.5f, 0.f, 1.f);
                 }
-                const float add = float(sharpen) * 1.5f * d * m;
+                const float amt = std::max(0.f, float(sharpen) + (maskSharp ? sharpLocal[i] : 0.f));
+                const float add = amt * 1.5f * d * m;
                 f.r[i] = std::clamp(f.r[i] + add, 0.f, 1.f);
                 f.g[i] = std::clamp(f.g[i] + add, 0.f, 1.f);
                 f.b[i] = std::clamp(f.b[i] + add, 0.f, 1.f);
@@ -764,4 +1108,120 @@ QJsonObject autoTone(const QImage& img)
     return o;
 }
 
+const std::vector<LocalKey>& localKeys()
+{
+    static const std::vector<LocalKey> k{
+        {"temp", "Temperature", -100, 100, 0}, {"tint", "Tint", -100, 100, 0}, {"exposure", "Exposure", -4, 4, 2},
+        {"contrast", "Contrast", -100, 100, 0}, {"highlights", "Highlights", -100, 100, 0}, {"shadows", "Shadows", -100, 100, 0},
+        {"whites", "Whites", -100, 100, 0}, {"blacks", "Blacks", -100, 100, 0}, {"texture", "Texture", -100, 100, 0},
+        {"clarity", "Clarity", -100, 100, 0}, {"dehaze", "Dehaze", -100, 100, 0}, {"saturation", "Saturation", -100, 100, 0},
+        {"sharpness", "Sharpness", -100, 100, 0}, {"colorHue", "Color Hue", 0, 360, 0}, {"colorSat", "Color Amount", 0, 100, 0}};
+    return k;
+}
+
+QImage maskWeights(const QImage& img, const QJsonObject& mask, double scale, QPoint offset, QSize docSize)
+{
+    if (img.isNull())
+        return {};
+    if (docSize.isEmpty())
+        docSize = img.size();
+    scale = std::max(0.02, scale);
+    const Buf f = load(img);
+    QJsonObject one = mask;
+    one.remove("hidden");
+    const std::vector<LocalMask> ms = parseMasks(QJsonObject{{"masks", QJsonArray{one}}}, f.w, f.h, scale, offset, docSize);
+    QImage out(f.w, f.h, QImage::Format_Grayscale8);
+    out.fill(0);
+    if (ms.empty())
+        return out;
+    const LocalMask& m = ms.front();
+    rows(f.h, [&](int y) {
+        uchar* d = out.scanLine(y);
+        for (int x = 0; x < f.w; ++x) {
+            const size_t i = size_t(y) * f.w + x;
+            const float w = maskWeight(m, i, (x + 0.5) / scale + offset.x(), (y + 0.5) / scale + offset.y(), f.r[i], f.g[i], f.b[i]);
+            d[x] = uchar(std::lround(w * 255));
+        }
+    });
+    return out;
+}
+
+bool hasCrop(const QJsonObject& p)
+{
+    const QRectF r = cropRect(p);
+    return num(p, "cropAngle") != 0 || r.left() > 1e-6 || r.top() > 1e-6 || r.right() < 1 - 1e-6 || r.bottom() < 1 - 1e-6;
+}
+
+QRectF cropRect(const QJsonObject& p)
+{
+    const double l = std::clamp(num(p, "cropL", 0), 0.0, 1.0), t = std::clamp(num(p, "cropT", 0), 0.0, 1.0);
+    const double r = std::clamp(num(p, "cropR", 1), 0.0, 1.0), b = std::clamp(num(p, "cropB", 1), 0.0, 1.0);
+    if (r - l < 1e-4 || b - t < 1e-4)
+        return QRectF(0, 0, 1, 1);
+    return QRectF(QPointF(l, t), QPointF(r, b));
+}
+
+QPolygonF cropQuad(const QJsonObject& p, QSize size, QSize* outSize)
+{
+    const QRectF r = cropRect(p);
+    const double W = size.width(), H = size.height();
+    const QRectF px(r.left() * W, r.top() * H, r.width() * W, r.height() * H);
+    // Straightened picture = original rotated about its centre; map the crop corners back.
+    QTransform back;
+    back.translate(W / 2, H / 2);
+    back.rotate(-num(p, "cropAngle"));
+    back.translate(-W / 2, -H / 2);
+    if (outSize)
+        *outSize = QSize(std::max(1, int(std::lround(px.width()))), std::max(1, int(std::lround(px.height()))));
+    return QPolygonF({back.map(px.topLeft()), back.map(px.topRight()), back.map(px.bottomRight()), back.map(px.bottomLeft())});
+}
+
+QImage applyCrop(const QImage& img, const QJsonObject& p)
+{
+    if (!hasCrop(p) || img.isNull())
+        return img;
+    QSize os;
+    const QPolygonF quad = cropQuad(p, img.size(), &os);
+    QTransform t;
+    if (!QTransform::quadToQuad(quad, QPolygonF({QPointF(0, 0), QPointF(os.width(), 0), QPointF(os.width(), os.height()), QPointF(0, os.height())}), t))
+        return img;
+    const bool deep = img.depth() == 64;
+    QImage out(os, deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter pt(&out);
+    pt.setRenderHint(QPainter::SmoothPixmapTransform);
+    pt.setTransform(t);
+    pt.drawImage(0, 0, img);
+    pt.end();
+    return out;
+}
+
+QRectF fitCrop(const QRectF& want, double angle, QSize size)
+{
+    const double W = size.width(), H = size.height();
+    QTransform back;
+    back.translate(W / 2, H / 2);
+    back.rotate(-angle);
+    back.translate(-W / 2, -H / 2);
+    const QPointF c(want.center().x() * W, want.center().y() * H);
+    const double hw = want.width() * W / 2, hh = want.height() * H / 2;
+    auto inside = [&](double k) {
+        for (const QPointF& d : {QPointF(-hw, -hh), QPointF(hw, -hh), QPointF(hw, hh), QPointF(-hw, hh)}) {
+            const QPointF q = back.map(c + d * k);
+            if (q.x() < -0.01 || q.y() < -0.01 || q.x() > W + 0.01 || q.y() > H + 0.01)
+                return false;
+        }
+        return true;
+    };
+    if (inside(1.0))
+        return want;
+    double lo = 0, hi = 1;
+    for (int i = 0; i < 40; ++i) {
+        const double m = (lo + hi) / 2;
+        (inside(m) ? lo : hi) = m;
+    }
+    return QRectF((c.x() - hw * lo) / W, (c.y() - hh * lo) / H, 2 * hw * lo / W, 2 * hh * lo / H);
+}
+
 } // namespace CameraRaw
+

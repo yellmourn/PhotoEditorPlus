@@ -106,4 +106,24 @@ QString cameraName(const QByteArray& data)
     return QString("%1 %2").arg(QString::fromLatin1(id.make), QString::fromLatin1(id.model)).trimmed();
 }
 
+LensInfo lensInfo(const QByteArray& data)
+{
+    LensInfo li;
+    auto raw = std::make_unique<LibRaw>();
+    if (raw->open_buffer(data.constData(), size_t(data.size())) != LIBRAW_SUCCESS)
+        return li;
+    const auto& id = raw->imgdata.idata;
+    const auto& lens = raw->imgdata.lens;
+    li.make = QString::fromLatin1(id.make).trimmed();
+    li.model = QString::fromLatin1(id.model).trimmed();
+    li.lens = QString::fromLatin1(lens.Lens).trimmed();
+    if (li.lens.isEmpty())
+        li.lens = QString::fromLatin1(lens.makernotes.Lens).trimmed();
+    li.focal = raw->imgdata.other.focal_len;
+    li.aperture = raw->imgdata.other.aperture;
+    li.focal35 = lens.FocalLengthIn35mmFormat > 0 ? double(lens.FocalLengthIn35mmFormat)
+                                                  : double(lens.makernotes.FocalLengthIn35mmFormat);
+    return li;
+}
+
 } // namespace RawDecode

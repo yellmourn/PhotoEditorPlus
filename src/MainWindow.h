@@ -302,6 +302,7 @@ private:
     bool m_filterAccepted = false;      // set when runFilter finished (not cancelled)
     QString m_rawInfo;                  // camera name for the Camera Raw window of a RAW file being opened
     QPointer<class Document> m_rawInfoDoc;
+    QJsonObject m_rawCrop;              // Crop & Rotate chosen in the Camera Raw window of that file
     void manageSmartFilters();
     void smartFilterQuick(int what); // 0 toggle all, 1 clear
     void vanishingPoint();

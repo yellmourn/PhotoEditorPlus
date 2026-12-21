@@ -153,7 +153,7 @@ protected:
             if (!s.warping) {
                 // Grid lines across the plane help line it up with the picture.
                 QTransform t;
-                if (QTransform::quadToQuad(QPolygonF(QRectF(0, 0, 1, 1)), poly, t)) {
+                if (QTransform::quadToQuad(QPolygonF({QPointF(0, 0), QPointF(1, 0), QPointF(1, 1), QPointF(0, 1)}), poly, t)) {
                     p.setPen(QPen(QColor(0x4d, 0xa3, 0xff, 110), 1));
                     for (int i = 1; i < 4; ++i) {
                         p.drawLine(t.map(QPointF(i / 4.0, 0)), t.map(QPointF(i / 4.0, 1)));

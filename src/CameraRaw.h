@@ -3,6 +3,8 @@
 #include <QJsonObject>
 #include <QImage>
 #include <QPoint>
+#include <QPolygonF>
+#include <QRectF>
 #include <QSize>
 #include <QStringList>
 
@@ -33,5 +35,25 @@ QJsonObject autoTone(const QImage& img);
 // White balance presets: name -> temperature, tint (relative to the camera's setting).
 struct WbPreset { const char* name; double temp, tint; };
 const std::vector<WbPreset>& wbPresets();
+
+// ---- Masks: p["masks"] = [{name, amount, hidden, components: [{type: linear|radial|brush|luminance|color,
+// op: add|subtract|intersect, invert, ...}], adj: {exposure, contrast, ...}}]. Geometry in fractions
+// of the document size. Local adjustment keys, as {key, label, min, max, decimals}:
+struct LocalKey { const char* key; const char* label; double min, max; int decimals; };
+const std::vector<LocalKey>& localKeys();
+// How strongly `mask` applies to each pixel of `img` (placed like develop()): a Grayscale8 image.
+QImage maskWeights(const QImage& img, const QJsonObject& mask, double scale = 1.0, QPoint offset = {}, QSize docSize = {});
+
+// ---- Crop and straighten (RAW files when they open): cropL/T/R/B (fractions of the straightened
+// picture, default 0, 0, 1, 1) and cropAngle (degrees, clockwise).
+bool hasCrop(const QJsonObject& p);
+QRectF cropRect(const QJsonObject& p);
+// Corners (TL, TR, BR, BL) of the crop in the original picture's pixels, and the result size.
+QPolygonF cropQuad(const QJsonObject& p, QSize size, QSize* outSize = nullptr);
+// The cropped picture (same format family as img).
+QImage applyCrop(const QImage& img, const QJsonObject& p);
+// Largest rectangle with the crop's centre and aspect that stays inside the picture when it is
+// straightened by `angle` (fractions).
+QRectF fitCrop(const QRectF& want, double angle, QSize size);
 
 } // namespace CameraRaw

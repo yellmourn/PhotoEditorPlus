@@ -3,6 +3,7 @@
 #include "Compositor.h"
 #include "Channels.h"
 #include "SmartObject.h"
+#include "HighBit.h"
 #include "VectorPath.h"
 
 #include "Document.h"
@@ -478,8 +479,26 @@ namespace {
 // Draws every pixel layer and mask through `t` onto a new canvas of `size`.
 void remapLayers(Document* doc, const QTransform& t, const QSize& size, const QColor& background)
 {
+    const int bits = HighBit::depth(doc);
     forEachLayer(doc->root(), [&](Layer* l) {
-        if (!l->isGroup && !l->image.isNull()) {
+        bool moved = false;
+        if (!l->isGroup && !l->image.isNull() && bits > 8 && HighBit::has(*l)) {
+            // Deep layers: move the 16/32-bit pixels and make the 8-bit copy from them.
+            const QImage deep = HighBit::mergedHi(*l);
+            QImage hi(size, HighBit::isFloatImage(deep) ? QImage::Format_RGBA32FPx4_Premultiplied : QImage::Format_RGBA64_Premultiplied);
+            hi.fill(l->isBackground ? background : QColor(Qt::transparent));
+            QPainter p(&hi);
+            if (p.isActive()) {
+                p.setRenderHint(QPainter::SmoothPixmapTransform);
+                p.setTransform(QTransform::fromTranslate(l->offset.x(), l->offset.y()) * t);
+                p.drawImage(0, 0, deep);
+                p.end();
+                l->offset = QPoint(0, 0);
+                HighBit::setHi(l, hi, bits);
+                moved = true;
+            }
+        }
+        if (!moved && !l->isGroup && !l->image.isNull()) {
             QImage img(size, QImage::Format_ARGB32_Premultiplied);
             img.fill(l->isBackground ? background : QColor(Qt::transparent));
             QPainter p(&img);
@@ -531,13 +550,13 @@ void rotateCanvasArbitrary(Document* doc, double degrees, bool keepSize, const Q
     doc->commit(keepSize ? "Straighten" : "Rotate Canvas");
 }
 
-void perspectiveCrop(Document* doc, const QPolygonF& quad, const QSize& size)
+void perspectiveCrop(Document* doc, const QPolygonF& quad, const QSize& size, const QString& historyName)
 {
     QTransform t;
-    if (quad.size() != 4 || !QTransform::quadToQuad(quad, QPolygonF(QRectF(QPointF(0, 0), QSizeF(size))), t))
+    if (quad.size() != 4 || !QTransform::quadToQuad(quad, QPolygonF({QPointF(0, 0), QPointF(size.width(), 0), QPointF(size.width(), size.height()), QPointF(0, size.height())}), t))
         return;
     remapLayers(doc, t, size, Qt::white);
-    doc->commit("Perspective Crop");
+    doc->commit(historyName);
 }
 
 void cropToSelection(Document* doc, const QColor& background)

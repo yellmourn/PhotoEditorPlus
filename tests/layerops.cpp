@@ -52,6 +52,7 @@
 #include <algorithm>
 #include "tools/Tool.h"
 #include "tools/PaintTool.h"
+#include "LensProfiles.h"
 
 #include <QApplication>
 #include <QKeyEvent>
@@ -3093,6 +3094,184 @@ int main(int argc, char* argv[])
         doc->root()->colorSetup = std::make_shared<const ColorSetup>(cs);
         Channels::mapGray(doc, dg20, true);
         CHECK(qRed(doc->image().pixel(16, 0)) > shown + 10);
+        delete doc;
+    }
+
+    // ---------------------------------------------------------- Lens profiles (Lensfun database)
+    {
+        const auto& lenses = LensProfiles::lenses();
+        QTextStream(stdout) << "lens profiles: " << lenses.size() << "\n";
+        CHECK(lenses.size() > 1000);
+        CHECK(std::fabs(LensProfiles::cameraCrop("Canon", "EOS 40D") - 1.6) < 0.05);
+        CHECK(std::fabs(LensProfiles::cameraCrop("NIKON CORPORATION", "NIKON D750") - 1.0) < 0.05);
+        LensProfiles::Shot shot;
+        shot.make = "Canon";
+        shot.model = "EOS 650D";
+        shot.lens = "EF-S10-22mm f/3.5-4.5 USM";
+        shot.focal = 10;
+        shot.aperture = 4;
+        const int li = LensProfiles::findLens(shot);
+        CHECK(li >= 0 && lenses[size_t(li)].model == "Canon EF-S 10-22mm f/3.5-4.5 USM");
+        LensProfiles::Shot nik;
+        nik.make = "NIKON CORPORATION";
+        nik.model = "NIKON D7000";
+        nik.lens = "AF-S DX Zoom-Nikkor 18-55mm f/3.5-5.6G ED";
+        nik.focal = 18;
+        const int ni = LensProfiles::findLens(nik);
+        CHECK(ni >= 0 && lenses[size_t(ni)].model.contains("18-55mm"));
+        if (li >= 0) {
+            LensProfiles::Correction c;
+            CHECK(c.init(lenses[size_t(li)], 10, 4, 0, 1.613, 3000, 2000));
+            CHECK(c.geometry() && c.vignetting());
+            double o[6];
+            c.source(1500, 1000, o);
+            CHECK(std::fabs(o[2] - 1500) < 0.01 && std::fabs(o[3] - 1000) < 0.01);
+            // Barrel distortion at 10 mm: corners are pushed out in the corrected picture, so a corner
+            // of the result comes from inside the original frame; auto-zoom keeps it inside.
+            c.source(0, 0, o);
+            QTextStream(stdout) << "lens corner source " << o[2] << "," << o[3] << " zoom " << c.zoom()
+                                << " gain " << c.vignetteGain(0, 0) << "\n";
+            CHECK(o[2] >= -0.6 && o[3] >= -0.6 && c.zoom() >= 1.0);
+            CHECK(c.vignetteGain(0, 0) > 1.2 && std::fabs(c.vignetteGain(1500, 1000) - 1) < 1e-4);
+        }
+        // EXIF of a JPEG: build a tiny TIFF block by hand.
+        QByteArray tiff("II*\0\x08\0\0\0", 8);
+        auto put16 = [&](int v) { tiff.append(char(v & 255)); tiff.append(char(v >> 8)); };
+        auto put32 = [&](quint32 v) { for (int i = 0; i < 4; ++i) tiff.append(char((v >> (8 * i)) & 255)); };
+        put16(2);
+        put16(0x010F); put16(2); put32(6); put32(8 + 2 + 24 + 4);
+        put16(0x8769); put16(4); put32(1); put32(8 + 2 + 24 + 4 + 6);
+        put32(0);
+        tiff.append("Canon\0", 6);
+        put16(2);
+        put16(0x920A); put16(5); put32(1); put32(74);
+        put16(0xA434); put16(2); put32(9); put32(82);
+        put32(0);
+        put32(35); put32(1);
+        tiff.append("EF50mm\0\0\0", 9);
+        QByteArray jpeg("\xFF\xD8\xFF\xE1", 4);
+        const int len = 2 + 6 + int(tiff.size());
+        jpeg.append(char(len >> 8));
+        jpeg.append(char(len & 255));
+        jpeg.append("Exif\0\0", 6);
+        jpeg.append(tiff);
+        jpeg.append("\xFF\xDA", 2);
+        const LensProfiles::Shot ex = LensProfiles::fromExif(jpeg);
+        QTextStream(stdout) << "exif: " << ex.make << " | " << ex.lens << " | " << ex.focal << "\n";
+        CHECK(ex.make == "Canon" && ex.lens == "EF50mm" && std::fabs(ex.focal - 35) < 1e-9);
+    }
+
+    // ---------------------------------------------------------- Camera Raw: lens profile, masks, crop
+    {
+        auto flat = [](int w, int h, QRgb c) {
+            QImage img(w, h, QImage::Format_ARGB32_Premultiplied);
+            img.fill(c);
+            return img;
+        };
+        auto lumAt = [](const QImage& img, int x, int y) { return qGray(img.pixel(x, y)); };
+        // Lens profile: flat grey gets brighter corners (vignetting removed); centre unchanged.
+        const QImage grey = flat(600, 400, qRgb(100, 100, 100));
+        QJsonObject lp{{"lensProfile", 1}, {"lensModel", "Canon EF-S 10-22mm f/3.5-4.5 USM"}, {"lensFocal", 10}, {"lensAperture", 4},
+                       {"lensCrop", 1.613}};
+        CHECK(!CameraRaw::isIdentity(lp));
+        const QImage lensOut = CameraRaw::develop(grey, lp);
+        QTextStream(stdout) << "lens develop centre " << lumAt(lensOut, 300, 200) << " corner " << lumAt(lensOut, 2, 2) << "\n";
+        CHECK(std::abs(lumAt(lensOut, 300, 200) - 100) <= 1 && lumAt(lensOut, 2, 2) > 130 && qAlpha(lensOut.pixel(0, 0)) == 255);
+        // Distortion: a vertical line near the left edge bends (barrel removed) but the middle column stays.
+        QImage lines = flat(600, 400, qRgb(255, 255, 255));
+        for (int y = 0; y < 400; ++y) {
+            lines.setPixel(300, y, qRgb(0, 0, 0));
+            lines.setPixel(60, y, qRgb(0, 0, 0));
+        }
+        QJsonObject dp = lp;
+        dp["lensVignetteAmt"] = 0;
+        const QImage dOut = CameraRaw::develop(lines, dp);
+        auto darkest = [&](int y, int from, int to) {
+            int bx = from, bv = 999;
+            for (int x = from; x <= to; ++x)
+                if (lumAt(dOut, x, y) < bv) { bv = lumAt(dOut, x, y); bx = x; }
+            return bx;
+        };
+        const int midTop = darkest(5, 280, 320), midMid = darkest(200, 280, 320);
+        const int leftTop = darkest(5, 0, 150), leftMid = darkest(200, 0, 150);
+        QTextStream(stdout) << "lens lines: middle " << midTop << "/" << midMid << " left " << leftTop << "/" << leftMid << "\n";
+        CHECK(std::abs(midTop - 300) <= 1 && std::abs(midMid - 300) <= 1 && leftTop != leftMid);
+
+        // Masks: linear gradient with +1 stop: full on the left, none on the right.
+        const QImage g2 = flat(200, 100, qRgb(90, 90, 90));
+        QJsonObject lin{{"type", "linear"}, {"op", "add"}, {"x0", 0.1}, {"y0", 0.5}, {"x1", 0.9}, {"y1", 0.5}};
+        QJsonObject m1{{"name", "Mask 1"}, {"components", QJsonArray{lin}}, {"adj", QJsonObject{{"exposure", 1.0}}}};
+        QJsonObject mp{{"masks", QJsonArray{m1}}};
+        CHECK(!CameraRaw::isIdentity(mp));
+        QImage mo = CameraRaw::develop(g2, mp);
+        CHECK(lumAt(mo, 5, 50) > 110 && std::abs(lumAt(mo, 195, 50) - 90) <= 1 && lumAt(mo, 100, 50) > 92 && lumAt(mo, 100, 50) < lumAt(mo, 5, 50));
+        const QImage w1 = CameraRaw::maskWeights(g2, m1);
+        CHECK(qGray(w1.pixel(5, 50)) == 255 && qGray(w1.pixel(195, 50)) == 0);
+        // Radial: inside changes, outside not; subtract a brush stroke in the middle.
+        QJsonObject rad{{"type", "radial"}, {"op", "add"}, {"cx", 0.5}, {"cy", 0.5}, {"rx", 0.3}, {"ry", 0.4}, {"feather", 20}};
+        QJsonObject br{{"type", "brush"}, {"op", "subtract"},
+                       {"strokes", QJsonArray{QJsonObject{{"size", 0.05}, {"feather", 0}, {"flow", 100}, {"pts", QJsonArray{0.5, 0.5, 0.52, 0.5}}}}}};
+        QJsonObject m2{{"components", QJsonArray{rad, br}}, {"adj", QJsonObject{{"exposure", -1.0}}}};
+        mo = CameraRaw::develop(g2, QJsonObject{{"masks", QJsonArray{m2}}});
+        QTextStream(stdout) << "radial mask: " << lumAt(mo, 80, 50) << " " << lumAt(mo, 101, 50) << " " << lumAt(mo, 5, 5) << "\n";
+        CHECK(lumAt(mo, 80, 50) < 75 && std::abs(lumAt(mo, 101, 50) - 90) <= 2 && std::abs(lumAt(mo, 5, 5) - 90) <= 1);
+        // Luminance range picks the bright half; colour range picks the red half.
+        QImage halves = flat(200, 100, qRgb(40, 40, 40));
+        QImage colors = flat(200, 100, qRgb(200, 30, 30));
+        for (int y = 0; y < 100; ++y)
+            for (int x = 100; x < 200; ++x) {
+                halves.setPixel(x, y, qRgb(210, 210, 210));
+                colors.setPixel(x, y, qRgb(30, 60, 200));
+            }
+        QJsonObject lum{{"type", "luminance"}, {"lo", 50}, {"hi", 100}, {"smooth", 5}};
+        mo = CameraRaw::develop(halves, QJsonObject{{"masks", QJsonArray{QJsonObject{{"components", QJsonArray{lum}}, {"adj", QJsonObject{{"exposure", -1.0}}}}}}});
+        CHECK(std::abs(lumAt(mo, 50, 50) - 40) <= 1 && lumAt(mo, 150, 50) < 180);
+        QJsonObject col{{"type", "color"}, {"samples", QJsonArray{QJsonArray{200 / 255.0, 30 / 255.0, 30 / 255.0}}}, {"amount", 40}};
+        mo = CameraRaw::develop(colors, QJsonObject{{"masks", QJsonArray{QJsonObject{{"components", QJsonArray{col}}, {"adj", QJsonObject{{"saturation", -100.0}}}}}}});
+        const QRgb redSide = mo.pixel(50, 50), blueSide = mo.pixel(150, 50);
+        CHECK(std::abs(qRed(redSide) - qGreen(redSide)) < 20 && qBlue(blueSide) > 180);
+        // Hidden masks do nothing.
+        QJsonObject hid = m1;
+        hid["hidden"] = true;
+        CHECK(lumAt(CameraRaw::develop(g2, QJsonObject{{"masks", QJsonArray{hid}}}), 5, 50) == 90);
+
+        // Crop: half the picture, then a straightened crop that stays inside the picture.
+        QJsonObject cp{{"cropL", 0.25}, {"cropT", 0.25}, {"cropR", 0.75}, {"cropB", 0.75}};
+        CHECK(CameraRaw::hasCrop(cp) && !CameraRaw::hasCrop(QJsonObject{}));
+        const QImage cropped = CameraRaw::applyCrop(lines, cp);
+        QTextStream(stdout) << "crop " << cropped.width() << "x" << cropped.height() << " " << qGray(cropped.pixel(150, 100)) << "\n";
+        CHECK(cropped.size() == QSize(300, 200) && qGray(cropped.pixel(150, 100)) < 60);
+        const QRectF fitted = CameraRaw::fitCrop(QRectF(0, 0, 1, 1), 10, QSize(600, 400));
+        CHECK(fitted.width() < 0.9 && std::fabs(fitted.center().x() - 0.5) < 1e-6);
+        QJsonObject rp{{"cropL", fitted.left()}, {"cropT", fitted.top()}, {"cropR", fitted.right()}, {"cropB", fitted.bottom()}, {"cropAngle", 10}};
+        QSize rs;
+        const QPolygonF q = CameraRaw::cropQuad(rp, QSize(600, 400), &rs);
+        bool inside = true;
+        for (const QPointF& pt : q)
+            inside = inside && pt.x() >= -0.5 && pt.y() >= -0.5 && pt.x() <= 600.5 && pt.y() <= 400.5;
+        CHECK(inside && rs.width() > 0);
+        const QImage rotated = CameraRaw::applyCrop(flat(600, 400, qRgb(0, 200, 0)), rp);
+        CHECK(qAlpha(rotated.pixel(1, 1)) > 240 && qAlpha(rotated.pixel(rotated.width() - 2, rotated.height() - 2)) > 240);
+
+        // A crop on a 16-bit document keeps its deep pixels.
+        Document* doc = Document::createBlank(64, 48, Qt::white, 72, "deepcrop", nullptr);
+        Layer* bg = doc->root()->children[0].get();
+        HighBit::convert(doc, 16);
+        QImage g16(64, 48, QImage::Format_RGBA64);
+        g16.fill(QColor::fromRgba64(qRgba64(1000, 30000, 50000, 65535)));
+        HighBit::set16(bg, g16);
+        QSize os;
+        const QPolygonF dq = CameraRaw::cropQuad(QJsonObject{{"cropL", 0.25}, {"cropT", 0.25}, {"cropR", 0.75}, {"cropB", 0.75}, {"cropAngle", 5}},
+                                                 doc->size(), &os);
+        ImageOps::perspectiveCrop(doc, dq, os, "Crop");
+        bg = doc->root()->children[0].get();
+        QTextStream(stdout) << "deep crop " << doc->width() << "x" << doc->height() << " vs " << os.width() << "x" << os.height()
+                            << " has " << HighBit::has(*bg) << " fmt " << bg->hi.format() << "\n";
+        CHECK(doc->size() == os && HighBit::has(*bg));
+        if (HighBit::has(*bg)) {
+            const QRgba64 c = HighBit::merged16(*bg).pixelColor(16, 12).rgba64();
+            CHECK(std::abs(int(c.green()) - 30000) < 300);
+        }
         delete doc;
     }
 

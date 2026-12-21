@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include "HighBit.h"
 #include "dialogs/CameraRawDialog.h"
+#include "LensProfiles.h"
 #include "CameraRaw.h"
 #include "CrashLog.h"
 #include "Actions.h"
@@ -445,11 +446,23 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         if (!m_rawInfo.isEmpty() && d == m_rawInfoDoc)
             info = m_rawInfo;
         CameraRawDialog cr(src, off, d->size(), params, info, this);
-        if (d == m_rawInfoDoc)
+        if (d == m_rawInfoDoc) {
             cr.setOkText("Open");
+            cr.setCropAllowed(true);
+        }
+        cr.setShot(LensProfiles::fromFile(d->filePath()));
         if (cr.exec() != QDialog::Accepted)
             return;
         params = cr.params();
+        if (d == m_rawInfoDoc) {
+            // The crop sizes the new document after the develop (see openFile); the filter itself has none.
+            m_rawCrop = QJsonObject();
+            for (const char* k : {"cropL", "cropT", "cropR", "cropB", "cropAngle"})
+                if (params.contains(k)) {
+                    m_rawCrop[k] = params.value(k);
+                    params.remove(k);
+                }
+        }
         showDialog = false;
         deepCameraRaw = deep;
     }

@@ -38,7 +38,7 @@ endif()
 # Everything except main.cpp goes into one object library shared by the app and the dev tools.
 file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-add_library(pepcore OBJECT ${PEP_ALL_SOURCES} resources/shaders.qrc)
+add_library(pepcore OBJECT ${PEP_ALL_SOURCES} resources/shaders.qrc resources/lensfun.qrc)
 target_include_directories(pepcore PUBLIC src)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(pepcore PUBLIC lcms2 libraw Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::OpenGL Qt6::OpenGLWidgets)

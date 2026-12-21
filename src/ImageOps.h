@@ -49,7 +49,7 @@ void rotateCanvas(Document* doc, int degrees);   // 90, -90 or 180
 // Any angle (clockwise degrees). keepSize: crop back to the old canvas size (Ruler > Straighten).
 void rotateCanvasArbitrary(Document* doc, double degrees, bool keepSize, const QColor& background);
 // Perspective Crop: maps `quad` (TL, TR, BR, BL in document coordinates) onto a new canvas of `size`.
-void perspectiveCrop(Document* doc, const QPolygonF& quad, const QSize& size);
+void perspectiveCrop(Document* doc, const QPolygonF& quad, const QSize& size, const QString& historyName = "Perspective Crop");
 void flipCanvas(Document* doc, bool horizontal);
 
 // ---- adjustments (applied to a layer's pixels, limited to the selection)

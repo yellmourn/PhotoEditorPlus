@@ -20,4 +20,11 @@ QImage decode(const QByteArray& data, QString* why, QString* format = nullptr, c
 // Camera make and model ("Canon EOS 40D") or empty.
 QString cameraName(const QByteArray& data);
 
+// Lens metadata for lens profile corrections. Zero / empty = unknown.
+struct LensInfo {
+    QString make, model, lens;
+    double focal = 0, aperture = 0, distance = 0, focal35 = 0;
+};
+LensInfo lensInfo(const QByteArray& data);
+
 } // namespace RawDecode

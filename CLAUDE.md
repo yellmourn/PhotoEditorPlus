@@ -166,5 +166,15 @@
   GIMP float .xcf. PaintTool paints/smudges/clones/heals deep (`pxFromDeep/pxToDeep`, `RetouchOps::healDeep`, t_pxMax).
   Gray profiles: `ColorSetup::grayIcc` (empty = numbers as they are); Grayscale pixels keep the shown grey, files store
   `ColorProfiles::grayLut` device values (save PNG/JPEG/TIFF/PSD, open, Assign/Convert in `profileCommand`); Dot Gain 10-30%.
+- Batch M (Camera Raw): `LensProfiles` = Lensfun database (resources/lensfun/*.xml via lensfun.qrc in pepcore, CC BY-SA,
+  comments stripped) read by our own code: lens/camera lookup (`findLens` token match + focal range + crop), `Correction`
+  (ptlens/poly3/poly5 distortion with auto zoom, linear/poly3 TCA, pa vignetting; Lensfun coordinate maths), shot info from
+  `RawDecode::lensInfo` (LibRaw) or a small EXIF reader (`fromExif`, JPEG/TIFF). Camera Raw params: lensProfile, removeCA,
+  lensModel/lensFocal/lensAperture/lensCrop, lensDistortionAmt/lensVignetteAmt (100 = profile). Masks: params["masks"]
+  (components linear/radial/brush/luminance/color with add/subtract/intersect, geometry in document fractions, local adj keys
+  in `CameraRaw::localKeys`, ranges look at the incoming colours). Crop: cropL/T/R/B + cropAngle, only when a RAW file opens
+  (`setCropAllowed`); MainWindow::openFile crops the document with `ImageOps::perspectiveCrop` (remapLayers keeps 16/32-bit
+  `Layer::hi`). Lens profiles and masks always run on the processor (developOnGpu returns null). Use 4-point polygons with
+  `QTransform::quadToQuad` (QPolygonF(QRectF) has 5 points and fails).
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

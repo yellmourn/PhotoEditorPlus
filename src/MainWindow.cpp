@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "CameraRaw.h"
 #include "PanelArea.h"
 #include "CrashLog.h"
 #include "ExtraFormats.h"
@@ -1220,8 +1221,15 @@ bool MainWindow::openFile(const QString& path)
                 m_rawInfo += "  (" + cam + ")";
         }
         m_rawInfoDoc = doc;
+        m_rawCrop = QJsonObject();
         runFilter("cameraRaw", true, QJsonObject{{"seed", 7}});
         m_rawInfoDoc = nullptr;
+        if (m_filterAccepted && CameraRaw::hasCrop(m_rawCrop)) {
+            QSize size;
+            const QPolygonF quad = CameraRaw::cropQuad(m_rawCrop, doc->size(), &size);
+            ImageOps::perspectiveCrop(doc, quad, size, "Crop");
+        }
+        m_rawCrop = QJsonObject();
         if (!m_filterAccepted) {
             for (int i = 0; i < m_tabs->count(); ++i)
                 if (static_cast<CanvasView*>(m_tabs->widget(i))->document() == doc) {

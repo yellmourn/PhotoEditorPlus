@@ -352,7 +352,7 @@ void PerspectiveCropTool::paintOverlay(QPainter& p)
     p.drawPolygon(v);
     // Grid inside the box shows the perspective.
     QTransform t;
-    if (QTransform::quadToQuad(QPolygonF(QRectF(0, 0, 1, 1)), v, t)) {
+    if (QTransform::quadToQuad(QPolygonF({QPointF(0, 0), QPointF(1, 0), QPointF(1, 1), QPointF(0, 1)}), v, t)) {
         p.setPen(QPen(QColor(255, 255, 255, 90), 1));
         for (int i = 1; i < 3; ++i) {
             p.drawLine(t.map(QPointF(i / 3.0, 0)), t.map(QPointF(i / 3.0, 1)));
