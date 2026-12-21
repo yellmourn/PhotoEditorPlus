@@ -2441,6 +2441,32 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+    // GIMP .xcf files (made by GIMP 2.10: 8-bit, 16-bit and float versions of the same picture).
+    for (const char* name : {"/gimp8.xcf", "/gimp16.xcf", "/gimpfloat.xcf"}) {
+        QString err;
+        Document* d = Document::load(QString(PEP_FIXTURES) + name, &err);
+        if (!d || d->root()->children.size() != 3)
+            QTextStream(stdout) << "xcf " << name << ": " << err << " " << (d ? int(d->root()->children.size()) : -1) << "\n";
+        CHECK(d && d->root()->children.size() == 3);
+        if (d && d->root()->children.size() == 3) {
+            Layer* bg = d->root()->children[0].get();
+            Layer* red = d->root()->children[1].get();
+            Layer* grp = d->root()->children[2].get();
+            CHECK(bg->name == "Background" && red->name == "Red" && red->blend == BlendMode::Multiply);
+            CHECK(red->opacity == 128 && red->offset == QPoint(10, 10) && red->image.size() == QSize(40, 30));
+            CHECK(grp->isGroup && grp->name == "Group A" && grp->children.size() == 1);
+            if (grp->children.size() == 1) {
+                Layer* blue = grp->children[0].get();
+                CHECK(blue->offset == QPoint(70, 40) && !blue->mask.image.isNull());
+                CHECK(blue->mask.valueAt(72, 42) == 0 && blue->mask.valueAt(90, 50) == 255);
+            }
+            const QImage comp = d->image();
+            CHECK(comp.pixel(90, 50) == qRgb(0, 0, 255) && comp.pixel(72, 42) == qRgb(255, 255, 255));
+            CHECK((QByteArray(name) == "/gimp8.xcf") == (Channels::setup(d).depth == 8));
+        }
+        delete d;
+    }
+
     // ---------------------------------------------------------- Camera Raw engine (Batch I)
     {
         QImage img(64, 48, QImage::Format_ARGB32_Premultiplied);

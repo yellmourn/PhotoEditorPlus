@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "XcfFormat.h"
 #include "ExtraFormats.h"
 #include "Video.h"
 #include "HighBit.h"
@@ -75,6 +76,8 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
     const QString suffix = QFileInfo(path).suffix().toLower();
     if (suffix == "psd" || suffix == "psb") {
         doc = Psd::read(path, errorMessage, parent);
+    } else if (suffix == "xcf" || Xcf::isXcf(path)) {
+        doc = Xcf::read(path, errorMessage, parent); // GIMP image with layers
     } else if (suffix == "gif" && (doc = Anim::loadAnimatedGif(path, errorMessage, parent))) {
         // animated GIF: one layer and one Timeline frame per GIF frame
     } else if (VideoIO::readableSuffixes().contains(suffix)) {

@@ -118,7 +118,7 @@ QString openFilter()
     QStringList patterns;
     for (const QByteArray& f : QImageReader::supportedImageFormats())
         patterns << "*." + QString::fromLatin1(f);
-    patterns << "*.psd" << "*.psb";
+    patterns << "*.psd" << "*.psb" << "*.xcf";
     for (const QString& e : ExtraFormats::readableSuffixes())
         if (!patterns.contains("*." + e))
             patterns << "*." + e;
