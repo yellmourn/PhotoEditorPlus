@@ -30,7 +30,6 @@ SetupIconFile=..\resources\app.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-WizardSizePercent=80
 
 [Messages]
 SetupWindowTitle=PhotoEditorPlus Setup
