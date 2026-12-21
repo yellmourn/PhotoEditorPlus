@@ -589,6 +589,14 @@ QWidget* OptionsBar::buildRetouchClickPage(ToolId id)
         lay->addWidget(boolControl(w, "Sample All Layers", &m_settings->sampleAllLayers, m_refreshers));
         lay->addWidget(intControl(w, "Opacity:", 1, 100, "%", &m_settings->fillOpacity, true, m_refreshers));
         lay->addWidget(hintLabel("Click a colour to erase it (and similar colours) to transparency.", w));
+    } else if (id == ToolId::WireBrush) {
+        lay->addWidget(intControl(w, "Size:", 4, 500, " px", &m_settings->wireSize, false, m_refreshers));
+        lay->addWidget(comboControl(w, "Wires Are:", {"Darker", "Lighter", "Both"}, &m_settings->wireColor, m_refreshers));
+        lay->addWidget(intControl(w, "Sensitivity:", 0, 100, "%", &m_settings->wireSensitivity, true, m_refreshers));
+        lay->addWidget(comboControl(w, "Fill:", {"Automatic", "Smooth Colour", "Copied Texture"}, &m_settings->wireFill,
+                                    m_refreshers));
+        lay->addWidget(hintLabel("Paint along a wire or cable; the thin line under the stroke is removed. "
+                                 "[ and ] change the size.", w));
     } else if (id == ToolId::RedEye) {
         lay->addWidget(intControl(w, "Pupil Size:", 1, 100, "%", &m_settings->redEyePupil, true, m_refreshers));
         lay->addWidget(intControl(w, "Darken Amount:", 1, 100, "%", &m_settings->redEyeDarken, true, m_refreshers));
@@ -1641,6 +1649,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Sponge: w = buildBrushPage(id); break;
     case ToolId::MagicEraser:
     case ToolId::RedEye:
+    case ToolId::WireBrush:
     case ToolId::Patch:
     case ToolId::ContentAwareMove: w = buildRetouchClickPage(id); break;
     case ToolId::RectMarquee: w = buildSelectionPage(0); break;

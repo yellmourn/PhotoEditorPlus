@@ -1,5 +1,6 @@
 // Developer self-check for layer operations and .psd round trips.
 #include "Filters.h"
+#include "WireRemoval.h"
 #include "Animation.h"
 #include "ImageCalc.h"
 #include "GifWriter.h"
@@ -2573,6 +2574,131 @@ int main(int argc, char* argv[])
             out.save("/tmp/wires_out.png");
         }
         CHECK(worstBefore > 100 && worstAfter < 12);
+        // ... and it follows a wire from the sky across busy leaves (Batch K), with copied texture there.
+        {
+            QImage clean(400, 240, QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < clean.height(); ++y)
+                for (int x = 0; x < clean.width(); ++x) {
+                    if (x < 200) {
+                        clean.setPixel(x, y, qRgb(120 + y / 6, 165 + y / 8, 235));
+                        continue;
+                    }
+                    const quint32 hb = quint32((x / 6) * 73856093u) ^ quint32((y / 6) * 19349663u);
+                    const quint32 hp = quint32(x * 83492791u) ^ quint32(y * 2654435761u);
+                    const int g = 70 + int((hb >> 7) % 80) + int((hp >> 11) % 21) - 10;
+                    clean.setPixel(x, y, qRgb(g / 2, g, g / 3));
+                }
+            QImage wired = clean.copy();
+            {
+                QPainter p(&wired);
+                p.setRenderHint(QPainter::Antialiasing);
+                p.setPen(QPen(QColor(40, 52, 40), 2));
+                p.drawLine(QPointF(0, 60), QPointF(400, 100));
+            }
+            // How much darker the wire line is than the leaves just above and below it.
+            auto visible = [&](const QImage& img) {
+                double on = 0, off = 0;
+                int n = 0, m = 0;
+                for (int x = 220; x < 390; ++x) {
+                    const int y = int(std::lround(60 + x * 0.1));
+                    for (int dy = -1; dy <= 1; ++dy, ++n)
+                        on += qGreen(img.pixel(x, y + dy));
+                    for (int dy = 8; dy <= 14; dy += 2, m += 2)
+                        off += qGreen(img.pixel(x, y + dy)) + qGreen(img.pixel(x, y - dy));
+                }
+                return off / m - on / n;
+            };
+            auto spread = [&](const QImage& img) { // texture on the line (not a smooth smear)
+                double sum = 0, sq = 0;
+                int n = 0;
+                for (int x = 220; x < 390; ++x) {
+                    const double g = qGreen(img.pixel(x, int(std::lround(60 + x * 0.1))));
+                    sum += g;
+                    sq += g * g;
+                    ++n;
+                }
+                return std::sqrt(std::max(0.0, sq / n - (sum / n) * (sum / n)));
+            };
+            QImage noFollow = wired.copy(), follow = wired.copy();
+            Filters::run("removeWires", noFollow, QJsonObject{{"follow", false}}, fc);
+            Filters::run("removeWires", follow, QJsonObject(), fc);
+            const double v0 = visible(wired), v1 = visible(noFollow), v2 = visible(follow);
+            if (qEnvironmentVariableIsSet("PEP_SAVE_WIRES")) {
+                wired.save("/tmp/wires2_in.png");
+                noFollow.save("/tmp/wires2_nofollow.png");
+                follow.save("/tmp/wires2_out.png");
+                QImage shown = wired.copy();
+                Filters::run("removeWires", shown, QJsonObject{{"show", 1}}, fc);
+                shown.save("/tmp/wires2_show.png");
+                std::printf("wire on leaves: clean %.1f, visible before %.1f, no follow %.1f, follow %.1f; texture %.1f (clean %.1f)\n", visible(clean), v0,
+                            v1, v2, spread(follow), spread(clean));
+            }
+            CHECK(v1 > v0 * 0.3 && std::abs(v2) < v1 * 0.6 && spread(follow) > spread(clean) * 0.4);
+            if (qEnvironmentVariableIsSet("PEP_BENCH_WIRES")) {
+                QImage big = clean.scaled(4000, 3000);
+                {
+                    QPainter p(&big);
+                    p.setRenderHint(QPainter::Antialiasing);
+                    p.setPen(QPen(QColor(40, 52, 40), 4));
+                    p.drawLine(QPointF(0, 600), QPointF(4000, 1000));
+                    p.drawLine(QPointF(0, 1600), QPointF(4000, 1500));
+                }
+                QElapsedTimer bt;
+                bt.start();
+                Filters::run("removeWires", big, QJsonObject{{"thickness", 5}}, fc);
+                std::printf("removeWires 4000x3000: %lld ms\n", bt.elapsed());
+                big.save("/tmp/wires_big.jpg");
+            }
+            // The wire brush: only the painted strip is looked at, and short lines there count too.
+            QImage brushed = wired.copy();
+            std::vector<uchar> region(size_t(brushed.width()) * brushed.height(), 0);
+            for (int x = 250; x < 330; ++x)
+                for (int y = 70; y < 110; ++y)
+                    region[size_t(y) * brushed.width() + x] = 1;
+            WireRemoval::Options wo;
+            wo.minLength = 10;
+            wo.smoothOnly = false;
+            CHECK(WireRemoval::remove(brushed, wo, &region) > 0);
+            CHECK(brushed.pixel(100, 70) == wired.pixel(100, 70)); // outside the strip: untouched
+            CHECK(std::abs(qGreen(brushed.pixel(290, 89)) - qGreen(clean.pixel(290, 89))) < 50);
+        }
+        // The Remove Wire brush on the canvas: paint along the wire, it goes away; one history step.
+        {
+            Document* d = Document::createBlank(300, 200, QColor(120, 170, 235), 72, "Wire");
+            Layer* bg = d->root()->children.front().get();
+            {
+                QImage img = bg->image;
+                QPainter p(&img);
+                p.setRenderHint(QPainter::Antialiasing);
+                p.setPen(QPen(QColor(30, 30, 35), 2));
+                p.drawLine(QPointF(0, 100), QPointF(300, 110));
+                p.end();
+                bg->image = img;
+                d->commit("Draw");
+            }
+            CHECK(qGray(d->image().pixel(150, 105)) < 100);
+            ToolSettings ws;
+            CanvasView wv(d, &ws);
+            wv.setTool(ToolId::WireBrush);
+            Tool* wt = wv.currentTool();
+            CHECK(wt != nullptr);
+            auto wev = [](double x, double y) {
+                ToolEvent e;
+                e.pos = QPointF(x, y);
+                e.button = Qt::LeftButton;
+                e.buttons = Qt::LeftButton;
+                return e;
+            };
+            const int steps = d->historyIndex();
+            wt->press(wev(60, 104));
+            for (int x = 70; x <= 240; x += 10)
+                wt->move(wev(x, 102 + x / 30.0));
+            wt->release(wev(240, 110));
+            CHECK(d->historyIndex() == steps + 1 && d->history().back().name == "Remove Wire");
+            CHECK(qGray(d->image().pixel(150, 105)) > 140); // the wire is gone in the painted part
+            CHECK(qGray(d->image().pixel(10, 100)) < 120);  // and still there outside it
+            delete d;
+        }
         // Relight brightens near the light and darkens far away.
         QImage grey(200, 200, QImage::Format_ARGB32_Premultiplied);
         grey.fill(qRgb(128, 128, 128));

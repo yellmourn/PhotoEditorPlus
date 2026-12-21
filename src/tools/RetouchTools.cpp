@@ -1,5 +1,7 @@
 #include "tools/RetouchTools.h"
 #include "ContentAware.h"
+#include "WireRemoval.h"
+#include <QKeyEvent>
 #include <QApplication>
 
 #include "CanvasView.h"
@@ -107,6 +109,125 @@ void RedEyeTool::press(const ToolEvent& e)
     }
     layer->image = img;
     d->commit("Red Eye");
+}
+
+// ------------------------------------------------------------------ remove wire brush
+
+void WireBrushTool::press(const ToolEvent& e)
+{
+    if (e.button != Qt::LeftButton)
+        return;
+    if (!ToolUtil::paintableLayer(m_view, doc()))
+        return;
+    m_drawing = true;
+    m_points = QPolygonF{e.pos};
+    updateView();
+}
+
+void WireBrushTool::move(const ToolEvent& e)
+{
+    m_hover = e.pos;
+    if (m_drawing && (m_points.isEmpty() || QLineF(m_points.back(), e.pos).length() >= 1.0))
+        m_points << e.pos;
+    updateView();
+}
+
+void WireBrushTool::release(const ToolEvent& e)
+{
+    if (!m_drawing)
+        return;
+    m_drawing = false;
+    m_points << e.pos;
+    Document* d = doc();
+    Layer* layer = ToolUtil::paintableLayer(m_view, d);
+    const QPolygonF pts = m_points;
+    m_points.clear();
+    updateView();
+    if (!layer)
+        return;
+    ToolUtil::ensureCoversCanvas(layer, d->size());
+    const double size = std::max(4, m_settings->wireSize);
+    // The painted strip, in layer pixels, with room around it for the fill to copy from.
+    QPainterPath path;
+    path.moveTo(pts.front() - QPointF(layer->offset));
+    for (int i = 1; i < pts.size(); ++i)
+        path.lineTo(pts[i] - QPointF(layer->offset));
+    const int margin = int(size) * 2 + 40;
+    const QRect area = path.boundingRect().toAlignedRect().adjusted(-margin, -margin, margin, margin) & layer->image.rect();
+    if (area.isEmpty())
+        return;
+    QImage strip(area.size(), QImage::Format_Grayscale8);
+    strip.fill(0);
+    {
+        QPainter sp(&strip);
+        sp.setRenderHint(QPainter::Antialiasing, false);
+        sp.setPen(QPen(Qt::white, size, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        sp.translate(-area.topLeft());
+        if (pts.size() == 1 || path.length() < 1)
+            sp.drawPoint(pts.front() - QPointF(layer->offset));
+        else
+            sp.drawPath(path);
+    }
+    std::vector<uchar> region(size_t(area.width()) * size_t(area.height()), 0);
+    for (int y = 0; y < area.height(); ++y) {
+        const uchar* sl = strip.constScanLine(y);
+        for (int x = 0; x < area.width(); ++x) {
+            const QPoint dp = QPoint(x, y) + area.topLeft() + layer->offset;
+            region[size_t(y) * size_t(area.width()) + size_t(x)] = sl[x] && d->selectionAt(dp.x(), dp.y()) >= 128 ? 1 : 0;
+        }
+    }
+    QImage part = layer->image.copy(area).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    WireRemoval::Options o;
+    o.thickness = std::clamp(int(size / 6), 1, 20);
+    o.minLength = std::max(6, int(size / 2));
+    o.sensitivity = m_settings->wireSensitivity;
+    o.color = m_settings->wireColor;
+    o.smoothOnly = false;
+    o.follow = false;
+    o.fill = m_settings->wireFill;
+    if (!WireRemoval::remove(part, o, &region)) {
+        status("No thin line found under the stroke. Paint along the wire, or raise Sensitivity.");
+        return;
+    }
+    QImage img = layer->image;
+    QPainter ip(&img);
+    ip.setCompositionMode(QPainter::CompositionMode_Source);
+    ip.drawImage(area.topLeft(), part.convertToFormat(img.format()));
+    ip.end();
+    layer->image = img;
+    d->commitRegion("Remove Wire", area.translated(layer->offset));
+}
+
+bool WireBrushTool::key(QKeyEvent* e)
+{
+    if (e->key() != Qt::Key_BracketLeft && e->key() != Qt::Key_BracketRight)
+        return false;
+    const int step = std::max(1, m_settings->wireSize / 10);
+    m_settings->wireSize = std::clamp(m_settings->wireSize + (e->key() == Qt::Key_BracketRight ? step : -step), 4, 500);
+    emit m_view->toolSettingsChanged();
+    updateView();
+    return true;
+}
+
+void WireBrushTool::paintOverlay(QPainter& p)
+{
+    const double r = std::max(4, m_settings->wireSize) / 2.0 * m_view->zoom();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    if (m_drawing && !m_points.isEmpty()) {
+        QPainterPath path;
+        path.moveTo(m_view->imageToView(m_points.front()));
+        for (int i = 1; i < m_points.size(); ++i)
+            path.lineTo(m_view->imageToView(m_points[i]));
+        p.setPen(QPen(QColor(255, 60, 60, 110), std::max(1.0, 2 * r), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(path);
+    }
+    if (m_hover.x() > -1e8) {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0, 0, 0, 160), 1));
+        p.drawEllipse(m_view->imageToView(m_hover), r + 1, r + 1);
+        p.setPen(QPen(QColor(255, 255, 255, 200), 1));
+        p.drawEllipse(m_view->imageToView(m_hover), r, r);
+    }
 }
 
 // ------------------------------------------------------------------ patch

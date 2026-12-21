@@ -60,6 +60,7 @@ enum class ToolId {
     AdjustmentBrush, // paints where an adjustment layer applies (its mask)
     CageWarp,        // Edit > Cage Warp on the canvas; not shown in the tool bar
     Relight,         // Filter > Render > Relight on the canvas; not shown in the tool bar
+    WireBrush,       // Remove Wire brush (healing group)
 };
 
 struct ToolInfo {
@@ -101,6 +102,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::SpotHeal,    "Spot Healing Brush Tool",  ":/icons/spot-heal.svg",  QKeySequence("J"), true, false},
         {ToolId::Heal,        "Healing Brush Tool",       ":/icons/heal.svg",       QKeySequence("J"), true, false},
         {ToolId::Patch,       "Patch Tool",               ":/icons/patch.svg",      QKeySequence("J"), true, false},
+        {ToolId::WireBrush,   "Remove Wire Brush Tool",   ":/icons/wire-brush.svg", QKeySequence("J"), true, false},
         {ToolId::RedEye,      "Red Eye Tool",             ":/icons/red-eye.svg",    QKeySequence("J"), true, false},
         {ToolId::ContentAwareMove, "Content-Aware Move Tool", ":/icons/ca-move.svg", QKeySequence("J"), true, false},
         {ToolId::HistoryBrush,"History Brush Tool",       ":/icons/history-brush.svg", QKeySequence("Y"), true, false},

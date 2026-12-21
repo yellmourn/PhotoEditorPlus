@@ -22,6 +22,26 @@ public:
     QCursor cursor() const override { return Qt::CrossCursor; }
 };
 
+// Remove Wire brush: paint roughly along a wire or cable; on release the thin line under the stroke is
+// found and filled (smooth colour over sky, copied texture over busy areas).
+class WireBrushTool : public Tool
+{
+public:
+    using Tool::Tool;
+    void press(const ToolEvent& e) override;
+    void move(const ToolEvent& e) override;
+    void release(const ToolEvent& e) override;
+    void paintOverlay(QPainter& p) override;
+    bool key(QKeyEvent* e) override;
+    QCursor cursor() const override { return Qt::CrossCursor; }
+    bool isBusy() const override { return m_drawing; }
+
+private:
+    bool m_drawing = false;
+    QPolygonF m_points; // document coordinates
+    QPointF m_hover{-1e9, -1e9};
+};
+
 // Patch: draw around an area (like the Lasso), then drag the selection to an area
 // to copy from (Source) or to copy it to (Destination). The result is blended in.
 class PatchTool : public Tool

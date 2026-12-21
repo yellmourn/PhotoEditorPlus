@@ -470,6 +470,7 @@ Tool* CanvasView::currentTool()
     case ToolId::Sponge: t = std::make_unique<PaintTool>(this, m_settings, m_tool); break;
     case ToolId::MagicEraser: t = std::make_unique<MagicEraserTool>(this, m_settings); break;
     case ToolId::RedEye: t = std::make_unique<RedEyeTool>(this, m_settings); break;
+    case ToolId::WireBrush: t = std::make_unique<WireBrushTool>(this, m_settings); break;
     case ToolId::ContentAwareMove: t = std::make_unique<ContentAwareMoveTool>(this, m_settings); break;
     case ToolId::Patch: t = std::make_unique<PatchTool>(this, m_settings); break;
     case ToolId::PaintBucket: t = std::make_unique<BucketTool>(this, m_settings); break;

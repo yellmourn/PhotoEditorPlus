@@ -161,6 +161,7 @@ struct ToolSettings {
     bool blurPreview = true;
     bool blurShowPins = true;
     int redEyePupil = 50, redEyeDarken = 50;
+    int wireSize = 30, wireColor = 0, wireSensitivity = 60, wireFill = 0; // Remove Wire brush
     int pattern = 0;             // pattern stamp / fill
     bool patternAligned = true;
 

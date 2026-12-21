@@ -31,6 +31,8 @@ const IntField kInts[] = {
     {"patchMode", &ToolSettings::patchMode}, {"caMoveMode", &ToolSettings::caMoveMode},
     {"caMoveStructure", &ToolSettings::caMoveStructure}, {"caMoveColor", &ToolSettings::caMoveColor},
     {"redEyePupil", &ToolSettings::redEyePupil}, {"redEyeDarken", &ToolSettings::redEyeDarken},
+    {"wireSize", &ToolSettings::wireSize}, {"wireColor", &ToolSettings::wireColor},
+    {"wireSensitivity", &ToolSettings::wireSensitivity}, {"wireFill", &ToolSettings::wireFill},
     {"pattern", &ToolSettings::pattern}, {"shapeKind", &ToolSettings::shapeKind},
     {"shapeMode", &ToolSettings::shapeMode}, {"shapeStrokeWidth", &ToolSettings::shapeStrokeWidth},
     {"shapeStrokeAlign", &ToolSettings::shapeStrokeAlign}, {"shapeRadius", &ToolSettings::shapeRadius},

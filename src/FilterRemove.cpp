@@ -1,6 +1,10 @@
 // Batch J filters: Remove Wires and Power Lines (finds thin long lines and fills them from around)
 // and Relight (a movable light that reshapes the light on a photo using its own shading as relief).
 #include "FilterUtil.h"
+#include "ContentAware.h"
+#include "WireRemoval.h"
+
+#include <QPointF>
 
 #include <algorithm>
 #include <cmath>
@@ -135,8 +139,125 @@ void pushPullFill(FImg& f, const std::vector<float>& known)
     }
 }
 
-// Finds thin, long lines. Returns a 0..1 mask (1 = wire).
-std::vector<float> findWires(const FImg& f, int thickness, int minLength, double sensitivity, int color, bool smoothOnly)
+struct WireFind {
+    std::vector<float> mask; // 1 = wire
+    std::vector<float> busy; // how busy the picture is around each pixel without the wires (blurred)
+    std::vector<float> texture; // fine detail around each pixel, leaving out the line pixels
+};
+
+// Follows a found wire beyond its ends, across busy parts of the picture where it breaks up:
+// fits a gentle curve (wires sag) to the piece and walks along it while there is still a weaker line.
+void followWire(const std::vector<int>& members, int w, int h, const std::vector<float>& resp, float thr, int thickness,
+                std::vector<float>& mask)
+{
+    if (members.size() < 8)
+        return;
+    double mx = 0, my = 0;
+    for (int i : members) {
+        mx += i % w;
+        my += i / w;
+    }
+    mx /= members.size();
+    my /= members.size();
+    double sxx = 0, sxy = 0, syy = 0;
+    for (int i : members) {
+        const double dx = i % w - mx, dy = i / w - my;
+        sxx += dx * dx;
+        sxy += dx * dy;
+        syy += dy * dy;
+    }
+    const double ang = 0.5 * std::atan2(2 * sxy, sxx - syy);
+    const double ux = std::cos(ang), uy = std::sin(ang), vx = -uy, vy = ux;
+    // Least squares s = a + b t + c t^2 (t along the wire, s across it).
+    double S[5] = {0, 0, 0, 0, 0}, R[3] = {0, 0, 0};
+    double tmin = 1e30, tmax = -1e30;
+    for (int i : members) {
+        const double dx = i % w - mx, dy = i / w - my;
+        const double t = dx * ux + dy * uy, sv = dx * vx + dy * vy;
+        tmin = std::min(tmin, t);
+        tmax = std::max(tmax, t);
+        double tp = 1;
+        for (int k = 0; k < 5; ++k) {
+            S[k] += tp;
+            if (k < 3)
+                R[k] += sv * tp;
+            tp *= t;
+        }
+    }
+    // Solve the 3x3 normal equations (Cramer's rule).
+    const double A[3][3] = {{S[0], S[1], S[2]}, {S[1], S[2], S[3]}, {S[2], S[3], S[4]}};
+    auto det3 = [](const double m[3][3]) {
+        return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    };
+    const double D = det3(A);
+    double coef[3] = {0, 0, 0};
+    if (std::abs(D) > 1e-9) {
+        for (int c = 0; c < 3; ++c) {
+            double M[3][3];
+            for (int r = 0; r < 3; ++r)
+                for (int k = 0; k < 3; ++k)
+                    M[r][k] = k == c ? R[r] : A[r][k];
+            coef[c] = det3(M) / D;
+        }
+    }
+    // Keep the bend modest: far outside the piece a strong curve would wander off.
+    const double span = std::max(1.0, tmax - tmin);
+    coef[2] = std::clamp(coef[2], -2.0 / span, 2.0 / span);
+    const int half = std::max(1, thickness / 2 + 2), search = thickness + 2;
+    const int maxGap = std::max(40, thickness * 16);
+    const float low = thr * 0.45f;
+    for (int dir = -1; dir <= 1; dir += 2) {
+        double t = dir < 0 ? tmin : tmax;
+        double drift = 0; // follows the real wire when it leaves the fitted curve a little
+        int gap = 0;
+        std::vector<QPointF> pending;
+        while (gap <= maxGap) {
+            t += dir;
+            const double sv = coef[0] + coef[1] * t + coef[2] * t * t + drift;
+            const double cx = mx + t * ux + sv * vx, cy = my + t * uy + sv * vy;
+            if (cx < -search || cy < -search || cx >= w + search || cy >= h + search)
+                break;
+            // Strongest line response across the path.
+            int best = 0;
+            float bestV = low;
+            for (int o = -search; o <= search; ++o) {
+                const int x = int(std::lround(cx + o * vx)), y = int(std::lround(cy + o * vy));
+                if (x < 0 || y < 0 || x >= w || y >= h)
+                    continue;
+                const float r = resp[size_t(y) * size_t(w) + size_t(x)];
+                if (r > bestV || (r == bestV && std::abs(o) < std::abs(best))) {
+                    bestV = r;
+                    best = o;
+                }
+            }
+            if (bestV <= low) {
+                ++gap;
+                pending.push_back(QPointF(cx, cy)); // marked too if the wire shows up again further on
+                continue;
+            }
+            // The wire was hidden for a stretch (it crossed something just as dark): fill that part too.
+            for (const QPointF& g : pending)
+                for (int o = -half; o <= half; ++o) {
+                    const int x = int(std::lround(g.x() + o * vx)), y = int(std::lround(g.y() + o * vy));
+                    if (x >= 0 && y >= 0 && x < w && y < h)
+                        mask[size_t(y) * size_t(w) + size_t(x)] = 1.f;
+                }
+            pending.clear();
+            gap = 0;
+            drift = std::clamp(drift + best * 0.5, -double(search * 3), double(search * 3));
+            for (int o = best - half; o <= best + half; ++o) {
+                const int x = int(std::lround(cx + o * vx)), y = int(std::lround(cy + o * vy));
+                if (x >= 0 && y >= 0 && x < w && y < h)
+                    mask[size_t(y) * size_t(w) + size_t(x)] = 1.f;
+            }
+        }
+    }
+}
+
+// Finds thin, long lines. region (optional, w*h): only look where it is non-zero (the wire brush).
+WireFind findWires(const FImg& f, int thickness, int minLength, double sensitivity, int color, bool smoothOnly, bool follow,
+                   const std::vector<uchar>* region = nullptr)
 {
     const int w = f.w, h = f.h;
     std::vector<float> lum(size_t(w) * size_t(h));
@@ -165,19 +286,24 @@ std::vector<float> findWires(const FImg& f, int thickness, int minLength, double
         if (background.empty())
             background = op;
     }
+    if (region)
+        for (size_t i = 0; i < resp.size(); ++i)
+            if (!(*region)[i])
+                resp[i] = 0.f;
     const float thr = float(0.30 - 0.28 * std::clamp(sensitivity / 100.0, 0.0, 1.0));
     std::vector<uchar> on(lum.size(), 0);
     for (size_t i = 0; i < lum.size(); ++i)
         on[i] = resp[i] > thr ? 1 : 0;
-    // How busy the picture is around each pixel without the wires (for "smooth areas only").
-    std::vector<float> busy;
-    if (smoothOnly) {
-        busy.assign(lum.size(), 0.f);
-        for (int y = 1; y + 1 < h; ++y)
-            for (int x = 1; x + 1 < w; ++x) {
-                const size_t i = size_t(y) * size_t(w) + size_t(x);
-                busy[i] = std::abs(background[i + 1] - background[i - 1]) + std::abs(background[i + size_t(w)] - background[i - size_t(w)]);
-            }
+    WireFind out;
+    // How busy the picture is around each pixel without the wires.
+    std::vector<float>& busy = out.busy;
+    busy.assign(lum.size(), 0.f);
+    for (int y = 1; y + 1 < h; ++y)
+        for (int x = 1; x + 1 < w; ++x) {
+            const size_t i = size_t(y) * size_t(w) + size_t(x);
+            busy[i] = std::abs(background[i + 1] - background[i - 1]) + std::abs(background[i + size_t(w)] - background[i - size_t(w)]);
+        }
+    {
         FImg b{w, h, {}};
         b.d.resize(lum.size() * 4);
         for (size_t i = 0; i < lum.size(); ++i)
@@ -186,10 +312,29 @@ std::vector<float> findWires(const FImg& f, int thickness, int minLength, double
         for (size_t i = 0; i < lum.size(); ++i)
             busy[i] = b.d[i * 4];
     }
+    {
+        // Fine detail (leaves, grass, brick) around each pixel, not counting the line itself.
+        FImg t{w, h, {}};
+        t.d.assign(lum.size() * 4, 0.f);
+        for (int y = 1; y + 1 < h; ++y)
+            for (int x = 1; x + 1 < w; ++x) {
+                const size_t i = size_t(y) * size_t(w) + size_t(x);
+                if (on[i] || on[i - 1] || on[i + 1] || on[i - size_t(w)] || on[i + size_t(w)])
+                    continue;
+                t.d[i * 4] = std::abs(lum[i + 1] - lum[i - 1]) + std::abs(lum[i + size_t(w)] - lum[i - size_t(w)]);
+                t.d[i * 4 + 1] = 1.f;
+            }
+        boxBlurF(t, std::max(6, r * 4), 2);
+        out.texture.resize(lum.size());
+        for (size_t i = 0; i < lum.size(); ++i)
+            out.texture[i] = t.d[i * 4 + 1] > 1e-4f ? t.d[i * 4] / t.d[i * 4 + 1] : 0.f;
+    }
     // Keep long, thin connected pieces.
     std::vector<int> label(lum.size(), 0);
-    std::vector<float> mask(lum.size(), 0.f);
+    std::vector<float>& mask = out.mask;
+    mask.assign(lum.size(), 0.f);
     std::vector<int> stack, members;
+    std::vector<std::vector<int>> kept;
     int next = 0;
     for (size_t start = 0; start < lum.size(); ++start) {
         if (!on[start] || label[start])
@@ -209,8 +354,7 @@ std::vector<float> findWires(const FImg& f, int thickness, int minLength, double
             x1 = std::max(x1, x);
             y0 = std::min(y0, y);
             y1 = std::max(y1, y);
-            if (smoothOnly)
-                busySum += busy[size_t(i)];
+            busySum += busy[size_t(i)];
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx) {
                     const int nx = x + dx, ny = y + dy;
@@ -231,10 +375,85 @@ std::vector<float> findWires(const FImg& f, int thickness, int minLength, double
             continue;
         for (int i : members)
             mask[size_t(i)] = 1.f;
+        if (follow)
+            kept.push_back(members);
     }
+    for (const auto& m : kept)
+        followWire(m, w, h, resp, thr, thickness, mask);
     // Grow by a pixel or two to catch the soft edges of the wire.
     extreme2D(mask, w, h, std::max(1, thickness / 2 + 1), true);
-    return mask;
+    return out;
+}
+
+// Fills the wire pixels: smooth areas from around (push-pull), busy areas with copied texture
+// (Content-Aware). fill: 0 automatic, 1 smooth only, 2 texture everywhere.
+void fillWires(QImage& img, const WireFind& found, int thickness, int fill)
+{
+    FImg f = toF(img);
+    const std::vector<float>& mask = found.mask;
+    std::vector<float> known(mask.size());
+    for (size_t i = 0; i < mask.size(); ++i)
+        known[i] = mask[i] > 0 ? 0.f : 1.f;
+    pushPullFill(f, known);
+    // Keep the grain of the surroundings: a touch of noise matching nearby texture.
+    for (size_t i = 0; i < mask.size(); ++i)
+        if (mask[i] > 0) {
+            Rng rng(7, int(i % size_t(f.w)), int(i / size_t(f.w)));
+            const float n = (rng.uni() - 0.5f) * 0.012f;
+            float* px = f.d.data() + i * 4;
+            for (int k = 0; k < 3; ++k)
+                px[k] = std::clamp(px[k] + n * px[3], 0.f, px[3]);
+        }
+    fromF(f, img);
+    if (fill == 1)
+        return;
+    const int w = f.w, h = f.h;
+    QImage hole(w, h, QImage::Format_Grayscale8);
+    hole.fill(0);
+    bool any = false;
+    for (int y = 0; y < h; ++y) {
+        uchar* hl = hole.scanLine(y);
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * size_t(w) + size_t(x);
+            if (mask[i] > 0 && (fill == 2 || found.texture[i] > 0.03f)) {
+                hl[x] = 255;
+                any = true;
+            }
+        }
+    }
+    if (!any)
+        return;
+    // Copy texture only from close to the wire (the same kind of surroundings).
+    std::vector<float> band(mask.size());
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            band[size_t(y) * size_t(w) + size_t(x)] = hole.constScanLine(y)[x] ? 1.f : 0.f;
+    extreme2D(band, w, h, std::max(12, thickness * 8), true);
+    // Not right next to the wire either: bits of it the finder missed must not be copied back in.
+    std::vector<float> near = mask;
+    extreme2D(near, w, h, thickness + 2, true);
+    QImage allowed(w, h, QImage::Format_Grayscale8);
+    for (int y = 0; y < h; ++y) {
+        uchar* a = allowed.scanLine(y);
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * size_t(w) + size_t(x);
+            a[x] = band[i] > 0 && near[i] <= 0 ? 255 : 0;
+        }
+    }
+    ContentAware::FillOptions o;
+    o.patch = std::max(7, (thickness * 2 + 3) | 1);
+    const QImage res = ContentAware::fill(img, hole, allowed, o);
+    if (res.isNull() || res.size() != img.size())
+        return;
+    const QImage r32 = res.convertToFormat(img.format());
+    for (int y = 0; y < h; ++y) {
+        const uchar* hl = hole.constScanLine(y);
+        QRgb* d = reinterpret_cast<QRgb*>(img.scanLine(y));
+        const QRgb* sr = reinterpret_cast<const QRgb*>(r32.constScanLine(y));
+        for (int x = 0; x < w; ++x)
+            if (hl[x])
+                d[x] = sr[x];
+    }
 }
 
 } // namespace
@@ -247,16 +466,25 @@ void addRemoveFilters(std::vector<Def>& v)
     wr.name = "Remove Wires and Power Lines…";
     wr.params = {P("thickness", "Wire Thickness", 1, 20, 3, " px"), P("length", "Minimum Length", 10, 2000, 80, " px"),
                  P("sensitivity", "Sensitivity", 0, 100, 60, " %"), C("color", "Wires Are", {"Darker", "Lighter", "Both"}, 0),
-                 B("smooth", "Only Where the Background Is Smooth (Sky)", true),
+                 B("smooth", "Only Start Where the Background Is Smooth (Sky)", true),
+                 B("follow", "Follow Wires Across Busy Areas", true),
+                 C("fill", "Fill With", {"Automatic", "Smooth Colour (Sky)", "Copied Texture (Content-Aware)"}, 0),
                  C("show", "Result", {"Remove the Wires", "Show What Was Found"}, 0)};
     wr.run = [](QImage& img, const QJsonObject& p, const Context&) {
-        FImg f = toF(img);
-        if (f.w < 3 || f.h < 3)
+        if (img.width() < 3 || img.height() < 3)
             return;
-        const std::vector<float> mask = findWires(f, int(num(p, "thickness", 3)), int(num(p, "length", 80)),
-                                                  num(p, "sensitivity", 60), int(num(p, "color", 0)),
-                                                  p.value("smooth").toBool(true));
+        img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        WireRemoval::Options o;
+        o.thickness = int(num(p, "thickness", 3));
+        o.minLength = int(num(p, "length", 80));
+        o.sensitivity = num(p, "sensitivity", 60);
+        o.color = int(num(p, "color", 0));
+        o.smoothOnly = p.value("smooth").toBool(true);
+        o.follow = p.value("follow").toBool(true);
+        o.fill = int(num(p, "fill", 0));
         if (int(num(p, "show", 0)) == 1) {
+            const std::vector<float> mask = WireRemoval::find(img, o);
+            FImg f = toF(img);
             for (size_t i = 0; i < mask.size(); ++i)
                 if (mask[i] > 0) {
                     float* px = f.d.data() + i * 4;
@@ -266,20 +494,7 @@ void addRemoveFilters(std::vector<Def>& v)
             fromF(f, img);
             return;
         }
-        std::vector<float> known(mask.size());
-        for (size_t i = 0; i < mask.size(); ++i)
-            known[i] = mask[i] > 0 ? 0.f : 1.f;
-        pushPullFill(f, known);
-        // Keep the grain of the surroundings: a touch of noise matching nearby texture.
-        for (size_t i = 0; i < mask.size(); ++i)
-            if (mask[i] > 0) {
-                Rng rng(7, int(i % size_t(f.w)), int(i / size_t(f.w)));
-                const float n = (rng.uni() - 0.5f) * 0.012f;
-                float* px = f.d.data() + i * 4;
-                for (int k = 0; k < 3; ++k)
-                    px[k] = std::clamp(px[k] + n * px[3], 0.f, px[3]);
-            }
-        fromF(f, img);
+        WireRemoval::remove(img, o);
     };
     v.push_back(wr);
 
@@ -353,3 +568,30 @@ void addRemoveFilters(std::vector<Def>& v)
 }
 
 } // namespace Filters
+
+namespace WireRemoval {
+
+std::vector<float> find(const QImage& img, const Options& o, const std::vector<uchar>* region)
+{
+    const Filters::util::FImg f = Filters::util::toF(img);
+    if (f.w < 3 || f.h < 3)
+        return std::vector<float>(size_t(std::max(0, f.w)) * size_t(std::max(0, f.h)), 0.f);
+    return Filters::findWires(f, o.thickness, o.minLength, o.sensitivity, o.color, o.smoothOnly, o.follow, region).mask;
+}
+
+int remove(QImage& img, const Options& o, const std::vector<uchar>* region)
+{
+    if (img.width() < 3 || img.height() < 3)
+        return 0;
+    const Filters::util::FImg f = Filters::util::toF(img);
+    const Filters::WireFind found =
+        Filters::findWires(f, o.thickness, o.minLength, o.sensitivity, o.color, o.smoothOnly, o.follow, region);
+    int count = 0;
+    for (float m : found.mask)
+        count += m > 0;
+    if (count)
+        Filters::fillWires(img, found, o.thickness, o.fill);
+    return count;
+}
+
+} // namespace WireRemoval
