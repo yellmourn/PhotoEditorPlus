@@ -120,4 +120,8 @@
   (`SmartObjectData::linkedPath/linkedTime`, MainWindow `checkLinkedFiles` timer every 2 s, `linkedAction`),
   `XcfFormat` (GIMP .xcf reader; fixtures tests/fixtures/gimp*.xcf made with GIMP 2.10), `Cage` + `tools/CageTool`
   (Edit > Cage Warp, filter id "cageWarp"), `FilterRemove.cpp` ("removeWires", "relight").
+- Painting speed: `Document::refresh(rect)` exposes the rect as `changedRect()` while imageChanged() is sent; CanvasView
+  repaints only that part during a PaintTool stroke (GPU tiles marked dirty), and strokes end with `commitRegion` (no full
+  re-render). Full-image listeners must throttle (Navigator: 150 ms timer). Timing hook: `PEP_BENCH_PAINT=<moves>`
+  (+ `PEP_BENCH_STROKES=<n>`) on the app with a file argument prints ms per move/stroke and quits.
 - kStateVersion is 14.
