@@ -1,0 +1,16 @@
+#version 440
+// Camera Raw: 8-bit premultiplied ARGB -> float RGBA, colour un-premultiplied (CameraRaw.cpp load()).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uint src[]; };
+layout(std430, binding = 1) writeonly buffer Dst { vec4 dst[]; };
+layout(std140, binding = 2) uniform P { ivec4 dims; vec4 params; };
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    if (i >= dims.x * dims.y)
+        return;
+    uint p = src[i];
+    float a = float(p >> 24) / 255.0;
+    float k = a > 0.0 ? 1.0 / (255.0 * a) : 0.0;
+    dst[i] = vec4(float((p >> 16) & 255u) * k, float((p >> 8) & 255u) * k, float(p & 255u) * k, a);
+}

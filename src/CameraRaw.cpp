@@ -1,6 +1,7 @@
 #include "CameraRaw.h"
 
 #include "RawMath.h"
+#include "gpu/GpuCompute.h"
 
 #include <QtConcurrent>
 
@@ -198,7 +199,208 @@ void hueTint(double hueDeg, float& r, float& g, float& b)
     b -= L;
 }
 
+
+// ---- The same develop on the graphics card (8-bit pictures only). Each step matches the
+// processor code above it in develop(); gpucheck compares the two.
+struct GpuP {
+    qint32 dims[4];
+    float params[4];
+};
+
+int blurRadius(double sigma) { return std::max(1, int(std::lround(std::sqrt(12.0 * sigma * sigma / 3 + 1) / 2))); }
+
+void gpuBlurPlane(GpuCompute::Job& job, int plane, int tmp, int w, int h, double sigma)
+{
+    if (sigma < 0.3 || w < 2 || h < 2)
+        return;
+    const int r = blurRadius(sigma);
+    for (int pass = 0; pass < 3; ++pass) {
+        GpuP a{{w, h, r, 0}, {}};
+        job.run("rawblur", {{plane, 'r'}, {tmp, 'w'}}, &a, sizeof(a), (h + 63) / 64);
+        GpuP b{{w, h, r, 1}, {}};
+        job.run("rawblur", {{tmp, 'r'}, {plane, 'w'}}, &b, sizeof(b), (w + 63) / 64);
+    }
+}
+
+void gpuCopyPlane(GpuCompute::Job& job, int from, int to, qint64 n)
+{
+    // A blur works in place, so planes that are needed both sharp and blurred are copied first.
+    GpuP p{{int(n), 1, 0, 0}, {}};
+    int gx, gy;
+    GpuCompute::Job::groupsFor(n, gx, gy);
+    job.run("rawcopy", {{from, 'r'}, {to, 'w'}}, &p, sizeof(p), gx, gy);
+}
+
 } // namespace
+
+QImage developOnGpu(const QImage& src, const QJsonObject& p, double scale, QPoint offset, QSize docSize)
+{
+    if (src.isNull() || src.depth() == 64)
+        return {};
+    const int W = src.width(), H = src.height();
+    const qint64 N = qint64(W) * H;
+    const double distortion = num(p, "distortion") / 100.0;
+    // Graphics memory: picture (16 bytes a pixel, twice for distortion), five planes, in/out.
+    const qint64 bytes = N * (16 + (distortion != 0 ? 16 : 0) + 5 * 4 + 4);
+    // Many steps per pixel, so the card pays off from a quarter of the usual size.
+    if (bytes > (qint64(1) << 30) || !GpuCompute::usable(N * 4))
+        return {};
+    if (docSize.isEmpty())
+        docSize = src.size();
+    scale = std::max(0.02, scale);
+    QImage img = src.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (img.bytesPerLine() != W * 4)
+        img = img.copy();
+    using GpuCompute::Job;
+    Job job;
+    int gx, gy;
+    Job::groupsFor(N, gx, gy);
+    const int pix = job.buffer(N * 4, img.constBits());
+    int f = job.buffer(N * 16);
+    const int P0 = job.buffer(N * 4), P1 = job.buffer(N * 4), P2 = job.buffer(N * 4), P3 = job.buffer(N * 4),
+              T = job.buffer(N * 4);
+    const int dummy = job.buffer(16);
+    GpuP base{{W, H, 0, 0}, {}};
+    job.run("rawin", {{pix, 'r'}, {f, 'w'}}, &base, sizeof(base), gx, gy);
+
+    // Noise reduction.
+    const double nr = num(p, "noise") / 100.0, cnr = num(p, "colorNoise") / 100.0;
+    if (nr > 0 || cnr > 0) {
+        GpuP sp{{W, H, 1, 0}, {}};
+        job.run("rawsplit", {{f, 'r'}, {P0, 'w'}, {P1, 'w'}, {P2, 'w'}}, &sp, sizeof(sp), gx, gy);
+        if (nr > 0) {
+            gpuCopyPlane(job, P0, P3, N);
+            gpuBlurPlane(job, P3, T, W, H, (0.6 + nr * 2.0) * scale);
+        }
+        if (cnr > 0) {
+            gpuBlurPlane(job, P1, T, W, H, (1 + cnr * 6) * scale);
+            gpuBlurPlane(job, P2, T, W, H, (1 + cnr * 6) * scale);
+        }
+        GpuP np{{W, H, nr > 0 ? 1 : 0, 0}, {float(nr), float(cnr), 0, 0}};
+        job.run("rawnoise", {{f, 'b'}, {P0, 'r'}, {nr > 0 ? P3 : dummy, 'r'}, {P1, 'r'}, {P2, 'r'}}, &np, sizeof(np), gx, gy);
+    }
+
+    // Lens distortion.
+    const double rr = std::hypot(W / 2.0, H / 2.0);
+    if (distortion != 0) {
+        const int o = job.buffer(N * 16);
+        GpuP wp{{W, H, 0, 0}, {float(distortion), float(rr), 0, 0}};
+        job.run("rawwarp", {{f, 'r'}, {o, 'w'}}, &wp, sizeof(wp), gx, gy);
+        f = o;
+    }
+
+    // Clarity / Texture / Dehaze planes.
+    const double clarity = num(p, "clarity") / 100.0, texture = num(p, "texture") / 100.0, dehaze = num(p, "dehaze") / 100.0;
+    const bool local = clarity != 0 || texture != 0 || dehaze != 0;
+    if (local) {
+        GpuP sp{{W, H, 0, 0}, {}};
+        job.run("rawsplit", {{f, 'r'}, {P0, 'w'}, {dummy, 'w'}, {dummy, 'w'}}, &sp, sizeof(sp), gx, gy);
+        gpuCopyPlane(job, P0, P1, N);
+        gpuCopyPlane(job, P0, P2, N);
+        gpuBlurPlane(job, P1, T, W, H, RawMath::clarityRadius(int(W / scale), int(H / scale)) * scale);
+        gpuBlurPlane(job, P2, T, W, H, 2.0 * scale);
+    }
+
+    // Colour and tone.
+    struct ToneP {
+        qint32 dims[4];
+        float a[4], b[4], tn[4], c[4], d[4], e[4];
+        float hueS[8], satS[8], lumS[8];
+        float gS[4], gM[4], gH[4], gL[4];
+    } tp{};
+    const double temp = num(p, "temp") / 100.0, tint = num(p, "tint") / 100.0, expo = num(p, "exposure");
+    const double lensVig = num(p, "lensVignette") / 100.0;
+    int fl = 0;
+    if (temp != 0 || tint != 0) fl |= 1;
+    if (expo != 0) fl |= 2;
+    if (lensVig != 0) fl |= 4;
+    if (local) fl |= 8;
+    const float contrast = float(num(p, "contrast") / 100.0), highlights = float(num(p, "highlights") / 100.0),
+                shadows = float(num(p, "shadows") / 100.0), whites = float(num(p, "whites") / 100.0),
+                blacks = float(num(p, "blacks") / 100.0);
+    if (contrast != 0 || highlights != 0 || shadows != 0 || whites != 0 || blacks != 0) fl |= 16;
+    const float cHi = float(num(p, "curveHighlights") / 100.0), cLi = float(num(p, "curveLights") / 100.0);
+    const float cDa = float(num(p, "curveDarks") / 100.0), cSh = float(num(p, "curveShadows") / 100.0);
+    if (cHi != 0 || cLi != 0 || cDa != 0 || cSh != 0) fl |= 32;
+    for (int i = 0; i < 8; ++i) {
+        tp.hueS[i] = float(num(p, "hue_" + bands()[i]) / 100.0);
+        tp.satS[i] = float(num(p, "sat_" + bands()[i]) / 100.0);
+        tp.lumS[i] = float(num(p, "lum_" + bands()[i]) / 100.0);
+        if (tp.hueS[i] != 0 || tp.satS[i] != 0 || tp.lumS[i] != 0) fl |= 64;
+    }
+    const float vib = float(num(p, "vibrance") / 100.0), sat = float(num(p, "saturation") / 100.0);
+    if (vib != 0 || sat != 0) fl |= 128;
+    auto grade = [&](const char* hk, const char* sk, float* out) {
+        hueTint(num(p, hk), out[0], out[1], out[2]);
+        out[3] = float(num(p, sk) / 100.0);
+    };
+    grade("gradeShadowHue", "gradeShadowSat", tp.gS);
+    grade("gradeMidHue", "gradeMidSat", tp.gM);
+    grade("gradeHighHue", "gradeHighSat", tp.gH);
+    tp.gL[0] = float(num(p, "gradeShadowLum") / 100.0);
+    tp.gL[1] = float(num(p, "gradeMidLum") / 100.0);
+    tp.gL[2] = float(num(p, "gradeHighLum") / 100.0);
+    if (tp.gS[3] || tp.gM[3] || tp.gH[3] || tp.gL[0] || tp.gL[1] || tp.gL[2]) fl |= 256;
+    tp.dims[0] = W;
+    tp.dims[1] = H;
+    tp.dims[2] = fl;
+    const float a[4] = {float(temp), float(tint), float(expo), float(lensVig)};
+    const float b[4] = {float(clarity), float(texture), float(dehaze), float(rr)};
+    const float tn[4] = {contrast, highlights, shadows, whites};
+    const float c[4] = {blacks, cHi, cLi, cDa};
+    const float d[4] = {cSh, float(num(p, "gradeBalance") / 100.0), float(num(p, "gradeBlending", 50) / 100.0), vib};
+    std::copy(a, a + 4, tp.a);
+    std::copy(b, b + 4, tp.b);
+    std::copy(tn, tn + 4, tp.tn);
+    std::copy(c, c + 4, tp.c);
+    std::copy(d, d + 4, tp.d);
+    tp.e[0] = sat;
+    job.run("rawtone", {{f, 'b'}, {local ? P0 : dummy, 'r'}, {local ? P1 : dummy, 'r'}, {local ? P2 : dummy, 'r'}}, &tp,
+            sizeof(tp), gx, gy);
+
+    // Sharpening.
+    const double sharpen = num(p, "sharpen") / 100.0;
+    if (sharpen > 0) {
+        GpuP sp{{W, H, 0, 0}, {}};
+        job.run("rawsplit", {{f, 'r'}, {P0, 'w'}, {dummy, 'w'}, {dummy, 'w'}}, &sp, sizeof(sp), gx, gy);
+        gpuCopyPlane(job, P0, P1, N);
+        gpuBlurPlane(job, P1, T, W, H, num(p, "sharpenRadius", 1.0) * scale);
+        GpuP shp{{W, H, 0, 0},
+                 {float(sharpen), float(num(p, "sharpenDetail", 25) / 100.0), float(num(p, "sharpenMasking") / 100.0), 0}};
+        job.run("rawsharp", {{f, 'b'}, {P0, 'r'}, {P1, 'r'}}, &shp, sizeof(shp), gx, gy);
+    }
+
+    // Vignette and grain.
+    const double vig = num(p, "vignette") / 100.0, grain = num(p, "grain") / 100.0;
+    if (vig != 0 || grain > 0) {
+        struct FxP {
+            qint32 dims[4], opt[4];
+            float v[4], g[4];
+        } fp{};
+        fp.dims[0] = W;
+        fp.dims[1] = H;
+        fp.dims[2] = offset.x();
+        fp.dims[3] = offset.y();
+        fp.opt[0] = qint32(uint32_t(num(p, "seed", 7)));
+        fp.opt[1] = (vig != 0 ? 1 : 0) | (grain > 0 ? 2 : 0);
+        fp.v[0] = float(vig);
+        fp.v[1] = float(num(p, "vignetteMidpoint", 50) / 100.0);
+        fp.v[2] = float(std::hypot(docSize.width() / 2.0, docSize.height() / 2.0));
+        fp.v[3] = float(scale);
+        fp.g[0] = float(docSize.width() / 2.0 - offset.x());
+        fp.g[1] = float(docSize.height() / 2.0 - offset.y());
+        fp.g[2] = float(grain);
+        fp.g[3] = float(num(p, "grainSize", 25) / 100.0);
+        job.run("rawfx", {{f, 'b'}}, &fp, sizeof(fp), gx, gy);
+    }
+
+    job.run("rawout", {{f, 'r'}, {pix, 'w'}}, &base, sizeof(base), gx, gy);
+    QImage out(W, H, QImage::Format_ARGB32_Premultiplied);
+    if (!job.ok() || !job.read(pix, out.bits(), N * 4))
+        return {};
+    return out;
+}
+
 
 const QStringList& bands()
 {
@@ -229,6 +431,11 @@ QImage develop(const QImage& src, const QJsonObject& p, double scale, QPoint off
 {
     if (src.isNull())
         return src;
+    {
+        const QImage g = developOnGpu(src, p, scale, offset, docSize);
+        if (!g.isNull())
+            return g;
+    }
     if (docSize.isEmpty())
         docSize = src.size();
     Buf f = load(src);

@@ -1,0 +1,27 @@
+#version 440
+// Camera Raw lens distortion: bilinear resample from the bent position (params.x amount, .y radius).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer S { vec4 s[]; };
+layout(std430, binding = 1) writeonly buffer D { vec4 d[]; };
+layout(std140, binding = 2) uniform P { ivec4 dims; vec4 params; };
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    int W = dims.x, H = dims.y;
+    if (i >= W * H)
+        return;
+    int x = i % W, y = i / W;
+    float rr = params.y;
+    float dx = (float(x) - float(W) / 2.0) / rr, dy = (float(y) - float(H) / 2.0) / rr;
+    float k = 1.0 + params.x * 0.25 * (dx * dx + dy * dy);
+    float sx = float(W) / 2.0 + dx * k * rr, sy = float(H) / 2.0 + dy * k * rr;
+    if (sx < 0.0 || sy < 0.0 || sx > float(W - 1) || sy > float(H - 1)) {
+        d[i] = vec4(s[i].rgb, 0.0);
+        return;
+    }
+    int x0 = int(sx), y0 = int(sy), x1 = min(x0 + 1, W - 1), y1 = min(y0 + 1, H - 1);
+    float tx = sx - float(x0), ty = sy - float(y0);
+    vec4 a = s[y0 * W + x0] * (1.0 - tx) + s[y0 * W + x1] * tx;
+    vec4 b = s[y1 * W + x0] * (1.0 - tx) + s[y1 * W + x1] * tx;
+    d[i] = a * (1.0 - ty) + b * ty;
+}

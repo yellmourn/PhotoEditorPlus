@@ -1,0 +1,26 @@
+#version 440
+// Camera Raw noise reduction: edge-aware brightness smoothing (dims.z bit 0) and colour planes
+// put back together (CameraRaw.cpp develop(), "Detail").
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer F { vec4 f[]; };
+layout(std430, binding = 1) readonly buffer L { float l[]; };
+layout(std430, binding = 2) readonly buffer BL { float bl[]; };
+layout(std430, binding = 3) readonly buffer CB { float cb[]; };
+layout(std430, binding = 4) readonly buffer CR { float cr[]; };
+layout(std140, binding = 5) uniform P { ivec4 dims; vec4 params; };
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    if (i >= dims.x * dims.y)
+        return;
+    float L = l[i];
+    if ((dims.z & 1) != 0) {
+        float b = bl[i];
+        float d = abs(L - b);
+        float k = params.x * clamp(1.0 - d * 8.0, 0.0, 1.0);
+        L = L * (1.0 - k) + b * k;
+    }
+    float bb = cb[i] + L, rr = cr[i] + L;
+    float gg = (L - 0.299 * rr - 0.114 * bb) / 0.587;
+    f[i] = vec4(rr, gg, bb, f[i].a);
+}

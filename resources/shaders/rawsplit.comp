@@ -1,0 +1,21 @@
+#version 440
+// Camera Raw: brightness plane (and, when dims.z != 0, the two colour-difference planes).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer F { vec4 f[]; };
+layout(std430, binding = 1) writeonly buffer L { float l[]; };
+layout(std430, binding = 2) writeonly buffer CB { float cb[]; };
+layout(std430, binding = 3) writeonly buffer CR { float cr[]; };
+layout(std140, binding = 4) uniform P { ivec4 dims; vec4 params; };
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    if (i >= dims.x * dims.y)
+        return;
+    vec4 c = f[i];
+    float L = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    l[i] = L;
+    if (dims.z != 0) {
+        cb[i] = c.b - L;
+        cr[i] = c.r - L;
+    }
+}

@@ -35,6 +35,7 @@ private:
     void changed();
     void render();
     void rendered();
+    void showRendered(const QImage& img);
     void setAll(const QJsonObject& p);
     QWidget* section(QVBoxLayout* into, const QString& title, bool open);
     void slider(QVBoxLayout* into, const QString& key, const QString& label, double min, double max, double def,

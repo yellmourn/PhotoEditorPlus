@@ -1,0 +1,56 @@
+#version 440
+// Camera Raw effects: post-crop vignette (centred on the document) and film grain (RawMath.h).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer F { vec4 f[]; };
+layout(std140, binding = 1) uniform P {
+    ivec4 dims; // W, H, offset x, offset y
+    ivec4 opt;  // seed, flags (1 vignette, 2 grain)
+    vec4 v;     // vignette amount, midpoint, R, scale
+    vec4 g;     // centre x, centre y, grain amount, grain size
+};
+float hashUnit(int x, int y, uint seed)
+{
+    uint h = uint(x) * 374761393u + uint(y) * 668265263u + seed * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= h >> 16;
+    return float(h & 0xffffffu) / float(0xffffffu);
+}
+float hv(int a, int b, uint seed) { return hashUnit(a, b, seed) * 2.0 - 1.0; }
+float grainNoise(int x, int y, float size, float roughness, uint seed)
+{
+    float cell = 1.0 + size * 4.0;
+    float fx = float(x) / cell, fy = float(y) / cell;
+    int ix = int(floor(fx)), iy = int(floor(fy));
+    float tx = fx - float(ix), ty = fy - float(iy);
+    float sx = tx * tx * (3.0 - 2.0 * tx), sy = ty * ty * (3.0 - 2.0 * ty);
+    float n0 = hv(ix, iy, seed) + (hv(ix + 1, iy, seed) - hv(ix, iy, seed)) * sx;
+    float n1 = hv(ix, iy + 1, seed) + (hv(ix + 1, iy + 1, seed) - hv(ix, iy + 1, seed)) * sx;
+    float n = n0 + (n1 - n0) * sy;
+    return n * (1.0 - roughness * 0.5) + (hashUnit(x, y, seed + 7u) * 2.0 - 1.0) * roughness * 0.5;
+}
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    int W = dims.x, H = dims.y;
+    if (i >= W * H)
+        return;
+    int x = i % W, y = i / W;
+    vec4 px = f[i];
+    vec3 p = px.rgb;
+    float scale = v.w;
+    if ((opt.y & 1) != 0) {
+        float dd = length(vec2(float(x) / scale - g.x, float(y) / scale - g.y)) / v.z;
+        float t = clamp((dd - v.y * 0.7) / (1.0 - v.y * 0.7 + 1e-6), 0.0, 1.0);
+        float s = t * t * (3.0 - 2.0 * t);
+        if (v.x < 0.0)
+            p *= 1.0 + v.x * 0.85 * s;
+        else
+            p += (1.0 - p) * (v.x * 0.85 * s);
+    }
+    if ((opt.y & 2) != 0) {
+        float n = grainNoise(int(float(x) / scale) + dims.z, int(float(y) / scale) + dims.w, g.w, 0.5, uint(opt.x));
+        float L = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+        p += n * g.z * 0.22 * (0.4 + 2.4 * L * (1.0 - L));
+    }
+    f[i] = vec4(clamp(p, 0.0, 1.0), px.a);
+}

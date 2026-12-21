@@ -149,6 +149,32 @@ void checkComposite()
         out.flush();
     }
 }
+
+// Camera Raw develop: several setting groups, preview scale and offsets.
+void checkRaw(const QString& name, const QJsonObject& params, double scale = 1.0, QPoint off = {}, int tolMax = 3)
+{
+    const QImage src = testImage(1500, 1000);
+    const QSize doc(int(1500 / scale), int(1000 / scale));
+    QElapsedTimer t;
+    GpuCompute::setDisabled(true);
+    t.start();
+    const QImage cpu = CameraRaw::develop(src, params, scale, off, doc);
+    const qint64 cpuMs = t.elapsed();
+    GpuCompute::setDisabled(false);
+    t.start();
+    const QImage gpu = CameraRaw::developOnGpu(src, params, scale, off, doc);
+    const qint64 gpuMs = t.elapsed();
+    int maxDiff = 999;
+    double mean = 99;
+    if (!gpu.isNull())
+        compare(cpu, gpu, maxDiff, mean);
+    const bool ok = maxDiff <= tolMax && mean <= 0.3;
+    if (!ok)
+        ++failures;
+    out << (ok ? "ok   " : "FAIL ") << "cameraRaw " << name << ": max diff " << maxDiff << ", mean "
+        << QString::number(mean, 'f', 3) << ", processor " << cpuMs << " ms, graphics card " << gpuMs << " ms\n";
+    out.flush();
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -195,6 +221,16 @@ int main(int argc, char** argv)
     check("fieldBlur", {}, 3);
     check("irisBlur", {}, 3);
     check("tiltShift", {}, 3);
+    checkRaw("basic", {{"temp", 20}, {"tint", -10}, {"exposure", 0.5}, {"contrast", 20}, {"highlights", -30}, {"shadows", 30},
+                       {"whites", 10}, {"blacks", -10}, {"vibrance", 20}, {"saturation", 10}});
+    checkRaw("curve+mixer+grading", {{"curveHighlights", 30}, {"curveDarks", -20}, {"hue_red", 40}, {"sat_blue", -50},
+                                     {"lum_green", 30}, {"sat_orange", 20}, {"gradeShadowHue", 220}, {"gradeShadowSat", 40},
+                                     {"gradeHighHue", 40}, {"gradeHighSat", 30}, {"gradeMidLum", 10}, {"gradeBalance", 20}});
+    checkRaw("clarity+dehaze+texture", {{"clarity", 40}, {"texture", 30}, {"dehaze", 25}});
+    checkRaw("noise+sharpen", {{"noise", 40}, {"colorNoise", 50}, {"sharpen", 60}, {"sharpenMasking", 30}, {"sharpenDetail", 40}});
+    checkRaw("optics+effects", {{"distortion", 30}, {"lensVignette", -40}, {"vignette", -30}, {"grain", 30}, {"grainSize", 40}});
+    checkRaw("preview scale", {{"clarity", 30}, {"noise", 20}, {"sharpen", 40}, {"vignette", 25}, {"grain", 20}}, 0.37,
+             QPoint(120, 80));
     out << (failures ? QString("GPU CHECK FAILED %1\n").arg(failures) : QString("GPU CHECK PASSED\n"));
     return failures ? 1 : 0;
 }

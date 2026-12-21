@@ -18,6 +18,9 @@ const QStringList& bands();
 // `scale` < 1 when developing a smaller preview (radii shrink with it). `offset`/`docSize` place
 // the image in the document so the vignette is centred on the canvas.
 QImage develop(const QImage& src, const QJsonObject& p, double scale = 1.0, QPoint offset = {}, QSize docSize = {});
+// develop() on the graphics card (8-bit pictures, main thread only): a null image when the card
+// can't do it, so the caller uses the processor. develop() tries this first by itself.
+QImage developOnGpu(const QImage& src, const QJsonObject& p, double scale = 1.0, QPoint offset = {}, QSize docSize = {});
 
 // True when every setting is at its default (nothing to do).
 bool isIdentity(const QJsonObject& p);

@@ -1,0 +1,27 @@
+#version 440
+// Camera Raw sharpening on brightness (amount params.x, detail .y, masking .z).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer F { vec4 f[]; };
+layout(std430, binding = 1) readonly buffer L { float l[]; };
+layout(std430, binding = 2) readonly buffer BL { float bl[]; };
+layout(std140, binding = 3) uniform P { ivec4 dims; vec4 params; };
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    int W = dims.x, H = dims.y;
+    if (i >= W * H)
+        return;
+    int x = i % W, y = i / W;
+    float d = l[i] - bl[i];
+    float thr = (1.0 - params.y) * 0.02;
+    d = abs(d) < thr ? d * abs(d) / max(thr, 1e-6) : d;
+    float m = 1.0;
+    if (params.z > 0.0) {
+        int xl = max(0, x - 1), xr = min(W - 1, x + 1), yu = max(0, y - 1), yd = min(H - 1, y + 1);
+        float gx = l[y * W + xr] - l[y * W + xl], gy = l[yd * W + x] - l[yu * W + x];
+        float edge = min(1.0, length(vec2(gx, gy)) * 6.0);
+        m = clamp((edge - params.z * 0.8) / 0.2 + 0.5, 0.0, 1.0);
+    }
+    float add = params.x * 1.5 * d * m;
+    f[i] = vec4(clamp(f[i].rgb + add, 0.0, 1.0), f[i].a);
+}

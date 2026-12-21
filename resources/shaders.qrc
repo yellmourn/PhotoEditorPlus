@@ -7,6 +7,16 @@
         <file alias="gauss.comp.qsb">shaders/gauss.comp.qsb</file>
         <file alias="pack.comp.qsb">shaders/pack.comp.qsb</file>
         <file alias="radial.comp.qsb">shaders/radial.comp.qsb</file>
+        <file alias="rawblur.comp.qsb">shaders/rawblur.comp.qsb</file>
+        <file alias="rawcopy.comp.qsb">shaders/rawcopy.comp.qsb</file>
+        <file alias="rawfx.comp.qsb">shaders/rawfx.comp.qsb</file>
+        <file alias="rawin.comp.qsb">shaders/rawin.comp.qsb</file>
+        <file alias="rawnoise.comp.qsb">shaders/rawnoise.comp.qsb</file>
+        <file alias="rawout.comp.qsb">shaders/rawout.comp.qsb</file>
+        <file alias="rawsharp.comp.qsb">shaders/rawsharp.comp.qsb</file>
+        <file alias="rawsplit.comp.qsb">shaders/rawsplit.comp.qsb</file>
+        <file alias="rawtone.comp.qsb">shaders/rawtone.comp.qsb</file>
+        <file alias="rawwarp.comp.qsb">shaders/rawwarp.comp.qsb</file>
         <file alias="surface.comp.qsb">shaders/surface.comp.qsb</file>
         <file alias="unpack.comp.qsb">shaders/unpack.comp.qsb</file>
         <file alias="varmix.comp.qsb">shaders/varmix.comp.qsb</file>

@@ -565,6 +565,12 @@ void CameraRawDialog::render()
         const QImage crop = m_src.copy(r);
         const QPoint off = m_offset + r.topLeft();
         const QSize doc = m_docSize;
+        // On the graphics card the preview is quick enough to make right here.
+        const QImage g = CameraRaw::developOnGpu(crop, p, 1.0, off, doc);
+        if (!g.isNull()) {
+            showRendered(g);
+            return;
+        }
         m_watch.setFuture(QtConcurrent::run([crop, p, off, doc] { return CameraRaw::develop(crop, p, 1.0, off, doc); }));
     } else {
         m_pendingRect = QRect();
@@ -572,6 +578,11 @@ void CameraRawDialog::render()
         const double sc = m_smallScale;
         const QPoint off = m_offset;
         const QSize doc = m_docSize;
+        const QImage g = CameraRaw::developOnGpu(small, p, sc, off, doc);
+        if (!g.isNull()) {
+            showRendered(g);
+            return;
+        }
         // Offsets and sizes stay in document pixels; the engine scales radii by `sc`.
         m_watch.setFuture(QtConcurrent::run([small, p, sc, off, doc] { return CameraRaw::develop(small, p, sc, off, doc); }));
     }
@@ -579,12 +590,17 @@ void CameraRawDialog::render()
 
 void CameraRawDialog::rendered()
 {
-    m_shown = m_watch.result();
+    showRendered(m_watch.result());
+    if (m_dirty)
+        render();
+}
+
+void CameraRawDialog::showRendered(const QImage& img)
+{
+    m_shown = img;
     m_shownRect = m_pendingRect;
     m_hist->compute(m_shown);
     m_preview->update();
-    if (m_dirty)
-        render();
 }
 
 void CameraRawDialog::keyPressEvent(QKeyEvent* e)

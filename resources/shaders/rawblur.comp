@@ -1,0 +1,30 @@
+#version 440
+// Camera Raw blurPlane(): one box pass along rows (dims.w == 0) or columns of a float plane,
+// edges repeat the last pixel. One thread per line; the running sum is re-added every 256 steps
+// so float rounding can't build up on long lines.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { float src[]; };
+layout(std430, binding = 1) writeonly buffer Dst { float dst[]; };
+layout(std140, binding = 2) uniform P { ivec4 dims; vec4 params; };
+void main()
+{
+    int w = dims.x, h = dims.y, r = dims.z;
+    bool vert = dims.w != 0;
+    int line = int(gl_GlobalInvocationID.x);
+    int n = vert ? h : w;
+    if (line >= (vert ? w : h))
+        return;
+    int base = vert ? line : line * w;
+    int step = vert ? w : 1;
+    float norm = 1.0 / float(2 * r + 1);
+    float acc = 0.0;
+    for (int x = 0; x < n; ++x) {
+        if ((x & 255) == 0) {
+            acc = 0.0;
+            for (int k = x - r; k <= x + r; ++k)
+                acc += src[base + clamp(k, 0, n - 1) * step];
+        }
+        dst[base + x * step] = acc * norm;
+        acc += src[base + min(x + r + 1, n - 1) * step] - src[base + max(x - r, 0) * step];
+    }
+}
