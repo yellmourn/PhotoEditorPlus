@@ -1,0 +1,24 @@
+#version 440
+// Small Gaussian along rows or columns (dims.w != 0): kernel of 2*r+1 weights, outside = transparent.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uvec2 src[]; };
+layout(std430, binding = 1) writeonly buffer Dst { uvec2 dst[]; };
+layout(std140, binding = 2) uniform P { ivec4 dims; vec4 k[8]; };
+vec4 ld(int i) { return vec4(unpackHalf2x16(src[i].x), unpackHalf2x16(src[i].y)); }
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    int w = dims.x, h = dims.y, r = dims.z;
+    if (i >= w * h)
+        return;
+    int x = i % w, y = i / w;
+    vec4 acc = vec4(0.0);
+    for (int t = -r; t <= r; ++t) {
+        int xx = dims.w != 0 ? x : x + t, yy = dims.w != 0 ? y + t : y;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h)
+            continue;
+        int j = t + r;
+        acc += ld(yy * w + xx) * k[j / 4][j % 4];
+    }
+    dst[i] = uvec2(packHalf2x16(acc.rg), packHalf2x16(acc.ba));
+}

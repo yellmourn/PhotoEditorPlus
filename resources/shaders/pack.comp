@@ -1,0 +1,16 @@
+#version 440
+// Half-float RGBA -> 8-bit premultiplied ARGB (colour never above alpha), like Filters::util::fromF.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uvec2 src[]; };
+layout(std430, binding = 1) writeonly buffer Dst { uint dst[]; };
+layout(std140, binding = 2) uniform P { ivec4 dims; vec4 params; };
+uint to8(float v) { return v <= 0.0 ? 0u : (v >= 1.0 ? 255u : uint(v * 255.0 + 0.5)); }
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    if (i >= dims.x * dims.y)
+        return;
+    vec4 c = vec4(unpackHalf2x16(src[i].x), unpackHalf2x16(src[i].y));
+    uint a = to8(c.a);
+    dst[i] = (a << 24) | (min(to8(c.r), a) << 16) | (min(to8(c.g), a) << 8) | min(to8(c.b), a);
+}

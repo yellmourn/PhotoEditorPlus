@@ -1,0 +1,28 @@
+#version 440
+// Variable blur: pixels whose radius falls between the levels params.x (prev) and params.y (cur)
+// get the mix of the two blur levels; written as 8-bit. dims.z = level number, dims.w = last level.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Prev { uvec2 prev[]; };
+layout(std430, binding = 1) readonly buffer Cur { uvec2 cur[]; };
+layout(std430, binding = 2) readonly buffer Rad { float rad[]; };
+layout(std430, binding = 3) buffer Out { uint outp[]; };
+layout(std140, binding = 4) uniform P { ivec4 dims; vec4 params; };
+uint to8(float v) { return v <= 0.0 ? 0u : (v >= 1.0 ? 255u : uint(v * 255.0 + 0.5)); }
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    if (i >= dims.x * dims.y)
+        return;
+    float r = clamp(rad[i], 0.0, params.z);
+    float r0 = params.x, r1 = params.y;
+    int k = dims.z;
+    bool mine = (k == 1 || r > r0) && (k == dims.w || r <= r1);
+    if (!mine)
+        return;
+    float t = r1 > r0 ? (r - r0) / (r1 - r0) : 0.0;
+    vec4 a = vec4(unpackHalf2x16(prev[i].x), unpackHalf2x16(prev[i].y));
+    vec4 b = vec4(unpackHalf2x16(cur[i].x), unpackHalf2x16(cur[i].y));
+    vec4 o = a * (1.0 - t) + b * t;
+    uint al = to8(o.a);
+    outp[i] = (al << 24) | (min(to8(o.r), al) << 16) | (min(to8(o.g), al) << 8) | min(to8(o.b), al);
+}

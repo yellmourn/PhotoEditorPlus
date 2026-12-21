@@ -1,6 +1,7 @@
 // Batch D filters: Blur Gallery, Shape/Smart Blur, Shake Reduction, Adaptive Wide Angle, Lighting Effects,
 // Displace, Shear, Flame/Tree/Picture Frame, Extrude, Facet, Custom, HSB/HSL and the Video filters.
 #include "FilterUtil.h"
+#include "gpu/GpuCompute.h"
 #include "CameraRaw.h"
 #include "RawMath.h"
 #include "Patterns.h"
@@ -51,6 +52,16 @@ void variableBlur(QImage& img, double maxRadius, const std::function<double(int 
 {
     if (maxRadius < 0.5)
         return;
+    if (GpuCompute::usable(qint64(img.width()) * img.height())) {
+        // On the graphics card: the strength map is worked out here, the blurring there.
+        std::vector<float> rad(size_t(img.width()) * size_t(img.height()));
+        parallelRows(img.height(), [&](int y) {
+            for (int x = 0; x < img.width(); ++x)
+                rad[size_t(y) * size_t(img.width()) + size_t(x)] = float(std::clamp(radius(x, y), 0.0, maxRadius));
+        });
+        if (GpuCompute::variableBlur(img, maxRadius, rad, bokeh, bokehRange))
+            return;
+    }
     FImg base = toF(img);
     FImg lit = base;
     if (bokeh > 0) {

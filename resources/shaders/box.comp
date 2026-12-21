@@ -1,0 +1,32 @@
+#version 440
+// One box-blur pass along rows (dims.w == 0) or columns: one thread per line, a running sum,
+// pixels outside the picture count as transparent black (like Filters::util::boxBlurF).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uvec2 src[]; };
+layout(std430, binding = 1) writeonly buffer Dst { uvec2 dst[]; };
+layout(std140, binding = 2) uniform P { ivec4 dims; vec4 params; };
+vec4 ld(int i) { return vec4(unpackHalf2x16(src[i].x), unpackHalf2x16(src[i].y)); }
+void main()
+{
+    int w = dims.x, h = dims.y, r = dims.z;
+    bool vert = dims.w != 0;
+    int line = int(gl_GlobalInvocationID.x);
+    int n = vert ? h : w;
+    if (line >= (vert ? w : h))
+        return;
+    int base = vert ? line : line * w;
+    int step = vert ? w : 1;
+    float norm = 1.0 / float(2 * r + 1);
+    vec4 acc = vec4(0.0);
+    for (int i = 0; i <= min(r, n - 1); ++i)
+        acc += ld(base + i * step);
+    for (int i = 0; i < n; ++i) {
+        vec4 v = acc * norm;
+        dst[base + i * step] = uvec2(packHalf2x16(v.rg), packHalf2x16(v.ba));
+        int o = i - r, k = i + r + 1;
+        if (o >= 0)
+            acc -= ld(base + o * step);
+        if (k < n)
+            acc += ld(base + k * step);
+    }
+}

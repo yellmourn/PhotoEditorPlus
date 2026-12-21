@@ -37,17 +37,39 @@ jobs:
         with:
           arch: x64
 
+      - name: Vulkan headers
+        shell: pwsh
+        run: |
+          # Qt's Vulkan support needs the Khronos headers when building (the driver comes with Windows).
+          Invoke-WebRequest -Uri "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.3.296.zip" -OutFile vkh.zip -UseBasicParsing
+          Expand-Archive vkh.zip -DestinationPath vkh -Force
+          $inc = (Resolve-Path "vkh\Vulkan-Headers-1.3.296\include").Path
+          echo "INCLUDE=$inc;$env:INCLUDE" >> $env:GITHUB_ENV
+
       - name: Install Ninja and Inno Setup
         shell: pwsh
         run: choco install ninja innosetup -y --no-progress
 
       - name: Configure
         shell: pwsh
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAPP_VERSION="$env:APP_VERSION"
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAPP_VERSION="$env:APP_VERSION" -DPEP_BUILD_GPUCHECK=ON
 
       - name: Build
         shell: pwsh
         run: cmake --build build
+
+      - name: Graphics card checks (software rendering)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $env:QT_PLUGIN_PATH = "$env:QT_ROOT_DIR\plugins"
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:PEP_GPU_SOFTWARE = "1"
+          foreach ($api in @("d3d11", "d3d12")) {
+            Write-Host "=== $api"
+            .\build\gpucheck.exe $api
+            if ($LASTEXITCODE -ne 0) { Write-Host "::warning::gpucheck $api failed" }
+          }
 
       - name: Gather files
         shell: pwsh

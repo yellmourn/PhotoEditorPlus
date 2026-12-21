@@ -1,6 +1,13 @@
 <RCC>
     <qresource prefix="/shaders">
-        <file alias="canvas.vert.qsb">shaders/canvas.vert.qsb</file>
+        <file alias="box.comp.qsb">shaders/box.comp.qsb</file>
         <file alias="canvas.frag.qsb">shaders/canvas.frag.qsb</file>
+        <file alias="canvas.vert.qsb">shaders/canvas.vert.qsb</file>
+        <file alias="gauss.comp.qsb">shaders/gauss.comp.qsb</file>
+        <file alias="pack.comp.qsb">shaders/pack.comp.qsb</file>
+        <file alias="radial.comp.qsb">shaders/radial.comp.qsb</file>
+        <file alias="surface.comp.qsb">shaders/surface.comp.qsb</file>
+        <file alias="unpack.comp.qsb">shaders/unpack.comp.qsb</file>
+        <file alias="varmix.comp.qsb">shaders/varmix.comp.qsb</file>
     </qresource>
 </RCC>

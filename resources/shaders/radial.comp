@@ -1,0 +1,53 @@
+#version 440
+// Radial Blur (spin: dims.z == 0, zoom: 1). params: cx, cy, amount (percent).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uint src[]; };
+layout(std430, binding = 1) writeonly buffer Dst { uint dst[]; };
+layout(std140, binding = 2) uniform P { ivec4 dims; vec4 params; };
+uint to8(float v) { return v <= 0.0 ? 0u : (v >= 1.0 ? 255u : uint(v * 255.0 + 0.5)); }
+vec4 px(int x, int y)
+{
+    x = clamp(x, 0, dims.x - 1);
+    y = clamp(y, 0, dims.y - 1);
+    uint p = src[y * dims.x + x];
+    return vec4(float((p >> 16) & 255u), float((p >> 8) & 255u), float(p & 255u), float(p >> 24)) / 255.0;
+}
+vec4 sampleBilinear(float x, float y)
+{
+    x -= 0.5;
+    y -= 0.5;
+    int x0 = int(floor(x)), y0 = int(floor(y));
+    float tx = x - float(x0), ty = y - float(y0);
+    return px(x0, y0) * (1.0 - tx) * (1.0 - ty) + px(x0 + 1, y0) * tx * (1.0 - ty) + px(x0, y0 + 1) * (1.0 - tx) * ty +
+           px(x0 + 1, y0 + 1) * tx * ty;
+}
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    if (i >= dims.x * dims.y)
+        return;
+    int x = i % dims.x, y = i / dims.x;
+    float cx = params.x, cy = params.y, amount = params.z;
+    bool zoom = dims.z == 1;
+    float rx = float(x) + 0.5 - cx, ry = float(y) + 0.5 - cy;
+    float dist = sqrt(rx * rx + ry * ry);
+    int steps = clamp(int(dist * amount / 100.0 * (zoom ? 1.0 : 0.5)), 2, 64);
+    vec4 acc = vec4(0.0);
+    for (int s = 0; s < steps; ++s) {
+        float t = float(s) / float(steps - 1) - 0.5;
+        float sx, sy;
+        if (zoom) {
+            float k = 1.0 + t * amount / 100.0 * 0.5;
+            sx = cx + rx * k;
+            sy = cy + ry * k;
+        } else {
+            float a = t * amount / 100.0 * 0.6;
+            sx = cx + rx * cos(a) - ry * sin(a);
+            sy = cy + rx * sin(a) + ry * cos(a);
+        }
+        acc += sampleBilinear(sx, sy);
+    }
+    vec4 o = acc / float(steps);
+    uint al = to8(o.a);
+    dst[i] = (al << 24) | (min(to8(o.r), al) << 16) | (min(to8(o.g), al) << 8) | min(to8(o.b), al);
+}

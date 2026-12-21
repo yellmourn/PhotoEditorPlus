@@ -1,5 +1,6 @@
 #include "Filters.h"
 #include "FilterUtil.h"
+#include "gpu/GpuCompute.h"
 
 #include "SmartObject.h"
 
@@ -468,6 +469,8 @@ std::vector<Def> build()
         });
     add("Blur", "gaussianBlur", "Gaussian Blur…", {P("radius", "Radius", 0.1, 250, 4, " px", 1)},
         [](QImage& img, const QJsonObject& p, const Context&) {
+            if (GpuCompute::blur(img, num(p, "radius", 4)))
+                return;
             FImg f = toF(img);
             blurF(f, num(p, "radius", 4));
             fromF(f, img);
@@ -549,12 +552,14 @@ std::vector<Def> build()
     add("Blur", "radialBlur", "Radial Blur…", {P("amount", "Amount", 1, 100, 10), C("method", "Blur Method", {"Spin", "Zoom"}),
                                               P("cx", "Center X", 0, 100, 50, " %"), P("cy", "Center Y", 0, 100, 50, " %")},
         [](QImage& img, const QJsonObject& p, const Context& c) {
-            const FImg src = toF(img);
-            FImg dst = src;
             const double amount = num(p, "amount", 10);
             const bool zoom = int(num(p, "method")) == 1;
             const double cx = num(p, "cx", 50) / 100.0 * c.docSize.width() - c.offset.x();
             const double cy = num(p, "cy", 50) / 100.0 * c.docSize.height() - c.offset.y();
+            if (GpuCompute::radialBlur(img, zoom ? 1 : 0, amount, cx, cy, 0))
+                return;
+            const FImg src = toF(img);
+            FImg dst = src;
             parallelRows(src.h, [&](int y) {
                 for (int x = 0; x < src.w; ++x) {
                     const double rx = x + 0.5 - cx, ry = y + 0.5 - cy;
@@ -588,6 +593,8 @@ std::vector<Def> build()
             // Blurs smooth areas but keeps edges: neighbours that differ a lot don't count.
             const int r = int(num(p, "radius", 5));
             const float thr = float(num(p, "threshold", 15) / 255.0);
+            if (GpuCompute::surfaceBlur(img, r, num(p, "threshold", 15)))
+                return;
             const FImg src = toF(img);
             FImg dst = src;
             const int step = std::max(1, r / 6);

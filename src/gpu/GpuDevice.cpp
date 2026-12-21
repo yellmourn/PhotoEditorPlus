@@ -15,7 +15,9 @@
 #include <QOffscreenSurface>
 #include <QSurfaceFormat>
 #include <rhi/qrhi.h>
-#if QT_CONFIG(vulkan)
+// Vulkan needs its headers when building (CI fetches them); without them Vulkan is left out.
+#if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
+#define PEP_VULKAN 1
 #include <QVulkanInstance>
 #endif
 #endif
@@ -33,7 +35,8 @@ bool s_guardChecked = false;
 #ifdef PEP_HAVE_RHI
 std::unique_ptr<QRhi> s_rhi;
 std::unique_ptr<QOffscreenSurface> s_fallbackSurface;
-#if QT_CONFIG(vulkan)
+QSurfaceFormat s_glFormat = QSurfaceFormat::defaultFormat();
+#ifdef PEP_VULKAN
 std::unique_ptr<QVulkanInstance> s_vulkan;
 #endif
 #endif
@@ -76,7 +79,7 @@ QRhi::Implementation implFor(Api api)
     }
 }
 
-#if QT_CONFIG(vulkan)
+#ifdef PEP_VULKAN
 QVulkanInstance* vulkanInstance()
 {
     if (!s_vulkan) {
@@ -95,7 +98,9 @@ QVulkanInstance* vulkanInstance()
 std::unique_ptr<QRhi> create(Api api)
 {
     QRhi* r = nullptr;
-    const QRhi::Flags flags = {};
+    QRhi::Flags flags = {};
+    if (!qEnvironmentVariableIsEmpty("PEP_GPU_SOFTWARE"))
+        flags |= QRhi::PreferSoftwareRenderer; // (checks on PCs without a graphics card: WARP / llvmpipe)
     switch (api) {
 #ifdef Q_OS_WIN
     case Api::D3D11: {
@@ -109,7 +114,7 @@ std::unique_ptr<QRhi> create(Api api)
         break;
     }
 #endif
-#if QT_CONFIG(vulkan)
+#ifdef PEP_VULKAN
     case Api::Vulkan: {
         QVulkanInstance* inst = vulkanInstance();
         if (!inst)
@@ -122,12 +127,21 @@ std::unique_ptr<QRhi> create(Api api)
 #endif
 #if QT_CONFIG(opengl)
     case Api::OpenGL: {
-        if (!s_fallbackSurface)
-            s_fallbackSurface.reset(QRhiGles2InitParams::newFallbackSurface());
-        QRhiGles2InitParams p;
-        p.fallbackSurface = s_fallbackSurface.get();
-        p.format = QSurfaceFormat::defaultFormat();
-        r = QRhi::create(QRhi::OpenGLES2, &p, flags);
+        // OpenGL 4.3 can run the compute shaders; older drivers get a plain context (canvas only).
+        QSurfaceFormat f43 = QSurfaceFormat::defaultFormat();
+        f43.setVersion(4, 3);
+        f43.setProfile(QSurfaceFormat::CompatibilityProfile);
+        for (const QSurfaceFormat& fmt : {f43, QSurfaceFormat::defaultFormat()}) {
+            s_fallbackSurface.reset(QRhiGles2InitParams::newFallbackSurface(fmt));
+            QRhiGles2InitParams p;
+            p.fallbackSurface = s_fallbackSurface.get();
+            p.format = fmt;
+            r = QRhi::create(QRhi::OpenGLES2, &p, flags);
+            if (r) {
+                s_glFormat = fmt;
+                break;
+            }
+        }
         break;
     }
 #endif
@@ -287,7 +301,7 @@ void prepareWindow(QWindow* window)
     case Api::D3D12:
         window->setSurfaceType(QSurface::Direct3DSurface);
         break;
-#if QT_CONFIG(vulkan)
+#ifdef PEP_VULKAN
     case Api::Vulkan:
         window->setSurfaceType(QSurface::VulkanSurface);
         window->setVulkanInstance(vulkanInstance());
@@ -295,7 +309,7 @@ void prepareWindow(QWindow* window)
 #endif
     case Api::OpenGL:
         window->setSurfaceType(QSurface::OpenGLSurface);
-        window->setFormat(QSurfaceFormat::defaultFormat());
+        window->setFormat(s_glFormat);
         break;
     default:
         break;

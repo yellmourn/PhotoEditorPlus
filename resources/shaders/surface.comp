@@ -1,0 +1,42 @@
+#version 440
+// Surface Blur: neighbours that differ a lot from the centre count less. dims.z = radius, dims.w = step,
+// params.x = threshold (0..1).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uint src[]; };
+layout(std430, binding = 1) writeonly buffer Dst { uint dst[]; };
+layout(std140, binding = 2) uniform P { ivec4 dims; vec4 params; };
+uint to8(float v) { return v <= 0.0 ? 0u : (v >= 1.0 ? 255u : uint(v * 255.0 + 0.5)); }
+vec4 px(int x, int y)
+{
+    x = clamp(x, 0, dims.x - 1);
+    y = clamp(y, 0, dims.y - 1);
+    uint p = src[y * dims.x + x];
+    return vec4(float((p >> 16) & 255u), float((p >> 8) & 255u), float(p & 255u), float(p >> 24)) / 255.0;
+}
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x) + int(gl_GlobalInvocationID.y) * 65535 * 64;
+    if (i >= dims.x * dims.y)
+        return;
+    int x = i % dims.x, y = i / dims.x;
+    vec4 c0 = px(x, y);
+    if (c0.a <= 0.0) {
+        dst[i] = src[i];
+        return;
+    }
+    int r = dims.z, step = dims.w;
+    float thr = params.x;
+    vec4 acc = vec4(0.0);
+    float wsum = 0.0;
+    for (int j = -r; j <= r; j += step)
+        for (int k = -r; k <= r; k += step) {
+            vec4 q = px(x + k, y + j);
+            float d = max(max(abs(q.r - c0.r), abs(q.g - c0.g)), abs(q.b - c0.b));
+            float w = max(0.0, 1.0 - d / (2.5 * thr));
+            acc += q * w;
+            wsum += w;
+        }
+    vec4 o = acc / max(1e-6, wsum);
+    uint al = to8(o.a);
+    dst[i] = (al << 24) | (min(to8(o.r), al) << 16) | (min(to8(o.g), al) << 8) | min(to8(o.b), al);
+}

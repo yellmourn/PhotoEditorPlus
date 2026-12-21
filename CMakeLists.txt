@@ -80,6 +80,13 @@ if(WIN32)
     endif()
 endif()
 
+# Graphics-card checks (GPU results against the processor), also run by CI with software rendering.
+option(PEP_BUILD_GPUCHECK "Build the gpucheck tool" OFF)
+if(PEP_BUILD_TOOLS OR PEP_BUILD_GPUCHECK)
+    add_executable(gpucheck tests/gpucheck.cpp)
+    target_link_libraries(gpucheck PRIVATE pepcore)
+endif()
+
 # Developer tool for checking .psd reading/writing (not shipped).
 option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
