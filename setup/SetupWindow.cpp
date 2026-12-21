@@ -259,8 +259,15 @@ SetupWindow::SetupWindow(Mode mode, const QString& uninstallDir, QWidget* parent
     setAttribute(Qt::WA_TranslucentBackground, false);
     setStyleSheet(setupStyle());
     setFixedSize(980, 640);
-    if (mode == Mode::Install)
+    if (mode == Mode::Install) {
         m_existing = findExisting();
+        if (m_existing.found && !writable(m_existing.dir)) {
+            // Installed for all users (Program Files): this setup works without administrator rights,
+            // so it installs a new copy in your own folder instead.
+            m_allUsersCopy = m_existing.dir;
+            m_existing = {};
+        }
+    }
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(1, 1, 1, 1);
@@ -389,6 +396,10 @@ QWidget* SetupWindow::pageWelcome()
             v->addWidget(label("It was installed by the previous installer; this one takes over its uninstall entry.", 12,
                                false, kDim));
     }
+    if (!m_allUsersCopy.isEmpty())
+        v->addWidget(label("A copy installed for all users is in " + QDir::toNativeSeparators(m_allUsersCopy) +
+                               ". Setup installs a new copy for you; remove the old one in Windows Settings > Apps.",
+                           13, false, kWarn));
     v->addSpacing(12);
     v->addWidget(label("Setup will:", 13, true));
     for (const QString& s : {QString("Check your PC and recommend settings for it"),
@@ -437,8 +448,10 @@ QWidget* SetupWindow::pageOptions()
             m_dir->setText(QDir::toNativeSeparators(d.endsWith("PhotoEditorPlus") ? d : d + "/PhotoEditorPlus"));
     });
     connect(m_dir, &QLineEdit::textChanged, this, [this] { updateDiskRow(); });
-    if (m_existing.found)
-        m_dir->setEnabled(false), browse->setEnabled(false);
+    if (m_existing.found) {
+        m_dir->setEnabled(false);
+        browse->setEnabled(false);
+    }
 
     m_desktop = new QCheckBox("Add a desktop shortcut");
     m_desktop->setChecked(true);

@@ -59,6 +59,7 @@ private:
 
     Mode m_mode;
     Existing m_existing;
+    QString m_allUsersCopy;
     SystemInfo m_info;
     bool m_checked = false;
     bool m_busy = false;
