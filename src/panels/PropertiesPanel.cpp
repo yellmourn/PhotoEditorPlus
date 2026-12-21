@@ -7,6 +7,10 @@
 #include "Patterns.h"
 #include "dialogs/ColorPickerDialog.h"
 #include "panels/AdjustmentEditor.h"
+#include <functional>
+#include <QJsonArray>
+#include <QDialogButtonBox>
+#include <QDialog>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -170,7 +174,10 @@ void PropertiesPanel::buildAdjustment(Layer* l)
         Layer* layer = m_doc ? m_doc->findLayer(id) : nullptr;
         if (!layer || !m_editor)
             return;
-        layer->adjustment = std::make_shared<AdjustmentData>(m_editor->data());
+        AdjustmentData nd = m_editor->data();
+        if (layer->adjustment->params.contains("stack")) // keep the nested adjustments
+            nd.params["stack"] = layer->adjustment->params.value("stack");
+        layer->adjustment = std::make_shared<AdjustmentData>(nd);
         m_doc->refresh();
         scheduleCommit("Modify " + Adjustments::name(m_editor->kind()) + " Layer");
     });
@@ -192,6 +199,7 @@ void PropertiesPanel::buildAdjustment(Layer* l)
             m_doc->setLayerClipped(layer, !layer->clipped);
         }
     });
+    buildNested(l);
     connect(reset, &QPushButton::clicked, this, [this, id, k] {
         if (Layer* layer = m_doc ? m_doc->findLayer(id) : nullptr) {
             layer->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{k, Adjustments::defaults(k)});
@@ -533,5 +541,115 @@ void PropertiesPanel::buildMaskSection(Layer* l)
                 o[x] = layer->mask.valueAt(x, y);
         }
         m_doc->setSelection(sel, "Load Selection");
+    });
+}
+
+// Nested adjustments: more adjustments inside this adjustment layer, applied in order after it.
+void PropertiesPanel::buildNested(Layer* l)
+{
+    const quint64 id = l->id();
+    auto* head = new QLabel("<b>Nested adjustments</b>", m_body);
+    head->setToolTip("More adjustments inside this layer. They use its mask, opacity and blend mode.");
+    m_bodyLayout->addSpacing(6);
+    m_bodyLayout->addWidget(head);
+    const QJsonArray stack = l->adjustment->params.value("stack").toArray();
+    auto change = [this, id](const std::function<void(QJsonArray&)>& fn, const QString& history) {
+        Layer* layer = m_doc ? m_doc->findLayer(id) : nullptr;
+        if (!layer || !layer->adjustment)
+            return;
+        AdjustmentData d = *layer->adjustment;
+        QJsonArray st = d.params.value("stack").toArray();
+        fn(st);
+        if (st.isEmpty())
+            d.params.remove("stack");
+        else
+            d.params["stack"] = st;
+        layer->adjustment = std::make_shared<AdjustmentData>(d);
+        m_shownKind = None;
+        m_doc->commit(history);
+    };
+    for (int i = 0; i < stack.size(); ++i) {
+        const QJsonObject o = stack[i].toObject();
+        const AdjKind k = AdjKind(o.value("kind").toInt());
+        auto* row = new QHBoxLayout;
+        auto* on = new QCheckBox(Adjustments::name(k), m_body);
+        on->setChecked(o.value("on").toBool(true));
+        on->setToolTip("Show or hide this nested adjustment");
+        auto* edit = new QPushButton("Edit…", m_body);
+        auto* up = new QPushButton(QString::fromUtf8("\u2191"), m_body);
+        up->setToolTip("Apply earlier");
+        up->setFixedWidth(26);
+        up->setEnabled(i > 0);
+        auto* del = new QPushButton(QString::fromUtf8("\u2715"), m_body);
+        del->setToolTip("Remove");
+        del->setFixedWidth(26);
+        row->addWidget(on, 1);
+        row->addWidget(edit);
+        row->addWidget(up);
+        row->addWidget(del);
+        m_bodyLayout->addLayout(row);
+        connect(on, &QCheckBox::toggled, this, [change, i](bool v) {
+            change([i, v](QJsonArray& st) { QJsonObject o = st[i].toObject(); o["on"] = v; st[i] = o; }, "Toggle Nested Adjustment");
+        });
+        connect(up, &QPushButton::clicked, this, [change, i] {
+            change([i](QJsonArray& st) { const QJsonValue a = st[i]; st[i] = st[i - 1]; st[i - 1] = a; }, "Reorder Nested Adjustments");
+        });
+        connect(del, &QPushButton::clicked, this, [change, i] {
+            change([i](QJsonArray& st) { st.removeAt(i); }, "Remove Nested Adjustment");
+        });
+        connect(edit, &QPushButton::clicked, this, [this, id, i, k, o] {
+            // A small window with the usual controls; the canvas previews every change.
+            QDialog dlg(this);
+            dlg.setWindowTitle(Adjustments::name(k) + " (nested)");
+            auto* ed = new AdjustmentEditor(k, o.value("params").toObject(), m_doc->image(), &dlg);
+            auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            auto* lay = new QVBoxLayout(&dlg);
+            lay->addWidget(ed);
+            lay->addWidget(box);
+            connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+            connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            Layer* layer = m_doc->findLayer(id);
+            if (!layer || !layer->adjustment)
+                return;
+            const AdjustmentData before = *layer->adjustment;
+            auto setParams = [this, id, i](const QJsonObject& params) {
+                Layer* ly = m_doc->findLayer(id);
+                if (!ly || !ly->adjustment)
+                    return;
+                AdjustmentData d = *ly->adjustment;
+                QJsonArray st = d.params.value("stack").toArray();
+                if (i >= st.size())
+                    return;
+                QJsonObject so = st[i].toObject();
+                so["params"] = params;
+                st[i] = so;
+                d.params["stack"] = st;
+                ly->adjustment = std::make_shared<AdjustmentData>(d);
+                m_doc->refresh();
+            };
+            connect(ed, &AdjustmentEditor::changed, &dlg, [ed, setParams] { setParams(ed->params()); });
+            if (dlg.exec() == QDialog::Accepted) {
+                setParams(ed->params());
+                m_shownKind = None;
+                m_doc->commit("Modify Nested " + Adjustments::name(k));
+            } else if (Layer* ly = m_doc->findLayer(id)) {
+                ly->adjustment = std::make_shared<AdjustmentData>(before);
+                m_doc->refresh();
+            }
+        });
+    }
+    auto* add = new QComboBox(m_body);
+    add->addItem("Add nested adjustment…", -1);
+    for (int k = 0; k < int(AdjKind::Count); ++k)
+        if (Adjustments::Processor::canNest(AdjKind(k)))
+            add->addItem(Adjustments::name(AdjKind(k)), k);
+    m_bodyLayout->addWidget(add);
+    connect(add, qOverload<int>(&QComboBox::activated), this, [add, change](int idx) {
+        const int k = add->itemData(idx).toInt();
+        if (k < 0)
+            return;
+        change([k](QJsonArray& st) {
+            st.append(QJsonObject{{"kind", k}, {"params", Adjustments::defaults(AdjKind(k))}, {"on", true}});
+        }, "Add Nested " + Adjustments::name(AdjKind(k)));
     });
 }

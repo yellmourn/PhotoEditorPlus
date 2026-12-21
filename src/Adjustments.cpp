@@ -591,6 +591,12 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
 {
     for (auto it = d.params.begin(); it != d.params.end(); ++it)
         m_p[it.key()] = it.value();
+    for (const QJsonValue& v : d.params.value("stack").toArray()) {
+        const QJsonObject o = v.toObject();
+        const AdjKind k = AdjKind(o.value("kind").toInt());
+        if (o.value("on").toBool(true) && canNest(k))
+            m_stack.push_back(std::make_shared<Processor>(AdjustmentData{k, o.value("params").toObject()}));
+    }
     const QJsonObject& p = m_p;
     auto setLuts = [this](const std::vector<float>& a, const std::vector<float>& b, const std::vector<float>& c) {
         m_lut[0] = a;
@@ -792,6 +798,8 @@ void Processor::applyAt(float& r, float& g, float& b, int x, int y, float local)
         r = clamp01(r);
         g = clamp01(g);
         b = clamp01(b);
+        for (const auto& s : m_stack)
+            s->apply(r, g, b);
         return;
     }
     if (m_kind == AdjKind::ClarityDehaze && m_a[0] != 0)
@@ -799,7 +807,30 @@ void Processor::applyAt(float& r, float& g, float& b, int x, int y, float local)
     apply(r, g, b);
 }
 
+bool Processor::canNest(AdjKind k)
+{
+    // Adjustments that only look at the pixel's own colour.
+    return canBeLayer(k) && k != AdjKind::ClarityDehaze && k != AdjKind::Grain;
+}
+
+bool Processor::needsPosition() const
+{
+    if (m_kind == AdjKind::Grain || m_kind == AdjKind::ClarityDehaze)
+        return true;
+    for (const auto& s : m_stack)
+        if (s->needsPosition())
+            return true;
+    return false;
+}
+
 void Processor::apply(float& r, float& g, float& b) const
+{
+    applyOwn(r, g, b);
+    for (const auto& s : m_stack)
+        s->apply(r, g, b);
+}
+
+void Processor::applyOwn(float& r, float& g, float& b) const
 {
     if (m_useLut) {
         r = lut(m_lut[0], r);

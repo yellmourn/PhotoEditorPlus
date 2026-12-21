@@ -71,7 +71,7 @@ public:
     // Kinds that need more than the colour: Grain uses the document position (x, y), Clarity &
     // Dehaze the pixel's brightness minus its blurred neighbourhood (`local`).
     void applyAt(float& r, float& g, float& b, int x, int y, float local) const;
-    bool needsPosition() const { return m_kind == AdjKind::Grain || m_kind == AdjKind::ClarityDehaze; }
+    bool needsPosition() const;
     bool perPixel() const { return m_perPixel; }
     AdjKind kind() const { return m_kind; }
     // Clarity & Dehaze: clarity amount (-1..1). Grain: amount, size, roughness (0..1) and seed.
@@ -81,7 +81,12 @@ public:
     float grainRoughness() const { return float(m_a[2]); }
     unsigned grainSeed() const { return unsigned(m_a[3]); }
 
+    // Nested adjustments ("stack" in the settings): applied in order after this one.
+    static bool canNest(AdjKind k);
+
 private:
+    void applyOwn(float& r, float& g, float& b) const;
+    std::vector<std::shared_ptr<const Processor>> m_stack;
     AdjKind m_kind;
     QJsonObject m_p;
     bool m_perPixel = true;

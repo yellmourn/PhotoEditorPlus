@@ -27,6 +27,7 @@ private:
     void rebuild();
     void clearBody();
     void buildAdjustment(Layer* l);
+    void buildNested(Layer* l);
     void buildFill(Layer* l);
     void buildShape(Layer* l);
     void buildLayerInfo(Layer* l);

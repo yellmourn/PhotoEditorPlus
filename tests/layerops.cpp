@@ -2382,6 +2382,21 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+    // Nested adjustments: an Invert inside a (neutral) Brightness/Contrast layer.
+    {
+        AdjustmentData a{AdjKind::BrightnessContrast, Adjustments::defaults(AdjKind::BrightnessContrast)};
+        a.params["stack"] = QJsonArray{QJsonObject{{"kind", int(AdjKind::Invert)}, {"params", QJsonObject()}, {"on", true}}};
+        Adjustments::Processor pr(a);
+        float r = 0.2f, g = 0.5f, b = 0.9f;
+        pr.apply(r, g, b);
+        CHECK(std::abs(r - 0.8f) < 0.01f && std::abs(b - 0.1f) < 0.01f);
+        a.params["stack"] = QJsonArray{QJsonObject{{"kind", int(AdjKind::Invert)}, {"params", QJsonObject()}, {"on", false}}};
+        Adjustments::Processor off(a);
+        r = 0.2f;
+        off.apply(r, g, b);
+        CHECK(std::abs(r - 0.2f) < 0.01f);
+    }
+
     // ---------------------------------------------------------- Camera Raw engine (Batch I)
     {
         QImage img(64, 48, QImage::Format_ARGB32_Premultiplied);
