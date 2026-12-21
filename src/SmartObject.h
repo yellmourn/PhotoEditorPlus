@@ -28,6 +28,8 @@ struct SmartObjectData {
     QJsonArray filters;          // smart filters: {id, name, params, enabled, opacity, blend}
     bool filtersEnabled = true;
     QImage filterMask;           // optional smart filter mask (document sized, grayscale); null = none
+    QString linkedPath;          // linked smart object: the original file (contents are a cached copy); empty = embedded
+    qint64 linkedTime = 0;       // that file's modification time (ms since epoch) when it was last read
 
     QPolygonF currentQuad(const Layer& layer) const;
 };
@@ -63,7 +65,16 @@ void refresh(Layer* layer, const QSize& docSize);
 bool convert(Document* doc, Layer* layer, QString* why);
 
 // Place a file (File > Place Embedded) as a smart object layer centred on the canvas.
-bool placeFile(Document* doc, const QString& path, QString* why);
+// linked = File > Place Linked (the layer follows the file on disk).
+bool placeFile(Document* doc, const QString& path, QString* why, bool linked = false);
+
+// Linked smart objects: 0 up to date, 1 the file changed, 2 the file is missing, -1 not linked.
+int linkStatus(const SmartObjectData& d);
+// Re-reads linked files that changed (or every linked file when `all`; only `only` when given).
+// Returns how many layers were updated; the caller commits.
+int updateLinked(Document* doc, bool all = false, Layer* only = nullptr);
+// Points a linked (or embedded) smart object, and its copies, at another file. Returns false with a reason.
+bool relink(Document* doc, Layer* layer, const QString& path, QString* why);
 
 // Contents written as a temporary file for Edit Contents. Returns the path or empty.
 QString writeContentsFile(const SmartObjectData& data);

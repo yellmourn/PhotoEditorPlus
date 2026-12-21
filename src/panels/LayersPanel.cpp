@@ -1,4 +1,5 @@
 #include "LayersPanel.h"
+#include "SmartObject.h"
 #include "VectorPath.h"
 
 #include "ScrubField.h"
@@ -658,6 +659,18 @@ QPixmap LayersPanel::thumbnail(const Layer& layer) const
         page.closeSubpath();
         p.setBrush(Qt::NoBrush);
         p.drawPath(page);
+        if (!layer.smart->linkedPath.isEmpty()) {
+            // Linked smart object: a chain link beside the page (red when the file is missing).
+            const bool missing = SmartObjects::linkStatus(*layer.smart) == 2;
+            const QRectF lb(kThumb - 24, kThumb - 12, 11, 10);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0xf0, 0xf0, 0xf0));
+            p.drawRoundedRect(lb, 2, 2);
+            p.setPen(QPen(missing ? QColor(0xd0, 0x20, 0x20) : QColor(0x20, 0x20, 0x20), 1.2));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(QRectF(lb.left() + 1.5, lb.top() + 3, 5, 4), 2, 2);
+            p.drawRoundedRect(QRectF(lb.left() + 4.5, lb.top() + 3, 5, 4), 2, 2);
+        }
     }
     return pm;
 }

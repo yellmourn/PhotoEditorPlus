@@ -410,6 +410,12 @@ void MainWindow::createDocks()
     m_colorPanel = new ColorPanel(this);
     m_navigator = new NavigatorPanel(this);
     m_info = new InfoPanel(this);
+    {
+        // Linked smart objects follow their files: look for changed files every two seconds.
+        auto* linkTimer = new QTimer(this);
+        connect(linkTimer, &QTimer::timeout, this, [this] { checkLinkedFiles(); });
+        linkTimer->start(2000);
+    }
     m_autoSave = new AutoSave(this);
     connect(m_autoSave, &AutoSave::saved, this, [this](const QString& name) {
         statusBar()->showMessage("Recovery information saved for " + name, 3000);
@@ -503,6 +509,7 @@ void MainWindow::createMenus()
     m_recentMenu = file->addMenu("Open &Recent");
     file->addSeparator();
     docAction(file->addAction("Place Em&bedded…", this, [this] { placeEmbedded(); }));
+    docAction(file->addAction("Place Lin&ked…", this, [this] { placeEmbedded(true); }));
     QMenu* importMenu = file->addMenu("&Import");
     importMenu->addAction("Video Frames to Layers…", this, [this] { importVideo(); });
     file->addSeparator();

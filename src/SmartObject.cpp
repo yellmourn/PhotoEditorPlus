@@ -1,5 +1,7 @@
 #include "SmartObject.h"
 #include <QElapsedTimer>
+#include <QDateTime>
+#include <functional>
 #include "WarpMesh.h"
 
 #include "Compositor.h"
@@ -382,7 +384,7 @@ bool convert(Document* doc, Layer* layer, QString* why)
     return true;
 }
 
-bool placeFile(Document* doc, const QString& path, QString* why)
+bool placeFile(Document* doc, const QString& path, QString* why, bool linked)
 {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
@@ -400,6 +402,10 @@ bool placeFile(Document* doc, const QString& path, QString* why)
             *why = "The file could not be read as an image.";
         return false;
     }
+    if (linked) {
+        d->linkedPath = QFileInfo(path).absoluteFilePath();
+        d->linkedTime = QFileInfo(path).lastModified().toMSecsSinceEpoch();
+    }
     // Fit inside the canvas (like the familiar editor's default), centred.
     QSizeF s = d->source.size();
     if (s.width() > doc->width() || s.height() > doc->height())
@@ -410,8 +416,94 @@ bool placeFile(Document* doc, const QString& path, QString* why)
     layer->name = QFileInfo(path).completeBaseName();
     apply(layer.get(), d, doc->size());
     doc->insertLayer(layer);
-    doc->commit("Place Embedded");
+    doc->commit(linked ? "Place Linked" : "Place Embedded");
     return true;
+}
+
+int linkStatus(const SmartObjectData& d)
+{
+    if (d.linkedPath.isEmpty())
+        return -1;
+    const QFileInfo fi(d.linkedPath);
+    if (!fi.exists())
+        return 2;
+    return fi.lastModified().toMSecsSinceEpoch() != d.linkedTime ? 1 : 0;
+}
+
+static bool reloadLinked(Document* doc, Layer* o)
+{
+    QFile f(o->smart->linkedPath);
+    if (!f.open(QIODevice::ReadOnly))
+        return false;
+    const qint64 t = QFileInfo(o->smart->linkedPath).lastModified().toMSecsSinceEpoch();
+    auto nd = withContents(*o->smart, f.readAll(), QFileInfo(o->smart->linkedPath).fileName(), false);
+    if (!nd) {
+        // Unreadable right now (maybe still being written): try again next time it changes.
+        return false;
+    }
+    nd->linkedTime = t;
+    nd->quad.translate(o->offset - o->smart->renderedOffset); // keep moves made since the last render
+    apply(o, nd, doc->size());
+    return true;
+}
+
+int updateLinked(Document* doc, bool all, Layer* only)
+{
+    int n = 0;
+    std::function<void(Layer*)> walk = [&](Layer* l) {
+        for (const LayerPtr& c : l->children) {
+            Layer* o = c.get();
+            if (o->smart && (!only || o == only) && !o->smart->linkedPath.isEmpty()) {
+                const int st = linkStatus(*o->smart);
+                if ((st == 1 || (all && st == 0)) && reloadLinked(doc, o))
+                    ++n;
+            }
+            walk(o);
+        }
+    };
+    walk(doc->root());
+    if (n)
+        doc->refresh(QRect(QPoint(0, 0), doc->size()));
+    return n;
+}
+
+bool relink(Document* doc, Layer* layer, const QString& path, QString* why)
+{
+    if (!layer || !layer->smart)
+        return false;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (why)
+            *why = f.errorString();
+        return false;
+    }
+    const QByteArray bytes = f.readAll();
+    const QString uid = layer->smart->uid;
+    const QString abs = QFileInfo(path).absoluteFilePath();
+    const qint64 t = QFileInfo(path).lastModified().toMSecsSinceEpoch();
+    bool ok = false;
+    std::function<void(Layer*)> walk = [&](Layer* l) {
+        for (const LayerPtr& c : l->children) {
+            Layer* o = c.get();
+            if (o->smart && o->smart->uid == uid) {
+                auto nd = withContents(*o->smart, bytes, QFileInfo(path).fileName(), false);
+                if (nd) {
+                    nd->linkedPath = abs;
+                    nd->linkedTime = t;
+                    nd->quad.translate(o->offset - o->smart->renderedOffset);
+                    apply(o, nd, doc->size());
+                    ok = true;
+                }
+            }
+            walk(o);
+        }
+    };
+    walk(doc->root());
+    if (!ok && why)
+        *why = "The file could not be read as an image.";
+    if (ok)
+        doc->refresh(QRect(QPoint(0, 0), doc->size()));
+    return ok;
 }
 
 QString writeContentsFile(const SmartObjectData& data)
@@ -486,6 +578,10 @@ QJsonObject toJson(const SmartObjectData& d, bool withData)
     o["ry"] = d.renderedOffset.y();
     o["filters"] = d.filters;
     o["filtersEnabled"] = d.filtersEnabled;
+    if (!d.linkedPath.isEmpty()) {
+        o["linked"] = d.linkedPath;
+        o["linkedTime"] = QString::number(d.linkedTime);
+    }
     if (withData)
         o["data"] = QString::fromLatin1(d.contents.toBase64());
     if (!d.filterMask.isNull()) {
@@ -514,6 +610,8 @@ std::shared_ptr<SmartObjectData> fromJson(const QJsonObject& o)
     d->renderedOffset = QPoint(o.value("rx").toInt(), o.value("ry").toInt());
     d->filters = o.value("filters").toArray();
     d->filtersEnabled = o.value("filtersEnabled").toBool(true);
+    d->linkedPath = o.value("linked").toString();
+    d->linkedTime = o.value("linkedTime").toString().toLongLong();
     d->contents = QByteArray::fromBase64(o.value("data").toString().toLatin1());
     if (o.contains("filterMask"))
         d->filterMask = QImage::fromData(QByteArray::fromBase64(o.value("filterMask").toString().toLatin1()), "PNG")

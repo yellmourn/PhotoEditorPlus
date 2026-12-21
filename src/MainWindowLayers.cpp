@@ -1,3 +1,4 @@
+#include "DocArea.h"
 #include "tools/PathTools.h"
 #include "VectorPath.h"
 #include "panels/PathsPanel.h"
@@ -19,6 +20,7 @@
 #include <QSettings>
 #include <QFileInfo>
 #include <QFile>
+#include <QApplication>
 #include <QDir>
 #include <QUuid>
 #include <QFileDialog>
@@ -542,6 +544,12 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     doc(smart->addAction("Export Contents…", this, [this] { smartObjectAction(3); }));
     doc(smart->addAction("Reset Transform", this, [this] { smartObjectAction(4); }));
     smart->addSeparator();
+    doc(smart->addAction("Update Modified Content", this, [this] { linkedAction(0); }));
+    doc(smart->addAction("Update All Modified Content", this, [this] { linkedAction(1); }));
+    doc(smart->addAction("Relink to File…", this, [this] { linkedAction(2); }));
+    doc(smart->addAction("Embed Linked", this, [this] { linkedAction(3); }));
+    doc(smart->addAction("Convert to Linked…", this, [this] { linkedAction(4); }));
+    smart->addSeparator();
     {
         // Stack Mode: combines the selected layers pixel by pixel into a new layer.
         QMenu* modes = smart->addMenu("Stack Mode");
@@ -564,18 +572,19 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
 
 // ------------------------------------------------------------------ smart objects
 
-void MainWindow::placeEmbedded()
+void MainWindow::placeEmbedded(bool linked)
 {
+    const QString title = linked ? "Place Linked" : "Place Embedded";
     CanvasView* v = currentView();
     if (!v)
         return;
     QSettings st;
-    const QString path = QFileDialog::getOpenFileName(this, "Place Embedded", st.value("lastDir").toString(),
+    const QString path = QFileDialog::getOpenFileName(this, title, st.value("lastDir").toString(),
         "Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp);;All files (*)");
     if (path.isEmpty())
         return;
     v->finishTool();
-    if (Layer* f = v->document()->activeLayer(); f && f->frameShape) {
+    if (Layer* f = v->document()->activeLayer(); !linked && f && f->frameShape) {
         // Placing into a selected frame fills it.
         QImage img(path);
         if (!img.isNull()) {
@@ -585,12 +594,130 @@ void MainWindow::placeEmbedded()
         }
     }
     QString why;
-    if (!SmartObjects::placeFile(v->document(), path, &why)) {
-        QMessageBox::warning(this, "Place Embedded", "Could not place the file.\n\n" + why);
+    if (!SmartObjects::placeFile(v->document(), path, &why, linked)) {
+        QMessageBox::warning(this, title, "Could not place the file.\n\n" + why);
         return;
     }
     // Like the familiar editor, a placed file starts in Free Transform.
     startTransform(0, false);
+}
+
+void MainWindow::checkLinkedFiles()
+{
+    if (QApplication::activeModalWidget() || QApplication::mouseButtons() != Qt::NoButton)
+        return; // not while a dialog is open or something is being dragged
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        auto* cv = static_cast<CanvasView*>(m_tabs->widget(i));
+        Document* d = cv->document();
+        bool anyLinked = false;
+        ImageOps::forEachLayer(d->root(), [&](Layer* o) {
+            if (o->smart && SmartObjects::linkStatus(*o->smart) == 1)
+                anyLinked = true;
+        });
+        if (!anyLinked)
+            continue;
+        cv->finishTool();
+        if (const int n = SmartObjects::updateLinked(d)) {
+            d->commit("Update Modified Content");
+            statusBar()->showMessage(QString("Updated %1 linked smart object%2 from changed files.")
+                                         .arg(n).arg(n == 1 ? "" : "s"), 5000);
+        }
+    }
+}
+
+void MainWindow::linkedAction(int what)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    if (what == 1) {
+        const int n = SmartObjects::updateLinked(d, true);
+        if (n)
+            d->commit("Update All Modified Content");
+        statusBar()->showMessage(n ? QString("Updated %1 linked smart object(s).").arg(n)
+                                   : QString("There are no linked smart objects to update."), 4000);
+        return;
+    }
+    if (!l || !l->smart) {
+        statusBar()->showMessage("Select a smart object layer first.", 4000);
+        return;
+    }
+    switch (what) {
+    case 0: {
+        const int st = SmartObjects::linkStatus(*l->smart);
+        if (st < 0) {
+            statusBar()->showMessage("This smart object is embedded, not linked.", 4000);
+            return;
+        }
+        if (st == 2) {
+            QMessageBox::warning(this, "Update Modified Content",
+                                 "The linked file is missing:\n" + l->smart->linkedPath + "\n\nUse Relink to File… to find it.");
+            return;
+        }
+        if (SmartObjects::updateLinked(d, true, l))
+            d->commit("Update Modified Content");
+        return;
+    }
+    case 2: {
+        QString start = l->smart->linkedPath;
+        if (start.isEmpty())
+            start = QSettings().value("lastDir").toString();
+        const QString path = QFileDialog::getOpenFileName(this, "Relink to File", start,
+            "Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp);;All files (*)");
+        if (path.isEmpty())
+            return;
+        QString why;
+        if (!SmartObjects::relink(d, l, path, &why)) {
+            QMessageBox::warning(this, "Relink to File", "Could not use that file.\n\n" + why);
+            return;
+        }
+        d->commit("Relink to File");
+        return;
+    }
+    case 3: {
+        if (l->smart->linkedPath.isEmpty()) {
+            statusBar()->showMessage("This smart object is already embedded.", 4000);
+            return;
+        }
+        const QString uid = l->smart->uid;
+        ImageOps::forEachLayer(d->root(), [&](Layer* o) {
+            if (o->smart && o->smart->uid == uid) {
+                auto nd = std::make_shared<SmartObjectData>(*o->smart);
+                nd->linkedPath.clear();
+                nd->linkedTime = 0;
+                o->smart = nd;
+            }
+        });
+        d->commit("Embed Linked");
+        statusBar()->showMessage("The smart object now keeps its own copy of the file.", 4000);
+        return;
+    }
+    case 4: {
+        QString name = l->smart->fileName;
+        if (l->smart->contents.startsWith("8BPS"))
+            name = QFileInfo(name).completeBaseName() + ".psb";
+        const QString path = QFileDialog::getSaveFileName(this, "Convert to Linked",
+            QDir(QSettings().value("lastSaveDir").toString()).filePath(name));
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(l->smart->contents) < 0) {
+            QMessageBox::warning(this, "Convert to Linked", "Could not write the file.\n\n" + f.errorString());
+            return;
+        }
+        f.close();
+        QString why;
+        if (!SmartObjects::relink(d, l, path, &why)) {
+            QMessageBox::warning(this, "Convert to Linked", why);
+            return;
+        }
+        d->commit("Convert to Linked");
+        return;
+    }
+    }
 }
 
 void MainWindow::smartObjectAction(int what)

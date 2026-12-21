@@ -2397,6 +2397,50 @@ int main(int argc, char* argv[])
         CHECK(std::abs(r - 0.2f) < 0.01f);
     }
 
+    // Linked smart objects follow their file on disk.
+    {
+        const QString lp = QDir::temp().filePath("pep_linked.png");
+        QImage g(20, 20, QImage::Format_ARGB32);
+        g.fill(Qt::green);
+        g.save(lp);
+        QImage base(40, 40, QImage::Format_ARGB32_Premultiplied);
+        base.fill(Qt::white);
+        Document* d = new Document(base);
+        QString why;
+        CHECK(SmartObjects::placeFile(d, lp, &why, true));
+        Layer* l = d->activeLayer();
+        CHECK(l && l->smart && !l->smart->linkedPath.isEmpty() && SmartObjects::linkStatus(*l->smart) == 0);
+        if (l && l->smart) {
+            CHECK(qGreen(l->image.pixel(l->image.width() / 2, l->image.height() / 2)) == 255);
+            g.fill(Qt::blue);
+            g.save(lp);
+            QFile tf(lp);
+            tf.open(QIODevice::ReadWrite);
+            tf.setFileTime(QDateTime::currentDateTime().addSecs(5), QFileDevice::FileModificationTime);
+            tf.close();
+            CHECK(SmartObjects::linkStatus(*l->smart) == 1);
+            CHECK(SmartObjects::updateLinked(d) == 1);
+            d->commit("update");
+            l = d->activeLayer();
+            CHECK(qBlue(l->image.pixel(l->image.width() / 2, l->image.height() / 2)) == 255);
+            CHECK(SmartObjects::linkStatus(*l->smart) == 0);
+            const QString path = QDir::temp().filePath("pep_linked.psd");
+            QString err;
+            CHECK(d->save(path, 90, &err));
+            Document* d2 = Document::load(path, &err);
+            CHECK(d2);
+            if (d2) {
+                Layer* s2 = nullptr;
+                for (const auto& c : d2->root()->children)
+                    if (c->smart)
+                        s2 = c.get();
+                CHECK(s2 && s2->smart->linkedPath == QFileInfo(lp).absoluteFilePath() && SmartObjects::linkStatus(*s2->smart) == 0);
+                delete d2;
+            }
+        }
+        delete d;
+    }
+
     // ---------------------------------------------------------- Camera Raw engine (Batch I)
     {
         QImage img(64, 48, QImage::Format_ARGB32_Premultiplied);

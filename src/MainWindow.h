@@ -281,7 +281,9 @@ private:
         QString uid;
     };
     QHash<QString, SmartLink> m_smartLinks;
-    void placeEmbedded();
+    void placeEmbedded(bool linked = false);
+    void checkLinkedFiles();
+    void linkedAction(int what); // 0 update modified, 1 update all, 2 relink, 3 embed, 4 convert to linked
     void applyShapeOptions();  // options bar fill/stroke -> selected shape layer
     void combineShapes();
     void newArtboard(bool fromLayers);
