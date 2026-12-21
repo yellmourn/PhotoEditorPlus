@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/shaders">
+        <file alias="canvas.vert.qsb">shaders/canvas.vert.qsb</file>
+        <file alias="canvas.frag.qsb">shaders/canvas.frag.qsb</file>
+    </qresource>
+</RCC>

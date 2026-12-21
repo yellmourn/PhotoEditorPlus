@@ -1,3 +1,4 @@
+#include "gpu/GpuDevice.h"
 #include "dialogs/PreferencesDialog.h"
 
 #include "dialogs/ColorPickerDialog.h"
@@ -11,6 +12,7 @@
 #include <QSettings>
 #include <QStyle>
 #include <QComboBox>
+#include <QStandardItemModel>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -406,18 +408,50 @@ void PreferencesDialog::buildPerformance(QFormLayout* f)
     auto* gpu = new QGroupBox("Graphics Processor Settings", body);
     auto* gv = new QVBoxLayout(gpu);
     gv->addWidget(new QLabel("Detected Graphics Processor:", gpu));
-    auto* gpuName = new QLabel(detectGpu(), gpu);
+    QString detected = detectGpu();
+    if (detected == "Not detected" && Gpu::activeApi() != Gpu::Api::Off && Gpu::rhi())
+        detected = Gpu::deviceDescription();
+    auto* gpuName = new QLabel(detected, gpu);
     gpuName->setStyleSheet("font-size: 8pt;");
     gv->addWidget(gpuName);
     gv->addSpacing(8);
-    auto* useGpu = new QCheckBox("Use Graphics Processor", gpu);
-    gv->addWidget(useGpu);
-    m_loaders.push_back([this, useGpu] { useGpu->setChecked(m_prefs.useGpu); });
-    connect(useGpu, &QCheckBox::toggled, this, [this](bool on) { m_prefs.useGpu = on; });
-    describe(useGpu, "Draws the canvas with the graphics card (OpenGL): smoother zooming and panning on very big images. "
-                     "Off by default for now: on some PCs it makes painting lag (being rebuilt). Turn it off if the canvas "
-                     "lags, looks wrong or flickers. If a start ever stops while the graphics card "
-                     "is being set up, the app turns this off by itself next time.");
+    // Which graphics system draws the canvas and does the GPU image work.
+    auto* apiRow = new QHBoxLayout;
+    apiRow->addWidget(new QLabel("Use Graphics Processor:", gpu));
+    auto* api = new QComboBox(gpu);
+    for (int i = 0; i <= 5; ++i)
+        api->addItem(Gpu::apiName(Gpu::Api(i)), i);
+#ifndef Q_OS_WIN
+    for (int i : {1, 2}) // DirectX is Windows only
+        if (auto* m = qobject_cast<QStandardItemModel*>(api->model()))
+            m->item(i)->setEnabled(false);
+#endif
+    apiRow->addWidget(api, 1);
+    gv->addLayout(apiRow);
+    auto* inUse = new QLabel(gpu);
+    inUse->setWordWrap(true);
+    inUse->setStyleSheet("font-size: 8pt;");
+    gv->addWidget(inUse);
+    auto showInUse = [inUse] {
+        const Gpu::Api a = Gpu::activeApi();
+        if (!Gpu::compiledIn())
+            inUse->setText("This build draws with the processor only.");
+        else if (a == Gpu::Api::Off)
+            inUse->setText("In use: none (the processor draws everything).");
+        else {
+            const QString dev = Gpu::rhi() ? Gpu::deviceDescription() : QString();
+            inUse->setText("In use: " + Gpu::apiName(a) + (dev.isEmpty() ? QString() : " on " + dev));
+        }
+    };
+    m_loaders.push_back([this, api, showInUse] {
+        api->setCurrentIndex(std::clamp(m_prefs.gpuApi, 0, 5));
+        showInUse();
+    });
+    connect(api, &QComboBox::currentIndexChanged, this, [this, api](int) { m_prefs.gpuApi = api->currentData().toInt(); });
+    describe(api, "Which graphics system the graphics card is used through. Automatic picks the best one that works on "
+                  "this PC (DirectX 11 first on Windows). Try another one if the canvas looks wrong, flickers or lags; "
+                  "Off draws everything with the processor. If a start ever stops while the graphics card is being "
+                  "set up, that system is left out next time (pick it again here to retry). The change applies at once.");
     auto* adv = new QPushButton("Advanced Settings…", gpu);
     auto* advRow = new QHBoxLayout;
     advRow->addWidget(adv);
@@ -425,7 +459,7 @@ void PreferencesDialog::buildPerformance(QFormLayout* f)
     gv->addLayout(advRow);
     gv->addStretch();
     describe(adv, "Fine-tune how the graphics card draws the canvas.");
-    connect(useGpu, &QCheckBox::toggled, adv, &QWidget::setEnabled);
+    connect(api, &QComboBox::currentIndexChanged, adv, [adv, api](int) { adv->setEnabled(api->currentData().toInt() != 5); });
     connect(adv, &QPushButton::clicked, this, [this] {
         QDialog d(this);
         d.setWindowTitle("Advanced Graphics Processor Settings");

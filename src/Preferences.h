@@ -36,7 +36,8 @@ struct Prefs {
     int memoryPercent = 70;         // of installed RAM the app may use
     int cacheLevels = 4;
     int cacheTileKB = 1024;         // 128 .. 1024
-    bool useGpu = false; // the OpenGL canvas lags while painting on some PCs (Jason, v0.1.60); GPU batch rebuilds it
+    bool useGpu = false;            // old on/off switch (before the GPU batch); no longer used
+    int gpuApi = 0;                 // Gpu::Api: 0 Automatic, 1 DirectX 11, 2 DirectX 12, 3 Vulkan, 4 OpenGL, 5 Off
     int gpuDrawingMode = 1;         // 0 basic, 1 normal, 2 advanced
     bool gpuAntialiasGuides = true;
     bool multithreadedCompositing = true;

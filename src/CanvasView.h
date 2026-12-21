@@ -53,8 +53,10 @@ public:
 
     double zoom() const { return m_zoom; }
     bool usesGpu() const { return m_gpu; }
-    // True when this computer can draw the canvas with OpenGL (checked once; Preferences > Performance can turn it off).
+    // True when the canvas is drawn by the graphics card (Preferences > Performance > Graphics Processor).
     static bool gpuAvailable();
+    // Processor time of the last GPU frame (ms), for timings.
+    double lastGpuFrameMs() const;
     void setZoom(double zoom, const QPointF& anchorViewPos);
     void setZoomCentered(double zoom);
     void zoomIn();
@@ -150,9 +152,9 @@ public:
     bool splitView() const { return m_split; }
     double splitPosition() const { return m_splitPos; }
     const QImage& beforeImage(); // rendered state used on the left (cached)
-    // Draws the document image (src in image pixels) into target, through the GPU tile cache when on.
+    // Draws the document image (src in image pixels) into target.
     void drawDocImage(QPainter& p, const QRectF& target, const QRectF& src);
-    void applyGpuSetting();
+    void applyGpuSetting(bool rebuild = false);
 
 private:
     QPointF origin() const;
@@ -184,14 +186,19 @@ private:
     double m_zoom = 1.0;
     ToolId m_tool = ToolId::Hand;
     int m_sampleRadius = 0;
-    // GPU canvas: the viewport is an OpenGL surface and the image is drawn as 512 px tiles,
-    // so only the tiles that changed are sent to the graphics card again.
+    // GPU canvas: a window drawn by the graphics card covers the viewport (gpu/GpuCanvas.h).
+    // Everything except the image itself is painted into m_overlay, which it lays on top.
     bool m_gpu = false;
-    // state: 0 = compare pixels to find out, 1 = unchanged since checkedFor, 2 = changed (re-send it)
-    struct GpuTile { QImage img; qint64 checkedFor = 0; int state = 0; };
-    qint64 m_gpuKnownKey = 0; // image version whose changed parts the tiles' states describe
-    std::map<quint64, GpuTile> m_gpuTiles;
-    QSize m_gpuTilesSize;
+    class GpuCanvasWindow* m_gpuWin = nullptr;
+    QWidget* m_gpuBox = nullptr;       // container widget holding m_gpuWin
+    QImage m_overlay;                  // viewport size, device pixels
+    QRect m_gpuDirty;                  // image area changed since the last GPU frame
+    bool m_gpuDirtyAll = true;
+    qint64 m_gpuKnownKey = 0;          // image version the dirty area describes
+    qint64 m_gpuSentKey = 0;           // image version last given to the window
+    bool m_gpuFailed = false;          // the card stopped working for this view: processor drawing
+    void paintGpu(const QRect& rect);
+    void paintScene(QPainter& p, const QRect& rect, bool imageOnGpu);
     std::map<int, QImage> m_onion; // onion-skin frames for the current image
     qint64 m_onionFor = 0;
     bool m_split = false;

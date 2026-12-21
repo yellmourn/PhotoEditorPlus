@@ -47,6 +47,8 @@ ContextTaskBar::ContextTaskBar(CanvasView* view, std::function<void(const QStrin
     connect(m_timer, &QTimer::timeout, this, &ContextTaskBar::updateState);
     m_timer->start();
     hide();
+    if (view->usesGpu())
+        setAttribute(Qt::WA_NativeWindow); // stays above the canvas window drawn by the graphics card
     m_userPlaced = QSettings().value("ctb/pinned", false).toBool();
     if (m_userPlaced)
         move(QSettings().value("ctb/pos").toPoint());
