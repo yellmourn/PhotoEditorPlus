@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSlider>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -16,6 +17,27 @@ NavigatorThumbnail::NavigatorThumbnail(QWidget* parent)
 {
     setMinimumHeight(140);
     setCursor(Qt::PointingHandCursor);
+    m_timer = new QTimer(this);
+    m_timer->setSingleShot(true);
+    m_timer->setInterval(150);
+    connect(m_timer, &QTimer::timeout, this, &NavigatorThumbnail::refresh);
+}
+
+void NavigatorThumbnail::refreshSoon()
+{
+    if (!isVisible()) {
+        m_stale = true; // done when the panel is shown again
+        return;
+    }
+    if (!m_timer->isActive())
+        m_timer->start();
+}
+
+void NavigatorThumbnail::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    if (m_stale)
+        refresh();
 }
 
 void NavigatorThumbnail::setView(CanvasView* view)
@@ -26,6 +48,8 @@ void NavigatorThumbnail::setView(CanvasView* view)
 
 void NavigatorThumbnail::refresh()
 {
+    m_stale = false;
+    m_timer->stop();
     m_thumb = QImage();
     if (m_view && m_view->document() && width() > 16 && height() > 16) {
         const QImage& img = m_view->document()->image();
@@ -119,7 +143,7 @@ void NavigatorPanel::setView(CanvasView* view)
     if (view) {
         m_connections << connect(view, &CanvasView::viewChanged, m_thumb, qOverload<>(&QWidget::update));
         m_connections << connect(view, &CanvasView::zoomChanged, this, &NavigatorPanel::syncZoom);
-        m_connections << connect(view->document(), &Document::imageChanged, m_thumb, &NavigatorThumbnail::refresh);
+        m_connections << connect(view->document(), &Document::imageChanged, m_thumb, &NavigatorThumbnail::refreshSoon);
     }
     syncZoom();
 }

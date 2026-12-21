@@ -185,7 +185,9 @@ private:
     // GPU canvas: the viewport is an OpenGL surface and the image is drawn as 512 px tiles,
     // so only the tiles that changed are sent to the graphics card again.
     bool m_gpu = false;
-    struct GpuTile { QImage img; qint64 checkedFor = 0; };
+    // state: 0 = compare pixels to find out, 1 = unchanged since checkedFor, 2 = changed (re-send it)
+    struct GpuTile { QImage img; qint64 checkedFor = 0; int state = 0; };
+    qint64 m_gpuKnownKey = 0; // image version whose changed parts the tiles' states describe
     std::map<quint64, GpuTile> m_gpuTiles;
     QSize m_gpuTilesSize;
     std::map<int, QImage> m_onion; // onion-skin frames for the current image

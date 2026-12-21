@@ -8,6 +8,16 @@
 #include <QImageReader>
 #include <QSettings>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QMouseEvent>
+#include <cstdio>
+#include <cmath>
+
+#include "Document.h"
+#include "CanvasView.h"
+#include "ColorProfiles.h"
+#include <QtConcurrent/QtConcurrentRun>
+#include "Tools.h"
 
 #include <stdexcept>
 
@@ -41,6 +51,9 @@ int main(int argc, char* argv[])
     QStringList files = QApplication::arguments();
     files.removeFirst();
     window.openFiles(files);
+    // The Info panel's CMYK readout needs a colour converter that takes a moment to build: make it in the
+    // background now, so the first brush stroke doesn't wait for it.
+    QTimer::singleShot(800, [] { (void)QtConcurrent::run([] { (void)ColorProfiles::workingCmykRef(); }); });
     QTimer::singleShot(400, &window, [&window] {
         CrashLog::showStartupNotice(&window);
         window.recoverDocuments();
@@ -53,6 +66,62 @@ int main(int argc, char* argv[])
                 throw std::runtime_error("test error from PEP_TEST_CRASH");
             volatile int* p = nullptr;
             *p = 1;
+        });
+
+    // Developer timing of a brush stroke: PEP_BENCH_PAINT=<moves> (opens the file given, paints, prints, quits).
+    const int benchMoves = qEnvironmentVariableIntValue("PEP_BENCH_PAINT");
+    if (benchMoves > 0)
+        QTimer::singleShot(2500, &window, [&window, benchMoves] {
+            CanvasView* view = window.findChild<CanvasView*>();
+            if (!view)
+                return;
+            view->setTool(ToolId::Brush);
+            QWidget* vp = view->viewport();
+            const QSize sz = vp->size();
+            auto send = [vp](QEvent::Type t, QPointF pos, Qt::MouseButtons b) {
+                QMouseEvent e(t, pos, vp->mapToGlobal(pos), t == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, b,
+                              Qt::NoModifier);
+                QApplication::sendEvent(vp, &e);
+            };
+            QApplication::processEvents();
+            QElapsedTimer timer;
+            timer.start();
+            qint64 worst = 0;
+            send(QEvent::MouseButtonPress, QPointF(sz.width() * 0.2, sz.height() * 0.5), Qt::LeftButton);
+            for (int i = 0; i < benchMoves; ++i) {
+                QElapsedTimer one;
+                one.start();
+                const double t = double(i) / benchMoves;
+                const QPointF pos(sz.width() * (0.2 + 0.6 * t), sz.height() * (0.5 + 0.3 * std::sin(t * 25)));
+                send(QEvent::MouseMove, pos, Qt::LeftButton);
+                QApplication::processEvents(); // lets the canvas and panels repaint, like a real stroke
+                worst = std::max(worst, one.nsecsElapsed());
+                if (i < 3)
+                    std::printf("bench: move %d took %.2f ms\n", i, one.nsecsElapsed() / 1e6);
+            }
+            send(QEvent::MouseButtonRelease, QPointF(sz.width() * 0.8, sz.height() * 0.5), Qt::NoButton);
+            QApplication::processEvents();
+            // PEP_BENCH_STROKES=<n>: many short strokes, to time what happens when a stroke starts and ends.
+            const int strokes = qEnvironmentVariableIntValue("PEP_BENCH_STROKES");
+            QElapsedTimer st;
+            st.start();
+            for (int k = 0; k < strokes; ++k) {
+                const QPointF a(sz.width() * (0.1 + 0.8 * k / std::max(1, strokes)), sz.height() * 0.3);
+                send(QEvent::MouseButtonPress, a, Qt::LeftButton);
+                QApplication::processEvents();
+                for (int i = 1; i <= 5; ++i) {
+                    send(QEvent::MouseMove, a + QPointF(0, i * 8), Qt::LeftButton);
+                    QApplication::processEvents();
+                }
+                send(QEvent::MouseButtonRelease, a + QPointF(0, 40), Qt::NoButton);
+                QApplication::processEvents();
+            }
+            if (strokes > 0)
+                std::printf("bench: %d strokes, %.2f ms per stroke\n", strokes, st.nsecsElapsed() / 1e6 / strokes);
+            std::printf("bench: %d moves, %.2f ms per move, worst %.2f ms, total %lld ms\n", benchMoves,
+                        timer.nsecsElapsed() / 1e6 / benchMoves, worst / 1e6, timer.elapsed());
+            std::fflush(stdout);
+            QApplication::exit(0);
         });
 
     const int code = app.exec();

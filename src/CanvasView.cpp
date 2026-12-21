@@ -365,7 +365,33 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     // (lambdas, not the viewport as receiver: the viewport is replaced when the GPU setting changes)
     auto repaint = [this] { viewport()->update(); };
-    connect(doc, &Document::imageChanged, this, repaint);
+    connect(doc, &Document::imageChanged, this, [this] {
+        // A brush dab changes a few pixels: repaint just that part of the screen.
+        const QRect r = m_doc ? m_doc->changedRect() : QRect();
+        if (m_gpu) {
+            // Remember which 512 px tiles changed, so only those are sent to the graphics card again.
+            const bool known = !r.isNull() && !m_gpuTiles.empty();
+            for (auto& [key, t] : m_gpuTiles) {
+                const QRect tr(int(key & 0xffffffffu) * 512, int(key >> 32) * 512, 512, 512);
+                if (!known)
+                    t.state = 0;
+                else if (tr.intersects(r))
+                    t.state = 2;
+            }
+            m_gpuKnownKey = known ? m_doc->image().cacheKey() : 0;
+        }
+        // (only during a brush stroke: other tools draw guides and handles that move with the change)
+        auto found = m_tools.find(int(m_tool));
+        const Tool* t = found != m_tools.end() ? found->second.get() : nullptr;
+        const bool painting = dynamic_cast<const PaintTool*>(t) && t->isBusy();
+        if (r.isNull() || !painting || m_split || viewOptions().patternPreview || m_proofColors || m_gamutWarning) {
+            viewport()->update();
+            return;
+        }
+        const QPointF o = origin();
+        const QRect vr = QRectF(o + QPointF(r.topLeft()) * m_zoom, QSizeF(r.size()) * m_zoom).toAlignedRect().adjusted(-2, -2, 2, 2);
+        viewport()->update(vr);
+    });
     connect(doc, &Document::selectionChanged, this, &CanvasView::rebuildSelectionPath);
     connect(doc, &Document::guidesChanged, this, repaint);
     connect(doc, &Document::annotationsChanged, this, repaint);
@@ -1026,15 +1052,20 @@ void CanvasView::drawDocImage(QPainter& p, const QRectF& target, const QRectF& s
         for (int tx = area.left() / kTile; tx <= area.right() / kTile; ++tx) {
             const QRect tr = QRect(tx * kTile, ty * kTile, kTile, kTile) & img.rect();
             GpuTile& t = m_gpuTiles[(quint64(ty) << 32) | quint64(tx)];
-            if (t.checkedFor != key) {
+            if (key != m_gpuKnownKey && t.state == 1)
+                t.state = 0; // changed in a way we weren't told about: compare
+            if (t.checkedFor != key && t.state == 1 && !t.img.isNull()) {
+                t.checkedFor = key; // a brush dab elsewhere: this tile is as it was
+            } else if (t.checkedFor != key || t.state == 2) {
                 // Re-send the tile only if its pixels really changed (a new copy gets a new texture).
-                bool same = !t.img.isNull() && t.img.format() == img.format();
+                bool same = t.state != 2 && !t.img.isNull() && t.img.format() == img.format();
                 const int bpl = tr.width() * img.depth() / 8;
                 for (int y = 0; same && y < tr.height(); ++y)
                     same = std::memcmp(t.img.constScanLine(y), img.constScanLine(tr.y() + y) + tr.x() * img.depth() / 8, size_t(bpl)) == 0;
                 if (!same)
                     t.img = img.copy(tr);
                 t.checkedFor = key;
+                t.state = 1;
             }
             const QRectF part = QRectF(tr).intersected(src);
             if (part.isEmpty())

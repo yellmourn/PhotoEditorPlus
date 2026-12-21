@@ -111,8 +111,13 @@ public:
 
     // Re-render after layer pixels changed (rect in document coordinates).
     void refresh(const QRect& rect = QRect());
+    // While imageChanged() is being sent by refresh(rect): the part that changed (null = all of it).
+    QRect changedRect() const { return m_changedRect; }
     // Call after changing layers directly: re-renders, marks modified, records a history step.
     void commit(const QString& historyName) { structureChanged(historyName); }
+    // Like commit() when only `rect` (document pixels) changed and the image is already redrawn there,
+    // e.g. after a brush stroke: skips re-rendering the whole document.
+    void commitRegion(const QString& historyName, const QRect& rect);
 
     // ---- selection (Grayscale8 mask the size of the document; null = nothing selected)
     const QImage& selection() const { return m_selection; }
@@ -228,6 +233,7 @@ private:
     LayerPtr m_root;
     Layer* m_active = nullptr;
     QImage m_composite;
+    QRect m_changedRect;
     QString m_filePath;
     QString m_untitledName;
     QStringList m_loadWarnings;

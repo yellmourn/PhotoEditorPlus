@@ -14,6 +14,7 @@
 #include "ColorProfiles.h"
 #include <QFile>
 #include "Compositor.h"
+#include "Adjustments.h"
 #include "PsdFormat.h"
 
 #include <algorithm>
@@ -368,13 +369,39 @@ void Document::refresh(const QRect& rect)
             }
         }
     }
+    m_changedRect = rect.isNull() ? QRect() : r;
     emit imageChanged();
+    m_changedRect = QRect();
 }
 
 void Document::structureChanged(const QString& historyName)
 {
     Clones::sync(this); // clone layers follow their sources
     refresh();
+    setModified(true);
+    pushHistory(historyName);
+    emit layersChanged();
+}
+
+void Document::commitRegion(const QString& historyName, const QRect& rect)
+{
+    bool clones = false;
+    std::function<void(const Layer*)> walk = [&](const Layer* g) {
+        for (const auto& c : g->children) {
+            // Clone layers, layer styles (shadows reach outside the stroke) and Clarity layers (they look at
+            // a blurred copy of everything below) need the whole image redrawn.
+            clones = clones || c->cloneOf || c->style
+                     || (c->adjustment && c->adjustment->kind == AdjKind::ClarityDehaze);
+            if (c->isGroup)
+                walk(c.get());
+        }
+    };
+    walk(m_root.get());
+    if (clones || rect.isEmpty()) {
+        structureChanged(historyName);
+        return;
+    }
+    refresh(rect); // cheap: the painted part only (keeps every listener in step)
     setModified(true);
     pushHistory(historyName);
     emit layersChanged();

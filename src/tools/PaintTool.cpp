@@ -477,8 +477,15 @@ void PaintTool::move(const ToolEvent& e)
     } else {
         composite(m_dirty);
     }
-    if (m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal)
+    if (m_kind == ToolId::CloneStamp || m_kind == ToolId::Heal || (dyn.pulledString && dyn.smoothingOn && dyn.smoothing > 0)) {
         updateView();
+    } else {
+        // The canvas only redraws the painted part: also move the brush outline.
+        const double r = std::max(params().size / 2.0 * m_view->zoom(), 8.0) + 4;
+        const QPointF a = m_view->imageToView(oldHover), b = m_view->imageToView(m_hover);
+        m_view->viewport()->update(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r).toAlignedRect());
+        m_view->viewport()->update(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r).toAlignedRect());
+    }
 }
 
 void PaintTool::release(const ToolEvent& e)
@@ -1287,7 +1294,7 @@ void PaintTool::endStroke()
     }
     m_layer = nullptr;
     if (!m_strokeBounds.isEmpty())
-        d->commit(historyName(m_kind));
+        d->commitRegion(historyName(m_kind), m_strokeBounds.adjusted(-2, -2, 2, 2));
 }
 
 void PaintTool::deactivate()

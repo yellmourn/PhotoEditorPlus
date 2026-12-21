@@ -143,8 +143,15 @@ void HistoryPanel::rebuild()
         QListWidgetItem* current = nullptr;
         const QIcon brush(":/icons/history-brush.svg");
         const auto& snaps = m_doc->snapshots();
+        for (auto it = m_snapThumbs.begin(); it != m_snapThumbs.end();)
+            it = it->second.first.expired() ? m_snapThumbs.erase(it) : std::next(it);
         for (size_t i = 0; i < snaps.size(); ++i) {
-            auto* item = new QListWidgetItem(stateThumb(snaps[i].state), snaps[i].name, m_list);
+            // Snapshots never change: make each preview once (it renders the whole picture).
+            const LayerPtr& sroot = snaps[i].state.root;
+            auto sit = m_snapThumbs.find(sroot.get());
+            if (sit == m_snapThumbs.end() || sit->second.first.lock() != sroot)
+                sit = m_snapThumbs.insert_or_assign(sroot.get(), std::make_pair(std::weak_ptr<Layer>(sroot), stateThumb(snaps[i].state))).first;
+            auto* item = new QListWidgetItem(sit->second.second, snaps[i].name, m_list);
             item->setData(KindRole, SnapshotItem);
             item->setData(IndexRole, int(i));
             QString tip = "Snapshot. Double-click to rename.";
