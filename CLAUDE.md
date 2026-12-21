@@ -124,4 +124,12 @@
   repaints only that part during a PaintTool stroke (GPU tiles marked dirty), and strokes end with `commitRegion` (no full
   re-render). Full-image listeners must throttle (Navigator: 150 ms timer). Timing hook: `PEP_BENCH_PAINT=<moves>`
   (+ `PEP_BENCH_STROKES=<n>`) on the app with a file argument prints ms per move/stroke and quits.
+- Batch K modules: `XcfFormat` also writes .xcf (`Xcf::write`, notes via `Document::saveNotes()`), `Layer::linearBlend`
+  (GIMP linear-light layers, Compositor `blendBufferLinear`, PSD own["linear"]), `tools/RelightTool` (on-canvas Relight),
+  `WireRemoval.h` (find/remove wires: curve-following across busy areas, Content-Aware fill there; used by filter
+  "removeWires" and `WireBrushTool` in RetouchTools), Clarity guides patched in place (`Layer::adjGuideRaw`,
+  `adjGuideStructKey`, Compositor `updateGuide` with `s_renderArea`), Blur Gallery smart filters re-edited on canvas
+  (`MainWindow::reeditBlurGallery`, `m_blurReedit`), Adjustment Brush "Onto: Layer Pixels" (`adjBrushPixels`),
+  PropertiesPanel Document page (`buildDocument`, uses `findMenuAction` via `setActionFinder`), Image > Trim
+  (`MainWindow::trimDocument`). Prefs.useGpu defaults to false (OpenGL canvas lags while painting on real PCs).
 - kStateVersion is 14.

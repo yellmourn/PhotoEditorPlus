@@ -24,6 +24,7 @@
 #include "tools/TransformTool.h"
 #include "tools/PuppetTool.h"
 #include "tools/RelightTool.h"
+#include "tools/BlurGalleryTool.h"
 #include "Puppet.h"
 #include "SelectOps.h"
 #include "SmartObject.h"
@@ -2206,6 +2207,55 @@ int main(int argc, char* argv[])
 
     // ---------------------------------------------------------- Selection Brush / Adjustment Brush
     {
+        // Blur Gallery started from saved pins (editing a Blur Gallery smart filter, Batch K): the pins
+        // and effects come back as they were.
+        {
+            Document* bd = Document::createBlank(200, 120, QColor(90, 120, 150), 72, "BG");
+            ToolSettings bs;
+            CanvasView bv(bd, &bs);
+            std::vector<BlurGallery::Pin> pins(2);
+            pins[0].kind = BlurGallery::Kind::Iris;
+            pins[0].c = QPointF(50, 50);
+            pins[1].kind = BlurGallery::Kind::Field;
+            pins[1].c = QPointF(150, 60);
+            pins[1].blur = 33;
+            BlurGallery::Effects fx;
+            fx.bokeh = 0.4;
+            BlurGalleryTool* bt = bv.blurGalleryTool();
+            CHECK(bt->begin(BlurGallery::Kind::Field, BlurGallery::toJson(pins, fx)));
+            std::vector<BlurGallery::Pin> back;
+            BlurGallery::Effects fxBack;
+            BlurGallery::fromJson(bt->params(), back, fxBack);
+            CHECK(back.size() == 2 && back[1].blur == 33 && std::abs(fxBack.bokeh - 0.4) < 0.01 && bs.blurBokeh == 40);
+            bt->cancel();
+            delete bd;
+        }
+        // Adjustment Brush straight onto pixels (Batch K): brightens where painted, nothing else; one step.
+        {
+            Document* ad = Document::createBlank(200, 120, QColor(100, 100, 100), 72, "AdjPix");
+            ToolSettings as;
+            as.adjBrushPixels = true;
+            as.adjBrushKind = 4; // Exposure
+            as.brushFor(int(ToolId::AdjustmentBrush)).size = 20;
+            as.brushFor(int(ToolId::AdjustmentBrush)).hardness = 100;
+            as.brushFor(int(ToolId::AdjustmentBrush)).opacity = 100;
+            CanvasView av(ad, &as);
+            av.setTool(ToolId::AdjustmentBrush);
+            Tool* at = av.currentTool();
+            ToolEvent e;
+            e.button = Qt::LeftButton;
+            e.buttons = Qt::LeftButton;
+            const int steps = ad->historyIndex();
+            e.pos = QPointF(40, 60);
+            at->press(e);
+            e.pos = QPointF(120, 60);
+            at->move(e);
+            at->release(e);
+            CHECK(ad->historyIndex() == steps + 1 && ad->root()->children.size() == 1);
+            CHECK(qRed(ad->image().pixel(80, 60)) > 115 && qRed(ad->image().pixel(80, 110)) == 100);
+            delete ad;
+        }
+
         QImage g(50, 50, QImage::Format_Grayscale8);
         g.fill(0);
         const QRect r = MaskBrush::dab(g, QPoint(), QPointF(25, 25), 20, 0.5, 1.0, false);

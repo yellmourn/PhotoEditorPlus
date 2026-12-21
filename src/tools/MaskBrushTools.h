@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QJsonObject>
+
 #include "tools/Tool.h"
 
 #include <QImage>
@@ -73,6 +75,10 @@ public:
     static QStringList kindNames();
     // Makes a new adjustment layer with a black (hide all) mask; returns it (also active).
     static Layer* newBrushLayer(Document* doc, int kind);
+    // Settings a new brush adjustment starts with (a visible change; Properties or "Settings…" change them).
+    static QJsonObject startParams(int kind);
+    // Settings used when painting straight onto pixels (the options bar's "Settings…"), for the chosen kind.
+    static QJsonObject pixelParams(const ToolSettings* s, int kind);
 
 protected:
     ToolId brushId() const override { return ToolId::AdjustmentBrush; }
@@ -81,7 +87,13 @@ protected:
 private:
     Layer* target() const;
     QImage overlayFor(Layer* layer) const;
+    void stampPixels(const QPointF& at);
     bool m_created = false;
+    // Painting onto a pixel layer: the layer before the stroke, fully adjusted, and how much of the
+    // adjustment each pixel has got so far.
+    Layer* m_pixelLayer = nullptr;
+    QImage m_base, m_adjusted, m_amount;
+    QRect m_strokeRect;
     mutable QImage m_overlay;
     mutable qint64 m_overlayKey = 0;
     mutable const Layer* m_overlayLayer = nullptr;

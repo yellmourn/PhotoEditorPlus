@@ -1,6 +1,10 @@
 #include "Filters.h"
 #include <QMap>
 #include "OptionsBar.h"
+#include <QDialogButtonBox>
+#include <QDialog>
+#include "Adjustments.h"
+#include "panels/AdjustmentEditor.h"
 #include "tools/MaskBrushTools.h"
 #include <QColorDialog>
 #include "Document.h"
@@ -2051,6 +2055,39 @@ QWidget* OptionsBar::buildMaskBrushPage(ToolId id)
         lay->addWidget(hintLabel("Paint to select. Hold Alt to do the opposite.", w));
     } else {
         lay->addWidget(comboControl(w, "Adjustment:", AdjustmentBrushTool::kindNames(), &m_settings->adjBrushKind, m_refreshers));
+        auto* onto = new QComboBox(w);
+        onto->addItems({"Adjustment Layer", "Layer Pixels"});
+        onto->setToolTip("Adjustment Layer: paints where a separate, editable adjustment applies.\n"
+                         "Layer Pixels: paints the adjustment straight into the selected layer.");
+        connect(onto, qOverload<int>(&QComboBox::activated), this, [this](int i) {
+            m_settings->adjBrushPixels = i == 1;
+            refresh();
+        });
+        m_refreshers.push_back([this, onto] {
+            const QSignalBlocker block(onto);
+            onto->setCurrentIndex(m_settings->adjBrushPixels ? 1 : 0);
+        });
+        lay->addWidget(new QLabel("Onto:", w));
+        lay->addWidget(onto);
+        auto* pixelSettings = new QPushButton("Settings…", w);
+        pixelSettings->setToolTip("How strong the adjustment is when painting onto pixels");
+        connect(pixelSettings, &QPushButton::clicked, this, [this] {
+            const auto& ks = AdjustmentBrushTool::kinds();
+            const int k = ks[size_t(std::clamp(m_settings->adjBrushKind, 0, int(ks.size()) - 1))];
+            QDialog dlg(this);
+            dlg.setWindowTitle(Adjustments::name(AdjKind(k)) + " – Adjustment Brush");
+            auto* v = new QVBoxLayout(&dlg);
+            auto* ed = new AdjustmentEditor(AdjKind(k), AdjustmentBrushTool::pixelParams(m_settings, k), QImage(), &dlg);
+            v->addWidget(ed);
+            auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+            connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            v->addWidget(bb);
+            if (dlg.exec() == QDialog::Accepted)
+                m_settings->adjBrushPixelParams[QString::number(k)] = ed->data().params;
+        });
+        m_refreshers.push_back([this, pixelSettings] { pixelSettings->setVisible(m_settings->adjBrushPixels); });
+        lay->addWidget(pixelSettings);
         auto* fresh = new QPushButton("New", w);
         fresh->setToolTip("Start a new adjustment with the next stroke (otherwise strokes add to the selected adjustment layer)");
         fresh->setCheckable(true);

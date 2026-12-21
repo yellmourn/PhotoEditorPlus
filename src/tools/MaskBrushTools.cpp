@@ -4,6 +4,9 @@
 #include "CanvasView.h"
 #include "Document.h"
 #include "Layer.h"
+#include "HighBit.h"
+#include "ToolSettings.h"
+#include "tools/Tool.h"
 
 #include <QPainter>
 
@@ -181,11 +184,9 @@ QStringList AdjustmentBrushTool::kindNames()
     return n;
 }
 
-Layer* AdjustmentBrushTool::newBrushLayer(Document* d, int k)
+QJsonObject AdjustmentBrushTool::startParams(int k)
 {
     const AdjKind kind = AdjKind(k);
-    auto layer = std::make_shared<Layer>();
-    layer->name = d->nextLayerName(Adjustments::name(kind));
     QJsonObject p = Adjustments::defaults(kind);
     // Start with a visible change so the painted area shows; the sliders are in Properties.
     if (kind == AdjKind::Light)
@@ -196,6 +197,25 @@ Layer* AdjustmentBrushTool::newBrushLayer(Document* d, int k)
         p["clarity"] = 40;
     else if (kind == AdjKind::Exposure)
         p["exposure"] = 0.5;
+    else if (kind == AdjKind::HueSaturation)
+        p["saturation"] = 25;
+    else if (kind == AdjKind::BrightnessContrast)
+        p["brightness"] = 25;
+    return p;
+}
+
+QJsonObject AdjustmentBrushTool::pixelParams(const ToolSettings* s, int k)
+{
+    const QJsonValue v = s->adjBrushPixelParams.value(QString::number(k));
+    return v.isObject() ? v.toObject() : startParams(k);
+}
+
+Layer* AdjustmentBrushTool::newBrushLayer(Document* d, int k)
+{
+    const AdjKind kind = AdjKind(k);
+    auto layer = std::make_shared<Layer>();
+    layer->name = d->nextLayerName(Adjustments::name(kind));
+    const QJsonObject p = startParams(k);
     layer->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{kind, p});
     layer->mask.image = QImage(d->size(), QImage::Format_Grayscale8);
     layer->mask.image.fill(0);
@@ -217,6 +237,28 @@ void AdjustmentBrushTool::press(const ToolEvent& e)
         return;
     Document* d = doc();
     m_created = false;
+    m_pixelLayer = nullptr;
+    if (m_settings->adjBrushPixels && !target()) {
+        // Straight onto the layer's pixels: adjust a copy once, then brush it in.
+        Layer* l = ToolUtil::paintableLayer(m_view, d);
+        if (!l)
+            return;
+        ToolUtil::ensureCoversCanvas(l, d->size());
+        const auto& ks = kinds();
+        const int k = ks[size_t(std::clamp(m_settings->adjBrushKind, 0, int(ks.size()) - 1))];
+        m_base = l->image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        m_adjusted = Adjustments::apply(m_base, AdjustmentData{AdjKind(k), pixelParams(m_settings, k)}, l, d)
+                         .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if (m_adjusted.size() != m_base.size())
+            return;
+        m_amount = QImage(m_base.size(), QImage::Format_Grayscale8);
+        m_amount.fill(0);
+        m_pixelLayer = l;
+        m_strokeRect = QRect();
+        m_erase = false;
+        beginStroke(e.pos);
+        return;
+    }
     Layer* t = m_settings->adjBrushNew ? nullptr : target();
     if (!t) {
         const auto& ks = kinds();
@@ -233,8 +275,41 @@ void AdjustmentBrushTool::press(const ToolEvent& e)
     beginStroke(e.pos);
 }
 
+void AdjustmentBrushTool::stampPixels(const QPointF& at)
+{
+    Layer* l = m_pixelLayer;
+    const BrushParams& b = m_settings->brushFor(int(ToolId::AdjustmentBrush));
+    const QRect r = MaskBrush::dab(m_amount, l->offset, at, diameter(), b.hardness / 100.0, b.opacity / 100.0, false);
+    if (r.isEmpty())
+        return;
+    Document* d = doc();
+    const QRect lr = r.translated(-l->offset);
+    QImage& img = l->image; // painted in place (undo keeps the copy made before the stroke)
+    for (int y = lr.top(); y <= lr.bottom(); ++y) {
+        const uchar* a = m_amount.constScanLine(y);
+        const QRgb* bs = reinterpret_cast<const QRgb*>(m_base.constScanLine(y));
+        const QRgb* ad = reinterpret_cast<const QRgb*>(m_adjusted.constScanLine(y));
+        QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = lr.left(); x <= lr.right(); ++x) {
+            int k = a[x];
+            const QPoint dp = QPoint(x, y) + l->offset;
+            if (d->hasSelection())
+                k = k * d->selectionAt(dp.x(), dp.y()) / 255;
+            const QRgb p = bs[x], q = ad[x];
+            auto mix = [k](int u, int v) { return u + (v - u) * k / 255; };
+            o[x] = qRgba(mix(qRed(p), qRed(q)), mix(qGreen(p), qGreen(q)), mix(qBlue(p), qBlue(q)), mix(qAlpha(p), qAlpha(q)));
+        }
+    }
+    m_strokeRect |= r;
+    d->refresh(r);
+}
+
 void AdjustmentBrushTool::stamp(const QPointF& at)
 {
+    if (m_pixelLayer) {
+        stampPixels(at);
+        return;
+    }
     Layer* t = target();
     if (!t)
         return;
@@ -264,6 +339,15 @@ void AdjustmentBrushTool::release(const ToolEvent&)
     if (!m_painting)
         return;
     m_painting = false;
+    if (m_pixelLayer) {
+        if (HighBit::has(*m_pixelLayer))
+            HighBit::set16(m_pixelLayer, HighBit::merged16(*m_pixelLayer)); // keep the 16-bit copy in step
+        m_pixelLayer = nullptr;
+        m_base = m_adjusted = m_amount = QImage();
+        if (!m_strokeRect.isEmpty())
+            doc()->commitRegion("Adjustment Brush", m_strokeRect);
+        return;
+    }
     doc()->commit(m_created ? "Adjustment Brush (new layer)" : "Adjustment Brush");
     m_created = false;
 }
