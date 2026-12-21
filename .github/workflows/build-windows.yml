@@ -116,6 +116,14 @@ jobs:
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out
 
+      - name: Installer check (install, find, uninstall)
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $dir = Join-Path $env:RUNNER_TEMP "PEPInstallTest"
+          & dist\PhotoEditorPlus\PEPSetup.exe --selftest $dir | Out-Host
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::installer check failed"; exit 1 }
+
       - name: Build installer
         shell: pwsh
         run: |
