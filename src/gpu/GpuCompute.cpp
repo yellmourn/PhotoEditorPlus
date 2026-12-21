@@ -146,7 +146,7 @@ struct Job::Impl {
         }
         // (Uniform buffers must be Dynamic: Direct3D refuses the other kinds.)
         cp.dummies.emplace_back(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
-                                               quint32(std::max(16, (paramBytes + 15) / 16 * 16))));
+                                               quint32(std::max(256, (paramBytes + 255) / 256 * 256))));
         cp.dummies.back()->create();
         b.append(QRhiShaderResourceBinding::uniformBuffer(int(uses.size()), QRhiShaderResourceBinding::ComputeStage,
                                                           cp.dummies.back().get()));
@@ -231,7 +231,9 @@ void Job::run(const QString& name, const std::vector<Use>& uses, const void* par
         return;
     }
     d->current = name;
-    const int ubSize = std::max(16, (paramBytes + 15) / 16 * 16);
+    // Whole 256-byte blocks: Direct3D 11 binds constant buffers in 256-byte steps, and a bigger
+    // block that isn't a whole number of them reads wrong values there.
+    const int ubSize = std::max(256, (paramBytes + 255) / 256 * 256);
     std::unique_ptr<QRhiBuffer> ub(d->rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, quint32(ubSize)));
     if (!ub->create()) {
         d->fail(name + ": parameter buffer not created");

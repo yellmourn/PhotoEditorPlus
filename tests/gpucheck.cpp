@@ -18,6 +18,7 @@
 #include <QTextStream>
 
 #include <cmath>
+#include <string>
 
 namespace {
 QTextStream out(stdout);
@@ -262,7 +263,7 @@ int main(int argc, char** argv)
     }
     checkComposite();
     check("gaussianBlur", {{"radius", 2.0}}, 2);
-    check("gaussianBlur", {{"radius", 25.0}}, 2);
+    check("gaussianBlur", {{"radius", 25.0}}, 2, 0.35); // (half-float rounding differs a little on Direct3D)
     check("radialBlur", {{"amount", 20.0}, {"method", 0}}, 3);
     check("radialBlur", {{"amount", 30.0}, {"method", 1}}, 3);
     check("surfaceBlur", {{"radius", 8.0}, {"threshold", 30.0}}, 3);
@@ -271,6 +272,8 @@ int main(int argc, char** argv)
     check("tiltShift", {}, 3);
     checkWarp("bent", false);
     checkWarp("folded", true);
+    for (const char* k : {"temp", "exposure", "contrast", "vibrance", "dehaze", "lensVignette", "distortion"})
+        checkRaw(QString("only ") + k, {{k, std::string(k) == "exposure" ? 0.6 : 30.0}});
     checkRaw("basic", {{"temp", 20}, {"tint", -10}, {"exposure", 0.5}, {"contrast", 20}, {"highlights", -30}, {"shadows", 30},
                        {"whites", 10}, {"blacks", -10}, {"vibrance", 20}, {"saturation", 10}});
     checkRaw("curve+mixer+grading", {{"curveHighlights", 30}, {"curveDarks", -20}, {"hue_red", 40}, {"sat_blue", -50},
