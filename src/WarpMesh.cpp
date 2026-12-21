@@ -1,5 +1,7 @@
 #include "WarpMesh.h"
 
+#include "gpu/GpuCompute.h"
+
 #include "TextEngine.h"
 
 #include <QTransform>
@@ -262,6 +264,30 @@ QImage warpImage(const QImage& srcIn, const std::function<QPointF(double, double
     QImage out(ir.size(), QImage::Format_ARGB32_Premultiplied);
     out.fill(Qt::transparent);
     const QPointF o = ir.topLeft();
+    if (GpuCompute::usable(qint64(out.width()) * out.height())) {
+        // On the graphics card: the same triangles, worked out there.
+        std::vector<float> tris;
+        tris.reserve(size_t(N) * N * 24);
+        auto add = [&](QPointF d0, QPointF d1, QPointF d2, QPointF s0, QPointF s1, QPointF s2) {
+            for (const QPointF& q : {d0 - o, d1 - o, d2 - o, s0, s1, s2}) {
+                tris.push_back(float(q.x()));
+                tris.push_back(float(q.y()));
+            }
+        };
+        for (int j = 0; j < N; ++j)
+            for (int i = 0; i < N; ++i) {
+                const QPointF s00(W * i / N, H * j / N), s10(W * (i + 1) / N, H * j / N);
+                const QPointF s01(W * i / N, H * (j + 1) / N), s11(W * (i + 1) / N, H * (j + 1) / N);
+                const QPointF d00 = grid[size_t(j * (N + 1) + i)], d10 = grid[size_t(j * (N + 1) + i + 1)];
+                const QPointF d01 = grid[size_t((j + 1) * (N + 1) + i)], d11 = grid[size_t((j + 1) * (N + 1) + i + 1)];
+                add(d00, d10, d11, s00, s10, s11);
+                add(d00, d11, d01, s00, s11, s01);
+            }
+        // The triangle order is the same as below, so the two give the same picture.
+        if (GpuCompute::meshWarp(src, tris, out))
+            return out;
+        out.fill(Qt::transparent);
+    }
 
     auto tri = [&](QPointF d0, QPointF d1, QPointF d2, const QPointF& s0, const QPointF& s1, const QPointF& s2) {
         d0 -= o;

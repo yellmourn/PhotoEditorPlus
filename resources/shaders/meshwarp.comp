@@ -1,0 +1,69 @@
+#version 440
+// Mesh warp (WarpMesh::warpImage): one group of 64 threads per triangle fills the output pixels
+// inside it with a bilinear sample of the source at the matching place. Where triangles overlap
+// the more opaque pixel wins (atomicMax on ARGB, alpha is the top byte).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uint src[]; };
+layout(std430, binding = 1) readonly buffer Tris { vec4 tris[]; };
+layout(std430, binding = 2) buffer Dst { uint dst[]; };
+layout(std140, binding = 3) uniform P { ivec4 dims; ivec4 more; }; // src w, h, out w, h; triangle count
+vec4 texel(int x, int y)
+{
+    uint p = src[y * dims.x + x];
+    return vec4(float((p >> 16) & 255u), float((p >> 8) & 255u), float(p & 255u), float(p >> 24));
+}
+uint sampleAt(float x, float y)
+{
+    x -= 0.5;
+    y -= 0.5;
+    int x0 = int(floor(x)), y0 = int(floor(y));
+    float fx = x - float(x0), fy = y - float(y0);
+    vec4 acc = vec4(0.0);
+    for (int j = 0; j < 2; ++j) {
+        int sy = y0 + j;
+        if (sy < 0 || sy >= dims.y)
+            continue;
+        float wy = j != 0 ? fy : 1.0 - fy;
+        for (int i = 0; i < 2; ++i) {
+            int sx = x0 + i;
+            if (sx < 0 || sx >= dims.x)
+                continue;
+            acc += texel(sx, sy) * ((i != 0 ? fx : 1.0 - fx) * wy);
+        }
+    }
+    int a = clamp(int(acc.a + 0.5), 0, 255);
+    int r = min(clamp(int(acc.r + 0.5), 0, 255), a), g = min(clamp(int(acc.g + 0.5), 0, 255), a),
+        b = min(clamp(int(acc.b + 0.5), 0, 255), a);
+    return (uint(a) << 24) | (uint(r) << 16) | (uint(g) << 8) | uint(b);
+}
+void main()
+{
+    int t = int(gl_WorkGroupID.x) + int(gl_WorkGroupID.y) * 65535;
+    if (t >= more.x)
+        return;
+    vec4 A = tris[3 * t], B = tris[3 * t + 1], C = tris[3 * t + 2];
+    vec2 d0 = A.xy, d1 = A.zw, d2 = B.xy, s0 = B.zw, s1 = C.xy, s2 = C.zw;
+    float den = (d1.y - d2.y) * (d0.x - d2.x) + (d2.x - d1.x) * (d0.y - d2.y);
+    if (abs(den) < 1e-9)
+        return;
+    int x0 = max(0, int(floor(min(d0.x, min(d1.x, d2.x)))));
+    int x1 = min(dims.z - 1, int(ceil(max(d0.x, max(d1.x, d2.x)))));
+    int y0 = max(0, int(floor(min(d0.y, min(d1.y, d2.y)))));
+    int y1 = min(dims.w - 1, int(ceil(max(d0.y, max(d1.y, d2.y)))));
+    int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (bw <= 0 || bh <= 0)
+        return;
+    for (int k = int(gl_LocalInvocationID.x); k < bw * bh; k += 64) {
+        int x = x0 + k % bw, y = y0 + k / bw;
+        float px = float(x) + 0.5, py = float(y) + 0.5;
+        float l0 = ((d1.y - d2.y) * (px - d2.x) + (d2.x - d1.x) * (py - d2.y)) / den;
+        float l1 = ((d2.y - d0.y) * (px - d2.x) + (d0.x - d2.x) * (py - d2.y)) / den;
+        float l2 = 1.0 - l0 - l1;
+        if (l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6)
+            continue;
+        vec2 s = s0 * l0 + s1 * l1 + s2 * l2;
+        uint c = sampleAt(s.x, s.y);
+        if ((c >> 24) != 0u)
+            atomicMax(dst[y * dims.z + x], c);
+    }
+}

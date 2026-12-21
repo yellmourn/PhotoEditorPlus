@@ -535,4 +535,22 @@ bool surfaceBlur(QImage& img, int radius, double threshold)
     return job.ok() && job.read(dst, img.bits(), n * 4);
 }
 
+bool meshWarp(const QImage& src, const std::vector<float>& triangles, QImage& out)
+{
+    const qint64 n = qint64(out.width()) * out.height();
+    const qint64 tris = qint64(triangles.size() / 12);
+    if (!plain(src) || !plain(out) || tris == 0 || !usable(std::max(n, qint64(src.width()) * src.height())))
+        return false;
+    Job job;
+    const int s = job.buffer(qint64(src.width()) * src.height() * 4, src.constBits());
+    const int t = job.buffer(tris * 48, triangles.data());
+    const int d = job.buffer(n * 4, out.constBits());
+    struct {
+        qint32 dims[4], more[4];
+    } p{{src.width(), src.height(), out.width(), out.height()}, {qint32(tris), 0, 0, 0}};
+    job.run("meshwarp", {{s, 'r'}, {t, 'r'}, {d, 'b'}}, &p, sizeof(p), int(std::min<qint64>(tris, 65535)),
+            int((tris + 65534) / 65535));
+    return job.ok() && job.read(d, out.bits(), n * 4);
+}
+
 } // namespace GpuCompute

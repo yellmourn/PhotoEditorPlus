@@ -7,6 +7,7 @@
 #include "Compositor.h"
 #include "Filters.h"
 #include "Layer.h"
+#include "WarpMesh.h"
 #include "gpu/GpuCompute.h"
 #include "gpu/GpuDevice.h"
 
@@ -150,6 +151,39 @@ void checkComposite()
     }
 }
 
+// Mesh warp: a bent grid, including a fold where the picture overlaps itself.
+void checkWarp(const QString& name, bool fold)
+{
+    const QImage src = testImage(2400, 1600);
+    WarpMesh::Grid g = WarpMesh::fromQuad(QPolygonF({QPointF(100, 80), QPointF(2300, 40), QPointF(2350, 1700), QPointF(60, 1580)}));
+    g[5] += QPointF(300, 200);
+    g[6] += QPointF(-150, 260);
+    g[9] += QPointF(120, -180);
+    if (fold)
+        g[10] += QPointF(-1400, -900);
+    QElapsedTimer t;
+    QPoint oc, og;
+    GpuCompute::setDisabled(true);
+    t.start();
+    const QImage cpu = WarpMesh::render(src, g, QRect(), &oc);
+    const qint64 cpuMs = t.elapsed();
+    GpuCompute::setDisabled(false);
+    t.start();
+    const QImage gpu = WarpMesh::render(src, g, QRect(), &og);
+    const qint64 gpuMs = t.elapsed();
+    int maxDiff = 999;
+    double mean = 99;
+    if (cpu.size() == gpu.size() && oc == og)
+        compare(cpu, gpu, maxDiff, mean);
+    // (Overlapping pixels can pick a different but equally opaque triangle: allow a few.)
+    const bool ok = (fold ? mean <= 0.05 : maxDiff <= 2 && mean <= 0.01);
+    if (!ok)
+        ++failures;
+    out << (ok ? "ok   " : "FAIL ") << "mesh warp " << name << ": max diff " << maxDiff << ", mean " << QString::number(mean, 'f', 4)
+        << ", processor " << cpuMs << " ms, graphics card " << gpuMs << " ms\n";
+    out.flush();
+}
+
 // Camera Raw develop: several setting groups, preview scale and offsets.
 void checkRaw(const QString& name, const QJsonObject& params, double scale = 1.0, QPoint off = {}, int tolMax = 3)
 {
@@ -221,6 +255,8 @@ int main(int argc, char** argv)
     check("fieldBlur", {}, 3);
     check("irisBlur", {}, 3);
     check("tiltShift", {}, 3);
+    checkWarp("bent", false);
+    checkWarp("folded", true);
     checkRaw("basic", {{"temp", 20}, {"tint", -10}, {"exposure", 0.5}, {"contrast", 20}, {"highlights", -30}, {"shadows", 30},
                        {"whites", 10}, {"blacks", -10}, {"vibrance", 20}, {"saturation", 10}});
     checkRaw("curve+mixer+grading", {{"curveHighlights", 30}, {"curveDarks", -20}, {"hue_red", 40}, {"sat_blue", -50},

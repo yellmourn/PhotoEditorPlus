@@ -5,6 +5,7 @@
         <file alias="canvas.vert.qsb">shaders/canvas.vert.qsb</file>
         <file alias="composite.comp.qsb">shaders/composite.comp.qsb</file>
         <file alias="gauss.comp.qsb">shaders/gauss.comp.qsb</file>
+        <file alias="meshwarp.comp.qsb">shaders/meshwarp.comp.qsb</file>
         <file alias="pack.comp.qsb">shaders/pack.comp.qsb</file>
         <file alias="radial.comp.qsb">shaders/radial.comp.qsb</file>
         <file alias="rawblur.comp.qsb">shaders/rawblur.comp.qsb</file>

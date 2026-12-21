@@ -34,6 +34,11 @@ bool radialBlur(QImage& img, int kind, double amount, double cx, double cy, int 
 // Filter > Blur > Surface Blur: radius, threshold (0..255 levels).
 bool surfaceBlur(QImage& img, int radius, double threshold);
 
+// Mesh warp (WarpMesh::warpImage): triangles of 12 floats each (output x,y of the three corners
+// relative to `out`, then the source x,y of the three corners), drawn into `out`, which must be
+// cleared (ARGB32 premultiplied, same size as wanted).
+bool meshWarp(const QImage& src, const std::vector<float>& triangles, QImage& out);
+
 // Layer compositing (Compositor::render) for trees of pixel layers, groups, masks and clipping:
 // steps has 16 ints per step (see composite.comp); images/masks are indexed by the steps
 // (field 3 / field 9) and are kept on the card between calls, so only changed layers are sent.
