@@ -43,6 +43,7 @@ signals:
     void transformCancelRequested();
     void puppetRequested(int what); // 0 options changed, 1 remove all pins, 2 cancel, 3 apply
     void cageRequested(int what);   // 0 options changed, 1 start again, 2 cancel, 3 apply
+    void relightRequested(int what); // 0 options changed, 2 cancel, 3 apply
     void blurGalleryRequested(int what); // same numbers, for the on-canvas Blur Gallery
     void warpToggled(bool on);
     void warpPresetEdited(const TextWarp& w);
@@ -80,6 +81,7 @@ private:
     QWidget* buildTransformPage();
     QWidget* buildPuppetPage();
     QWidget* buildCagePage();
+    QWidget* buildRelightPage();
     QWidget* buildBlurGalleryPage();
     QWidget* buildTypePage();
     QWidget* buildPenPage(bool shapeTool);

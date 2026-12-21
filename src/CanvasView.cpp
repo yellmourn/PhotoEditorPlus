@@ -22,6 +22,7 @@
 #include "tools/TransformTool.h"
 #include "tools/PuppetTool.h"
 #include "tools/CageTool.h"
+#include "tools/RelightTool.h"
 #include "tools/BlurGalleryTool.h"
 #include "tools/TextTool.h"
 #include "tools/PathTools.h"
@@ -476,6 +477,7 @@ Tool* CanvasView::currentTool()
     case ToolId::Transform: t = std::make_unique<TransformTool>(this, m_settings); break;
     case ToolId::PuppetWarp: t = std::make_unique<PuppetTool>(this, m_settings); break;
     case ToolId::CageWarp: t = std::make_unique<CageTool>(this, m_settings); break;
+    case ToolId::Relight: t = std::make_unique<RelightTool>(this, m_settings); break;
     case ToolId::BlurGallery: t = std::make_unique<BlurGalleryTool>(this, m_settings); break;
     case ToolId::PolyLasso: t = std::make_unique<PolygonLassoTool>(this, m_settings, false); break;
     case ToolId::MagneticLasso: t = std::make_unique<PolygonLassoTool>(this, m_settings, true); break;
@@ -517,6 +519,15 @@ PuppetTool* CanvasView::puppetTool()
     Tool* t = currentTool();
     m_tool = saved;
     return static_cast<PuppetTool*>(t);
+}
+
+RelightTool* CanvasView::relightTool()
+{
+    const ToolId saved = m_tool;
+    m_tool = ToolId::Relight;
+    Tool* t = currentTool();
+    m_tool = saved;
+    return static_cast<RelightTool*>(t);
 }
 
 CageTool* CanvasView::cageTool()
@@ -795,7 +806,7 @@ namespace {
 bool recordableTool(ToolId t)
 {
     switch (t) {
-    case ToolId::Hand: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform: case ToolId::PuppetWarp: case ToolId::BlurGallery: case ToolId::CageWarp:
+    case ToolId::Hand: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform: case ToolId::PuppetWarp: case ToolId::BlurGallery: case ToolId::CageWarp: case ToolId::Relight:
     case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop: case ToolId::ColorSampler: case ToolId::Ruler:
     case ToolId::Note: case ToolId::Count: case ToolId::PerspectiveCrop: case ToolId::Frame:
         return false;

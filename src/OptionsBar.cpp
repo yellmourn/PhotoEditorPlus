@@ -1,3 +1,5 @@
+#include "Filters.h"
+#include <QMap>
 #include "OptionsBar.h"
 #include "tools/MaskBrushTools.h"
 #include <QColorDialog>
@@ -1269,6 +1271,60 @@ QWidget* OptionsBar::buildPuppetPage()
     return w;
 }
 
+QWidget* OptionsBar::buildRelightPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(8);
+    const Filters::Def* def = Filters::find("relight");
+    if (def) {
+        // Short labels for the bar; the light's position is dragged on the canvas.
+        const QMap<QString, QString> shortName = {{"height", "Height:"}, {"brightness", "Brightness:"}, {"reach", "Reach:"},
+                                                  {"ambient", "Darken Rest:"}, {"relief", "Relief:"}, {"smooth", "Smoothness:"}};
+        for (const Filters::Param& prm : def->params) {
+            if (prm.key == "x" || prm.key == "y")
+                continue;
+            if (prm.type == Filters::Param::Color) {
+                auto* b = smallButton("Light Color…", w);
+                connect(b, &QPushButton::clicked, this, [this] {
+                    const QColor now = QColor::fromRgba(QRgb(quint32(m_settings->relight.value("color").toDouble(double(qRgb(255, 244, 225))))));
+                    const QColor c = QColorDialog::getColor(now, this, "Light colour");
+                    if (!c.isValid())
+                        return;
+                    m_settings->relight["color"] = double(c.rgba());
+                    emit relightRequested(0);
+                });
+                lay->addWidget(b);
+                continue;
+            }
+            const QString key = prm.key;
+            auto* f = new ScrubField(shortName.value(key, prm.label + ":"), int(prm.min), int(prm.max), prm.suffix, false, w);
+            f->setValue(m_settings->relight.value(key).toInt(int(prm.def)));
+            connect(f, &ScrubField::valueChanged, this, [this, key](int v) {
+                m_settings->relight[key] = v;
+                emit relightRequested(0);
+            });
+            m_refreshers.push_back([this, f, key, prm] {
+                QSignalBlocker b(f);
+                f->setValue(m_settings->relight.value(key).toInt(int(prm.def)));
+            });
+            lay->addWidget(f);
+        }
+    }
+    lay->addSpacing(12);
+    auto* cancel = smallButton("✕ Cancel", w);
+    auto* commit = smallButton("✓ Apply", w);
+    cancel->setToolTip("Cancel Relight (Esc)");
+    commit->setToolTip("Apply Relight (Enter)");
+    connect(cancel, &QPushButton::clicked, this, [this] { emit relightRequested(2); });
+    connect(commit, &QPushButton::clicked, this, [this] { emit relightRequested(3); });
+    lay->addWidget(cancel);
+    lay->addWidget(commit);
+    lay->addWidget(hintLabel("Drag the light; drag its ring to change its reach.", w));
+    lay->addStretch();
+    return w;
+}
+
 QWidget* OptionsBar::buildCagePage()
 {
     auto* w = new QWidget(this);
@@ -1600,6 +1656,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Transform: w = buildTransformPage(); break;
     case ToolId::PuppetWarp: w = buildPuppetPage(); break;
     case ToolId::CageWarp: w = buildCagePage(); break;
+    case ToolId::Relight: w = buildRelightPage(); break;
     case ToolId::BlurGallery: w = buildBlurGalleryPage(); break;
     case ToolId::Type: w = buildTypePage(); break;
     case ToolId::Pen: w = buildPenPage(false); break;

@@ -31,6 +31,7 @@
 #include "tools/TransformTool.h"
 #include "tools/PuppetTool.h"
 #include "tools/CageTool.h"
+#include "tools/RelightTool.h"
 #include "tools/BlurGalleryTool.h"
 #include "SelectOps.h"
 #include "dialogs/SelectDialogs.h"
@@ -228,6 +229,18 @@ MainWindow::MainWindow(QWidget* parent)
             t->optionsChanged();
         else if (what == 1)
             t->removeAllPins();
+        else if (what == 2)
+            t->cancel();
+        else
+            t->apply();
+    });
+    connect(m_optionsBar, &OptionsBar::relightRequested, this, [this](int what) {
+        CanvasView* v = currentView();
+        if (!v)
+            return;
+        RelightTool* t = v->relightTool();
+        if (what == 0)
+            t->optionsChanged();
         else if (what == 2)
             t->cancel();
         else
@@ -1262,6 +1275,13 @@ CanvasView* MainWindow::createView(Document* doc)
         if (applied && view == currentView())
             runFilter("blurGallery", false, params);
     });
+    connect(view, &CanvasView::relightFinished, this, [this, view](bool applied, const QJsonObject& params) {
+        view->setTool(m_toolBox->currentTool());
+        if (view == currentView())
+            onToolChanged(m_toolBox->currentTool());
+        if (applied && view == currentView())
+            runFilter("relight", false, params);
+    });
     connect(view, &CanvasView::cageFinished, this, [this, view](bool applied, const QJsonObject& params) {
         view->setTool(m_toolBox->currentTool());
         if (view == currentView())
@@ -1953,6 +1973,29 @@ void MainWindow::startPuppetWarp()
     v->setTool(ToolId::PuppetWarp);
     m_optionsBar->setTool(ToolId::PuppetWarp);
     m_optionsBar->refresh();
+}
+
+// Filter > Render > Relight: the light is dragged on the canvas. Masks and alpha channels use the window.
+bool MainWindow::startRelight()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return false;
+    Document* d = v->document();
+    Layer* l = d->activeLayer();
+    const bool onMask = l && d->maskEditing() && !l->mask.isNull();
+    if (!l || onMask || d->editingAlpha() >= 0 || l->text || l->shape || l->isGroup || l->isSpecial())
+        return false;
+    RelightTool* t = v->relightTool();
+    if (t->active())
+        return true;
+    v->finishTool();
+    if (!t->begin())
+        return true;
+    v->setTool(ToolId::Relight);
+    m_optionsBar->setTool(ToolId::Relight);
+    m_optionsBar->refresh();
+    return true;
 }
 
 // Edit > Cage Warp: a cage drawn on the canvas bends what is inside it.

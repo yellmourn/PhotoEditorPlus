@@ -275,6 +275,8 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         const int kind = int(gallery.indexOf(id));
         if (kind >= 0 && startBlurGallery(kind))
             return;
+        if (id == "relight" && startRelight())
+            return;
     }
     v->finishTool();
     Document* d = v->document();

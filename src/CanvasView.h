@@ -73,6 +73,7 @@ public:
     class BlurGalleryTool* blurGalleryTool();
     class PuppetTool* puppetTool();
     class CageTool* cageTool();
+    class RelightTool* relightTool();
     class TextTool* textTool();           // created on first use
     void setPixelGridVisible(bool visible);
 
@@ -109,6 +110,7 @@ signals:
     void panelRequested(const QString& name); // a tool wants a panel shown (Note tool: Notes)
     void puppetFinished(bool applied, const QJsonObject& params); // on-canvas Puppet Warp ended
     void cageFinished(bool applied, const QJsonObject& params);   // on-canvas Cage Warp ended
+    void relightFinished(bool applied, const QJsonObject& params); // on-canvas Relight ended
     void blurGalleryFinished(bool applied, const QJsonObject& params); // on-canvas Blur Gallery ended
     void typeStateChanged();  // type tool: editing started/ended, cursor or style changed
     void penEraserChanged(bool eraserEnd); // the pen was turned over (eraser end) or back

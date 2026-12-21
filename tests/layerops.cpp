@@ -22,6 +22,7 @@
 #include "ToolSettings.h"
 #include "tools/TransformTool.h"
 #include "tools/PuppetTool.h"
+#include "tools/RelightTool.h"
 #include "Puppet.h"
 #include "SelectOps.h"
 #include "SmartObject.h"
@@ -441,6 +442,29 @@ int main(int argc, char* argv[])
                 pt->dragPin(1, QPointF(origOff) + QPointF(19, 0), true);
                 pt->apply();
                 CHECK(applied && Puppet::pinsFromJson(got).size() == 2 && !pt->active());
+                CHECK(d->activeLayer()->image == orig);
+            }
+            // Relight on the canvas: moving the light changes the preview and the settings; cancel restores,
+            // apply hands the settings on.
+            {
+                tl = d->activeLayer();
+                const QImage orig = tl->image;
+                RelightTool* rt = view.relightTool();
+                bool applied = false;
+                QJsonObject got;
+                QObject::connect(&view, &CanvasView::relightFinished, &view, [&](bool a, const QJsonObject& p) {
+                    applied = a;
+                    got = p;
+                });
+                CHECK(rt->begin());
+                rt->moveLight(QPointF(d->width() * 0.25, d->height() * 0.75), true);
+                CHECK(d->activeLayer()->image != orig);
+                rt->cancel();
+                CHECK(!applied && d->activeLayer()->image == orig && !rt->active());
+                CHECK(rt->begin());
+                rt->moveLight(QPointF(d->width() * 0.25, d->height() * 0.75), true);
+                rt->apply();
+                CHECK(applied && got.value("x").toInt() == 25 && got.value("y").toInt() == 75);
                 CHECK(d->activeLayer()->image == orig);
             }
         }
