@@ -1,5 +1,8 @@
 // Filter menu: running filters on pixel layers, layer masks and smart objects (smart filters).
 #include "MainWindow.h"
+#include <map>
+#include <QPixmap>
+#include <QComboBox>
 #include "HighBit.h"
 #include "dialogs/CameraRawDialog.h"
 #include "CameraRaw.h"
@@ -215,7 +218,7 @@ void MainWindow::createFilterMenu(QMenu* filter)
     m_docActions.last()->setProperty("pepSelfRecord", true);
     m_docActions << filter->addAction("&Vanishing Point…", QKeySequence("Alt+Ctrl+V"), this, [this] { vanishingPoint(); });
     QMenu* smart = filter->addMenu("Smart Filters");
-    m_docActions << smart->addAction("Edit Smart Filters…", this, [this] { manageSmartFilters(); });
+    m_docActions << smart->addAction("Smart Filter Inspector…", this, [this] { manageSmartFilters(); });
     m_docActions << smart->addAction("Disable / Enable Smart Filters", this, [this] { smartFilterQuick(0); });
     m_docActions << smart->addAction("Clear Smart Filters", this, [this] { smartFilterQuick(1); });
     filter->addSeparator();
@@ -514,7 +517,23 @@ void MainWindow::manageSmartFilters()
     auto work = std::make_shared<SmartObjectData>(*original);
 
     QDialog dlg(this);
-    dlg.setWindowTitle("Smart Filters – " + l->name);
+    dlg.setWindowTitle("Smart Filter Inspector – " + l->name);
+    // What each filter did and how long it took, collected while the layer is drawn.
+    std::map<int, qint64> times;
+    std::map<int, QImage> thumbs;
+    auto* blend = new QComboBox(&dlg);
+    blend->addItems(SmartObjects::filterBlendModes());
+    blend->setToolTip("How this filter's result mixes with the picture before it");
+    auto* settings = new QLabel(&dlg);
+    settings->setWordWrap(true);
+    settings->setTextFormat(Qt::PlainText);
+    settings->setStyleSheet("color: #bbb;");
+    settings->setMinimumWidth(200);
+    auto* thumb = new QLabel(&dlg);
+    thumb->setFixedSize(220, 160);
+    thumb->setAlignment(Qt::AlignCenter);
+    thumb->setStyleSheet("background: #1e1e1e; border: 1px solid #444;");
+    thumb->setToolTip("The picture right after this filter");
     auto* all = new QCheckBox("Smart filters on", &dlg);
     all->setChecked(work->filtersEnabled);
     auto* list = new QListWidget(&dlg);
@@ -537,7 +556,12 @@ void MainWindow::manageSmartFilters()
         list->clear();
         for (int i = int(work->filters.size()) - 1; i >= 0; --i) {
             const QJsonObject f = work->filters.at(i).toObject();
-            auto* it = new QListWidgetItem(f.value("name").toString(), list);
+            QString label = f.value("name").toString();
+            if (f.value("blend").toString("Normal") != "Normal")
+                label += "  [" + f.value("blend").toString() + "]";
+            if (times.count(i))
+                label += QString("   %1 ms").arg(times.at(i));
+            auto* it = new QListWidgetItem(label, list);
             it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
             it->setCheckState(f.value("enabled").toBool(true) ? Qt::Checked : Qt::Unchecked);
         }
@@ -546,8 +570,27 @@ void MainWindow::manageSmartFilters()
     };
     auto refreshLayer = [&] {
         const QRect before = l->bounds();
+        times.clear();
+        thumbs.clear();
+        SmartObjects::setStepHook([&times, &thumbs](int i, const QImage& img, qint64 ms) {
+            times[i] = ms;
+            thumbs[i] = img.scaled(220, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        });
         SmartObjects::apply(l, std::make_shared<SmartObjectData>(*work), d->size());
+        SmartObjects::setStepHook({});
         d->refresh(before.united(l->bounds()).united(QRect(QPoint(), d->size())));
+        // Update the times shown in the list.
+        const QSignalBlocker b(list);
+        for (int row = 0; row < list->count(); ++row) {
+            const int i = int(work->filters.size()) - 1 - row;
+            const QJsonObject f = work->filters.at(i).toObject();
+            QString label = f.value("name").toString();
+            if (f.value("blend").toString("Normal") != "Normal")
+                label += "  [" + f.value("blend").toString() + "]";
+            if (times.count(i))
+                label += QString("   %1 ms").arg(times.at(i));
+            list->item(row)->setText(label);
+        }
     };
     auto syncButtons = [&] {
         const int row = list->currentRow();
@@ -557,9 +600,42 @@ void MainWindow::manageSmartFilters()
         opacity->setEnabled(has);
         up->setEnabled(has && row > 0);
         down->setEnabled(has && row < list->count() - 1);
+        blend->setEnabled(has);
         if (has) {
+            const int i = rowToIndex(row);
+            const QJsonObject f = work->filters.at(i).toObject();
             const QSignalBlocker b(opacity);
-            opacity->setValue(int(work->filters.at(rowToIndex(row)).toObject().value("opacity").toDouble(100)));
+            opacity->setValue(int(f.value("opacity").toDouble(100)));
+            const QSignalBlocker bb(blend);
+            blend->setCurrentText(f.value("blend").toString("Normal"));
+            // Settings, in the filter's own words where it has them.
+            QStringList lines;
+            const Filters::Def* def = Filters::find(f.value("id").toString());
+            const QJsonObject params = f.value("params").toObject();
+            if (def)
+                for (const auto& prm : def->params)
+                    if (params.contains(prm.key)) {
+                        const QJsonValue v = params.value(prm.key);
+                        QString text = v.toVariant().toString();
+                        if (prm.type == Filters::Param::Choice && v.toInt() >= 0 && v.toInt() < prm.choices.size())
+                            text = prm.choices[v.toInt()];
+                        else if (prm.type == Filters::Param::Bool)
+                            text = v.toBool() ? "on" : "off";
+                        lines << prm.label + ": " + text + (prm.type == Filters::Param::Choice ? QString() : prm.suffix);
+                    }
+            for (auto it = params.begin(); it != params.end() && lines.size() < 14; ++it)
+                if (!it.key().startsWith('_') && (!def || std::none_of(def->params.begin(), def->params.end(),
+                                                                         [&](const auto& prm) { return prm.key == it.key(); })))
+                    if (!it.value().isArray() && !it.value().isObject())
+                        lines << it.key() + ": " + it.value().toVariant().toString();
+            settings->setText(lines.isEmpty() ? QString("No settings.") : lines.join('\n'));
+            if (thumbs.count(i))
+                thumb->setPixmap(QPixmap::fromImage(thumbs.at(i)));
+            else
+                thumb->setText(f.value("enabled").toBool(true) ? "" : "Hidden");
+        } else {
+            settings->clear();
+            thumb->clear();
         }
     };
     auto changeFilter = [&](int row, const std::function<void(QJsonObject&)>& fn) {
@@ -568,10 +644,18 @@ void MainWindow::manageSmartFilters()
         fn(f);
         work->filters[i] = f;
     };
+    refreshLayer(); // measures every filter once
     rebuild(0);
     syncButtons();
 
     connect(list, &QListWidget::currentRowChanged, &dlg, [&] { syncButtons(); });
+    connect(blend, &QComboBox::currentTextChanged, &dlg, [&](const QString& mode) {
+        if (list->currentRow() < 0)
+            return;
+        changeFilter(list->currentRow(), [&mode](QJsonObject& f) { f["blend"] = mode; });
+        refreshLayer();
+        syncButtons();
+    });
     connect(list, &QListWidget::itemChanged, &dlg, [&](QListWidgetItem* it) {
         const bool on = it->checkState() == Qt::Checked;
         changeFilter(list->row(it), [on](QJsonObject& f) { f["enabled"] = on; });
@@ -708,10 +792,19 @@ void MainWindow::manageSmartFilters()
     side->addSpacing(8);
     side->addWidget(new QLabel("Opacity:", &dlg));
     side->addWidget(opacity);
+    side->addWidget(new QLabel("Blend mode:", &dlg));
+    side->addWidget(blend);
     side->addStretch();
+    auto* info = new QVBoxLayout;
+    info->addWidget(new QLabel("<b>After this filter</b>", &dlg));
+    info->addWidget(thumb);
+    info->addWidget(new QLabel("<b>Settings</b>", &dlg));
+    info->addWidget(settings);
+    info->addStretch();
     auto* mid = new QHBoxLayout;
     mid->addWidget(list, 1);
     mid->addLayout(side);
+    mid->addLayout(info);
     auto* lay = new QVBoxLayout(&dlg);
     lay->addWidget(all);
     lay->addLayout(mid);

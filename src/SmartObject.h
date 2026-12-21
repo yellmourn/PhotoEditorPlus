@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QPolygonF>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <memory>
@@ -38,6 +39,14 @@ namespace SmartObjects {
 using FilterRunner = std::function<void(QImage& img, const QPoint& offset, const QJsonObject& filter)>;
 void setFilterRunner(FilterRunner runner);
 bool hasFilterRunner();
+
+// Smart Filter Inspector: called after each smart filter while a smart object is drawn on this
+// thread (index into data.filters, the picture so far, and how long that filter took). Empty = off.
+using StepHook = std::function<void(int index, const QImage& afterStep, qint64 ms)>;
+void setStepHook(StepHook hook);
+
+// Filter blend modes (QPainter composition modes), by the names saved in each filter's "blend".
+QStringList filterBlendModes();
 
 // Decodes `contents` (PSD/PSB or any image format Qt reads) into pixels.
 QImage decode(const QByteArray& contents, const QString& fileName);

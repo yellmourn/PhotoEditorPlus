@@ -1,4 +1,5 @@
 #include "SmartObject.h"
+#include <QElapsedTimer>
 #include "WarpMesh.h"
 
 #include "Compositor.h"
@@ -44,6 +45,19 @@ QPolygonF SmartObjectData::currentQuad(const Layer& layer) const
 }
 
 namespace SmartObjects {
+
+namespace {
+thread_local StepHook t_stepHook;
+} // namespace
+
+void setStepHook(StepHook hook) { t_stepHook = std::move(hook); }
+
+QStringList filterBlendModes()
+{
+    return {"Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Color Dodge", "Color Burn", "Soft Light",
+            "Hard Light", "Difference", "Exclusion"};
+}
+
 
 void setFilterRunner(FilterRunner runner) { runnerRef() = std::move(runner); }
 bool hasFilterRunner() { return bool(runnerRef()); }
@@ -141,20 +155,32 @@ void renderInto(Layer* layer, const SmartObjectData& data, const QSize& docSize)
             p.drawImage(out.topLeft() - area.topLeft(), img);
         }
         const QImage before = work;
-        for (const QJsonValue& v : data.filters) {
-            const QJsonObject f = v.toObject();
+        for (int fi = 0; fi < data.filters.size(); ++fi) {
+            const QJsonObject f = data.filters.at(fi).toObject();
             if (!f.value("enabled").toBool(true))
                 continue;
+            QElapsedTimer timer;
+            timer.start();
             QImage prev = work;
             runnerRef()(work, area.topLeft(), f);
             const double opacity = f.value("opacity").toDouble(100) / 100.0;
-            if (opacity < 0.999) {
+            const int mode = std::max(0, int(filterBlendModes().indexOf(f.value("blend").toString("Normal"))));
+            if (opacity < 0.999 || mode > 0) {
+                // Filter blending options: mix the filtered picture onto the one before it.
+                static const QPainter::CompositionMode modes[] = {
+                    QPainter::CompositionMode_SourceOver, QPainter::CompositionMode_Multiply, QPainter::CompositionMode_Screen,
+                    QPainter::CompositionMode_Overlay, QPainter::CompositionMode_Darken, QPainter::CompositionMode_Lighten,
+                    QPainter::CompositionMode_ColorDodge, QPainter::CompositionMode_ColorBurn, QPainter::CompositionMode_SoftLight,
+                    QPainter::CompositionMode_HardLight, QPainter::CompositionMode_Difference, QPainter::CompositionMode_Exclusion};
                 QPainter p(&prev);
+                p.setCompositionMode(modes[std::min(mode, 11)]);
                 p.setOpacity(opacity);
                 p.drawImage(0, 0, work);
                 p.end();
                 work = prev;
             }
+            if (t_stepHook)
+                t_stepHook(fi, work, timer.elapsed());
         }
         if (!data.filterMask.isNull()) {
             // Mix the filtered result with the unfiltered one through the filter mask.
