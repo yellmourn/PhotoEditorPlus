@@ -33,6 +33,7 @@
 #include "tools/CageTool.h"
 #include "tools/RelightTool.h"
 #include "tools/BlurGalleryTool.h"
+#include "SmartObject.h"
 #include "SelectOps.h"
 #include "dialogs/SelectDialogs.h"
 #include "dialogs/EditDialogs.h"
@@ -743,6 +744,13 @@ void MainWindow::createMenus()
         if (!size.isEmpty() && size != v->document()->size())
             ImageOps::resizeCanvas(v->document(), size, anchor, m_settings.background);
     }));
+    docAction(image->addAction("Trim…", this, [this] {
+        CanvasView* v = currentView();
+        if (!v)
+            return;
+        v->finishTool();
+        trimDocument(v->document());
+    }));
     QMenu* rotation = image->addMenu("Image Rotation");
     docAction(rotation->addAction("180°", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), 180); } }));
     docAction(rotation->addAction("90° Clockwise", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), 90); } }));
@@ -1272,6 +1280,27 @@ CanvasView* MainWindow::createView(Document* doc)
         view->setTool(m_toolBox->currentTool());
         if (view == currentView())
             onToolChanged(m_toolBox->currentTool());
+        if (m_blurReedit.layerId && m_blurReedit.view == view) {
+            // Finished editing a Blur Gallery smart filter's pins.
+            Document* d = view->document();
+            Layer* l = d->findLayer(m_blurReedit.layerId);
+            const BlurReedit re = m_blurReedit;
+            m_blurReedit = {};
+            if (!l)
+                return;
+            if (applied) {
+                auto nd = std::make_shared<SmartObjectData>(*re.edited);
+                QJsonObject f = nd->filters.at(re.index).toObject();
+                f["params"] = params;
+                nd->filters[re.index] = f;
+                SmartObjects::apply(l, nd, d->size());
+                d->commit("Edit Smart Filters");
+            } else {
+                SmartObjects::apply(l, std::make_shared<SmartObjectData>(*re.original), d->size());
+                d->refresh();
+            }
+            return;
+        }
         if (applied && view == currentView())
             runFilter("blurGallery", false, params);
     });

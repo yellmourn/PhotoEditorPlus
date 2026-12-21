@@ -340,6 +340,16 @@ private:
     void showCanvasMenu(CanvasView* view, const QPoint& global, const QPointF& imagePos);
     void penEraserSwitched(bool eraserEnd);
     bool startBlurGallery(int kind); // false: use the filter window
+    void trimDocument(class Document* d); // Image > Trim
+    // A Blur Gallery smart filter being edited on the canvas: its layer, its place in the list and the
+    // smart object as it was (restored on Cancel).
+    struct BlurReedit {
+        quint64 layerId = 0;
+        const void* view = nullptr; // the canvas it runs in
+        int index = -1;
+        std::shared_ptr<const struct SmartObjectData> original, edited;
+    } m_blurReedit;
+    void reeditBlurGallery(class Layer* l, std::shared_ptr<struct SmartObjectData> work, int index);
     int m_penToolBeforeEraser = -1;
     bool layerViaSelection(Document* d, bool cut);
     void applyAdjustmentPreset(int index);

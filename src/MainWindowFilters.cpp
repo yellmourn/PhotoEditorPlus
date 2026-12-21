@@ -14,6 +14,9 @@
 #include "ImageOps.h"
 #include "Layer.h"
 #include "SmartObject.h"
+#include "BlurGallery.h"
+#include "OptionsBar.h"
+#include "tools/BlurGalleryTool.h"
 #include "Plugins.h"
 #include "dialogs/FilterDialog.h"
 #include "dialogs/FilterGalleryDialog.h"
@@ -517,6 +520,7 @@ void MainWindow::manageSmartFilters()
     }
     const auto original = l->smart;
     auto work = std::make_shared<SmartObjectData>(*original);
+    int reeditIndex = -1; // a Blur Gallery filter to edit on the canvas after the inspector closes
 
     QDialog dlg(this);
     dlg.setWindowTitle("Smart Filter Inspector – " + l->name);
@@ -710,9 +714,9 @@ void MainWindow::manageSmartFilters()
         }
         const QJsonObject oldParams = f.value("params").toObject();
         if (def->id == "blurGallery") {
-            QMessageBox::information(&dlg, "Smart Filters",
-                                     "Blur Gallery pins are set on the canvas. To change them, delete this smart filter "
-                                     "and run Filter > Blur Gallery again (or turn it off with its eye).");
+            // Pins are edited on the canvas: close the inspector (keeping its other changes) and go there.
+            reeditIndex = i;
+            dlg.accept();
             return;
         }
         if (def->id == "puppetWarp") {
@@ -813,13 +817,51 @@ void MainWindow::manageSmartFilters()
     lay->addWidget(note);
     lay->addWidget(buttons);
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int result = dlg.exec();
+    if (result == QDialog::Accepted && reeditIndex >= 0) {
+        reeditBlurGallery(l, work, reeditIndex);
+    } else if (result == QDialog::Accepted) {
         SmartObjects::apply(l, work, d->size());
         d->commit("Edit Smart Filters");
     } else {
         SmartObjects::apply(l, std::make_shared<SmartObjectData>(*original), d->size());
         d->refresh(QRect(QPoint(), d->size()).united(l->bounds()));
     }
+}
+
+// Edit Settings on a Blur Gallery smart filter: the picture is shown as it is just before that filter,
+// and the Blur Gallery starts on the canvas with the filter's pins. Apply puts the new pins in its
+// place; Cancel leaves the smart object as it was before the inspector opened.
+void MainWindow::reeditBlurGallery(Layer* l, std::shared_ptr<SmartObjectData> work, int index)
+{
+    CanvasView* v = currentView();
+    if (!v || !l || index < 0 || index >= work->filters.size())
+        return;
+    Document* d = v->document();
+    const QJsonObject start = work->filters.at(index).toObject().value("params").toObject();
+    auto before = std::make_shared<SmartObjectData>(*work);
+    before->filters = QJsonArray();
+    for (int k = 0; k < index; ++k)
+        before->filters.append(work->filters.at(k));
+    before->filtersEnabled = true;
+    m_blurReedit.original = l->smart;
+    m_blurReedit.edited = work;
+    m_blurReedit.index = index;
+    m_blurReedit.layerId = l->id();
+    m_blurReedit.view = v;
+    SmartObjects::apply(l, before, d->size());
+    d->refresh();
+    BlurGalleryTool* t = v->blurGalleryTool();
+    v->finishTool();
+    if (!t->begin(BlurGallery::Kind::Field, start)) {
+        SmartObjects::apply(l, std::make_shared<SmartObjectData>(*m_blurReedit.original), d->size());
+        d->refresh();
+        m_blurReedit = {};
+        return;
+    }
+    v->setTool(ToolId::BlurGallery);
+    m_optionsBar->setTool(ToolId::BlurGallery);
+    m_optionsBar->refresh();
 }
 
 void MainWindow::vanishingPoint()

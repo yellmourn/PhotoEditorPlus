@@ -414,8 +414,9 @@ void PreferencesDialog::buildPerformance(QFormLayout* f)
     gv->addWidget(useGpu);
     m_loaders.push_back([this, useGpu] { useGpu->setChecked(m_prefs.useGpu); });
     connect(useGpu, &QCheckBox::toggled, this, [this](bool on) { m_prefs.useGpu = on; });
-    describe(useGpu, "Draws the canvas with the graphics card (OpenGL): smoother zooming, panning and painting on big images. "
-                     "Turn it off if the canvas looks wrong or flickers. If a start ever stops while the graphics card "
+    describe(useGpu, "Draws the canvas with the graphics card (OpenGL): smoother zooming and panning on very big images. "
+                     "Off by default for now: on some PCs it makes painting lag (being rebuilt). Turn it off if the canvas "
+                     "lags, looks wrong or flickers. If a start ever stops while the graphics card "
                      "is being set up, the app turns this off by itself next time.");
     auto* adv = new QPushButton("Advanced Settings…", gpu);
     auto* advRow = new QHBoxLayout;

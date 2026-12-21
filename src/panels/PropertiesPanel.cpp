@@ -7,6 +7,13 @@
 #include "Patterns.h"
 #include "dialogs/ColorPickerDialog.h"
 #include "panels/AdjustmentEditor.h"
+#include "Channels.h"
+#include "Preferences.h"
+#include "ScrubField.h"
+#include <QAction>
+#include <QColorDialog>
+#include <QSettings>
+#include <QSignalBlocker>
 #include <functional>
 #include <QJsonArray>
 #include <QDialogButtonBox>
@@ -19,6 +26,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -27,7 +35,7 @@
 #include <QVBoxLayout>
 
 namespace {
-enum Shown { None = -1, Info = 1000, FillShown = 1001, ShapeShown = 1002 };
+enum Shown { None = -1, Info = 1000, FillShown = 1001, ShapeShown = 1002, DocShown = 1003 };
 
 QToolButton* colorButton(QWidget* parent, const QColor& c)
 {
@@ -131,11 +139,30 @@ void PropertiesPanel::clearBody()
 void PropertiesPanel::rebuild()
 {
     Layer* l = currentLayer();
-    if (!l) {
+    if (!m_doc) {
         clearBody();
         m_title->setText("No properties");
         m_shownKind = None;
         m_layerId = 0;
+        return;
+    }
+    if (!l || (l->isBackground && !l->adjustment && !l->fill)) {
+        // No layer, or the Background: the document's own settings (like the reference app).
+        const ColorSetup& cs = Channels::setup(m_doc);
+        const QString key = QString("%1x%2 %3 %4 %5").arg(m_doc->width()).arg(m_doc->height()).arg(int(cs.mode)).arg(cs.depth).arg(m_doc->dpi());
+        if (m_shownKind == DocShown && key == m_docKey)
+            return; // nothing on the page changed (e.g. a brush stroke)
+        m_docKey = key;
+        if (m_commitTimer->isActive()) {
+            m_commitTimer->stop();
+            m_doc->commit(m_commitName);
+            return;
+        }
+        clearBody();
+        m_shownKind = DocShown;
+        m_layerId = 0;
+        buildDocument();
+        m_bodyLayout->addStretch();
         return;
     }
     int kind = Info;
@@ -442,6 +469,275 @@ void PropertiesPanel::buildShape(Layer* l)
                 d.stroke.cap = 1;
         });
     });
+}
+
+QWidget* PropertiesPanel::section(const QString& name, QVBoxLayout*& content)
+{
+    auto* box = new QWidget(m_body);
+    auto* v = new QVBoxLayout(box);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(4);
+    auto* head = new QToolButton(box);
+    head->setText(QString(name).replace("&", "&&"));
+    head->setCheckable(true);
+    head->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    head->setAutoRaise(true);
+    head->setStyleSheet("QToolButton { font-weight: bold; border: none; padding: 4px 0; }");
+    head->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto* body = new QWidget(box);
+    content = new QVBoxLayout(body);
+    content->setContentsMargins(8, 0, 0, 6);
+    content->setSpacing(6);
+    v->addWidget(head);
+    v->addWidget(body);
+    auto* line = new QFrame(box);
+    line->setFrameShape(QFrame::HLine);
+    line->setStyleSheet("color: #3a3a3a;");
+    v->addWidget(line);
+    const QString key = "properties/folded/" + name;
+    const bool open = !QSettings().value(key, false).toBool();
+    head->setChecked(open);
+    head->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+    body->setVisible(open);
+    connect(head, &QToolButton::toggled, box, [head, body, key](bool on) {
+        head->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
+        body->setVisible(on);
+        QSettings().setValue(key, !on);
+    });
+    m_bodyLayout->addWidget(box);
+    return box;
+}
+
+// The document page: canvas size and colour setup, rulers and grids, guides and quick actions.
+void PropertiesPanel::buildDocument()
+{
+    m_title->setText("Document");
+    Document* d = m_doc;
+    auto iconButton = [this](const QString& icon, const QString& tip) {
+        auto* b = new QToolButton(m_body);
+        b->setIcon(QIcon(icon));
+        b->setIconSize(QSize(20, 20));
+        b->setToolTip(tip);
+        b->setCheckable(true);
+        b->setAutoRaise(true);
+        b->setFixedSize(30, 30);
+        return b;
+    };
+    // A button that mirrors a checkable menu command (it stays in step when the menu is used).
+    auto commandButton = [this, iconButton](const QString& icon, const QString& tip, const QString& path) {
+        QToolButton* b = iconButton(icon, tip);
+        QAction* a = m_findAction ? m_findAction(path) : nullptr;
+        b->setEnabled(a != nullptr);
+        if (a) {
+            b->setChecked(a->isChecked());
+            connect(a, &QAction::toggled, b, [b](bool on) {
+                const QSignalBlocker block(b);
+                b->setChecked(on);
+            });
+            connect(b, &QToolButton::clicked, a, [a, b] {
+                a->trigger();
+                const QSignalBlocker block(b);
+                b->setChecked(a->isChecked());
+            });
+        }
+        return b;
+    };
+    auto run = [this](const QString& path) {
+        if (QAction* a = m_findAction ? m_findAction(path) : nullptr)
+            if (a->isEnabled())
+                a->trigger();
+    };
+
+    // ---- Canvas
+    QVBoxLayout* c = nullptr;
+    section("Canvas", c);
+    auto* sizeRow = new QGridLayout;
+    sizeRow->setHorizontalSpacing(6);
+    auto* link = iconButton(":/icons/link.svg", "Keep the width and height in proportion");
+    link->setChecked(QSettings().value("properties/canvasLink", false).toBool());
+    connect(link, &QToolButton::toggled, this, [](bool on) { QSettings().setValue("properties/canvasLink", on); });
+    auto* w = new ScrubField("W", 1, 300000, " px", false, m_body);
+    auto* h = new ScrubField("H", 1, 300000, " px", false, m_body);
+    auto* x = new ScrubField("X", 0, 0, " px", false, m_body);
+    auto* y = new ScrubField("Y", 0, 0, " px", false, m_body);
+    for (ScrubField* f : {w, h, x, y})
+        f->setFieldWidth(72);
+    w->setValue(d->width());
+    h->setValue(d->height());
+    x->setEnabled(false);
+    y->setEnabled(false);
+    w->setToolTip("Canvas width: new canvas around the picture (from the centre)");
+    h->setToolTip("Canvas height: new canvas around the picture (from the centre)");
+    sizeRow->addWidget(link, 0, 0, 2, 1, Qt::AlignVCenter);
+    sizeRow->addWidget(w, 0, 1);
+    sizeRow->addWidget(x, 0, 2);
+    sizeRow->addWidget(h, 1, 1);
+    sizeRow->addWidget(y, 1, 2);
+    c->addLayout(sizeRow);
+    const QSize docSize = d->size();
+    auto applySize = [this, w, h, link, docSize](bool widthChanged) {
+        int nw = w->value(), nh = h->value();
+        if (link->isChecked() && docSize.width() > 0 && docSize.height() > 0) {
+            if (widthChanged)
+                nh = std::max(1, int(std::lround(nw * double(docSize.height()) / docSize.width())));
+            else
+                nw = std::max(1, int(std::lround(nh * double(docSize.width()) / docSize.height())));
+        }
+        if (QSize(nw, nh) != docSize)
+            emit canvasSizeRequested(QSize(nw, nh), m_canvasFill);
+    };
+    connect(w, &ScrubField::editingFinished, this, [applySize] { applySize(true); });
+    connect(h, &ScrubField::editingFinished, this, [applySize] { applySize(false); });
+    // Portrait / landscape: swaps the canvas width and height.
+    auto* orient = new QHBoxLayout;
+    auto* portrait = iconButton(":/icons/portrait.svg", "Portrait (taller than wide)");
+    auto* landscape = iconButton(":/icons/landscape.svg", "Landscape (wider than tall)");
+    portrait->setChecked(docSize.height() > docSize.width());
+    landscape->setChecked(docSize.width() >= docSize.height());
+    orient->addStretch();
+    orient->addWidget(portrait);
+    orient->addWidget(landscape);
+    orient->addStretch();
+    c->addLayout(orient);
+    auto swap = [this, docSize](bool wantPortrait) {
+        if ((docSize.height() > docSize.width()) != wantPortrait && docSize.width() != docSize.height())
+            emit canvasSizeRequested(docSize.transposed(), m_canvasFill);
+        m_shownKind = None;
+        rebuild();
+    };
+    connect(portrait, &QToolButton::clicked, this, [swap] { swap(true); });
+    connect(landscape, &QToolButton::clicked, this, [swap] { swap(false); });
+    auto* res = new QLabel(QString("Resolution: %1 pixels/inch").arg(QString::number(d->dpi(), 'g', 4)), m_body);
+    res->setAlignment(Qt::AlignCenter);
+    c->addWidget(res);
+    auto* form = new QFormLayout;
+    form->setLabelAlignment(Qt::AlignRight);
+    auto* mode = new QComboBox(m_body);
+    const QStringList modes = {"Bitmap…", "Grayscale", "Duotone…", "Indexed Color…", "RGB Color", "CMYK Color", "Lab Color"};
+    const int modeValues[] = {int(ColorMode::Bitmap), int(ColorMode::Grayscale), int(ColorMode::Duotone), int(ColorMode::Indexed),
+                              int(ColorMode::RGB), int(ColorMode::CMYK), int(ColorMode::Lab)};
+    const ColorSetup& cs = Channels::setup(d);
+    for (int i = 0; i < modes.size(); ++i) {
+        mode->addItem(QString(modes[i]).remove(QChar(0x2026)), modes[i]);
+        if (modeValues[i] == int(cs.mode))
+            mode->setCurrentIndex(i);
+    }
+    connect(mode, qOverload<int>(&QComboBox::activated), this, [this, mode, run](int i) {
+        run("Image|Mode|" + mode->itemData(i).toString());
+        m_shownKind = None;
+        rebuild();
+    });
+    form->addRow("Mode", mode);
+    auto* bits = new QComboBox(m_body);
+    for (int b : {8, 16, 32})
+        bits->addItem(QString("%1 Bits/Channel").arg(b), b);
+    bits->setCurrentIndex(cs.depth == 16 ? 1 : cs.depth == 32 ? 2 : 0);
+    connect(bits, qOverload<int>(&QComboBox::activated), this, [this, bits, run](int i) {
+        run("Image|Mode|" + bits->itemText(i));
+        m_shownKind = None;
+        rebuild();
+    });
+    form->addRow(QString(), bits);
+    // Fill: the colour new canvas gets when W/H above make it bigger.
+    auto* fillRow = new QHBoxLayout;
+    auto* swatch = new QToolButton(m_body);
+    swatch->setFixedSize(22, 22);
+    auto paintSwatch = [swatch](const QColor& col) {
+        QPixmap pm(18, 18);
+        if (col.alpha() == 0) {
+            pm.fill(Qt::white);
+            QPainter p(&pm);
+            p.fillRect(0, 0, 9, 9, QColor(200, 200, 200));
+            p.fillRect(9, 9, 9, 9, QColor(200, 200, 200));
+        } else {
+            pm.fill(col);
+        }
+        swatch->setIcon(pm);
+    };
+    paintSwatch(m_canvasFill);
+    auto* fill = new QComboBox(m_body);
+    fill->addItems({"White", "Black", "Transparent", "Custom…"});
+    fill->setCurrentIndex(m_canvasFill == QColor(Qt::white) ? 0 : m_canvasFill == QColor(Qt::black) ? 1
+                          : m_canvasFill.alpha() == 0 ? 2 : 3);
+    fill->setToolTip("Colour of new canvas when the width or height above grows");
+    auto pickCustom = [this, paintSwatch] {
+        const QColor col = QColorDialog::getColor(m_canvasFill, this, "Canvas Fill");
+        if (col.isValid()) {
+            m_canvasFill = col;
+            paintSwatch(col);
+        }
+    };
+    connect(fill, qOverload<int>(&QComboBox::activated), this, [this, paintSwatch, pickCustom](int i) {
+        if (i == 3) {
+            pickCustom();
+            return;
+        }
+        m_canvasFill = i == 0 ? QColor(Qt::white) : i == 1 ? QColor(Qt::black) : QColor(Qt::transparent);
+        paintSwatch(m_canvasFill);
+    });
+    connect(swatch, &QToolButton::clicked, this, [pickCustom, fill] {
+        pickCustom();
+        fill->setCurrentIndex(3);
+    });
+    fillRow->addWidget(swatch);
+    fillRow->addWidget(fill, 1);
+    form->addRow("Fill", fillRow);
+    c->addLayout(form);
+
+    // ---- Rulers & Grids
+    QVBoxLayout* rg = nullptr;
+    section("Rulers & Grids", rg);
+    auto* rgRow = new QHBoxLayout;
+    rgRow->addWidget(commandButton(":/icons/props-rulers.svg", "Rulers (Ctrl+R)", "View|Rulers"));
+    rgRow->addWidget(commandButton(":/icons/props-grid.svg", "Grid (Ctrl+')", "View|Show|Grid"));
+    rgRow->addWidget(commandButton(":/icons/props-pixelgrid.svg", "Pixel Grid (when zoomed in a long way)", "View|Pixel Grid"));
+    auto* units = new QComboBox(m_body);
+    units->addItems({"Pixels", "Inches", "Centimeters", "Millimeters", "Points", "Picas", "Percent"});
+    units->setCurrentIndex(std::clamp(Preferences::get().rulerUnits, 0, 6));
+    units->setToolTip("Ruler units");
+    connect(units, qOverload<int>(&QComboBox::activated), this, [](int i) {
+        Prefs p = Preferences::get();
+        p.rulerUnits = i;
+        Preferences::instance()->set(p);
+    });
+    rgRow->addStretch();
+    rgRow->addWidget(units);
+    rg->addLayout(rgRow);
+
+    // ---- Guides
+    QVBoxLayout* gd = nullptr;
+    section("Guides", gd);
+    auto* gRow = new QHBoxLayout;
+    gRow->addWidget(commandButton(":/icons/props-guides.svg", "Show Guides (Ctrl+;)", "View|Show|Guides"));
+    gRow->addWidget(commandButton(":/icons/props-guides-lock.svg", "Lock Guides (Alt+Ctrl+;)", "View|Lock Guides"));
+    gRow->addWidget(commandButton(":/icons/props-guides-smart.svg", "Smart Guides", "View|Show|Smart Guides"));
+    gRow->addStretch();
+    auto* layout = new QPushButton("Guide Layout…", m_body);
+    connect(layout, &QPushButton::clicked, this, [run] { run("View|New Guide Layout…"); });
+    gRow->addWidget(layout);
+    gd->addLayout(gRow);
+
+    // ---- Quick Actions
+    QVBoxLayout* qa = nullptr;
+    section("Quick Actions", qa);
+    auto* grid = new QGridLayout;
+    grid->setSpacing(6);
+    auto quick = [this, grid](const QString& text, int r, int col, const std::function<void()>& fn) {
+        auto* b = new QPushButton(text, m_body);
+        b->setMinimumHeight(26);
+        connect(b, &QPushButton::clicked, this, fn);
+        grid->addWidget(b, r, col);
+    };
+    quick("Image Size", 0, 0, [run] { run("Image|Image Size…"); });
+    quick("Crop", 0, 1, [this, run] {
+        if (m_doc && m_doc->hasSelection())
+            run("Image|Crop");
+        else
+            emit cropToolRequested();
+    });
+    quick("Trim", 1, 0, [run] { run("Image|Trim…"); });
+    quick("Rotate", 1, 1, [run] { run("Image|Image Rotation|Arbitrary…"); });
+    qa->addLayout(grid);
 }
 
 void PropertiesPanel::buildLayerInfo(Layer* l)

@@ -56,12 +56,18 @@ bool BlurGalleryTool::begin(Kind first, const QJsonObject& start)
                            : m_before;
     m_pins.clear();
     m_fx = BlurGallery::Effects();
-    if (!start.isEmpty())
+    if (!start.isEmpty()) {
+        // Editing earlier pins (a Blur Gallery smart filter): its effects come back too.
         BlurGallery::fromJson(start, m_pins, m_fx);
-    m_fx.bokeh = m_settings->blurBokeh / 100.0;
-    m_fx.range = m_settings->blurRange / 100.0;
-    m_fx.noise = m_settings->blurNoise / 100.0;
-    m_settings->blurKind = int(first);
+        m_settings->blurBokeh = qRound(m_fx.bokeh * 100);
+        m_settings->blurRange = qRound(m_fx.range * 100);
+        m_settings->blurNoise = qRound(m_fx.noise * 100);
+    } else {
+        m_fx.bokeh = m_settings->blurBokeh / 100.0;
+        m_fx.range = m_settings->blurRange / 100.0;
+        m_fx.noise = m_settings->blurNoise / 100.0;
+    }
+    m_settings->blurKind = m_pins.empty() ? int(first) : int(m_pins.back().kind);
     if (m_pins.empty()) {
         // First pin in the middle of what you see (or of the layer).
         QRectF vis = m_view->visibleImageRect();

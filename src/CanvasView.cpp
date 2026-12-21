@@ -1352,7 +1352,7 @@ void CanvasView::wheelEvent(QWheelEvent* event)
     if (zoom) {
         const double steps = delta / 120.0;
         if (steps != 0.0)
-            setZoom(m_zoom * std::pow(1.2, steps), event->position());
+            setZoom(m_zoom * std::pow(1.1, steps), event->position()); // about 5 points a notch near 50%, like the reference app
         event->accept();
         return;
     }

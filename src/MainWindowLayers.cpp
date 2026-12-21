@@ -94,6 +94,17 @@ void MainWindow::createLayerDocks(const std::function<QDockWidget*(const QString
             addLayerMask(v->document()->hasSelection() ? 2 : 0);
     });
     connect(m_properties, &PropertiesPanel::smartObjectEditRequested, this, [this] { editSmartContents(); });
+    m_properties->setActionFinder([this](const QString& path) { return findMenuAction(path); });
+    connect(m_properties, &PropertiesPanel::canvasSizeRequested, this, [this](const QSize& size, const QColor& fill) {
+        CanvasView* v = currentView();
+        if (!v || size.isEmpty())
+            return;
+        v->finishTool();
+        ImageOps::resizeCanvas(v->document(), size, QPoint(0, 0), fill);
+    });
+    connect(m_properties, &PropertiesPanel::cropToolRequested, this, [this] {
+        m_toolBox->selectTool(ToolId::Crop);
+    });
     connect(m_layers, &LayersPanel::propertiesRequested, this, [this] {
         showPanel(m_propertiesDock);
     });

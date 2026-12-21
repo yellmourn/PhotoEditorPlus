@@ -1,5 +1,11 @@
 // Edit > Paste Special and Layer > Matting.
 #include "MainWindow.h"
+#include <QVBoxLayout>
+#include <QGridLayout>
+#include <QDialogButtonBox>
+#include <QCheckBox>
+#include <QGroupBox>
+#include <QRadioButton>
 
 #include "CanvasView.h"
 #include "Document.h"
@@ -175,4 +181,73 @@ void MainWindow::perspectiveWarp()
     l->image = dlg.result();
     l->offset = area.topLeft();
     d->commit("Perspective Warp");
+}
+
+// Image > Trim: cuts away empty (transparent) or plain-coloured edges of the whole picture.
+void MainWindow::trimDocument(Document* d)
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle("Trim");
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* basedBox = new QGroupBox("Based On", &dlg);
+    auto* bl = new QVBoxLayout(basedBox);
+    auto* transparent = new QRadioButton("Transparent Pixels", basedBox);
+    auto* topLeft = new QRadioButton("Top Left Pixel Color", basedBox);
+    auto* bottomRight = new QRadioButton("Bottom Right Pixel Color", basedBox);
+    bl->addWidget(transparent);
+    bl->addWidget(topLeft);
+    bl->addWidget(bottomRight);
+    const QImage& img = d->image();
+    const bool anyClear = d->hasAlpha();
+    transparent->setEnabled(anyClear);
+    (anyClear ? transparent : topLeft)->setChecked(true);
+    auto* awayBox = new QGroupBox("Trim Away", &dlg);
+    auto* al = new QGridLayout(awayBox);
+    auto* top = new QCheckBox("Top", awayBox);
+    auto* bottom = new QCheckBox("Bottom", awayBox);
+    auto* left = new QCheckBox("Left", awayBox);
+    auto* right = new QCheckBox("Right", awayBox);
+    for (QCheckBox* c : {top, bottom, left, right})
+        c->setChecked(true);
+    al->addWidget(top, 0, 0);
+    al->addWidget(left, 0, 1);
+    al->addWidget(bottom, 1, 0);
+    al->addWidget(right, 1, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(basedBox);
+    lay->addWidget(awayBox);
+    lay->addWidget(buttons);
+    if (dlg.exec() != QDialog::Accepted || img.isNull())
+        return;
+    const int mode = transparent->isChecked() ? 0 : topLeft->isChecked() ? 1 : 2;
+    const QRgb ref = mode == 1 ? img.pixel(0, 0) : img.pixel(img.width() - 1, img.height() - 1);
+    auto empty = [&](int x, int y) {
+        const QRgb p = img.pixel(x, y);
+        return mode == 0 ? qAlpha(p) == 0 : p == ref;
+    };
+    QRect keep;
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x)
+            if (!empty(x, y))
+                keep |= QRect(x, y, 1, 1);
+    if (keep.isEmpty()) {
+        statusBar()->showMessage("Nothing would be left after trimming.", 4000);
+        return;
+    }
+    QRect r = img.rect();
+    if (top->isChecked())
+        r.setTop(keep.top());
+    if (bottom->isChecked())
+        r.setBottom(keep.bottom());
+    if (left->isChecked())
+        r.setLeft(keep.left());
+    if (right->isChecked())
+        r.setRight(keep.right());
+    if (r == img.rect()) {
+        statusBar()->showMessage("There is nothing to trim.", 4000);
+        return;
+    }
+    ImageOps::crop(d, r, true, m_settings.background, "Trim");
 }
