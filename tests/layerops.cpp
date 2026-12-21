@@ -1092,7 +1092,7 @@ int main(int argc, char* argv[])
         QStringList unchanged;
         QElapsedTimer t;
         for (const Filters::Def& def : Filters::all()) {
-            if (def.menu == "Hidden")
+            if (def.menu == "Hidden" || def.id == "removeWires") // no wires in the pattern (own test below)
                 continue;
             QImage w = img.copy();
             t.start();
@@ -2493,6 +2493,47 @@ int main(int argc, char* argv[])
         fc.docSize = QSize(60, 60);
         Filters::run("cageWarp", part, Cage::toJson(cage, cage.translated(0, 4), false), fc);
         CHECK(part.pixel(25, 29) == qRgb(255, 0, 0) && part.pixel(25, 21) == qRgb(255, 255, 255));
+    }
+
+    // Remove Wires: a dark curved line across a sky gradient goes away; the sky stays.
+    {
+        QImage sky(300, 200, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < sky.height(); ++y)
+            for (int x = 0; x < sky.width(); ++x)
+                sky.setPixel(x, y, qRgb(110 + y / 4, 160 + y / 5, 235));
+        QImage wired = sky.copy();
+        {
+            QPainter p(&wired);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(QColor(40, 40, 45), 2));
+            QPainterPath path(QPointF(-5, 40));
+            path.quadTo(QPointF(150, 110), QPointF(305, 50));
+            p.drawPath(path);
+            p.setPen(QPen(QColor(30, 30, 30), 1.5));
+            p.drawLine(QPointF(0, 150), QPointF(300, 120));
+        }
+        QImage out = wired.copy();
+        Filters::Context fc;
+        fc.docSize = out.size();
+        Filters::run("removeWires", out, QJsonObject(), fc);
+        int worstBefore = 0, worstAfter = 0;
+        for (int y = 0; y < sky.height(); ++y)
+            for (int x = 0; x < sky.width(); ++x) {
+                worstBefore = std::max(worstBefore, std::abs(qGray(wired.pixel(x, y)) - qGray(sky.pixel(x, y))));
+                worstAfter = std::max(worstAfter, std::abs(qGray(out.pixel(x, y)) - qGray(sky.pixel(x, y))));
+            }
+        if (qEnvironmentVariableIsSet("PEP_SAVE_WIRES")) {
+            wired.save("/tmp/wires_in.png");
+            out.save("/tmp/wires_out.png");
+        }
+        CHECK(worstBefore > 100 && worstAfter < 12);
+        // Relight brightens near the light and darkens far away.
+        QImage grey(200, 200, QImage::Format_ARGB32_Premultiplied);
+        grey.fill(qRgb(128, 128, 128));
+        Filters::Context rc;
+        rc.docSize = grey.size();
+        Filters::run("relight", grey, QJsonObject{{"x", 10}, {"y", 10}}, rc);
+        CHECK(qGray(grey.pixel(25, 25)) > 150 && qGray(grey.pixel(190, 190)) < 110);
     }
 
     // ---------------------------------------------------------- Camera Raw engine (Batch I)

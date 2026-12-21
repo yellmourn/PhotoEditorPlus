@@ -134,5 +134,7 @@ void addGalleryFilters(std::vector<Def>& v);
 void addCorrectionFilters(std::vector<Def>& v);
 // Registered by FilterMore.cpp (Blur Gallery, Lighting Effects, Flame/Tree/Frame, Video...).
 void addMoreFilters(std::vector<Def>& v);
+// Registered by FilterRemove.cpp (Remove Wires and Power Lines, Relight).
+void addRemoveFilters(std::vector<Def>& v);
 
 } // namespace Filters

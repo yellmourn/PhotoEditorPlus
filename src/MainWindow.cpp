@@ -614,6 +614,7 @@ void MainWindow::createMenus()
     edit->addSeparator();
     docAction(edit->addAction("&Fill…", QKeySequence("Shift+F5"), this, &MainWindow::editFill));
     docAction(edit->addAction("Content-Aware Fill…", this, [this] { contentAwareFillDialog(); }));
+    docAction(edit->addAction("Remove Wires and Power Lines…", this, [this] { runFilter("removeWires", true); }));
     QAction* clear = docAction(edit->addAction("Clear", this, [this] {
         if (auto* v = currentView()) {
             if (!v->document()->hasSelection())

@@ -1502,6 +1502,7 @@ std::vector<Def> build()
     addGalleryFilters(v);
     addMoreFilters(v);
     addCorrectionFilters(v);
+    addRemoveFilters(v);
     return v;
 }
 
