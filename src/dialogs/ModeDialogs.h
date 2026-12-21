@@ -40,4 +40,8 @@ struct LoadSelectionOptions {
 };
 bool loadSelection(QWidget* parent, const QStringList& sources, bool hasSelection, LoadSelectionOptions& o);
 
+// Image > Mode > 8/16 Bits from 32 bits: how to fit brighter-than-white colours (Exposure and Gamma).
+// `startExposure` is the current 32-bit preview exposure.
+bool hdrDown(QWidget* parent, int bits, double startExposure, double* exposure, double* gamma);
+
 } // namespace ModeDialogs

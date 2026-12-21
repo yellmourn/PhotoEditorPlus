@@ -62,6 +62,9 @@ private:
     static qint64 processMemoryBytes();
     static int efficiencyPercent();
     class QToolButton* m_statusInfo = nullptr;
+    class QWidget* m_exposureBox = nullptr;   // 32-bit preview exposure (status bar)
+    class QSlider* m_exposureSlider = nullptr;
+    class QToolButton* m_exposureValue = nullptr;
     QWidget* createWelcomePage();
     void showHome(bool on);
     bool startTransform(int mode, bool selectionOnly);

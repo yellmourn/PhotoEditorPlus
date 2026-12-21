@@ -2887,6 +2887,102 @@ int main(int argc, char* argv[])
         CHECK(!raw.isNull() && raw.depth() == 64);
     }
 
+
+    // ---------------------------------------------------------- 32-bit (HDR) documents and deep filters
+    {
+        QTemporaryDir tmp;
+        Document* doc = Document::createBlank(64, 4, Qt::white, 72, "hdr", nullptr);
+        HighBit::convert(doc, 32);
+        Layer* bg = doc->root()->children[0].get();
+        CHECK(HighBit::isFloat(doc) && HighBit::isFloatImage(bg->hi));
+        // Gradient from black to 4x brighter than white.
+        QImage f(64, 4, QImage::Format_RGBA32FPx4_Premultiplied);
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 64; ++x) {
+                float* p = reinterpret_cast<float*>(f.scanLine(y)) + x * 4;
+                p[0] = p[1] = p[2] = x / 63.f * 4.f;
+                p[3] = 1.f;
+            }
+        HighBit::setHi(bg, f, 32);
+        doc->refresh();
+        auto maxOf = [](const QImage& img) {
+            const QImage c = img.convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied);
+            float m = 0.f;
+            for (int y = 0; y < c.height(); ++y)
+                for (int x = 0; x < c.width(); ++x)
+                    m = std::max(m, reinterpret_cast<const float*>(c.constScanLine(y))[x * 4]);
+            return m;
+        };
+        CHECK(maxOf(Compositor::render32(*doc->root(), doc->size())) > 3.9f);
+        CHECK(doc->image().pixel(63, 0) == qRgb(255, 255, 255) && qRed(doc->image().pixel(8, 0)) > 100);
+        // Preview exposure -2 stops: the brightest pixel is no longer clipped; files don't change.
+        Compositor::setViewExposure(-2.f);
+        doc->refresh();
+        CHECK(qRed(doc->image().pixel(63, 0)) == 255 && qRed(doc->image().pixel(40, 0)) < 255);
+        CHECK(qRed(doc->composite8().pixel(40, 0)) == 255);
+        Compositor::setViewExposure(0.f);
+        doc->refresh();
+        // A filter keeps values above white (Gaussian Blur through the deep path).
+        {
+            QImage work = bg->image;
+            const QImage deep = HighBit::mergedFloat(*bg, work);
+            HighBit::FilterScope scope(work, deep);
+            Filters::run("gaussianBlur", work, QJsonObject{{"radius", 1.0}}, Filters::Context{});
+            const QImage res = scope.result(work, 32);
+            CHECK(!res.isNull() && maxOf(res) > 3.0f);
+        }
+        // Files: OpenEXR, Radiance, PFM, 32-bit PSD and TIFF come back as 32-bit documents.
+        QString err;
+        for (const char* ext : {"exr", "hdr", "pfm", "psd", "tif"}) {
+            const QString path = tmp.filePath(QString("hdr.") + ext);
+            const bool saved = doc->save(path, 90, &err, true);
+            CHECK(saved);
+            if (!saved) {
+                QTextStream(stdout) << "  save " << ext << ": " << err << "\n";
+                continue;
+            }
+            Document* back = Document::load(path, &err, nullptr);
+            const bool ok = back && HighBit::isFloat(back);
+            CHECK(ok);
+            if (back) {
+                const float m = maxOf(Compositor::render32(*back->root(), back->size()));
+                if (m < 3.6f || m > 4.4f)
+                    QTextStream(stdout) << "  " << ext << " max " << m << "\n";
+                CHECK(m > 3.6f && m < 4.4f);
+                delete back;
+            } else {
+                QTextStream(stdout) << "  load " << ext << ": " << err << "\n";
+            }
+        }
+        // Down to 16 bits at -2 stops: the brightest pixel becomes white, the gradient stays smooth.
+        HighBit::convert(doc, 16, -2.0, 1.0);
+        CHECK(HighBit::depth(doc) == 16 && !HighBit::isFloatImage(doc->root()->children[0]->hi));
+        CHECK(qRed(doc->image().pixel(63, 0)) == 255 && qRed(doc->image().pixel(40, 0)) < 255);
+        delete doc;
+    }
+    // 16-bit documents: a filter keeps 16-bit precision.
+    {
+        Document* doc = Document::createBlank(256, 2, Qt::white, 72, "deepf", nullptr);
+        HighBit::convert(doc, 16);
+        Layer* bg = doc->root()->children[0].get();
+        QImage g(256, 2, QImage::Format_RGBA64);
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 256; ++x) {
+                const quint16 v = quint16(1000 + x * 8);
+                reinterpret_cast<QRgba64*>(g.scanLine(y))[x] = qRgba64(v, v, v, 65535);
+            }
+        HighBit::set16(bg, g);
+        QImage work = bg->image;
+        HighBit::FilterScope scope(work, HighBit::mergedFloat(*bg, work));
+        Filters::run("gaussianBlur", work, QJsonObject{{"radius", 2.0}}, Filters::Context{});
+        const QImage res = scope.result(work, 16);
+        std::set<int> vals;
+        for (int x = 0; x < 256 && !res.isNull(); ++x)
+            vals.insert(int(reinterpret_cast<const float*>(res.constScanLine(0))[x * 4] * 65535.f + 0.5f));
+        CHECK(vals.size() > 200);
+        delete doc;
+    }
+
     // ---------------------------------------------------------- Reference files (tests/fixtures)
     {
         // BC6H HDR texture: must match another decoder's output (plain 0..1 mapping for the comparison).

@@ -47,31 +47,53 @@ namespace {
 // Runs a filter over `area` (document coordinates) of an image that sits at `origin`, and blends
 // the result in through the selection (soft edges are respected).
 QImage filterArea(const QImage& img, const QPoint& origin, const QRect& area, const Filters::Def& def,
-                  const QJsonObject& params, Filters::Context ctx, const Document* doc)
+                  const QJsonObject& params, Filters::Context ctx, const Document* doc, QImage* deep = nullptr)
 {
     QImage out = img.copy();
     if (area.isEmpty())
         return out;
     QImage work = img.copy(area.translated(-origin));
     ctx.offset = area.topLeft();
-    Filters::run(def.id, work, params, ctx);
+    QImage deepWork;
+    {
+        // 16/32-bit layers: the filter reads and writes the deep pixels where it can (see HighBit).
+        const QImage deepIn = deep && !deep->isNull() ? deep->copy(area.translated(-origin)) : QImage();
+        HighBit::FilterScope scope(work, deepIn);
+        Filters::run(def.id, work, params, ctx);
+        if (!deepIn.isNull())
+            deepWork = scope.result(work, 32);
+    }
+    if (deep && deepWork.isNull() && !deep->isNull()) {
+        // The filter only worked at 8 bits: its 8-bit result is used inside the area.
+        deepWork = work.convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied);
+    }
     const bool sel = doc->hasSelection();
     const QRect docRect(QPoint(), doc->size());
     for (int y = 0; y < work.height(); ++y) {
         const int dy = y + area.top();
         QRgb* o = reinterpret_cast<QRgb*>(out.scanLine(dy - origin.y())) + (area.left() - origin.x());
         const QRgb* w = reinterpret_cast<const QRgb*>(work.constScanLine(y));
+        float* od = deep && !deep->isNull() ? reinterpret_cast<float*>(deep->scanLine(dy - origin.y())) + size_t(area.left() - origin.x()) * 4
+                                             : nullptr;
+        const float* wd = od ? reinterpret_cast<const float*>(deepWork.constScanLine(y)) : nullptr;
         for (int x = 0; x < work.width(); ++x) {
             const int dx = x + area.left();
             int m = 255;
             if (sel)
                 m = docRect.contains(dx, dy) ? doc->selectionAt(dx, dy) : 0;
-            if (m == 255)
+            if (m == 255) {
                 o[x] = w[x];
-            else if (m > 0) {
+                if (od)
+                    std::copy(wd + size_t(x) * 4, wd + size_t(x) * 4 + 4, od + size_t(x) * 4);
+            } else if (m > 0) {
                 const int im = 255 - m;
                 o[x] = qRgba((qRed(w[x]) * m + qRed(o[x]) * im) / 255, (qGreen(w[x]) * m + qGreen(o[x]) * im) / 255,
                              (qBlue(w[x]) * m + qBlue(o[x]) * im) / 255, (qAlpha(w[x]) * m + qAlpha(o[x]) * im) / 255);
+                if (od) {
+                    const float fm = m / 255.f;
+                    for (int c = 0; c < 4; ++c)
+                        od[x * 4 + c] = wd[x * 4 + c] * fm + od[x * 4 + c] * (1.f - fm);
+                }
             }
         }
     }
@@ -98,6 +120,9 @@ struct FilterJob {
     enum { Pixels, Mask, Smart } kind = Pixels;
     QImage baseImage;
     QPoint baseOffset;
+    QImage baseHi;          // 16/32-bit layers: deep pixels before the filter
+    QPoint baseHiOffset;
+    int bits = 8;
     LayerMask baseMask;
     std::shared_ptr<const SmartObjectData> baseSmart;
     Filters::Context ctx;
@@ -107,6 +132,8 @@ struct FilterJob {
         if (kind == Pixels) {
             layer->image = baseImage;
             layer->offset = baseOffset;
+            layer->hi = baseHi;
+            layer->hiOffset = baseHiOffset;
         } else if (kind == Mask) {
             layer->mask = baseMask;
         } else {
@@ -159,8 +186,26 @@ struct FilterJob {
                 p.drawImage(baseOffset - full.topLeft(), baseImage);
             }
         }
-        layer->image = filterArea(img, full.topLeft(), area, def, params, ctx, doc);
+        QImage deep;
+        if (!baseHi.isNull() && bits >= 16) {
+            // The layer's deep pixels laid out like `img`.
+            const QImage f = HighBit::mergedFloat(*layer, baseImage);
+            if (full == QRect(baseOffset, baseImage.size())) {
+                deep = f;
+            } else {
+                deep = QImage(full.size(), QImage::Format_RGBA32FPx4_Premultiplied);
+                deep.fill(Qt::transparent);
+                const QPoint o = baseOffset - full.topLeft(); // copied by hand: values above 1.0 stay
+                for (int y = 0; y < f.height(); ++y) {
+                    const float* sl = reinterpret_cast<const float*>(f.constScanLine(y));
+                    std::copy(sl, sl + size_t(f.width()) * 4, reinterpret_cast<float*>(deep.scanLine(y + o.y())) + size_t(o.x()) * 4);
+                }
+            }
+        }
+        layer->image = filterArea(img, full.topLeft(), area, def, params, ctx, doc, deep.isNull() ? nullptr : &deep);
         layer->offset = full.topLeft();
+        if (!deep.isNull())
+            HighBit::setHi(layer, deep, bits);
         return full.united(before);
     }
 };
@@ -331,6 +376,9 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         job.kind = FilterJob::Pixels;
         job.baseImage = l->image;
         job.baseOffset = l->offset;
+        job.baseHi = l->hi;
+        job.baseHiOffset = l->hiOffset;
+        job.bits = HighBit::depth(d);
     }
 
     QSettings s;

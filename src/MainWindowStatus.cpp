@@ -19,6 +19,11 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <QTimer>
+#include "Compositor.h"
+#include "DocArea.h"
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QSlider>
 #include <QToolButton>
 
 #ifdef Q_OS_WIN
@@ -112,6 +117,39 @@ void MainWindow::createStatusInfo()
     }
     m_statusInfo->setMenu(menu);
     statusBar()->addWidget(m_statusInfo);
+
+    // 32-bit documents: how bright the picture is shown (the pixels don't change).
+    m_exposureBox = new QWidget(this);
+    auto* eh = new QHBoxLayout(m_exposureBox);
+    eh->setContentsMargins(6, 0, 6, 0);
+    eh->setSpacing(6);
+    auto* el = new QLabel("32-bit Exposure", m_exposureBox);
+    el->setStyleSheet("color: #cfcfcf;");
+    m_exposureSlider = new QSlider(Qt::Horizontal, m_exposureBox);
+    m_exposureSlider->setRange(-100, 100); // tenths of a stop
+    m_exposureSlider->setFixedWidth(120);
+    m_exposureSlider->setToolTip("How bright a 32-bit (HDR) picture is shown on screen. The pixels and saved files "
+                                 "don't change. Click the number to reset.");
+    m_exposureValue = new QToolButton(m_exposureBox);
+    m_exposureValue->setText("0.0");
+    m_exposureValue->setAutoRaise(true);
+    m_exposureValue->setMinimumWidth(36);
+    m_exposureValue->setToolTip("Click to reset to 0");
+    m_exposureValue->setStyleSheet("QToolButton { border: none; color: #cfcfcf; }");
+    connect(m_exposureValue, &QToolButton::clicked, this, [this] { m_exposureSlider->setValue(0); });
+    eh->addWidget(el);
+    eh->addWidget(m_exposureSlider);
+    eh->addWidget(m_exposureValue);
+    statusBar()->addWidget(m_exposureBox);
+    m_exposureBox->hide();
+    connect(m_exposureSlider, &QSlider::valueChanged, this, [this](int v) {
+        Compositor::setViewExposure(v / 10.f);
+        m_exposureValue->setText(QString::number(v / 10.0, 'f', 1));
+        for (int i = 0; i < m_tabs->count(); ++i)
+            if (auto* cv = qobject_cast<CanvasView*>(m_tabs->widget(i)))
+                if (Channels::setup(cv->document()).depth == 32)
+                    cv->document()->refresh();
+    });
     g_busy = new BusyTimer(this);
     auto* timer = new QTimer(this);
     timer->setInterval(1500);
@@ -177,6 +215,10 @@ void MainWindow::updateStatusInfo()
 {
     if (!m_statusInfo)
         return;
+    if (m_exposureBox) {
+        CanvasView* v = currentView();
+        m_exposureBox->setVisible(v && Channels::setup(v->document()).depth == 32);
+    }
     const int which = std::clamp(QSettings().value("status/show", 0).toInt(), 0, int(std::size(kInfoNames)) - 1);
     QString text = statusInfoText(which);
     if (text.isEmpty())

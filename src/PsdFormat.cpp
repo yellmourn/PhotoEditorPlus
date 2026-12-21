@@ -139,7 +139,7 @@ QByteArray inflate(const uchar* src, qint64 len, qint64 expected)
 // Returns false if the data is unusable.
 bool decodePlane(Reader& r, int compression, int cols, int rows, int depth, int version,
                  qint64 dataEnd, std::vector<uchar>& out, const quint32* rowCounts = nullptr,
-                 std::vector<quint16>* out16 = nullptr)
+                 std::vector<float>* outF = nullptr, bool colorData = true)
 {
     const qint64 bytesPerRow = depth == 1 ? (cols + 7) / 8 : qint64(cols) * (depth / 8);
     const qint64 rawSize = bytesPerRow * rows;
@@ -200,20 +200,23 @@ bool decodePlane(Reader& r, int compression, int cols, int rows, int depth, int 
         return false;
     }
 
-    // 16-bit copy (16 and 32-bit files) for 16-bit editing.
-    if (out16 && (depth == 16 || depth == 32)) {
-        out16->assign(size_t(qint64(cols) * rows), 0);
+    // Deep copy (16 and 32-bit files) for deep editing: 16-bit values scaled to 0..1, 32-bit colours
+    // turned from linear light into our gamma-encoded floats (may go above 1.0).
+    if (outF && (depth == 16 || depth == 32)) {
+        outF->assign(size_t(qint64(cols) * rows), 0.f);
         for (int y = 0; y < rows; ++y) {
             const uchar* row = raw.data() + y * bytesPerRow;
-            quint16* o = out16->data() + qint64(y) * cols;
+            float* o = outF->data() + qint64(y) * cols;
             for (int x = 0; x < cols; ++x) {
                 if (depth == 16) {
-                    o[x] = qFromBigEndian<quint16>(row + x * 2);
+                    o[x] = qFromBigEndian<quint16>(row + x * 2) / 65535.f;
                 } else {
                     const quint32 bits = qFromBigEndian<quint32>(row + x * 4);
                     float f;
                     std::memcpy(&f, &bits, 4);
-                    o[x] = quint16(std::lround(std::pow(std::clamp(f, 0.f, 1.f), 1.f / 2.2f) * 65535.f));
+                    if (!std::isfinite(f))
+                        f = 0.f;
+                    o[x] = colorData ? HighBit::fromLinear(f) : std::clamp(f, 0.f, 1.f);
                 }
             }
         }
@@ -240,8 +243,8 @@ bool decodePlane(Reader& r, int compression, int cols, int rows, int depth, int 
                 const quint32 bits = qFromBigEndian<quint32>(row + x * 4);
                 float f;
                 std::memcpy(&f, &bits, 4);
-                f = std::clamp(f, 0.f, 1.f);
-                o[x] = uchar(std::lround(std::pow(f, 1.f / 2.2f) * 255.f)); // linear to display
+                f = std::isfinite(f) ? std::clamp(f, 0.f, 1.f) : 0.f;
+                o[x] = uchar(std::lround((colorData ? std::pow(f, 1.f / 2.2f) : f) * 255.f)); // linear to display
             }
             break;
         }
@@ -257,7 +260,7 @@ struct ChannelInfo {
 struct LayerRecord {
     QRect rect;
     std::vector<ChannelInfo> channels;
-    std::vector<std::vector<quint16>> planes16; // 16/32-bit files: the colour and transparency planes at 16 bits
+    std::vector<std::vector<float>> planesF; // 16/32-bit files: the colour and transparency planes, deep (0..1, 32-bit may exceed 1)
     QByteArray blendKey = "norm";
     int opacity = 255;
     bool clipped = false;
@@ -503,7 +506,7 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
             if (chanEnd > end)
                 throw ParseError("Layer data is truncated.");
             std::vector<uchar> plane;
-            std::vector<quint16> plane16;
+            std::vector<float> planeF;
             QRect area = L.rect;
             if (ci.id == -2)
                 area = L.maskRect;
@@ -511,14 +514,34 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
                 const int compression = r.u16();
                 const bool want16 = ci.id >= -1 && (ctx.h.mode == RGB || ctx.h.mode == Grayscale || ctx.h.mode == Duotone);
                 if (!decodePlane(r, compression, area.width(), area.height(), ctx.h.depth, ctx.h.version,
-                                 chanEnd, plane, nullptr, want16 ? &plane16 : nullptr))
+                                 chanEnd, plane, nullptr, want16 ? &planeF : nullptr, ci.id >= 0))
                     ctx.warnings << QString("Some pixel data in layer \"%1\" could not be read.").arg(L.name);
             }
             L.planes.push_back(std::move(plane));
-            L.planes16.push_back(std::move(plane16));
+            L.planesF.push_back(std::move(planeF));
             r.seek(chanEnd);
         }
     }
+}
+
+// Straight (not premultiplied) deep planes -> premultiplied float image.
+QImage deepFromPlanes(int w, int h, const float* r, const float* g, const float* b, const float* a)
+{
+    QImage img(w, h, QImage::Format_RGBA32FPx4_Premultiplied);
+    if (img.isNull())
+        return img;
+    for (int y = 0; y < h; ++y) {
+        float* o = reinterpret_cast<float*>(img.scanLine(y));
+        for (int x = 0; x < w; ++x, o += 4) {
+            const size_t i = size_t(y) * w + x;
+            const float al = a ? std::clamp(a[i], 0.f, 1.f) : 1.f;
+            o[0] = r[i] * al;
+            o[1] = g[i] * al;
+            o[2] = b[i] * al;
+            o[3] = al;
+        }
+    }
+    return img;
 }
 
 const std::vector<uchar>* findPlane(const LayerRecord& L, int id)
@@ -1070,29 +1093,21 @@ LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
             }
             layer->image = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
             layer->offset = L.rect.topLeft();
-            // 16-bit pixels too, for 16-bit editing.
-            auto plane16 = [&L](int id) -> const std::vector<quint16>* {
-                for (size_t i = 0; i < L.channels.size() && i < L.planes16.size(); ++i)
-                    if (L.channels[i].id == id && !L.planes16[i].empty())
-                        return &L.planes16[i];
+            // Deep pixels too, for 16/32-bit editing.
+            auto planeF = [&L](int id) -> const std::vector<float>* {
+                for (size_t i = 0; i < L.channels.size() && i < L.planesF.size(); ++i)
+                    if (L.channels[i].id == id && !L.planesF[i].empty())
+                        return &L.planesF[i];
                 return nullptr;
             };
             const bool gray = ctx.h.mode != RGB;
-            const auto* q0 = plane16(0);
-            const auto* q1 = gray ? q0 : plane16(1);
-            const auto* q2 = gray ? q0 : plane16(2);
-            const auto* qa = plane16(-1);
-            if (q0 && q1 && q2) {
-                QImage hi(w, h, QImage::Format_RGBA64);
-                for (int y = 0; y < h; ++y) {
-                    QRgba64* line = reinterpret_cast<QRgba64*>(hi.scanLine(y));
-                    for (int x = 0; x < w; ++x) {
-                        const size_t i = size_t(y) * w + x;
-                        line[x] = qRgba64((*q0)[i], (*q1)[i], (*q2)[i], qa ? (*qa)[i] : 65535);
-                    }
-                }
-                HighBit::set16(layer.get(), hi);
-            }
+            const auto* q0 = planeF(0);
+            const auto* q1 = gray ? q0 : planeF(1);
+            const auto* q2 = gray ? q0 : planeF(2);
+            const auto* qa = planeF(-1);
+            if (q0 && q1 && q2)
+                HighBit::setHi(layer.get(), deepFromPlanes(w, h, q0->data(), q1->data(), q2->data(), qa ? qa->data() : nullptr),
+                               ctx.h.depth == 32 ? 32 : 16);
         }
     }
 
@@ -1150,7 +1165,8 @@ LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
 }
 
 // All planes of the flattened image data (colour, transparency, alpha channels), 8 bits each.
-std::vector<std::vector<uchar>> readMergedPlanes(Reader& r, Context& ctx, int count)
+std::vector<std::vector<uchar>> readMergedPlanes(Reader& r, Context& ctx, int count,
+                                                 std::vector<std::vector<float>>* deep = nullptr, int nColorDeep = 0)
 {
     const Header& h = ctx.h;
     const int compression = r.u16();
@@ -1163,8 +1179,13 @@ std::vector<std::vector<uchar>> readMergedPlanes(Reader& r, Context& ctx, int co
             c = h.version == 2 ? r.u32() : r.u16();
     }
     for (int c = 0; c < count; ++c) {
+        std::vector<float>* outF = nullptr;
+        if (deep && c <= nColorDeep) {
+            deep->resize(size_t(nColorDeep + 1));
+            outF = &(*deep)[size_t(c)];
+        }
         if (!decodePlane(r, compression, h.width, h.height, h.depth, h.version, r.size(), planes[size_t(c)],
-                         compression == 1 ? counts.data() + size_t(c) * h.height : nullptr))
+                         compression == 1 ? counts.data() + size_t(c) * h.height : nullptr, outF, c < nColorDeep))
             throw ParseError("The flattened image data could not be read.");
         if (compression >= 2)
             break; // ZIP merged data isn't used by Photoshop; stop here
@@ -1172,12 +1193,31 @@ std::vector<std::vector<uchar>> readMergedPlanes(Reader& r, Context& ctx, int co
     return planes;
 }
 
-QImage readMerged(Reader& r, Context& ctx, int nAlpha, std::vector<std::vector<uchar>>* alphaPlanes)
+QImage readMerged(Reader& r, Context& ctx, int nAlpha, std::vector<std::vector<uchar>>* alphaPlanes, QImage* deepOut = nullptr)
 {
     const Header& h = ctx.h;
     const int nColor = colorChannelCount(h.mode);
     const bool transparency = h.channels - nAlpha > nColor;
-    std::vector<std::vector<uchar>> planes = readMergedPlanes(r, ctx, h.channels);
+    std::vector<std::vector<float>> deep;
+    const bool wantDeep = deepOut && h.depth >= 16 && (h.mode == RGB || h.mode == Grayscale || h.mode == Duotone);
+    std::vector<std::vector<uchar>> planes = readMergedPlanes(r, ctx, h.channels, wantDeep ? &deep : nullptr, nColor);
+    if (wantDeep && int(deep.size()) > nColor - 1 && !deep[0].empty()) {
+        const bool deepAlpha = transparency && int(deep.size()) > nColor && !deep[size_t(nColor)].empty();
+        const float* d0 = deep[0].data();
+        const float* d1 = nColor >= 3 && !deep[1].empty() ? deep[1].data() : d0;
+        const float* d2 = nColor >= 3 && !deep[2].empty() ? deep[2].data() : d0;
+        if (deepAlpha) {
+            // Merged colours are matted against white; undo that.
+            std::vector<float>& a = deep[size_t(nColor)];
+            for (int c = 0; c < std::min(nColor, 3); ++c) {
+                std::vector<float>& v = deep[size_t(c)];
+                for (size_t i = 0; i < v.size() && i < a.size(); ++i)
+                    if (a[i] > 0.f && a[i] < 1.f)
+                        v[i] = std::max(0.f, (v[i] - (1.f - a[i])) / a[i]);
+            }
+        }
+        *deepOut = deepFromPlanes(h.width, h.height, d0, d1, d2, deepAlpha ? deep[size_t(nColor)].data() : nullptr);
+    }
     const int nUsed = int(planes.size());
 
     QImage img(h.width, h.height, QImage::Format_ARGB32);
@@ -1274,7 +1314,8 @@ QByteArray rlePlane(const std::vector<uchar>& plane, int w, int h, std::vector<q
     return out;
 }
 
-thread_local bool t_write16 = false; // writing a 16-bit file
+thread_local bool t_write16 = false; // writing a 16- or 32-bit file
+thread_local int t_writeBits = 8;     // 8, 16 or 32
 
 // 16-bit samples as big-endian bytes (2 per sample), ready for rlePlane with rows of w*2 bytes.
 std::vector<uchar> bytes16(const std::vector<quint16>& plane)
@@ -1307,8 +1348,57 @@ QByteArray encodeLayerChannel16(const std::vector<quint16>& plane, int w, int h)
     return cw.data;
 }
 
+// Big-endian 32-bit floats.
+std::vector<uchar> bytes32(const std::vector<float>& plane)
+{
+    std::vector<uchar> out(plane.size() * 4);
+    for (size_t i = 0; i < plane.size(); ++i) {
+        quint32 b;
+        std::memcpy(&b, &plane[i], 4);
+        qToBigEndian<quint32>(b, out.data() + i * 4);
+    }
+    return out;
+}
+
+// 32-bit layer channel: ZIP with prediction (bytes of each row split into planes, then deltas).
+QByteArray encodeLayerChannel32(const std::vector<float>& plane, int w, int h)
+{
+    Writer cw;
+    if (w <= 0 || h <= 0) {
+        cw.u16(0);
+        return cw.data;
+    }
+    cw.u16(3);
+    const std::vector<uchar> be = bytes32(plane);
+    const qint64 rowBytes = qint64(w) * 4;
+    QByteArray pred(int(rowBytes * h), Qt::Uninitialized);
+    uchar* out = reinterpret_cast<uchar*>(pred.data());
+    for (int y = 0; y < h; ++y) {
+        const uchar* row = be.data() + y * rowBytes;
+        uchar* o = out + y * rowBytes;
+        for (int x = 0; x < w; ++x)
+            for (int b = 0; b < 4; ++b)
+                o[b * w + x] = row[x * 4 + b];
+        for (qint64 x = rowBytes - 1; x > 0; --x)
+            o[x] = uchar(o[x] - o[x - 1]);
+    }
+    const QByteArray z = qCompress(pred, 6);
+    cw.raw(z.mid(4)); // drop Qt's length prefix: a plain zlib stream remains
+    return cw.data;
+}
+
+std::vector<float> floats8(const std::vector<uchar>& plane)
+{
+    std::vector<float> out(plane.size());
+    for (size_t i = 0; i < plane.size(); ++i)
+        out[i] = plane[i] / 255.f;
+    return out;
+}
+
 QByteArray encodeLayerChannel(const std::vector<uchar>& plane, int w, int h)
 {
+    if (t_writeBits == 32)
+        return encodeLayerChannel32(floats8(plane), w, h); // masks / transparency: no gamma
     if (t_write16)
         return encodeLayerChannel16(widen(plane), w, h);
     Writer cw;
@@ -1557,7 +1647,35 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                     }
                 }
             }
-            if (t_write16 && local.isValid()) {
+            if (t_writeBits == 32 && local.isValid()) {
+                // 32-bit file: the layer's float values in linear light.
+                const QImage deep = HighBit::mergedFloat(l, l.image);
+                const size_t n = size_t(w) * h;
+                std::vector<float> qa(n);
+                std::vector<std::vector<float>> qc(static_cast<size_t>(nColor), std::vector<float>(n));
+                for (int y = 0; y < h; ++y) {
+                    const float* line = reinterpret_cast<const float*>(deep.constScanLine(local.top() + y)) + size_t(local.left()) * 4;
+                    for (int x = 0; x < w; ++x, line += 4) {
+                        const size_t i = size_t(y) * w + x;
+                        const float a = line[3];
+                        qa[i] = a;
+                        const float inv = a > 0.f ? 1.f / a : 0.f;
+                        const float r = HighBit::toLinear(line[0] * inv), g = HighBit::toLinear(line[1] * inv),
+                                    b = HighBit::toLinear(line[2] * inv);
+                        if (nColor == 1) {
+                            qc[0][i] = 0.299f * r + 0.587f * g + 0.114f * b;
+                        } else {
+                            qc[0][i] = r;
+                            qc[1][i] = g;
+                            qc[2][i] = b;
+                        }
+                    }
+                }
+                if (!l.isBackground)
+                    o.channels.push_back({-1, encodeLayerChannel32(qa, w, h)});
+                for (int c = 0; c < nColor; ++c)
+                    o.channels.push_back({c, encodeLayerChannel32(qc[size_t(c)], w, h)});
+            } else if (t_write16 && local.isValid()) {
                 // 16-bit file: the layer's 16-bit values (8-bit ones widened where a tool changed them).
                 const QImage deep = HighBit::merged16(l).convertToFormat(QImage::Format_RGBA64);
                 const size_t n = size_t(w) * h;
@@ -1687,8 +1805,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             throw ParseError("The image size in this file is invalid.");
         if (h.depth != 1 && h.depth != 8 && h.depth != 16 && h.depth != 32)
             throw ParseError(QString("%1-bit images are not supported.").arg(h.depth).toStdString());
-        if (h.depth == 32)
-            ctx.warnings << "This file is 32 bits per channel (HDR). It opens at 16 bits per channel.";
+        if (h.depth == 32 && h.mode != RGB && h.mode != Grayscale)
+            ctx.warnings << "This file is 32 bits per channel. In this colour mode it was converted to 8 bits for editing.";
         else if (h.depth == 16 && h.mode != RGB && h.mode != Grayscale && h.mode != Duotone)
             ctx.warnings << "This file is 16 bits per channel. In this colour mode it was converted to 8 bits for editing.";
         if (h.mode == Duotone)
@@ -1850,8 +1968,11 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         std::vector<std::vector<uchar>> alphaPlanes;
         if (records.empty()) {
             // No layers: use the flattened image.
-            QImage merged = readMerged(r, ctx, nAlpha, &alphaPlanes);
+            QImage deepMerged;
+            QImage merged = readMerged(r, ctx, nAlpha, &alphaPlanes, &deepMerged);
             auto bg = Layer::createPixelLayer("Background", merged);
+            if (!deepMerged.isNull())
+                HighBit::setHi(bg.get(), deepMerged, h.depth == 32 ? 32 : 16);
             bg->isBackground = !merged.hasAlphaChannel() || h.channels - nAlpha <= colorChannelCount(h.mode);
             doc->root()->addChild(bg);
             doc->setActiveLayer(bg.get());
@@ -1957,7 +2078,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         }
         {
             ColorSetup cs;
-            cs.depth = h.depth >= 16 && (h.mode == RGB || h.mode == Grayscale || h.mode == Duotone) ? 16 : 8;
+            cs.depth = h.depth >= 16 && (h.mode == RGB || h.mode == Grayscale || h.mode == Duotone) ? h.depth : 8;
             switch (h.mode) {
             case Bitmap: cs.mode = ColorMode::Bitmap; break;
             case Grayscale: case Duotone: case Multichannel: cs.mode = ColorMode::Grayscale; break;
@@ -2125,7 +2246,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     t_writeCmyk = writeCmyk.get();
     struct CmykReset { ~CmykReset() { t_writeCmyk = nullptr; } } cmykReset;
     const bool layered = mode != Indexed && mode != Bitmap; // those modes keep a single flat image
-    t_write16 = cs.depth == 16 && (mode == RGB || mode == Grayscale);
+    t_write16 = cs.depth >= 16 && (mode == RGB || mode == Grayscale);
+    t_writeBits = t_write16 ? cs.depth : 8;
     const int nColor = colorChannelCount(mode);
     const bool alpha = layered && doc.hasAlpha();
     const auto& alphaChannels = Channels::list(&doc).list;
@@ -2142,7 +2264,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     w.u16(nChannels);
     w.u32(quint32(doc.height()));
     w.u32(quint32(doc.width()));
-    w.u16(mode == Bitmap ? 1 : t_write16 ? 16 : 8);
+    w.u16(mode == Bitmap ? 1 : t_writeBits);
     w.u16(mode);
 
     // Colour mode data (the colour table of indexed images)
@@ -2369,7 +2491,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         const QByteArray info = w.data.mid(liStart);
         w.data.truncate(liStart);
         w.u32(0); // global mask info
-        writeTaggedBlock(w, "Lr16", info);
+        writeTaggedBlock(w, t_writeBits == 32 ? "Lr32" : "Lr16", info);
         if (psb) {
             w.patch64(liLenAt, 0);
             w.patch64(lmLenAt, quint64(w.pos() - lmLenAt - 8));
@@ -2461,6 +2583,37 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
                 }
             }
         }
+        if (t_writeBits == 32) {
+            // Colour and transparency planes as linear floats (matted against white like 8/16-bit files);
+            // stored uncompressed, which every reader understands.
+            const QImage deep = Compositor::render32(*doc.root(), doc.size());
+            std::vector<std::vector<float>> q(static_cast<size_t>(nColor + (alpha ? 1 : 0)),
+                                              std::vector<float>(size_t(width) * height));
+            for (int y = 0; y < height; ++y) {
+                const float* line = reinterpret_cast<const float*>(deep.constScanLine(y));
+                for (int x = 0; x < width; ++x, line += 4) {
+                    const float a = line[3];
+                    const float inv = a > 0.f ? 1.f / a : 0.f;
+                    auto lin = [&](float c) { return HighBit::toLinear(c * inv) * a + (1.f - a); };
+                    const float r = lin(line[0]), g = lin(line[1]), b = lin(line[2]);
+                    const size_t i = size_t(y) * width + x;
+                    if (nColor == 1) {
+                        q[0][i] = 0.299f * r + 0.587f * g + 0.114f * b;
+                    } else {
+                        q[0][i] = r;
+                        q[1][i] = g;
+                        q[2][i] = b;
+                    }
+                    if (alpha)
+                        q[size_t(nColor)][i] = a;
+                }
+            }
+            w.u16(0); // raw
+            for (int c = 0; c < nChannels; ++c) {
+                const std::vector<uchar> b = bytes32(c < int(q.size()) ? q[size_t(c)] : floats8(planes[size_t(c)]));
+                w.raw(reinterpret_cast<const char*>(b.data()), int(b.size()));
+            }
+        } else {
         if (t_write16) {
             // Colour (and transparency) planes again at 16 bits from a 16-bit composite.
             const QImage deep = Compositor::render16(*doc.root(), doc.size()).convertToFormat(QImage::Format_RGBA64);
@@ -2499,10 +2652,12 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
                 psb ? w.u32(n) : w.u16(int(n));
         for (const QByteArray& b : bodies)
             w.raw(b);
+        }
     }
 
     t_docSize = savedDocSize;
     t_write16 = false;
+    t_writeBits = 8;
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(w.data) != w.data.size() || !file.commit()) {
         if (errorMessage)

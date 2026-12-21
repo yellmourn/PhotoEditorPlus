@@ -34,6 +34,9 @@ const QList<Format>& writable()
             l.append({"WebP", "webp", {"webp"}, false});
         l.append({"Targa", "tga", {"tga"}, false});
         l.append({"Photoshop PDF", "pdf", {"pdf"}, false});
+        l.append({"OpenEXR", "exr", {"exr"}, false});
+        l.append({"Radiance HDR", "hdr", {"hdr"}, false});
+        l.append({"Portable Float Map", "pfm", {"pfm"}, false});
         if (qt.contains("ico"))
             l.append({"Icon", "ico", {"ico"}, false});
         if (qt.contains("ppm"))

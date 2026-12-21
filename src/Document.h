@@ -28,6 +28,8 @@ public:
     static Document* load(const QString& path, QString* errorMessage, QObject* parent = nullptr);
 
     // Saves layers for .psd, a flattened image for other formats.
+    // The flattened 8-bit picture for saving (without the 32-bit preview exposure).
+    QImage composite8() const;
     bool save(const QString& path, int jpegQuality, QString* errorMessage, bool asCopy = false);
 
     // Composite of all visible layers.

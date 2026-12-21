@@ -3,6 +3,7 @@
 #include "ExtraFormats.h"
 #include "Video.h"
 #include "HighBit.h"
+#include "HdrFormats.h"
 #include "Clones.h"
 
 #include "Animation.h"
@@ -132,12 +133,18 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
             if (ColorProfiles::spaceOf(icc) == ColorProfiles::Space::Rgb || icc.isEmpty())
                 Channels::applyOpenPolicy(doc, icc);
         }
-        if (img.depth() > 32 || img.format() == QImage::Format_Grayscale16) {
-            // 16-bit PNG/TIFF: keep the 16-bit values.
+        const bool hdr = HdrFormats::handles(suffix) || HighBit::isFloatImage(img);
+        if (hdr || img.depth() > 32 || img.format() == QImage::Format_Grayscale16) {
+            // 16-bit PNG/TIFF: keep the 16-bit values. HDR files (EXR, Radiance, PFM, float TIFF): 32 bits.
             Layer* bg = doc->m_root->children.front().get();
-            HighBit::set16(bg, img.convertToFormat(QImage::Format_RGBA64_Premultiplied));
+            if (hdr) {
+                const QImage deep = HdrFormats::handles(suffix) ? img : HdrFormats::fromLinearStraight(img);
+                HighBit::setHi(bg, deep, 32);
+            } else {
+                HighBit::set16(bg, img.convertToFormat(QImage::Format_RGBA64_Premultiplied));
+            }
             ColorSetup cs = Channels::setup(doc);
-            cs.depth = 16;
+            cs.depth = hdr ? 32 : 16;
             doc->m_root->colorSetup = std::make_shared<const ColorSetup>(cs);
             doc->refresh();
         }
@@ -145,6 +152,18 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
     if (doc)
         doc->m_filePath = QFileInfo(path).absoluteFilePath();
     return doc;
+}
+
+QImage Document::composite8() const
+{
+    // The canvas picture may be shown brighter or darker (32-bit preview exposure); files never are.
+    if (Channels::setup(this).depth == 32 && Compositor::viewExposure() != 0.f) {
+        QImage img = Compositor::render(*m_root, m_size);
+        if (m_root->colorSetup)
+            Channels::applyModeLook(*m_root->colorSetup, img, img.rect());
+        return img;
+    }
+    return m_composite;
 }
 
 bool Document::save(const QString& path, int jpegQuality, QString* errorMessage, bool asCopy)
@@ -164,10 +183,16 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         Gif::Options opt;
         opt.loops = Anim::loops(this);
         ok = Gif::write(path, frames, delays, opt, errorMessage);
+    } else if (HdrFormats::handles(suffix)) {
+        // OpenEXR / Radiance / PFM: the full-range composite in linear light.
+        const int bits = Channels::setup(this).depth;
+        const QImage deep = bits == 32 ? Compositor::render32(*m_root, m_size)
+                                       : Compositor::render16(*m_root, m_size).convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied);
+        ok = HdrFormats::write(HdrFormats::toLinearStraight(deep), path, errorMessage);
     } else if (suffix == "tga") {
-        ok = FileFormats::writeTga(m_composite, path, errorMessage);
+        ok = FileFormats::writeTga(composite8(), path, errorMessage);
     } else if (suffix == "pdf") {
-        ok = FileFormats::writePdf(m_composite, m_dpi, path, errorMessage);
+        ok = FileFormats::writePdf(composite8(), m_dpi, path, errorMessage);
     } else {
         QImageWriter writer(path);
         QImage out;
@@ -176,20 +201,25 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
             out = QImage(m_size, QImage::Format_RGB32);
             out.fill(Qt::white);
             QPainter p(&out);
-            p.drawImage(0, 0, m_composite);
+            p.drawImage(0, 0, composite8());
             p.end();
             writer.setQuality(jpegQuality);
             writer.setOptimizedWrite(true);
             writer.setProgressiveScanWrite(true);
         } else {
-            out = m_composite.convertToFormat(hasAlpha() ? QImage::Format_ARGB32 : QImage::Format_RGB32);
+            out = composite8().convertToFormat(hasAlpha() ? QImage::Format_ARGB32 : QImage::Format_RGB32);
             if (suffix == "png")
                 writer.setCompression(6);
         }
         const ColorSetup& cs = Channels::setup(this);
-        const bool deep = cs.depth == 16 && (suffix == "png" || suffix == "tif" || suffix == "tiff")
+        const bool deep = cs.depth >= 16 && (suffix == "png" || suffix == "tif" || suffix == "tiff")
                           && (cs.mode == ColorMode::RGB || cs.mode == ColorMode::Grayscale);
-        if (deep) {
+        if (deep && cs.depth == 32 && suffix != "png" && QImageWriter::supportedImageFormats().contains("tiff")) {
+            // 32-bit TIFF: linear floats, like other editors write them.
+            out = HdrFormats::toLinearStraight(Compositor::render32(*m_root, m_size));
+            if (!hasAlpha())
+                out = out.convertToFormat(QImage::Format_RGBX32FPx4);
+        } else if (deep) {
             // 16-bit document: save 16 bits per channel.
             out = Compositor::render16(*m_root, m_size).convertToFormat(hasAlpha() ? QImage::Format_RGBA64 : QImage::Format_RGBX64);
             if (cs.mode == ColorMode::Grayscale && !hasAlpha())
@@ -357,7 +387,7 @@ void Document::refresh(const QRect& rect)
     // Clear the area first, then render the layers into it.
     for (int y = r.top(); y <= r.bottom(); ++y)
         std::fill_n(reinterpret_cast<QRgb*>(m_composite.scanLine(y)) + r.left(), r.width(), QRgb(0));
-    Compositor::render(*m_root, m_composite, r);
+    Compositor::renderView(*m_root, m_composite, r);
     if (m_root->colorSetup)
         Channels::applyModeLook(*m_root->colorSetup, m_composite, r);
     if (m_maskView && m_active && !m_active->mask.isNull()) {

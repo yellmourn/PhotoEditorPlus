@@ -1,5 +1,6 @@
 // Decoders for picture formats Qt doesn't read. Ported from PhotoViewerPlus (same author/owner).
 #include "ExtraFormats.h"
+#include "HdrFormats.h"
 #include "RawDecode.h"
 
 #include <QBuffer>
@@ -1603,6 +1604,7 @@ QStringList readableSuffixes()
 {
     QStringList s = {"tga", "icb", "vda", "vst", "dds", "blp", "heic", "heif", "avif", "jxr", "wdp", "hdp", "svg", "svgz"};
     s << kRaw;
+    s << HdrFormats::suffixes(); // OpenEXR, Radiance, PFM (32-bit documents)
     return s;
 }
 
@@ -1686,6 +1688,10 @@ QImage readWic(const QString& path, QString* why)
 QImage read(const QString& path, QString* why, QString* format)
 {
     const QString ext = QFileInfo(path).suffix().toLower();
+    if (HdrFormats::handles(ext)) {
+        if (format) *format = ext.toUpper();
+        return HdrFormats::fromLinearStraight(HdrFormats::read(path, why));
+    }
     if (ext == "svg" || ext == "svgz") {
         if (format) *format = "SVG";
         return svg(path, why);

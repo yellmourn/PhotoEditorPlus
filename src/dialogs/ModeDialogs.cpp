@@ -337,4 +337,46 @@ bool loadSelection(QWidget* parent, const QStringList& sources, bool hasSelectio
     return true;
 }
 
+bool hdrDown(QWidget* parent, int bits, double startExposure, double* exposure, double* gamma)
+{
+    QDialog dlg(parent);
+    dlg.setWindowTitle(QString("Convert to %1 Bits/Channel").arg(bits));
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* info = new QLabel("Colours brighter than white can't be kept at this bit depth. Choose how bright the "
+                            "picture should be first; anything still brighter than white becomes white.", &dlg);
+    info->setWordWrap(true);
+    lay->addWidget(info);
+    auto* form = new QFormLayout;
+    auto* method = new QComboBox(&dlg);
+    method->addItems({"Exposure and Gamma", "Clip (keep as shown at exposure 0)"});
+    form->addRow("Method:", method);
+    auto* exp = new QDoubleSpinBox(&dlg);
+    exp->setRange(-20.0, 20.0);
+    exp->setSingleStep(0.1);
+    exp->setDecimals(2);
+    exp->setValue(startExposure);
+    exp->setSuffix(" stops");
+    form->addRow("Exposure:", exp);
+    auto* gam = new QDoubleSpinBox(&dlg);
+    gam->setRange(0.1, 9.99);
+    gam->setSingleStep(0.05);
+    gam->setDecimals(2);
+    gam->setValue(1.0);
+    form->addRow("Gamma:", gam);
+    lay->addLayout(form);
+    QObject::connect(method, &QComboBox::currentIndexChanged, &dlg, [exp, gam](int i) {
+        exp->setEnabled(i == 0);
+        gam->setEnabled(i == 0);
+    });
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    QObject::connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(bb);
+    if (dlg.exec() != QDialog::Accepted)
+        return false;
+    *exposure = method->currentIndex() == 0 ? exp->value() : 0.0;
+    *gamma = method->currentIndex() == 0 ? gam->value() : 1.0;
+    return true;
+}
+
 } // namespace ModeDialogs

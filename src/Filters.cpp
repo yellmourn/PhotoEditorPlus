@@ -1,5 +1,6 @@
 #include "Filters.h"
 #include "FilterUtil.h"
+#include "HighBit.h"
 #include "gpu/GpuCompute.h"
 
 #include "SmartObject.h"
@@ -54,6 +55,8 @@ FImg toF(const QImage& img)
     FImg f;
     f.w = img.width();
     f.h = img.height();
+    if (HighBit::filterSource(img, f.d))
+        return f; // 16/32-bit document: the layer's deep pixels
     f.d.resize(size_t(f.w) * f.h * 4);
     for (int y = 0; y < f.h; ++y) {
         const QRgb* s = reinterpret_cast<const QRgb*>(img.constScanLine(y));
@@ -79,6 +82,7 @@ void fromF(const FImg& f, QImage& img)
             o[x] = qRgba(std::min(to8(s[0]), a), std::min(to8(s[1]), a), std::min(to8(s[2]), a), a);
         }
     }
+    HighBit::filterResult(img, f.d, f.w, f.h);
 }
 
 

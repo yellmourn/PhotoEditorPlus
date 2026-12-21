@@ -1,4 +1,7 @@
 #include "Compositor.h"
+#include "Channels.h"
+
+#include <atomic>
 #include "gpu/GpuCompute.h"
 
 #include <cstring>
@@ -25,6 +28,7 @@ namespace {
 QSize s_docSize; // size of the document being rendered (fill layers span it)
 // Clarity guides: render only the layers below this one (thread_local, so tiles can run in parallel).
 thread_local const Layer* t_stopAt = nullptr;
+std::atomic<float> s_viewExposureA{0.f}; // 32-bit preview exposure (stops), see setViewExposure
 thread_local bool t_hit = false;
 QRect s_renderArea;  // the part of the document being drawn (guides patch just that when they can)
 int s_guideDepth = 0; // > 0 while drawing a guide (nested guides are not rebuilt then)
@@ -321,6 +325,7 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
     const float op = extraOpacity * (useOpacity ? (layer.opacity / 255.f * layer.timeOpacity) : 1.f) * (layer.fillOpacity / 255.f);
     const bool useMask = hasMask(layer);
     const bool hasHi = HighBit::has(layer);
+    const float hiMax = HighBit::isFloatImage(layer.hi) ? 65504.f : 1.f;
     for (int y = area.top(); y <= area.bottom(); ++y) {
         const QRgb* line = reinterpret_cast<const QRgb*>(layer.image.constScanLine(y - layer.offset.y()));
         Px* o = &out[size_t(y - tile.top()) * w];
@@ -333,15 +338,15 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
             if (useMask)
                 alpha *= maskAt(layer, x, y);
             Px& px = o[x - tile.left()];
-            QRgba64 deep;
-            if (hasHi && HighBit::pixel(layer, layer.hi, layer.hiOffset, layer.offset, layer.image.size(),
-                                        x - layer.offset.x(), y - layer.offset.y(), p, &deep) && deep.alpha()) {
-                // 16-bit document: the finer value of this pixel.
-                const float inv16 = 1.f / deep.alpha();
-                px.r = std::min(1.f, deep.red() * inv16);
-                px.g = std::min(1.f, deep.green() * inv16);
-                px.b = std::min(1.f, deep.blue() * inv16);
-                px.a = deep.alpha() / 65535.f * op * (useMask ? maskAt(layer, x, y) : 1.f);
+            float deep[4];
+            if (hasHi && HighBit::pixelF(layer.hi, layer.hiOffset, layer.offset, layer.image.size(),
+                                         x - layer.offset.x(), y - layer.offset.y(), p, deep) && deep[3] > 0.f) {
+                // 16/32-bit document: the finer value of this pixel (32-bit values may go above 1.0).
+                const float invD = 1.f / deep[3];
+                px.r = std::min(hiMax, deep[0] * invD);
+                px.g = std::min(hiMax, deep[1] * invD);
+                px.b = std::min(hiMax, deep[2] * invD);
+                px.a = std::min(1.f, deep[3]) * op * (useMask ? maskAt(layer, x, y) : 1.f);
                 continue;
             }
             const float inv = 1.f / a; // un-premultiply
@@ -635,7 +640,8 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
     }
 }
 
-void renderTile(const Layer& root, QImage& target, const QRect& tile, const Layer* stopAt = nullptr, QPoint off = QPoint())
+void renderTile(const Layer& root, QImage& target, const QRect& tile, const Layer* stopAt = nullptr, QPoint off = QPoint(),
+                float exposure = 0.f)
 {
     const size_t n = size_t(tile.width()) * tile.height();
     Buffer buf(n, Px{0, 0, 0, 0});
@@ -645,6 +651,35 @@ void renderTile(const Layer& root, QImage& target, const QRect& tile, const Laye
     t_stopAt = nullptr;
     t_hit = false;
 
+    if (target.format() == QImage::Format_RGBA32FPx4_Premultiplied) {
+        // 32-bit documents: colours above 1.0 are kept.
+        for (int y = 0; y < tile.height(); ++y) {
+            float* line = reinterpret_cast<float*>(target.scanLine(tile.top() - off.y() + y)) + size_t(tile.left() - off.x()) * 4;
+            const Px* p = &buf[size_t(y) * tile.width()];
+            for (int x = 0; x < tile.width(); ++x, line += 4) {
+                const float a = clamp01(p[x].a);
+                line[0] = std::max(0.f, p[x].r) * a;
+                line[1] = std::max(0.f, p[x].g) * a;
+                line[2] = std::max(0.f, p[x].b) * a;
+                line[3] = a;
+            }
+        }
+        return;
+    }
+    if (exposure != 0.f && target.format() == QImage::Format_ARGB32_Premultiplied) {
+        // 32-bit preview exposure (View only).
+        const float mul = std::pow(2.f, exposure);
+        for (int y = 0; y < tile.height(); ++y) {
+            QRgb* line = reinterpret_cast<QRgb*>(target.scanLine(tile.top() - off.y() + y)) + tile.left() - off.x();
+            const Px* p = &buf[size_t(y) * tile.width()];
+            for (int x = 0; x < tile.width(); ++x) {
+                const float a = clamp01(p[x].a);
+                line[x] = qRgba(int(clamp01(p[x].r * mul) * a * 255.f + 0.5f), int(clamp01(p[x].g * mul) * a * 255.f + 0.5f),
+                                int(clamp01(p[x].b * mul) * a * 255.f + 0.5f), int(a * 255.f + 0.5f));
+            }
+        }
+        return;
+    }
     if (target.format() == QImage::Format_RGBA64_Premultiplied) {
         for (int y = 0; y < tile.height(); ++y) {
             QRgba64* line = reinterpret_cast<QRgba64*>(target.scanLine(tile.top() - off.y() + y)) + tile.left() - off.x();
@@ -663,8 +698,8 @@ void renderTile(const Layer& root, QImage& target, const QRect& tile, const Laye
         for (int x = 0; x < tile.width(); ++x) {
             const float a = clamp01(p[x].a);
             const int ai = int(a * 255.f + 0.5f);
-            line[x] = qRgba(int(p[x].r * a * 255.f + 0.5f), int(p[x].g * a * 255.f + 0.5f),
-                            int(p[x].b * a * 255.f + 0.5f), ai);
+            line[x] = qRgba(int(clamp01(p[x].r) * a * 255.f + 0.5f), int(clamp01(p[x].g) * a * 255.f + 0.5f),
+                            int(clamp01(p[x].b) * a * 255.f + 0.5f), ai);
         }
     }
 }
@@ -929,12 +964,19 @@ void renderBelow(const Layer& root, const Layer& stop, QImage& target)
 
 namespace Compositor {
 
+void renderImpl(const Layer& root, QImage& target, const QRect& rect, float exposure);
+
 float blendSeparable(BlendMode m, float base, float src)
 {
     return blendChannel(m, base, src);
 }
 
 void render(const Layer& root, QImage& target, const QRect& rect)
+{
+    renderImpl(root, target, rect, 0.f);
+}
+
+void renderImpl(const Layer& root, QImage& target, const QRect& rect, float exposure)
 {
     const QRect area = rect.intersected(target.rect());
     if (area.isEmpty())
@@ -946,7 +988,7 @@ void render(const Layer& root, QImage& target, const QRect& rect)
         quint64 h = 0, hs = 0;
         prepareGuides(root, root, h, hs);
     }
-    if (renderOnGpu(root, target, area))
+    if (exposure == 0.f && renderOnGpu(root, target, area))
         return;
     // Tile size follows Preferences > Performance > Cache Tile Size.
     const int kb = Preferences::get().cacheTileKB;
@@ -958,11 +1000,42 @@ void render(const Layer& root, QImage& target, const QRect& rect)
         for (int x = x0; x <= area.right(); x += kTile)
             tiles.push_back(QRect(x, y, kTile, kTile).intersected(area));
     if (Preferences::get().multithreadedCompositing) {
-        QtConcurrent::blockingMap(tiles, [&](const QRect& t) { renderTile(root, target, t); });
+        QtConcurrent::blockingMap(tiles, [&](const QRect& t) { renderTile(root, target, t, nullptr, QPoint(), exposure); });
     } else {
         for (const QRect& t : tiles)
-            renderTile(root, target, t);
+            renderTile(root, target, t, nullptr, QPoint(), exposure);
     }
+}
+
+QImage render32(const Layer& root, const QSize& size)
+{
+    QImage img(size, QImage::Format_RGBA32FPx4_Premultiplied);
+    if (img.isNull())
+        return img;
+    img.fill(Qt::transparent);
+    render(root, img, img.rect());
+    return img;
+}
+
+QImage renderDeep(const Layer& root, const QSize& size, int bits)
+{
+    return bits == 32 ? render32(root, size) : render16(root, size);
+}
+
+void setViewExposure(float stops)
+{
+    s_viewExposureA = stops;
+}
+
+float viewExposure()
+{
+    return s_viewExposureA;
+}
+
+void renderView(const Layer& root, QImage& target, const QRect& rect)
+{
+    const bool deep32 = root.colorSetup && root.colorSetup->depth == 32;
+    renderImpl(root, target, rect, deep32 ? s_viewExposureA.load() : 0.f);
 }
 
 QImage render16(const Layer& root, const QSize& size)

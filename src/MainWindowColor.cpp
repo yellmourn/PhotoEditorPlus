@@ -5,6 +5,7 @@
 
 #include "CanvasView.h"
 #include "Channels.h"
+#include "Compositor.h"
 #include "Document.h"
 #include "Layer.h"
 #include "Adjustments.h"
@@ -82,28 +83,31 @@ void MainWindow::createModeMenu(QMenu* mode)
         a->setCheckable(true);
         a->setChecked(bits == 8);
         a->setData(bits);
-        if (bits == 32) {
-            a->setEnabled(false);
-            a->setToolTip("32-bit (HDR) files open converted to 16 bits.");
-        } else {
-            a->setToolTip(bits == 16 ? "Smoother gradients and adjustments without banding; files save at 16 bits."
-                                     : "Standard 8 bits per channel.");
-            connect(a, &QAction::triggered, this, [this, bits] {
-                CanvasView* v = currentView();
-                if (!v)
-                    return;
-                v->finishTool();
-                Document* d = v->document();
-                if (Channels::setup(d).depth == bits) {
-                    updateColorActions();
-                    return;
-                }
-                HighBit::convert(d, bits);
-                d->commit(QString("%1 Bits/Channel").arg(bits));
+        a->setToolTip(bits == 32 ? "High dynamic range: colours brighter than white are kept (OpenEXR, Radiance HDR, 32-bit TIFF/PSD)."
+                      : bits == 16 ? "Smoother gradients and adjustments without banding; files save at 16 bits."
+                                   : "Standard 8 bits per channel.");
+        connect(a, &QAction::triggered, this, [this, bits] {
+            CanvasView* v = currentView();
+            if (!v)
+                return;
+            v->finishTool();
+            Document* d = v->document();
+            const int from = Channels::setup(d).depth;
+            if (from == bits) {
                 updateColorActions();
-            });
-            m_docActions << a;
-        }
+                return;
+            }
+            double exposure = 0.0, gamma = 1.0;
+            if (from == 32 && !ModeDialogs::hdrDown(this, bits, Compositor::viewExposure(), &exposure, &gamma)) {
+                updateColorActions();
+                return;
+            }
+            HighBit::convert(d, bits, exposure, gamma);
+            d->commit(QString("%1 Bits/Channel").arg(bits));
+            updateColorActions();
+            updateStatusInfo();
+        });
+        m_docActions << a;
         m_bitsActions << a;
     }
     mode->setToolTipsVisible(true);
@@ -155,7 +159,7 @@ void MainWindow::updateColorActions()
         m_colorTableAction->setEnabled(v && m == ColorMode::Indexed);
     const int depth = v ? Channels::setup(v->document()).depth : 8;
     for (QAction* a : m_bitsActions)
-        a->setChecked(a->data().toInt() == (depth == 32 ? 16 : depth));
+        a->setChecked(a->data().toInt() == depth);
     if (m_proofAction)
         m_proofAction->setChecked(v && v->proofColors());
     if (m_gamutAction)
