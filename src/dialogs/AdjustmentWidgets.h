@@ -16,6 +16,132 @@
 
 // ------------------------------------------------------------------ histogram
 
+// Hue/Saturation: the colours before and after the change, and the range of hues it works on. The inner
+// marks hold the hues that change fully; the change fades out towards the outer marks.
+class HueRangeBar : public QWidget
+{
+public:
+    explicit HueRangeBar(QWidget* parent) : QWidget(parent)
+    {
+        setMinimumWidth(200);
+        setFixedHeight(46);
+        setMouseTracking(true);
+        setToolTip("Drag the inner marks to choose which hues change, the outer marks to choose where the change fades out, "
+                   "or the bar between them to move the whole range");
+    }
+    // Four hues (outer, inner, inner, outer); an empty list = all colours.
+    void setRange(const std::vector<double>& r, bool recentre)
+    {
+        if (recentre && r.size() == 4)
+            m_start = std::fmod(r[1] + span(r[1], r[2]) / 2 + 180.0, 360.0);
+        m_range = r;
+        update();
+    }
+    std::function<QRgb(double hue)> shown;                    // a hue after the change
+    std::function<void(const std::vector<double>&)> changed;  // while dragging
+    std::function<void()> finished;
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        const int w = width();
+        for (int x = 0; x < w; ++x) {
+            const double h = std::fmod(m_start + x * 360.0 / w, 360.0);
+            p.setPen(QColor::fromHsvF(std::clamp(h / 360.0, 0.0, 0.9999), 1, 1));
+            p.drawLine(x, 0, x, 11);
+            if (shown)
+                p.setPen(QColor(shown(h)));
+            p.drawLine(x, 34, x, 45);
+        }
+        if (m_range.size() != 4)
+            return;
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto pos = positions();
+        p.fillRect(QRectF(QPointF(pos[0], 21), QPointF(pos[3], 25)), QColor(0x70, 0x70, 0x70));
+        p.fillRect(QRectF(QPointF(pos[1], 21), QPointF(pos[2], 25)), QColor(0xd8, 0xd8, 0xd8));
+        p.setPen(QPen(QColor(0x14, 0x14, 0x14), 1));
+        p.setBrush(QColor(0xf0, 0xf0, 0xf0));
+        for (int i : {0, 3})
+            p.drawPolygon(QPolygonF({QPointF(pos[size_t(i)] - 4, 31), QPointF(pos[size_t(i)] + 4, 31), QPointF(pos[size_t(i)], 15)}));
+        for (int i : {1, 2})
+            p.drawRect(QRectF(pos[size_t(i)] - 2, 15, 4, 16));
+    }
+    void mousePressEvent(QMouseEvent* e) override
+    {
+        if (m_range.size() != 4 || e->button() != Qt::LeftButton)
+            return;
+        m_drag = hit(e->position());
+        m_pressX = e->position().x();
+        m_pressPos = positions();
+    }
+    void mouseMoveEvent(QMouseEvent* e) override
+    {
+        if (m_drag < 0) {
+            const int h = m_range.size() == 4 ? hit(e->position()) : -1;
+            setCursor(h == 4 ? Qt::OpenHandCursor : h >= 0 ? Qt::SizeHorCursor : Qt::ArrowCursor);
+            return;
+        }
+        std::array<double, 4> q = m_pressPos;
+        const double dx = e->position().x() - m_pressX, w = width();
+        if (m_drag == 4) {
+            for (double& v : q)
+                v += dx;
+        } else {
+            const size_t i = size_t(m_drag);
+            const double lo = i == 0 ? q[3] - w + 1 : q[i - 1], hi = i == 3 ? q[0] + w - 1 : q[i + 1];
+            q[i] = std::clamp(q[i] + dx, lo, hi);
+        }
+        std::vector<double> r;
+        for (double v : q) {
+            const double h = std::fmod(m_start + v * 360.0 / w + 720.0, 360.0);
+            r.push_back(std::fmod(std::round(h), 360.0));
+        }
+        m_range = r;
+        update();
+        if (changed)
+            changed(r);
+    }
+    void mouseReleaseEvent(QMouseEvent*) override
+    {
+        if (m_drag >= 0 && finished)
+            finished();
+        m_drag = -1;
+    }
+
+private:
+    static double span(double a, double b) { return std::fmod(b - a + 360.0, 360.0); }
+    std::array<double, 4> positions() const
+    {
+        // The two inner marks sit around the middle; the outer ones go out from there.
+        std::array<double, 4> p{};
+        const double k = width() / 360.0;
+        p[1] = span(m_start, m_range[1]) * k;
+        p[0] = p[1] - span(m_range[0], m_range[1]) * k;
+        p[2] = p[1] + span(m_range[1], m_range[2]) * k;
+        p[3] = p[2] + span(m_range[2], m_range[3]) * k;
+        return p;
+    }
+    int hit(const QPointF& at) const
+    {
+        const auto pos = positions();
+        int best = -1;
+        double d = 7;
+        for (int i : {1, 2, 0, 3})
+            if (std::abs(at.x() - pos[size_t(i)]) < d) {
+                d = std::abs(at.x() - pos[size_t(i)]);
+                best = i;
+            }
+        if (best < 0 && at.x() > pos[0] && at.x() < pos[3])
+            best = 4;
+        return best;
+    }
+    std::vector<double> m_range;
+    std::array<double, 4> m_pressPos{};
+    double m_start = 180, m_pressX = 0;
+    int m_drag = -1;
+};
+
 class HistogramWidget : public QWidget
 {
 public:

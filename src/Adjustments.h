@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -80,6 +81,9 @@ public:
     float grainSize() const { return float(m_a[1]); }
     float grainRoughness() const { return float(m_a[2]); }
     unsigned grainSeed() const { return unsigned(m_a[3]); }
+    // Color Lookup: the table in use (n*n*n RGB entries, red fastest).
+    const std::vector<float>& lookupTable() const { return m_lut3; }
+    int lookupSize() const { return m_lut3Size; }
 
     // Nested adjustments ("stack" in the settings): applied in order after this one.
     static bool canNest(AdjKind k);
@@ -94,11 +98,21 @@ private:
     bool m_useLut = false;
     // cached numbers
     double m_a[48] = {};
+    // Hue/Saturation: hue, saturation, lightness and the four falloff angles of each colour range.
+    std::array<std::array<float, 7>, 6> m_hue{};
+    bool m_hueRanges = false;
     QColor m_c1, m_c2;
     std::vector<QRgb> m_gradient; // 256 entries
     std::vector<float> m_lut3;    // Color Lookup: n*n*n RGB entries, red fastest
     int m_lut3Size = 0;
 };
+
+// Hue/Saturation colour ranges ("reds", "yellows", ...): settings are [hue, saturation, lightness, a, b, c, d],
+// full effect between angles b and c, fading out towards a and d.
+const QStringList& hueRangeKeys();
+QJsonArray hueRangeDefault(int index);
+// How strongly a colour range acts on a hue (degrees), 0..1.
+float hueRangeWeight(float hue, float a, float b, float c, float d);
 
 // Color Lookup: built-in looks and 3D LUT files.
 QStringList lookNames();                       // built-in looks
@@ -117,6 +131,8 @@ QImage layerIcon(AdjKind k, int size);
 
 // PSD adjustment layer blocks.
 bool fromPsd(const QByteArray& key, const QByteArray& data, AdjustmentData& out);
+// The native block has no room for everything in these settings (or the kind has no native block at all).
+bool psdKeepsAll(const AdjustmentData& d);
 QByteArray toPsd(const AdjustmentData& d, QByteArray* key); // empty when the kind has no native block
 
 QJsonObject toJson(const AdjustmentData& d);

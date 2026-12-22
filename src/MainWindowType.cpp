@@ -1,6 +1,7 @@
 // Type (text) commands of the main window: options bar, Character/Paragraph panels and the Type menu.
 #include "MainWindow.h"
 #include "dialogs/FontBrowserDialog.h"
+#include "dialogs/MissingFontsDialog.h"
 #include "DocArea.h"
 
 #include "CanvasView.h"
@@ -292,6 +293,17 @@ void MainWindow::createTypeMenu(QMenuBar* mb)
     }
     dyn->addSeparator();
     dyn->addAction("Update All Dynamic Text", this, [this] { updateDynamicText(); });
+    type->addAction("Replace Missing Fonts…", this, [this] {
+        CanvasView* view = currentView();
+        if (!view)
+            return;
+        if (TextTool* t = editingTextTool())
+            t->commit();
+        if (MissingFontsDialog::missing(view->document()).isEmpty())
+            statusBar()->showMessage("Every font this document uses is installed.", 4000);
+        else if (MissingFontsDialog::ask(view->document(), this))
+            refreshTypeUi();
+    });
     type->addSeparator();
     type->addAction("Rasterize Type Layer", this, &MainWindow::rasterizeType);
     connect(type, &QMenu::aboutToShow, this, [this] { refreshTypeUi(); });

@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+#include "PsdFormat.h"
+#include "dialogs/MissingFontsDialog.h"
 #include "Animation.h"
 #include "CameraRaw.h"
 #include "PanelArea.h"
@@ -73,6 +75,7 @@
 #include "panels/LayersPanel.h"
 #include "panels/NavigatorPanel.h"
 #include "ImageOps.h"
+#include "Resample.h"
 #include "dialogs/AdjustmentDialogs.h"
 #include "dialogs/SizeDialogs.h"
 #include "tools/CropTool.h"
@@ -572,6 +575,7 @@ void MainWindow::createMenus()
     docAction(file->addAction("&Save", QKeySequence::Save, this, [this] { saveDocument(currentView()); }));
     docAction(file->addAction("Save &As…", QKeySequence("Shift+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), false); }));
     docAction(file->addAction("Save a Cop&y…", QKeySequence("Alt+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), true); }));
+    docAction(file->addAction("Re&vert", QKeySequence("F12"), this, [this] { revertDocument(); }));
     file->addSeparator();
     createExportMenu(file);
     file->addSeparator();
@@ -606,6 +610,7 @@ void MainWindow::createMenus()
     }));
     redo->setShortcuts({QKeySequence("Shift+Ctrl+Z")}); // Ctrl+Y is Proof Colors
     m_undoActions = {undo, redo};
+    docAction(edit->addAction("Fa&de…", QKeySequence("Shift+Ctrl+F"), this, [this] { fadeLastStep(); }));
     edit->addSeparator();
     docAction(edit->addAction("Cu&t", QKeySequence::Cut, this, [this] {
         auto* v = currentView();
@@ -727,29 +732,44 @@ void MainWindow::createMenus()
     image->addSeparator();
     createCalcActions(image);
     image->addSeparator();
+    docAction(image->addAction("&Duplicate…", this, [this] { duplicateImage(); }));
     docAction(image->addAction("Image Size…", QKeySequence("Alt+Ctrl+I"), this, [this] {
         auto* v = currentView();
         if (!v) return;
         v->finishTool();
-        QSize size;
-        bool smooth = true;
+        Document* d = v->document();
+        QSize size = d->size();
+        ImageOps::ResizeOptions o;
+        bool resample = true;
         QJsonObject rec;
         if (ActionManager::get().takePlayback(&rec)) {
             size = QSize(rec.value("w").toInt(), rec.value("h").toInt());
-            smooth = rec.value("smooth").toBool(true);
+            // (older recordings only say smooth or not)
+            o.method = rec.contains("method") ? rec.value("method").toInt()
+                                              : rec.value("smooth").toBool(true) ? int(Resample::Automatic) : int(Resample::Nearest);
+            o.noiseReduction = rec.value("noise").toInt();
+            o.scaleStyles = rec.value("styles").toBool(true);
+            o.dpi = rec.value("dpi").toDouble();
+            resample = rec.value("resample").toBool(true);
         } else {
-            ImageSizeDialog dlg(v->document()->size(), this);
+            ImageSizeDialog dlg(d->size(), d->dpi(), d->composite8(), this);
             if (dlg.exec() != QDialog::Accepted)
                 return;
             size = dlg.newSize();
-            smooth = dlg.smooth();
-            ActionManager::get().setPendingParams({{"w", size.width()}, {"h", size.height()}, {"smooth", smooth}});
+            o.method = dlg.method();
+            o.noiseReduction = dlg.noiseReduction();
+            o.scaleStyles = dlg.scaleStyles();
+            o.dpi = dlg.dpi();
+            resample = dlg.resample();
+            ActionManager::get().setPendingParams({{"w", size.width()}, {"h", size.height()}, {"method", o.method}, {"dpi", o.dpi},
+                                                   {"noise", o.noiseReduction}, {"styles", o.scaleStyles}, {"resample", resample}});
         }
-        if (!size.isEmpty() && size != v->document()->size()) {
-            QApplication::setOverrideCursor(Qt::WaitCursor);
-            ImageOps::resizeImage(v->document(), size, smooth);
-            QApplication::restoreOverrideCursor();
-        }
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        if (resample && !size.isEmpty() && size != d->size())
+            ImageOps::resizeImage(d, size, o);
+        else if (o.dpi > 0)
+            ImageOps::changeResolution(d, o.dpi);
+        QApplication::restoreOverrideCursor();
     }));
     m_aiActions << docAction(image->addAction("Upscale…", this, [this] { aiUpscale(); }));
     m_aiActions.last()->setData(QString(AiCatalog::kUpscale));
@@ -850,7 +870,7 @@ void MainWindow::createMenus()
     m_layerActions.duplicate = layerAction(layer, "Duplicate Layer", QKeySequence("Ctrl+J"), [this](Document* d) {
         if (d->hasSelection() && d->activeLayer() && !d->activeLayer()->isGroup && layerViaSelection(d, false))
             return;
-        d->duplicateLayer(d->activeLayer());
+        d->duplicateSelectedLayers();
     });
     m_layerActions.remove = layerAction(layer, "Delete Layer", QKeySequence(),
                                         [](Document* d) { d->deleteSelectedLayers(); });
@@ -866,6 +886,10 @@ void MainWindow::createMenus()
     layer->addSeparator();
     m_layerActions.group = layerAction(layer, "Group Layers", QKeySequence("Ctrl+G"),
                                        [](Document* d) { d->groupSelectedLayers(); });
+    m_layerActions.ungroup = layerAction(layer, "Ungroup Layers", QKeySequence("Shift+Ctrl+G"),
+                                         [](Document* d) { d->ungroupSelected(); });
+    layerAction(layer, "Hide/Show Layers", QKeySequence("Ctrl+,"), [this](Document*) { toggleLayerVisibility(); });
+    layerAction(layer, "Lock/Unlock Layers", QKeySequence("Ctrl+/"), [this](Document*) { toggleLayerLocks(); });
     m_layerActions.clip = layerAction(layer, "Create/Release Clipping Mask", QKeySequence("Alt+Ctrl+G"), [](Document* d) {
         if (Layer* l = d->activeLayer())
             d->setLayerClipped(l, !l->clipped);
@@ -891,8 +915,11 @@ void MainWindow::createMenus()
                 dist->addSeparator();
         }
     }
-    layerAction(arrange, "Bring Forward", QKeySequence("Ctrl+]"), [](Document* d) { d->raiseLayer(d->activeLayer()); });
-    layerAction(arrange, "Send Backward", QKeySequence("Ctrl+["), [](Document* d) { d->lowerLayer(d->activeLayer()); });
+    using Arrange = Document::Arrange;
+    layerAction(arrange, "Bring to Front", QKeySequence("Shift+Ctrl+]"), [](Document* d) { d->arrangeSelected(Arrange::Front); });
+    layerAction(arrange, "Bring Forward", QKeySequence("Ctrl+]"), [](Document* d) { d->arrangeSelected(Arrange::Forward); });
+    layerAction(arrange, "Send Backward", QKeySequence("Ctrl+["), [](Document* d) { d->arrangeSelected(Arrange::Backward); });
+    layerAction(arrange, "Send to Back", QKeySequence("Shift+Ctrl+["), [](Document* d) { d->arrangeSelected(Arrange::Back); });
     layer->addSeparator();
     m_layerActions.mergeDown = layerAction(layer, "Merge Down", QKeySequence("Ctrl+E"),
                                            [](Document* d) {
@@ -919,6 +946,15 @@ void MainWindow::createMenus()
     docAction(select->addAction("Deselect", QKeySequence("Ctrl+D"), this, [this] { if (auto* v = currentView()) v->document()->deselect(); }));
     docAction(select->addAction("Reselect", QKeySequence("Shift+Ctrl+D"), this, [this] { if (auto* v = currentView()) v->document()->reselect(); }));
     docAction(select->addAction("Inverse", QKeySequence("Shift+Ctrl+I"), this, [this] { if (auto* v = currentView()) v->document()->invertSelection(); }));
+    select->addSeparator();
+    docAction(select->addAction("All Layers", QKeySequence("Alt+Ctrl+A"), this, [this] { selectAllLayers(); }));
+    docAction(select->addAction("Find Layers", QKeySequence("Alt+Shift+Ctrl+F"), this, [this] { findLayers(false); }));
+    m_isolateAction = docAction(select->addAction("Isolate Layers", this, [this] {
+        findLayers(true);
+        m_isolateAction->setChecked(m_layers->isolating());
+    }));
+    m_isolateAction->setCheckable(true);
+    m_isolateAction->setToolTip("Show only the selected layers in the Layers panel");
     select->addSeparator();
     m_aiActions << docAction(select->addAction("Subject", this, [this] {
         if (auto* v = currentView()) {
@@ -1282,6 +1318,8 @@ bool MainWindow::openFile(const QString& path)
     if (!doc->loadWarnings().isEmpty())
         QMessageBox::information(this, "Open", QString("\"%1\" opened with some notes:\n\n• %2")
                                      .arg(doc->displayName(), doc->loadWarnings().join("\n• ")));
+    if (m_quietOpen == 0 && !ActionManager::get().playing())
+        MissingFontsDialog::ask(doc, this);
     return true;
 }
 
@@ -1300,6 +1338,9 @@ CanvasView* MainWindow::createView(Document* doc)
     if (!doc->parent() || !qobject_cast<CanvasView*>(doc->parent()))
         doc->setParent(view);
     view->setTool(m_toolBox->currentTool());
+    connect(view->document(), &Document::notice, this, [this](const QString& m) { statusBar()->showMessage(m, 6000); });
+    connect(view->document(), &Document::layerSelectionChanged, this, &MainWindow::updateLayerActions);
+    connect(view->document(), &Document::maskEditingChanged, this, &MainWindow::updateLayerActions);
     connect(view, &CanvasView::statusMessage, this, [this](const QString& m) { statusBar()->showMessage(m, 4000); });
     connect(view, &CanvasView::transformChanged, this, [this, view] {
         if (view != currentView())
@@ -1436,6 +1477,31 @@ CanvasView* MainWindow::createView(Document* doc)
     return view;
 }
 
+// Before saving over a Photoshop file that holds something we can't put back.
+// 0 = go ahead, 1 = save under another name, 2 = don't save. Asked once for the same losses.
+int MainWindow::askAboutLosses(Document* doc)
+{
+    const QStringList lost = Psd::lostOnSave(*doc);
+    if (lost.isEmpty() || ActionManager::get().playing() || doc->property("pepLossesAccepted").toStringList() == lost)
+        return 0;
+    QMessageBox box(QMessageBox::Warning, "Save",
+                    QString("Saving over \"%1\" would lose something from the original file:\n\n• %2\n\n"
+                            "Save under another name to keep the original as it is.")
+                        .arg(doc->displayName(), QStringList(lost.mid(0, 12)).join("\n• ") + (lost.size() > 12 ? "\n• …" : "")),
+                    QMessageBox::NoButton, this);
+    QPushButton* as = box.addButton("Save As…", QMessageBox::AcceptRole);
+    QPushButton* anyway = box.addButton("Save Anyway", QMessageBox::DestructiveRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(as);
+    box.exec();
+    if (box.clickedButton() == as)
+        return 1;
+    if (box.clickedButton() != anyway)
+        return 2;
+    doc->setProperty("pepLossesAccepted", lost);
+    return 0;
+}
+
 bool MainWindow::saveDocument(CanvasView* view)
 {
     if (!view)
@@ -1448,6 +1514,13 @@ bool MainWindow::saveDocument(CanvasView* view)
     // Saving layers over a flat file would lose them: ask where to save instead.
     if (!writable || (!FileFormats::keepsLayers(suffix) && doc->layerCount() > 1))
         return saveDocumentAs(view, false);
+    if (doc->isPsd()) {
+        const int answer = askAboutLosses(doc);
+        if (answer == 1)
+            return saveDocumentAs(view, false);
+        if (answer == 2)
+            return false;
+    }
     int quality = 92;
     if (suffix == "jpg" || suffix == "jpeg")
         quality = QSettings().value("jpegQuality", 92).toInt();
@@ -1918,6 +1991,7 @@ void MainWindow::updateActions()
     const bool hasDoc = currentView() != nullptr;
     for (QAction* a : m_docActions)
         a->setEnabled(hasDoc);
+    m_pixelsLocked = false; // (looked at again below)
     if (m_quickMaskAction)
         m_quickMaskAction->setChecked(hasDoc && currentView()->document()->quickMask());
     updateLayerActions();
@@ -1949,9 +2023,30 @@ void MainWindow::updateLayerActions()
     const bool hasBelow = hasLayer && l->indexInParent() > 0 && !l->parent->children[size_t(l->indexInParent() - 1)]->isGroup;
     m_layerActions.duplicate->setEnabled(hasLayer);
     m_layerActions.remove->setEnabled(hasLayer && d->layerCount() > 1);
-    m_layerActions.group->setEnabled(hasLayer && !l->isBackground);
+    const auto selected = d->selectedLayers();
+    m_layerActions.group->setEnabled(hasLayer && (!l->isBackground || selected.size() > 1));
+    m_layerActions.ungroup->setEnabled(std::any_of(selected.begin(), selected.end(), [](const Layer* x) { return x->isGroup; }));
     m_layerActions.clip->setEnabled(hasLayer && !l->isBackground && l->indexInParent() > 0);
-    m_layerActions.mergeDown->setEnabled(hasBelow);
+    m_layerActions.mergeDown->setEnabled(hasBelow || selected.size() > 1);
+    // Commands that change pixels rest while the layer's pixels are locked (its mask can still be edited).
+    if (m_pixelActions.isEmpty()) {
+        QStringList ids = {"Edit/Cut", "Edit/Fill", "Edit/Content-Aware Fill", "Edit/Clear", "Edit/Remove Selected Area",
+                           "Edit/Fill with Foreground Color", "Edit/Fill with Background Color", "Edit/Stroke",
+                           "Edit/Remove Wires and Power Lines", "Edit/Content-Aware Scale", "Edit/Puppet Warp", "Edit/Cage Warp",
+                           "Edit/Perspective Warp", "Image/Apply Image", "Image/Auto Tone", "Image/Auto Contrast", "Image/Auto Color",
+                           "Layer/New/Layer via Cut", "Layer/Matting/Color Decontaminate", "Layer/Matting/Defringe",
+                           "Layer/Matting/Remove Black Matte", "Layer/Matting/Remove White Matte", "Layer/Layer Mask/Apply"};
+        for (const QString& id : ids)
+            if (QAction* a = Shortcuts::findCommand(id); a && !m_aiActions.contains(a))
+                m_pixelActions << a;
+        m_pixelActions << Shortcuts::commandsUnder("Image/Adjustments/") << Shortcuts::commandsUnder("Filter/");
+    }
+    const bool locked = hasLayer && (l->isLocked(Layer::LockAll) || (l->isLocked(Layer::LockPixels) && !d->maskEditing()));
+    if (locked != m_pixelsLocked) {
+        for (QAction* a : m_pixelActions)
+            a->setEnabled(!locked && (a != m_lastFilterAction || !m_lastFilterId.isEmpty()));
+        m_pixelsLocked = locked;
+    }
 }
 
 void MainWindow::addRecentFile(const QString& path)

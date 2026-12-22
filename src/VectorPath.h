@@ -51,15 +51,24 @@ struct VectorMask {
     VectorPath path;
     bool invert = false;
     bool enabled = true;
+    uchar density = 255; // Properties panel: 255 = full effect, 0 = none
+    double feather = 0;  // blur in pixels
     QImage raster;      // Format_Grayscale8 coverage of the path over `rect` (document coordinates)
     QRect rect;
-    static std::shared_ptr<const VectorMask> make(const VectorPath& path, bool invert, bool enabled = true);
+    static std::shared_ptr<const VectorMask> make(const VectorPath& path, bool invert, bool enabled = true,
+                                                 uchar density = 255, double feather = 0);
+    // The same mask settings around another path.
+    static std::shared_ptr<const VectorMask> withPath(const VectorMask& old, const VectorPath& path)
+    {
+        return make(path, old.invert, old.enabled, old.density, old.feather);
+    }
     float at(int x, int y) const
     {
         float v = 0.f;
         if (rect.contains(x, y))
             v = raster.constScanLine(y - rect.top())[x - rect.left()] / 255.f;
-        return invert ? 1.f - v : v;
+        v = invert ? 1.f - v : v;
+        return density == 255 ? v : 1.f - (1.f - v) * density / 255.f;
     }
 };
 

@@ -18,6 +18,7 @@
 #include "Compositor.h"
 #include "Adjustments.h"
 #include "RawMath.h"
+#include "PhotoInfo.h"
 #include "PsdFormat.h"
 
 #include <algorithm>
@@ -175,6 +176,12 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
         }
         if (ColorProfiles::spaceOf(grayIcc) == ColorProfiles::Space::Gray)
             Channels::applyGrayOpen(doc, grayIcc); // the file's gray profile: show its greys
+        if (auto info = PhotoInfo::read(path); !info.empty()) {
+            auto keep = std::make_shared<PsdKeep>();
+            keep->resources = std::move(info);
+            keep->docSize = doc->size();
+            doc->m_root->psdKeep = keep;
+        }
     }
     if (doc)
         doc->m_filePath = QFileInfo(path).absoluteFilePath();
@@ -293,6 +300,12 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
             if (QFile* f = qobject_cast<QFile*>(writer.device()))
                 f->close();
             ColorProfiles::embedInFile(writer.fileName().isEmpty() ? path : writer.fileName(), icc);
+        }
+        if (ok && m_root->psdKeep && !m_root->psdKeep->resources.empty()) {
+            // Author, copyright and camera details of the original file.
+            if (QFile* f = qobject_cast<QFile*>(writer.device()))
+                f->close();
+            PhotoInfo::embed(path, m_root->psdKeep->resources);
         }
     }
 
@@ -428,7 +441,12 @@ int Document::editingAlpha() const
 
 void Document::refresh(const QRect& rect)
 {
-    const QRect r = rect.isNull() ? m_composite.rect() : rect.intersected(m_composite.rect());
+    QRect want = rect;
+    if (!rect.isNull() && m_active && m_active->mask.feather > 0 && !m_active->mask.image.isNull()) {
+        const int reach = int(m_active->mask.feather * 3) + 4; // a feathered mask spreads what is painted on it
+        want.adjust(-reach, -reach, reach, reach);
+    }
+    const QRect r = rect.isNull() ? m_composite.rect() : want.intersected(m_composite.rect());
     if (r.isEmpty())
         return;
     // Clear the area first, then render the layers into it.
@@ -639,6 +657,18 @@ void Document::revertToCurrentState()
 {
     if (m_historyIndex >= 0 && m_historyIndex < int(m_history.size()))
         restoreState(m_history[size_t(m_historyIndex)]);
+}
+
+void Document::replaceWith(const Document* other, const QString& historyName)
+{
+    if (!other)
+        return;
+    restoreState(other->currentState());
+    m_meta = other->m_meta;
+    setGuides(other->m_guides);
+    pushHistory(historyName);
+    setModified(false);
+    emit annotationsChanged();
 }
 
 Layer* Document::addGroup(const QString& name)
@@ -1435,9 +1465,230 @@ std::vector<Layer*> topLevelOnly(const std::vector<Layer*>& in)
 }
 } // namespace
 
+std::vector<Layer*> Document::selectedTopLayers() const { return topLevelOnly(selectedLayers()); }
+
+void Document::duplicateSelectedLayers()
+{
+    const std::vector<Layer*> sel = selectedTopLayers();
+    if (sel.size() <= 1) {
+        duplicateLayer(m_active);
+        return;
+    }
+    // The copies go together, just above the top-most selected layer.
+    Layer* top = sel.back();
+    Layer* parent = top->parent;
+    int at = top->indexInParent() + 1;
+    std::vector<quint64> ids;
+    for (Layer* l : sel) {
+        LayerPtr copy = l->clone();
+        copy->name = l->name + " copy";
+        copy->isBackground = false;
+        parent->addChild(copy, at++);
+        ids.push_back(copy->id());
+        m_active = copy.get();
+    }
+    m_extraSelected = ids;
+    m_extraFor = m_active->id();
+    structureChanged("Duplicate Layers");
+    emit activeLayerChanged(m_active);
+    emit layerSelectionChanged();
+}
+
+void Document::setSelectedBlendMode(BlendMode mode)
+{
+    bool changed = false, locked = false;
+    for (Layer* l : selectedLayers()) {
+        if (l->blend == mode || (mode == BlendMode::PassThrough && !l->isGroup) || (l->isBackground && selectedLayers().size() > 1))
+            continue;
+        if (l->isLocked(Layer::LockAll)) {
+            locked = true;
+            continue;
+        }
+        l->blend = mode;
+        if (l->isBackground)
+            l->isBackground = false;
+        changed = true;
+    }
+    if (locked)
+        emit notice("A locked layer keeps its blend mode. Unlock it with the lock buttons in the Layers panel.");
+    if (changed)
+        structureChanged("Blend Mode");
+}
+
+void Document::previewSelectedOpacity(int value, bool fill)
+{
+    const auto sel = selectedLayers();
+    bool locked = false;
+    for (Layer* l : sel) {
+        if (l->isBackground && sel.size() > 1)
+            continue; // the Background stays opaque
+        if (l->isLocked(Layer::LockAll)) {
+            locked = true;
+            continue;
+        }
+        if (fill && l->isGroup)
+            continue;
+        (fill ? l->fillOpacity : l->opacity) = std::clamp(value, 0, 255);
+        if (l->isBackground && value < 255)
+            l->isBackground = false;
+    }
+    if (locked)
+        emit notice("A locked layer keeps its opacity. Unlock it with the lock buttons in the Layers panel.");
+    refresh();
+}
+
+bool Document::moveLayers(const std::vector<Layer*>& layers, Layer* newParent, int index)
+{
+    if (!newParent || !newParent->isGroup)
+        return false;
+    std::vector<Layer*> move = topLevelOnly(layers);
+    move.erase(std::remove_if(move.begin(), move.end(), [&](Layer* l) {
+        return !l || !l->parent || l == newParent || l->isAncestorOf(newParent);
+    }), move.end());
+    if (move.empty())
+        return false;
+    if (move.size() == 1)
+        return moveLayer(move.front(), newParent, index);
+    std::vector<LayerPtr> taken;
+    for (Layer* l : move) {
+        if (l->parent == newParent && l->indexInParent() < index)
+            --index;
+        taken.push_back(l->parent->takeChild(l));
+    }
+    index = std::clamp(index, 0, int(newParent->children.size()));
+    for (size_t i = 0; i < taken.size(); ++i) {
+        newParent->addChild(taken[i], index + int(i));
+        if (taken[i]->isBackground && (newParent != m_root.get() || index + int(i) != 0))
+            taken[i]->isBackground = false;
+    }
+    structureChanged("Move Layers");
+    return true;
+}
+
+void Document::arrangeSelected(Arrange how)
+{
+    std::vector<Layer*> sel = selectedTopLayers();
+    sel.erase(std::remove_if(sel.begin(), sel.end(), [](Layer* l) { return l->isBackground || !l->parent; }), sel.end());
+    if (sel.empty()) {
+        emit notice("The Background layer always stays at the bottom. Double-click it to make it a normal layer.");
+        return;
+    }
+    // Each layer moves inside its own group and the selected ones keep their order.
+    const bool up = how == Arrange::Forward || how == Arrange::Front;
+    std::vector<Layer*> order = sel;
+    if (how == Arrange::Forward || how == Arrange::Back)
+        std::reverse(order.begin(), order.end());
+    bool changed = false;
+    for (Layer* l : order) {
+        Layer* p = l->parent;
+        const int count = int(p->children.size());
+        const int from = l->indexInParent();
+        const int floor = p->children.front()->isBackground ? 1 : 0;
+        int to = from;
+        switch (how) {
+        case Arrange::Forward: to = from + 1; break;
+        case Arrange::Backward: to = from - 1; break;
+        case Arrange::Front: to = count - 1; break;
+        case Arrange::Back: to = floor; break;
+        }
+        to = std::clamp(to, floor, count - 1);
+        if (to == from)
+            continue;
+        // Selected neighbours that can't move any further don't swap places.
+        if ((how == Arrange::Forward || how == Arrange::Backward) &&
+            std::find(sel.begin(), sel.end(), p->children[size_t(to)].get()) != sel.end())
+            continue;
+        LayerPtr taken = p->takeChild(l);
+        p->addChild(taken, to);
+        changed = true;
+    }
+    if (!changed)
+        return;
+    structureChanged(how == Arrange::Forward ? "Bring Forward" : how == Arrange::Backward ? "Send Backward"
+                                             : up ? "Bring to Front" : "Send to Back");
+}
+
+void Document::ungroupSelected()
+{
+    std::vector<Layer*> groups;
+    for (Layer* l : selectedTopLayers())
+        if (l->isGroup && l->parent)
+            groups.push_back(l);
+    if (groups.empty()) {
+        emit notice("Select a group to ungroup it.");
+        return;
+    }
+    for (Layer* g : groups)
+        if (g->isLocked(Layer::LockAll)) {
+            emit notice(QString("\"%1\" is locked. Unlock it with the lock buttons in the Layers panel to ungroup it.").arg(g->name));
+            return;
+        }
+    std::vector<quint64> ids;
+    Layer* active = nullptr;
+    for (Layer* g : groups) {
+        Layer* p = g->parent;
+        int at = g->indexInParent();
+        LayerPtr keep = p->takeChild(g);
+        const std::vector<LayerPtr> inside = keep->children;
+        for (const LayerPtr& c : inside) {
+            keep->takeChild(c.get());
+            if (!keep->visible)
+                c->visible = false; // stays hidden, like the group was
+            p->addChild(c, at++);
+            ids.push_back(c->id());
+            active = c.get();
+        }
+    }
+    if (!active)
+        active = m_root->children.empty() ? nullptr : m_root->children.back().get();
+    m_active = active;
+    m_extraSelected = ids;
+    m_extraFor = active ? active->id() : 0;
+    structureChanged("Ungroup Layers");
+    emit activeLayerChanged(m_active);
+    emit layerSelectionChanged();
+}
+
+void Document::setSelectedVisible(bool visible)
+{
+    bool changed = false;
+    for (Layer* l : selectedLayers())
+        if (l->visible != visible) {
+            l->visible = visible;
+            changed = true;
+        }
+    if (changed)
+        structureChanged(visible ? "Show Layers" : "Hide Layers");
+}
+
+void Document::setSelectedLocks(int flags, bool on)
+{
+    bool changed = false, background = false;
+    for (Layer* l : selectedLayers()) {
+        if (l->isBackground) {
+            background = true;
+            continue;
+        }
+        const int now = on ? l->locks | flags : l->locks & ~flags;
+        if (now != l->locks) {
+            l->locks = now;
+            changed = true;
+        }
+    }
+    if (background && !changed)
+        emit notice("The Background layer has its own lock. Double-click it to make it a normal layer.");
+    if (changed)
+        structureChanged(on ? "Lock Layers" : "Unlock Layers");
+}
+
 void Document::deleteSelectedLayers()
 {
     std::vector<Layer*> sel = topLevelOnly(selectedLayers());
+    for (Layer* l : sel)
+        if (l->isLocked(Layer::LockAll)) {
+            emit notice(QString("\"%1\" is locked. Unlock it with the lock buttons in the Layers panel to delete it.").arg(l->name));
+            return;
+        }
     if (sel.size() <= 1) {
         deleteLayer(m_active);
         return;

@@ -105,7 +105,8 @@ void store(Document* doc, const Target& t, const VectorPath& path, const QString
     } else if (t.kind == 3 && t.layer && t.layer->vmask) {
         // An edited path that isn't empty shows what's inside it (Reveal/Hide All only matter while empty).
         const bool invert = path.isEmpty() ? t.layer->vmask->invert : (t.layer->vmask->path.isEmpty() ? false : t.layer->vmask->invert);
-        t.layer->vmask = VectorMask::make(path, invert, t.layer->vmask->enabled);
+        t.layer->vmask = VectorMask::make(path, invert, t.layer->vmask->enabled, t.layer->vmask->density,
+                                             t.layer->vmask->feather);
         doc->refresh();
     } else if (t.kind == 2) {
         PathList pl = paths(doc);

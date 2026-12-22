@@ -5,6 +5,7 @@
 #include <QWidget>
 
 #include <functional>
+#include <vector>
 
 class Document;
 class Layer;
@@ -42,6 +43,7 @@ private:
     void buildDocument();
     QWidget* section(const QString& name, QVBoxLayout*& content); // collapsible, like the reference app
     void buildMaskSection(Layer* l);
+    void buildMaskSliders(Layer* l, bool vector); // Density and Feather
     void scheduleCommit(const QString& name);
     Layer* currentLayer() const;
 
@@ -51,6 +53,7 @@ private:
     QWidget* m_body = nullptr;
     QVBoxLayout* m_bodyLayout = nullptr;
     quint64 m_layerId = 0;
+    std::vector<std::function<void(const Layer*)>> m_maskLoaders; // put the mask sliders back in step (undo)
     int m_shownKind = -1;          // what the body shows (to avoid rebuilding while editing)
     AdjustmentEditor* m_editor = nullptr;
     QTimer* m_commitTimer = nullptr;

@@ -6,6 +6,7 @@
 #include "Document.h"
 #include "Adjustments.h"
 #include "LayerStyle.h"
+#include "LayerTransform.h"
 #include "QuickThumb.h"
 
 #include <QGuiApplication>
@@ -19,6 +20,7 @@
 #include <QHeaderView>
 #include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
@@ -34,12 +36,48 @@ constexpr int kThumb = 34;
 constexpr int kVisibleRole = Qt::UserRole + 40;
 constexpr int kLabelRole = Qt::UserRole + 48;
 constexpr int kLinkRole = Qt::UserRole + 49;
+constexpr int kLockRole = Qt::UserRole + 50; // 0 none, 1 partly locked, 2 fully locked
 
 QColor labelColor(int label)
 {
     static const QColor colors[8] = {QColor(), QColor(0x8a, 0x3a, 0x3a), QColor(0x8f, 0x5c, 0x2c), QColor(0x8a, 0x80, 0x34),
                                      QColor(0x3f, 0x76, 0x3f), QColor(0x3c, 0x5f, 0x8a), QColor(0x6c, 0x4c, 0x88), QColor(0x60, 0x60, 0x60)};
     return label > 0 && label < 8 ? colors[label] : QColor();
+}
+
+// A small padlock: filled when everything is locked, outlined when only a part is.
+void drawPadlock(QPainter* p, const QPointF& c, const QColor& color, bool filled)
+{
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing);
+    p->setPen(QPen(color, 1.3));
+    p->setBrush(Qt::NoBrush);
+    p->drawArc(QRectF(c.x() - 3, c.y() - 6, 6, 7), 0, 180 * 16);
+    p->drawLine(QPointF(c.x() - 3, c.y() - 2.5), QPointF(c.x() - 3, c.y() - 1));
+    p->drawLine(QPointF(c.x() + 3, c.y() - 2.5), QPointF(c.x() + 3, c.y() - 1));
+    if (filled)
+        p->setBrush(color);
+    p->drawRoundedRect(QRectF(c.x() - 4.5, c.y() - 1, 9, 6.5), 1, 1);
+    p->restore();
+}
+
+// Icons of the lock buttons and the layer-kind filter, drawn here so they match in size.
+QIcon smallIcon(const std::function<void(QPainter&)>& draw)
+{
+    QIcon icon;
+    for (int scale : {1, 2, 3}) {
+        QPixmap pm(16 * scale, 16 * scale);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.scale(scale, scale);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.2));
+        draw(p);
+        p.end();
+        pm.setDevicePixelRatio(scale);
+        icon.addPixmap(pm);
+    }
+    return icon;
 }
 
 // Paints the visibility column: a small eye (white eyeball, dark pupil) when the
@@ -162,7 +200,10 @@ public:
         }
         const bool fx = idx.data(kFxRole).toBool();
         const bool linked = idx.data(kLinkRole).toBool();
-        QRect textRect(textLeft, cell.top(), cell.right() - textLeft - (fx ? 26 : 2) - (linked ? 18 : 0), cell.height());
+        const int lock = idx.data(kLockRole).toInt();
+        QRect textRect(textLeft, cell.top(), cell.right() - textLeft - (fx ? 26 : 2) - (linked ? 18 : 0) - (lock ? 14 : 0), cell.height());
+        if (lock)
+            drawPadlock(p, QPointF(cell.right() - (fx ? 26 : 2) - (linked ? 18 : 0) - 7, cell.center().y() + 1), QColor(0xd0, 0xd0, 0xd0), lock == 2);
         if (linked) {
             // Chain link, left of the fx badge.
             const QPointF c(cell.right() - (fx ? 26 : 2) - 9, cell.center().y());
@@ -262,10 +303,15 @@ LayersPanel::LayersPanel(QWidget* parent)
     m_fill = new ScrubField("Fill:", 0, 100, "%", true, this);
     m_fill->setToolTip("Fill opacity: like Opacity, but layer effects stay fully visible");
 
+    auto* filter = new QHBoxLayout;
+    filter->setSpacing(2);
+    buildFilterRow(filter);
     auto* top = new QHBoxLayout;
     top->addWidget(m_blend, 1);
     top->addWidget(m_opacity);
     auto* second = new QHBoxLayout;
+    second->setSpacing(1);
+    buildLockRow(second);
     second->addStretch();
     second->addWidget(m_fill);
 
@@ -350,6 +396,7 @@ LayersPanel::LayersPanel(QWidget* parent)
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(6, 6, 6, 4);
     lay->setSpacing(4);
+    lay->addLayout(filter);
     lay->addLayout(top);
     lay->addLayout(second);
     lay->addWidget(m_tree, 1);
@@ -358,29 +405,26 @@ LayersPanel::LayersPanel(QWidget* parent)
     connect(m_newLayer, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->addLayer(); });
     connect(m_maskButton, &QToolButton::clicked, this, &LayersPanel::addMaskRequested);
     connect(m_newGroup, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->addGroup(); });
-    connect(m_duplicate, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->duplicateLayer(m_doc->activeLayer()); });
+    connect(m_duplicate, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->duplicateSelectedLayers(); });
     for (QToolButton* b : {m_delete, m_newLayer, m_newGroup, m_maskButton, m_duplicate, m_fx}) {
         b->setAcceptDrops(true);
         b->installEventFilter(this);
     }
-    connect(m_delete, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->deleteLayer(m_doc->activeLayer()); });
+    connect(m_delete, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->deleteSelectedLayers(); });
 
     connect(m_blend, &QComboBox::currentIndexChanged, this, [this] {
         if (m_updating || !m_doc || !m_doc->activeLayer())
             return;
-        m_doc->setLayerBlendMode(m_doc->activeLayer(), BlendMode(m_blend->currentData().toInt()));
+        m_doc->setSelectedBlendMode(BlendMode(m_blend->currentData().toInt()));
+        syncControls();
     });
     // While dragging, show the change live; record one history step when the user lets go.
     auto bindOpacity = [this](ScrubField* f, bool fill, const QString& historyName) {
         connect(f, &ScrubField::valueChanged, this, [this, fill](int v) {
             if (m_updating || !m_doc || !m_doc->activeLayer())
                 return;
-            Layer* l = m_doc->activeLayer();
-            (fill ? l->fillOpacity : l->opacity) = qRound(v * 2.55);
-            if (l->isBackground && v < 100)
-                l->isBackground = false;
             m_pendingOpacity = true;
-            m_doc->refresh();
+            m_doc->previewSelectedOpacity(qRound(v * 2.55), fill);
         });
         connect(f, &ScrubField::editingFinished, this, [this, historyName] {
             if (!m_pendingOpacity || !m_doc)
@@ -410,7 +454,10 @@ LayersPanel::LayersPanel(QWidget* parent)
             m_doc->setActiveLayer(sel.back());
             m_updating = false;
         }
+        m_updating = true;
         m_doc->setSelectedLayers(sel);
+        m_updating = false;
+        syncControls();
     });
     connect(m_tree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
         if (!m_doc)
@@ -536,11 +583,273 @@ LayersPanel::LayersPanel(QWidget* parent)
     m_tree->onMove = [this](Layer* layer, Layer* parent, int index) {
         if (m_doc)
             QMetaObject::invokeMethod(this, [this, layer, parent, index] {
-                if (m_doc) m_doc->moveLayer(layer, parent, index);
+                if (!m_doc)
+                    return;
+                // Dragging one of several selected layers moves them all.
+                if (m_doc->isLayerSelected(layer) && m_doc->selectedLayers().size() > 1)
+                    m_doc->moveLayers(m_doc->selectedLayers(), parent, index);
+                else
+                    m_doc->moveLayer(layer, parent, index);
             }, Qt::QueuedConnection);
     };
 
     setDocument(nullptr);
+}
+
+void LayersPanel::buildLockRow(QHBoxLayout* row)
+{
+    auto* label = new QLabel("Lock:", this);
+    row->addWidget(label);
+    row->addSpacing(2);
+    const QColor c(0xd0, 0xd0, 0xd0);
+    const QIcon icons[4] = {
+        smallIcon([c](QPainter& p) {
+            // Checkerboard: transparent pixels.
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(QRectF(2.5, 2.5, 11, 11));
+            for (int y = 0; y < 3; ++y)
+                for (int x = 0; x < 3; ++x)
+                    if ((x + y) % 2 == 0)
+                        p.fillRect(QRectF(3.2 + x * 3.2, 3.2 + y * 3.2, 3.2, 3.2), c);
+        }),
+        smallIcon([](QPainter& p) { QIcon(":/icons/brush.svg").paint(&p, QRect(1, 1, 14, 14)); }),
+        smallIcon([](QPainter& p) {
+            // Four arrows: position.
+            p.drawLine(QPointF(8, 2), QPointF(8, 14));
+            p.drawLine(QPointF(2, 8), QPointF(14, 8));
+            for (const auto& [x, y, dx, dy] : {std::array<double, 4>{8, 1.8, 0, 1}, {8, 14.2, 0, -1}, {1.8, 8, 1, 0}, {14.2, 8, -1, 0}}) {
+                p.drawLine(QPointF(x, y), QPointF(x + dx * 2 + dy * 2, y + dy * 2 + dx * 2));
+                p.drawLine(QPointF(x, y), QPointF(x + dx * 2 - dy * 2, y + dy * 2 - dx * 2));
+            }
+        }),
+        smallIcon([c](QPainter& p) { drawPadlock(&p, QPointF(8, 9), c, true); }),
+    };
+    const char* tips[4] = {"Lock transparent pixels: painting only recolours what is already there",
+                           "Lock image pixels: painting, filters and adjustments leave the layer alone",
+                           "Lock position: the layer can't be moved or transformed", "Lock all: the layer can't be changed or deleted"};
+    static const int flags[4] = {Layer::LockTransparency, Layer::LockPixels, Layer::LockPosition, Layer::LockAll};
+    for (int i = 0; i < 4; ++i) {
+        auto* b = new QToolButton(this);
+        b->setIcon(icons[i]);
+        b->setIconSize(QSize(16, 16));
+        b->setCheckable(true);
+        b->setAutoRaise(true);
+        b->setToolTip(tips[i]);
+        b->setAccessibleName(QString(tips[i]).section(':', 0, 0));
+        b->setFocusPolicy(Qt::NoFocus);
+        connect(b, &QToolButton::clicked, this, [this, i](bool on) {
+            if (m_doc)
+                m_doc->setSelectedLocks(flags[i], on);
+            syncControls();
+        });
+        row->addWidget(b);
+        m_locks << b;
+    }
+}
+
+void LayersPanel::buildFilterRow(QHBoxLayout* row)
+{
+    m_filterKind = new QComboBox(this);
+    m_filterKind->addItems({"Kind", "Name", "Effect", "Mode", "Attribute", "Color", "Selected"});
+    m_filterKind->setToolTip("Show only some layers in the list");
+    m_filterKind->setFocusPolicy(Qt::NoFocus);
+    m_filterName = new QLineEdit(this);
+    m_filterName->setPlaceholderText("Layer name");
+    m_filterName->setClearButtonEnabled(true);
+    m_filterValue = new QComboBox(this);
+    m_filterValue->setFocusPolicy(Qt::NoFocus);
+    m_filterValue->setMinimumContentsLength(4);
+    m_filterValue->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_filterNote = new QLabel(this);
+    m_filterNote->setStyleSheet("color: #9a9a9a;");
+    row->addWidget(m_filterKind);
+    row->addWidget(m_filterName, 1);
+    row->addWidget(m_filterValue, 1);
+    row->addWidget(m_filterNote, 1);
+    const QColor c(0xd0, 0xd0, 0xd0);
+    const QIcon icons[5] = {
+        smallIcon([](QPainter& p) { QIcon(":/icons/landscape.svg").paint(&p, QRect(1, 1, 14, 14)); }),
+        smallIcon([c](QPainter& p) {
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(QRectF(2.5, 2.5, 11, 11));
+            p.setBrush(c);
+            p.drawPie(QRectF(2.5, 2.5, 11, 11), 270 * 16, 180 * 16);
+        }),
+        smallIcon([](QPainter& p) { QIcon(":/icons/type.svg").paint(&p, QRect(1, 1, 14, 14)); }),
+        smallIcon([](QPainter& p) { QIcon(":/icons/shape-rect.svg").paint(&p, QRect(1, 1, 14, 14)); }),
+        smallIcon([c](QPainter& p) {
+            p.drawRect(QRectF(2.5, 2.5, 11, 11));
+            p.fillRect(QRectF(7.5, 7.5, 6, 6), c);
+        }),
+    };
+    const char* tips[5] = {"Show pixel layers", "Show adjustment and fill layers", "Show type layers", "Show shape layers", "Show smart objects"};
+    for (int i = 0; i < 5; ++i) {
+        auto* b = new QToolButton(this);
+        b->setIcon(icons[i]);
+        b->setIconSize(QSize(16, 16));
+        b->setCheckable(true);
+        b->setAutoRaise(true);
+        b->setToolTip(tips[i]);
+        b->setAccessibleName(tips[i]);
+        b->setFocusPolicy(Qt::NoFocus);
+        connect(b, &QToolButton::clicked, this, [this] {
+            m_filterOn = std::any_of(m_filterTypes.begin(), m_filterTypes.end(), [](QToolButton* t) { return t->isChecked(); });
+            applyFilter();
+        });
+        row->addWidget(b);
+        m_filterTypes << b;
+    }
+    row->addStretch();
+    m_filterSwitch = new QToolButton(this);
+    m_filterSwitch->setCheckable(true);
+    m_filterSwitch->setAutoRaise(true);
+    m_filterSwitch->setFocusPolicy(Qt::NoFocus);
+    m_filterSwitch->setIcon(smallIcon([](QPainter& p) { QIcon(":/icons/search.svg").paint(&p, QRect(1, 1, 14, 14)); }));
+    m_filterSwitch->setToolTip("Turn layer filtering on or off");
+    row->addWidget(m_filterSwitch);
+    connect(m_filterSwitch, &QToolButton::clicked, this, [this](bool on) {
+        m_filterOn = on;
+        applyFilter();
+    });
+    connect(m_filterKind, &QComboBox::currentIndexChanged, this, [this] { filterKindChanged(); });
+    connect(m_filterValue, &QComboBox::activated, this, [this] {
+        m_filterOn = true;
+        applyFilter();
+    });
+    connect(m_filterName, &QLineEdit::textChanged, this, [this](const QString& t) {
+        m_filterOn = !t.trimmed().isEmpty();
+        applyFilter();
+    });
+    filterKindChanged();
+}
+
+void LayersPanel::filterKindChanged()
+{
+    const int kind = m_filterKind->currentIndex();
+    m_filterName->setVisible(kind == Name);
+    m_filterValue->setVisible(kind == Effect || kind == Mode || kind == Attribute || kind == Label);
+    m_filterNote->setVisible(kind == Selected);
+    for (QToolButton* b : m_filterTypes)
+        b->setVisible(kind == Kind);
+    m_filterValue->clear();
+    switch (kind) {
+    case Effect:
+        m_filterValue->addItems({"Any Effect", "Bevel & Emboss", "Stroke", "Inner Shadow", "Inner Glow", "Satin", "Color Overlay",
+                                 "Gradient Overlay", "Pattern Overlay", "Outer Glow", "Drop Shadow"});
+        break;
+    case Mode:
+        for (const auto& m : blendModes())
+            m_filterValue->addItem(m.name, int(m.mode));
+        m_filterValue->setCurrentIndex(m_filterValue->findData(int(BlendMode::Normal)));
+        break;
+    case Attribute:
+        m_filterValue->addItems({"Visible", "Hidden", "Locked", "Empty", "Linked", "Clipped", "Layer Mask", "Vector Mask", "Layer Effects",
+                                 "Blend If", "Clone"});
+        break;
+    case Label:
+        m_filterValue->addItems({"No Color", "Red", "Orange", "Yellow", "Green", "Blue", "Violet", "Gray"});
+        break;
+    default:
+        break;
+    }
+    // Picking what to filter by starts the filter; Kind and Name wait for a choice.
+    m_filterOn = kind >= Effect;
+    if (kind == Kind)
+        m_filterOn = std::any_of(m_filterTypes.begin(), m_filterTypes.end(), [](QToolButton* t) { return t->isChecked(); });
+    if (kind == Name)
+        m_filterOn = !m_filterName->text().trimmed().isEmpty();
+    if (kind == Selected) {
+        m_isolated.clear();
+        if (m_doc)
+            for (const Layer* l : m_doc->selectedLayers())
+                m_isolated.push_back(l->id());
+        m_filterNote->setText(m_isolated.size() == 1 ? QString("1 layer") : QString("%1 layers").arg(m_isolated.size()));
+    }
+    applyFilter();
+}
+
+bool LayersPanel::matchesFilter(const Layer& l) const
+{
+    const int value = m_filterValue->currentIndex();
+    const QString text = m_filterValue->currentText();
+    switch (m_filterKind->currentIndex()) {
+    case Kind: {
+        if (l.isGroup)
+            return false; // groups show when something inside them does
+        const int type = l.isSpecial() ? 1 : l.text ? 2 : l.shape ? 3 : l.smart ? 4 : 0;
+        return m_filterTypes[type]->isChecked();
+    }
+    case Name:
+        return l.name.contains(m_filterName->text().trimmed(), Qt::CaseInsensitive);
+    case Effect: {
+        const QStringList on = l.style ? l.style->activeNames() : QStringList();
+        return value <= 0 ? !on.isEmpty() : on.contains(text);
+    }
+    case Mode:
+        return int(l.blend) == m_filterValue->currentData().toInt();
+    case Attribute:
+        switch (value) {
+        case 0: return l.visible;
+        case 1: return !l.visible;
+        case 2: return l.locks != 0 || l.isBackground;
+        case 3: return l.isGroup ? l.children.empty() : !l.isSpecial() && LayerTransform::contentRect(&l).isEmpty();
+        case 4: return l.linkId != 0;
+        case 5: return l.clipped;
+        case 6: return !l.mask.isNull();
+        case 7: return bool(l.vmask);
+        case 8: return l.style && !l.style->activeNames().isEmpty();
+        case 9: return l.blendIfActive();
+        default: return l.cloneOf != 0;
+        }
+    case Label:
+        return l.colorLabel == value;
+    default:
+        return std::find(m_isolated.begin(), m_isolated.end(), l.id()) != m_isolated.end();
+    }
+}
+
+void LayersPanel::applyFilter()
+{
+    m_filterSwitch->setChecked(m_filterOn);
+    if (!m_tree)
+        return;
+    // A group shows when it matches or when something inside does. Layers inside an isolated group show too.
+    std::function<bool(QTreeWidgetItem*, bool)> walk = [&](QTreeWidgetItem* item, bool insideMatch) {
+        const Layer* l = layerFor(item);
+        const bool self = !m_filterOn || insideMatch || (l && matchesFilter(*l));
+        bool any = self;
+        const bool pass = m_filterOn && self && m_filterKind->currentIndex() == Selected;
+        for (int i = 0; i < item->childCount(); ++i)
+            any = walk(item->child(i), pass) || any;
+        item->setHidden(!any);
+        return any;
+    };
+    for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
+        walk(m_tree->topLevelItem(i), false);
+}
+
+bool LayersPanel::isolating() const { return m_filterOn && m_filterKind->currentIndex() == Selected; }
+
+void LayersPanel::toggleIsolate()
+{
+    if (isolating()) {
+        m_filterKind->setCurrentIndex(Kind);
+        for (QToolButton* b : m_filterTypes)
+            b->setChecked(false);
+        m_filterOn = false;
+        applyFilter();
+    } else if (m_filterKind->currentIndex() == Selected) {
+        filterKindChanged();
+    } else {
+        m_filterKind->setCurrentIndex(Selected);
+    }
+}
+
+void LayersPanel::findLayers()
+{
+    m_filterKind->setCurrentIndex(Name);
+    m_filterName->setFocus();
+    m_filterName->selectAll();
 }
 
 void LayersPanel::setDocument(Document* doc)
@@ -560,6 +869,15 @@ void LayersPanel::setDocument(Document* doc)
                     m_tree->setCurrentItem(*it);
             m_updating = false;
             m_lastActive = m_doc->activeLayer();
+            syncControls();
+        });
+        m_conns << connect(doc, &Document::layerSelectionChanged, this, [this] {
+            if (m_updating)
+                return;
+            m_updating = true;
+            for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
+                (*it)->setSelected(m_doc->isLayerSelected(layerFor(*it)));
+            m_updating = false;
             syncControls();
         });
     }
@@ -800,6 +1118,7 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         item->setData(1, kFxRole, l->style && (l->style->any() || !l->style->activeNames().isEmpty()));
         item->setData(0, kLabelRole, l->colorLabel);
         item->setData(1, kLinkRole, l->linkId != 0);
+        item->setData(1, kLockRole, l->isBackground || (l->locks & Layer::LockAll) ? 2 : l->locks ? 1 : 0);
         Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
         if (l->isGroup)
             flags |= Qt::ItemIsDropEnabled;
@@ -808,6 +1127,15 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         QStringList tip;
         if (l->isBackground)
             tip << "Background layer";
+        if (l->locks & Layer::LockAll) {
+            tip << "Locked";
+        } else if (l->locks) {
+            QStringList what;
+            if (l->locks & Layer::LockTransparency) what << "transparent pixels";
+            if (l->locks & Layer::LockPixels) what << "image pixels";
+            if (l->locks & Layer::LockPosition) what << "position";
+            tip << "Locked: " + what.join(", ");
+        }
         if (l->clipped)
             tip << "Clipped to the layer below";
         if (!l->mask.isNull())
@@ -862,6 +1190,7 @@ void LayersPanel::rebuild()
         for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
             if (m_doc->isLayerSelected(layerFor(*it)))
                 (*it)->setSelected(true);
+    applyFilter();
     m_updating = false;
     Layer* active = m_doc ? m_doc->activeLayer() : nullptr;
     m_tree->doItemsLayout(); // make sure the scroll range is up to date
@@ -887,6 +1216,17 @@ void LayersPanel::syncControls()
     m_newGroup->setEnabled(m_doc != nullptr);
     m_duplicate->setEnabled(has);
     m_delete->setEnabled(has && m_doc->layerCount() > 1);
+    const bool lockable = has && !l->isBackground;
+    static const int flags[4] = {Layer::LockTransparency, Layer::LockPixels, Layer::LockPosition, Layer::LockAll};
+    for (int i = 0; i < m_locks.size(); ++i) {
+        m_locks[i]->setEnabled(lockable && (i == 3 || !(l->locks & Layer::LockAll)));
+        m_locks[i]->setChecked(lockable && (l->locks & (flags[i] | Layer::LockAll)));
+    }
+    if (has && l->isLocked(Layer::LockAll)) {
+        m_blend->setEnabled(false);
+        m_opacity->setEnabled(false);
+        m_fill->setEnabled(false);
+    }
     if (!has)
         return;
     m_updating = true;
@@ -948,15 +1288,14 @@ bool LayersPanel::eventFilter(QObject* obj, QEvent* event)
             scan(doc->root());
             if (!found)
                 return;
-            doc->setActiveLayer(l);
+            if (!doc->isLayerSelected(l)) // otherwise all the selected layers were dragged
+                doc->setActiveLayer(l);
             if (button == m_delete) {
-                if (doc->layerCount() > 1)
-                    doc->deleteLayer(l);
+                doc->deleteSelectedLayers();
             } else if (button == m_newLayer || button == m_duplicate) {
-                doc->duplicateLayer(l);
+                doc->duplicateSelectedLayers();
             } else if (button == m_newGroup) {
-                if (!l->isBackground)
-                    doc->groupLayers(l);
+                doc->groupSelectedLayers();
             } else if (button == m_maskButton) {
                 emit addMaskRequested();
             } else if (button == m_fx) {

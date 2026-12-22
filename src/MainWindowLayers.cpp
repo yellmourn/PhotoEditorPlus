@@ -418,6 +418,7 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
         v->document()->commit("Clear Layer Style");
     }));
     style->addSeparator();
+    doc(style->addAction("Scale Effects…", this, [this] { scaleEffects(); }));
     doc(style->addAction("Hide All Effects", this, [this] {
         CanvasView* v = currentView();
         Layer* l = v ? v->document()->activeLayer() : nullptr;
@@ -462,10 +463,11 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
             if (l->isSpecial() || l->image.isNull())
                 return;
             QImage img = l->image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            const LayerMask baked = l->mask.baked(); // with its density and feather
             for (int y = 0; y < img.height(); ++y) {
                 QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
                 for (int x = 0; x < img.width(); ++x) {
-                    const int m = l->mask.enabled ? l->mask.valueAt(x + l->offset.x(), y + l->offset.y()) : 255;
+                    const int m = l->mask.enabled ? baked.valueAt(x + l->offset.x(), y + l->offset.y()) : 255;
                     const QRgb p = line[x];
                     line[x] = qRgba(qRed(p) * m / 255, qGreen(p) * m / 255, qBlue(p) * m / 255, qAlpha(p) * m / 255);
                 }
@@ -524,7 +526,7 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     }));
     doc(vmaskMenu->addAction("Disable / Enable", this, [vmaskOp] {
         vmaskOp("Disable Vector Mask", true, [](Document*, Layer* l) {
-            l->vmask = VectorMask::make(l->vmask->path, l->vmask->invert, !l->vmask->enabled);
+            l->vmask = VectorMask::make(l->vmask->path, l->vmask->invert, !l->vmask->enabled, l->vmask->density, l->vmask->feather);
             return true;
         });
     }));

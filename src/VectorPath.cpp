@@ -353,7 +353,7 @@ QJsonObject ShapeData::toJson() const
         stops.append(QJsonArray{st.first, st.second.name(QColor::HexArgb)});
     o["fill"] = QJsonObject{{"type", int(fill.type)}, {"color", fill.color.name(QColor::HexArgb)}, {"stops", stops},
                             {"style", fill.gradientStyle}, {"angle", fill.angle}, {"scale", fill.scale},
-                            {"reverse", fill.reverse}, {"pattern", fill.patternName}};
+                            {"reverse", fill.reverse}, {"pattern", fill.patternName}, {"patternId", fill.patternId}};
     o["stroke"] = stroke.toJson();
     o["kind"] = kind;
     o["box"] = QJsonArray{box.x(), box.y(), box.width(), box.height()};
@@ -385,6 +385,7 @@ ShapeData ShapeData::fromJson(const QJsonObject& o)
     d.fill.scale = f.value("scale").toDouble(100);
     d.fill.reverse = f.value("reverse").toBool();
     d.fill.patternName = f.value("pattern").toString();
+    d.fill.patternId = f.value("patternId").toString();
     d.stroke = StrokeStyle::fromJson(o.value("stroke").toObject());
     d.kind = o.value("kind").toInt();
     const QJsonArray b = o.value("box").toArray();
@@ -705,12 +706,15 @@ QImage toSelection(const QPainterPath& path, const QSize& docSize, bool antialia
 
 } // namespace Shapes
 
-std::shared_ptr<const VectorMask> VectorMask::make(const VectorPath& path, bool invert, bool enabled)
+std::shared_ptr<const VectorMask> VectorMask::make(const VectorPath& path, bool invert, bool enabled,
+                                                   uchar density, double feather)
 {
     auto m = std::make_shared<VectorMask>();
     m->path = path;
     m->invert = invert;
     m->enabled = enabled;
+    m->density = density;
+    m->feather = feather;
     const QPainterPath pp = path.toPainterPath();
     QRect r = pp.boundingRect().toAlignedRect().adjusted(-1, -1, 1, 1);
     // Keep the coverage image a sane size even for paths far off the canvas.
@@ -731,6 +735,16 @@ std::shared_ptr<const VectorMask> VectorMask::make(const VectorPath& path, bool 
             uchar* o = m->raster.scanLine(y);
             for (int x = 0; x < r.width(); ++x)
                 o[x] = uchar(qAlpha(l[x]));
+        }
+        if (feather > 0) {
+            LayerMask soft;
+            soft.image = m->raster;
+            soft.offset = r.topLeft();
+            soft.defaultColor = 0;
+            soft.feather = feather;
+            const LayerMask b = soft.baked();
+            m->raster = b.image;
+            m->rect = b.bounds();
         }
     }
     return m;

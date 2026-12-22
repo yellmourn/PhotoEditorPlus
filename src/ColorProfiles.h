@@ -51,6 +51,8 @@ int importFiles(const QStringList& files, QStringList* errors);
 QByteArray builtinRgb(const QString& id); // "srgb", "adobergb", "p3", "prophoto", "rec2020"
 QByteArray builtinCmyk();                 // "Generic Coated Press" (the app's simple press model)
 QByteArray builtinGray(double gamma);     // Gray Gamma 2.2 / 1.8
+// Device-link profile (RGB to RGB) holding a 3D colour table (red fastest), as saved with Color Lookup layers.
+QByteArray lookupProfile(const std::vector<float>& table, int size, const QString& name);
 QByteArray builtinDotGain(int percent);   // Dot Gain 10 / 15 / 20 / 25 / 30 % (ink on paper)
 
 // Grayscale documents keep the grey you see (sRGB grey) in their pixels, like CMYK documents keep

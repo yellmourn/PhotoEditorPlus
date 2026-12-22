@@ -492,6 +492,30 @@ QByteArray builtinGray(double gamma)
     return finishProfile(h, gamma < 2 ? "Gray Gamma 1.8" : "Gray Gamma 2.2");
 }
 
+QByteArray lookupProfile(const std::vector<float>& table, int size, const QString& name)
+{
+    const size_t n = size_t(std::max(0, size));
+    if (n < 2 || n > 64 || table.size() != n * n * n * 3)
+        return {};
+    std::vector<cmsUInt16Number> t(table.size());
+    size_t o = 0;
+    for (size_t r = 0; r < n; ++r) // Little CMS wants the first channel to change slowest
+        for (size_t g = 0; g < n; ++g)
+            for (size_t b = 0; b < n; ++b)
+                for (size_t c = 0; c < 3; ++c)
+                    t[o++] = cmsUInt16Number(std::lround(std::clamp(table[(b * n * n + g * n + r) * 3 + c], 0.f, 1.f) * 65535.f));
+    cmsPipeline* lut = cmsPipelineAlloc(nullptr, 3, 3);
+    cmsPipelineInsertStage(lut, cmsAT_END, cmsStageAllocCLut16bit(nullptr, cmsUInt32Number(n), 3, 3, t.data()));
+    cmsHPROFILE h = cmsCreateProfilePlaceholder(nullptr);
+    cmsSetProfileVersion(h, 2.4);
+    cmsSetDeviceClass(h, cmsSigLinkClass);
+    cmsSetColorSpace(h, cmsSigRgbData);
+    cmsSetPCS(h, cmsSigRgbData);
+    cmsWriteTag(h, cmsSigAToB0Tag, lut);
+    cmsPipelineFree(lut);
+    return finishProfile(h, name.toLatin1().constData());
+}
+
 QByteArray builtinDotGain(int percent)
 {
     static QMap<int, QByteArray> cache;

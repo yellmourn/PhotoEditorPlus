@@ -123,6 +123,15 @@ QAction* findCommand(const QString& id)
     return nullptr;
 }
 
+QList<QAction*> commandsUnder(const QString& prefix)
+{
+    QList<QAction*> out;
+    for (const MenuCommand& c : commands())
+        if (c.id.startsWith(prefix, Qt::CaseInsensitive))
+            out << c.action;
+    return out;
+}
+
 QString cleanText(QString t)
 {
     t.remove(QChar('&'));

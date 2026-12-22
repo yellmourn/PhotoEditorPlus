@@ -10,6 +10,9 @@
 #include "Channels.h"
 #include "Preferences.h"
 #include "ScrubField.h"
+#include <cmath>
+#include <QSlider>
+#include <QDoubleSpinBox>
 #include <QAction>
 #include <QColorDialog>
 #include <QSettings>
@@ -122,6 +125,7 @@ void PropertiesPanel::scheduleCommit(const QString& name)
 void PropertiesPanel::clearBody()
 {
     m_editor = nullptr;
+    m_maskLoaders.clear();
     while (QLayoutItem* it = m_bodyLayout->takeAt(0)) {
         if (QWidget* w = it->widget())
             w->deleteLater();
@@ -178,6 +182,8 @@ void PropertiesPanel::rebuild()
     }
     if (l->id() == m_layerId && kind == m_shownKind && m_editor && l->adjustment) {
         m_editor->setParams(l->adjustment->params);
+        for (const auto& f : m_maskLoaders)
+            f(l);
         return;
     }
     if (m_commitTimer->isActive()) {
@@ -196,8 +202,20 @@ void PropertiesPanel::rebuild()
         buildShape(l);
     else
         buildLayerInfo(l);
-    if (!l->isGroup)
+    if (!l->isGroup) {
         buildMaskSection(l);
+    } else if (!l->mask.isNull()) {
+        auto* head = new QLabel("<b>Mask</b>", m_body);
+        head->setContentsMargins(0, 10, 0, 0);
+        m_bodyLayout->addWidget(head);
+        buildMaskSliders(l, false);
+    }
+    if (l->vmask) {
+        auto* head = new QLabel("<b>Vector Mask</b>", m_body);
+        head->setContentsMargins(0, 10, 0, 0);
+        m_bodyLayout->addWidget(head);
+        buildMaskSliders(l, true);
+    }
     m_bodyLayout->addStretch();
 }
 
@@ -775,6 +793,7 @@ void PropertiesPanel::buildMaskSection(Layer* l)
     auto* head = new QLabel("<b>Mask</b>", m_body);
     head->setContentsMargins(0, 10, 0, 0);
     m_bodyLayout->addWidget(head);
+    buildMaskSliders(l, false);
     auto* grid = new QGridLayout;
     m_bodyLayout->addLayout(grid);
     auto* edit = new QCheckBox("Paint on the mask", m_body);
@@ -816,10 +835,11 @@ void PropertiesPanel::buildMaskSection(Layer* l)
                 if (layer->image.isNull())
                     return;
                 QImage img = layer->image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                const LayerMask baked = layer->mask.baked(); // with its density and feather
                 for (int y = 0; y < img.height(); ++y) {
                     QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
                     for (int x = 0; x < img.width(); ++x) {
-                        const int m = layer->mask.enabled ? layer->mask.valueAt(x + layer->offset.x(), y + layer->offset.y()) : 255;
+                        const int m = layer->mask.enabled ? baked.valueAt(x + layer->offset.x(), y + layer->offset.y()) : 255;
                         const QRgb p = line[x];
                         line[x] = qRgba(qRed(p) * m / 255, qGreen(p) * m / 255, qBlue(p) * m / 255, qAlpha(p) * m / 255);
                     }
@@ -850,6 +870,84 @@ void PropertiesPanel::buildMaskSection(Layer* l)
         }
         m_doc->setSelection(sel, "Load Selection");
     });
+}
+
+void PropertiesPanel::buildMaskSliders(Layer* l, bool vector)
+{
+    const quint64 id = l->id();
+    const QString what = vector ? "Vector Mask" : "Layer Mask";
+    auto* grid = new QGridLayout;
+    grid->setColumnStretch(1, 1);
+    m_bodyLayout->addLayout(grid);
+    auto density = [vector](const Layer* layer) -> double {
+        return vector ? (layer->vmask ? layer->vmask->density : 255) / 2.55 : layer->mask.density / 2.55;
+    };
+    auto feather = [vector](const Layer* layer) -> double {
+        return vector ? (layer->vmask ? layer->vmask->feather : 0) : layer->mask.feather;
+    };
+    auto apply = [this, id, vector](double density255, double featherPx) { // negative = leave as it is
+        Layer* layer = m_doc ? m_doc->findLayer(id) : nullptr;
+        if (!layer || layer->isLocked(Layer::LockAll) || (vector && !layer->vmask))
+            return;
+        if (vector) {
+            const VectorMask& v = *layer->vmask;
+            layer->vmask = VectorMask::make(v.path, v.invert, v.enabled, density255 < 0 ? v.density : uchar(density255),
+                                            featherPx < 0 ? v.feather : featherPx);
+        } else {
+            if (density255 >= 0)
+                layer->mask.density = uchar(density255);
+            if (featherPx >= 0)
+                layer->mask.feather = featherPx;
+        }
+        m_refreshTimer->start();
+    };
+    // Feather runs on a curve: most uses need only a few pixels, but it goes up to 1000.
+    auto toSlider = [](double px) { return int(std::lround(std::sqrt(px / 1000.0) * 1000)); };
+    auto fromSlider = [](int v) { return std::round(v / 1000.0 * (v / 1000.0) * 10000.0) / 10.0; };
+    for (int row = 0; row < 2; ++row) {
+        const bool isFeather = row == 1;
+        auto* slider = new QSlider(Qt::Horizontal, m_body);
+        slider->setRange(0, isFeather ? 1000 : 100);
+        slider->setMinimumWidth(80);
+        auto* spin = new QDoubleSpinBox(m_body);
+        spin->setRange(0, isFeather ? 1000 : 100);
+        spin->setDecimals(isFeather ? 1 : 0);
+        spin->setSuffix(isFeather ? " px" : "%");
+        spin->setFixedWidth(70);
+        spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        spin->setKeyboardTracking(false);
+        const QString tip = isFeather ? "Softens the edge of the mask. The painted mask itself stays as it is, so you can change this any time."
+                                      : "How strongly the mask hides: at 100% black hides fully, at 0% the mask has no effect.";
+        slider->setToolTip(tip);
+        spin->setToolTip(tip);
+        grid->addWidget(new QLabel(isFeather ? "Feather" : "Density", m_body), row, 0);
+        grid->addWidget(slider, row, 1);
+        grid->addWidget(spin, row, 2);
+        auto load = [=](const Layer* layer) {
+            const QSignalBlocker b1(slider), b2(spin);
+            const double v = isFeather ? feather(layer) : density(layer);
+            spin->setValue(v);
+            slider->setValue(isFeather ? toSlider(v) : int(std::lround(v)));
+        };
+        load(l);
+        m_maskLoaders.push_back(load);
+        const QString step = what + (isFeather ? " Feather" : " Density");
+        auto change = [this, apply, isFeather, step](double v) {
+            isFeather ? apply(-1, v) : apply(std::round(v * 2.55), -1);
+            scheduleCommit(step);
+        };
+        connect(slider, &QSlider::valueChanged, this, [=](int v) {
+            const QSignalBlocker b(spin);
+            const double value = isFeather ? fromSlider(v) : v;
+            spin->setValue(value);
+            change(value);
+        });
+        connect(spin, &QDoubleSpinBox::valueChanged, this, [=](double v) {
+            const QSignalBlocker b(slider);
+            slider->setValue(isFeather ? toSlider(v) : int(std::lround(v)));
+            change(v);
+        });
+    }
 }
 
 // Nested adjustments: more adjustments inside this adjustment layer, applied in order after it.

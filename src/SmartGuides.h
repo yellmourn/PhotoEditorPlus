@@ -26,6 +26,7 @@ public:
     bool enabled() const;  // View > Show > Smart Guides (and Extras)
     // Collect the edges and centres of the canvas and of visible layers (except `exclude` and its children).
     void collect(Document* doc, const Layer* exclude);
+    void collect(Document* doc, const std::vector<const Layer*>& exclude);
     // Lines up a moving rectangle; returns the shift to add to it (zero when Snap is off).
     QPointF snapRect(const QRectF& r, double tolerance);
     // Lines up a point (e.g. the corner of a marquee).

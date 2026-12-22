@@ -19,7 +19,7 @@ void shiftLayer(Layer* l, const QPoint& d)
     if (l->vmask) {
         VectorPath vp = l->vmask->path;
         vp.translate(QPointF(d));
-        l->vmask = VectorMask::make(vp, l->vmask->invert, l->vmask->enabled);
+        l->vmask = VectorMask::withPath(*l->vmask, vp);
     }
     for (auto& c : l->children)
         shiftLayer(c.get(), d);
@@ -47,6 +47,28 @@ bool MoveTool::begin()
         status("The Background layer is locked. Duplicate it (Ctrl+J) or rename it to move it.");
         return false;
     }
+    if (d->hasSelection() && !m_layer->isGroup && m_layer->isLocked(Layer::LockPixels | Layer::LockTransparency)) {
+        status(QString("The pixels of \"%1\" are locked, so the selected part can't be moved. Unlock them in the Layers panel.")
+                   .arg(m_layer->name));
+        return false;
+    }
+    // A lock on any moving layer, or on one inside a moving group, holds everything in place.
+    std::function<const Layer*(const Layer*)> held = [&](const Layer* l) -> const Layer* {
+        if (l->isLocked(Layer::LockPosition))
+            return l;
+        for (const auto& c : l->children)
+            if (const Layer* h = held(c.get()))
+                return h;
+        return nullptr;
+    };
+    auto refuse = [&](const Layer* l) {
+        const Layer* h = held(l);
+        if (h)
+            status(QString("\"%1\" is locked in place. Unlock its position in the Layers panel to move it.").arg(h->name));
+        return h != nullptr;
+    };
+    if (refuse(m_layer))
+        return false;
     m_applied = QPoint();
     m_floating = false;
     m_lastDirty = m_layer->contentBounds();
@@ -81,6 +103,10 @@ bool MoveTool::begin()
             for (Layer* p : sel)
                 if (p != o && p->isAncestorOf(o))
                     inside = true;
+            if (!inside && refuse(o)) {
+                m_others.clear();
+                return false;
+            }
             if (!inside) {
                 m_others.push_back(o);
                 m_lastDirty |= o->contentBounds();
@@ -270,7 +296,9 @@ void MoveTool::press(const ToolEvent& e)
     for (Layer* o : m_others)
         r |= SmartGuides::contentRect(o);
     m_startRect = QRectF(r.left(), r.top(), r.width(), r.height());
-    m_guides.collect(doc(), m_layer);
+    std::vector<const Layer*> moving(m_others.begin(), m_others.end());
+    moving.push_back(m_layer);
+    m_guides.collect(doc(), moving);
 }
 
 void MoveTool::move(const ToolEvent& e)

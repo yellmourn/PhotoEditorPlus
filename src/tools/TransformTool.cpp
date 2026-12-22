@@ -91,6 +91,8 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
     m_hasSrcMesh = false;
     m_preset = TextWarp();
     m_base = QImage();
+    m_many = false;
+    m_saved.clear();
     m_selectionBefore = d->hasSelection() ? d->selection() : QImage();
 
     if (selectionOnly) {
@@ -117,15 +119,29 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
             status("Select a layer to transform.");
             return false;
         }
-        if (l->isGroup) {
-            status("Free Transform works on one layer at a time for now. Select a layer inside the group.");
-            return false;
+        std::vector<Layer*> tops;
+        for (Layer* s : d->selectedLayers()) {
+            bool inside = false;
+            for (Layer* o : d->selectedLayers())
+                inside = inside || (o != s && o->isAncestorOf(s));
+            if (!inside)
+                tops.push_back(s);
         }
+        for (Layer* s : LayerTransform::collect(tops)) {
+            if (s->isLocked(Layer::LockPosition | Layer::LockPixels)) {
+                status(QString("\"%1\" is locked. Unlock it with the lock buttons in the Layers panel to transform it.").arg(s->name));
+                return false;
+            }
+        }
+        // Several layers, groups and layers that only have a mask go through the shared box.
+        if (tops.size() > 1 || l->isGroup || l->isSpecial())
+            return beginMany(tops, mode);
         m_layer = l;
         m_layerBefore = l->image;
         m_layerOffsetBefore = l->offset;
         m_wasBackground = l->isBackground;
         m_nameBefore = l->name;
+        m_saved.push_back(LayerTransform::save(l));
         const QRect layerRect(l->offset, l->image.size());
 
         if (l->smart && !l->smart->source.isNull()) {
@@ -209,14 +225,92 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
     m_lastDirty = m_layer ? QRect(m_layer->offset, m_layer->image.size()) : QRect();
     m_active = true;
     m_drag = None;
+    showBox(mode, "Drag the handles to transform. Enter applies, Esc cancels. Ctrl+drag a corner to distort, "
+                  "Ctrl+Shift+drag a corner to skew just that point.");
+    return true;
+}
+
+void TransformTool::showBox(Mode mode, const QString& message)
+{
     if (mode == Mode::Warp) {
         setWarp(true);
-        return true;
+        return;
     }
     updateView();
     emit m_view->transformChanged();
-    status("Drag the handles to transform. Enter applies, Esc cancels. Ctrl+drag a corner to distort, Ctrl+Shift+drag a corner to skew just that point.");
+    status(message);
+}
+
+bool TransformTool::beginMany(const std::vector<Layer*>& tops, Mode mode)
+{
+    Document* d = doc();
+    if (mode == Mode::Warp) {
+        status("Warp works on one layer at a time. To bend several layers together, convert them to a smart object first.");
+        return false;
+    }
+    if (d->hasSelection()) {
+        status("Deselect first (Ctrl+D) to transform several layers or a group.");
+        return false;
+    }
+    QRect box;
+    for (Layer* l : tops)
+        box |= LayerTransform::contentRect(l);
+    if (box.isEmpty()) {
+        status(tops.size() == 1 && tops.front()->isSpecial() ? "This layer has no painted mask, so there is nothing to transform."
+                                                             : "These layers are empty, so there is nothing to transform.");
+        return false;
+    }
+    m_many = true;
+    m_selectionBefore = QImage();
+    m_layerBefore = QImage();
+    for (Layer* l : LayerTransform::collect(tops)) {
+        m_saved.push_back(LayerTransform::save(l));
+        if (l->isBackground) {
+            l->isBackground = false;
+            l->name = "Layer 0";
+        }
+    }
+    m_layer = d->activeLayer();
+    m_srcRect = box;
+    m_src = QImage();
+    m_quad = QPolygonF({m_srcRect.topLeft(), m_srcRect.topRight(), m_srcRect.bottomRight(), m_srcRect.bottomLeft()});
+    m_quadInitial = m_quad;
+    m_ref = m_srcRect.center();
+    m_lastDirty = box;
+    m_active = true;
+    m_drag = None;
+    showBox(mode, "Everything selected transforms together. Enter applies, Esc cancels.");
     return true;
+}
+
+QTransform TransformTool::docTransform() const
+{
+    QTransform t;
+    if (!QTransform::quadToQuad(m_quadInitial, m_quad, t))
+        return QTransform();
+    // quadToQuad leaves tiny perspective terms behind on plain boxes.
+    if (std::abs(t.m13()) < 1e-9 && std::abs(t.m23()) < 1e-9 && std::abs(t.m33()) > 1e-9)
+        t = QTransform(t.m11() / t.m33(), t.m12() / t.m33(), t.m21() / t.m33(), t.m22() / t.m33(), t.dx() / t.m33(), t.dy() / t.m33());
+    return t;
+}
+
+void TransformTool::previewMany(bool quick)
+{
+    Document* d = doc();
+    std::vector<Layer*> layers;
+    for (const auto& s : m_saved)
+        if (Layer* l = d->findLayer(s.id)) {
+            const QString name = l->name;
+            const bool background = l->isBackground;
+            LayerTransform::restore(l, s);
+            l->name = name;
+            l->isBackground = background;
+            layers.push_back(l);
+        }
+    const QTransform t = docTransform();
+    LayerTransform::applyAll(d, layers, t, quick);
+    // Masks can show or hide things well outside the box, so the whole picture is redrawn.
+    d->refresh();
 }
 
 QPointF TransformTool::center() const
@@ -251,6 +345,10 @@ bool TransformTool::setWarp(bool on)
 {
     if (!m_active || on == (m_mode == Mode::Warp))
         return true;
+    if (on && m_many) {
+        status("Warp works on one layer at a time. To bend several layers together, convert them to a smart object first.");
+        return true;
+    }
     if (!on) {
         // Back to the box only while the grid is untouched (otherwise the caller applies the warp first).
         if (m_mesh != m_meshInitial)
@@ -344,7 +442,20 @@ void TransformTool::render(bool smooth)
 {
     if (!m_layer)
         return;
+    if (m_many) {
+        previewMany(!smooth);
+        return;
+    }
     Document* d = doc();
+    // The masks follow the layer (not when only selected pixels move).
+    bool masksMoved = false;
+    if (!m_saved.empty() && m_selectionBefore.isNull() && m_mode != Mode::Warp &&
+        (!m_layer->mask.image.isNull() || m_layer->vmask)) {
+        m_layer->mask = m_saved.front().copy->mask;
+        m_layer->vmask = m_saved.front().copy->vmask;
+        LayerTransform::applyMasks(m_layer, docTransform(), !smooth, d->size());
+        masksMoved = true;
+    }
     const QRect baseRect = m_base.isNull() ? QRect() : QRect(m_layerOffsetBefore, m_base.size());
     const bool meshed = m_mode == Mode::Warp || m_hasSrcMesh;
     WarpMesh::Grid grid{};
@@ -384,7 +495,7 @@ void TransformTool::render(bool smooth)
     p.end();
     m_layer->image = img;
     m_layer->offset = out.topLeft();
-    d->refresh(m_lastDirty.united(out).intersected(QRect(QPoint(0, 0), d->size())));
+    d->refresh(masksMoved ? QRect() : m_lastDirty.united(out).intersected(QRect(QPoint(0, 0), d->size())));
     m_lastDirty = out;
 }
 
@@ -398,6 +509,15 @@ void TransformTool::commit()
     const char* stepName = warp ? "Warp" : "Free Transform";
     if (!changed) {
         cancel();
+        return;
+    }
+    if (!m_selectionOnly && m_layer && (m_many || (!warp && m_selectionBefore.isNull()))) {
+        // Whole layers: each one is redrawn once from what it was, so type, shapes, smart objects and
+        // 16/32-bit pixels keep everything they had.
+        previewMany(false);
+        m_active = false;
+        d->commit(stepName);
+        finish();
         return;
     }
     QImage newSelection;
@@ -517,7 +637,7 @@ void TransformTool::commit()
                     warpPath(vp);
                 else
                     vp.transform(QTransform::fromTranslate(-sr.left(), -sr.top()) * t);
-                m_layer->vmask = VectorMask::make(vp, m_layer->vmask->invert, m_layer->vmask->enabled);
+                m_layer->vmask = VectorMask::withPath(*m_layer->vmask, vp);
                 d->refresh();
             }
         }
@@ -531,7 +651,16 @@ void TransformTool::cancel()
     if (!m_active)
         return;
     m_active = false;
-    if (m_layer) {
+    if (m_many) {
+        for (const auto& s : m_saved)
+            if (Layer* l = doc()->findLayer(s.id))
+                LayerTransform::restore(l, s);
+        doc()->refresh();
+    } else if (m_layer) {
+        if (!m_saved.empty()) {
+            m_layer->mask = m_saved.front().copy->mask;
+            m_layer->vmask = m_saved.front().copy->vmask;
+        }
         m_layer->image = m_layerBefore;
         m_layer->offset = m_layerOffsetBefore;
         m_layer->isBackground = m_wasBackground;
@@ -544,6 +673,8 @@ void TransformTool::cancel()
 void TransformTool::finish()
 {
     m_layer = nullptr;
+    m_many = false;
+    m_saved.clear();
     m_base = m_src = m_layerBefore = m_selectionBefore = QImage();
     m_drag = None;
     updateView();
@@ -664,7 +795,10 @@ void TransformTool::press(const ToolEvent& e)
         m_drag = Handle;
     else if (m_quad.containsPoint(e.pos, Qt::OddEvenFill)) {
         m_drag = Inside;
-        m_guides.collect(doc(), m_selectionOnly ? nullptr : m_layer);
+        std::vector<const Layer*> moving{m_selectionOnly ? nullptr : m_layer};
+        for (const auto& s : m_saved)
+            moving.push_back(doc()->findLayer(s.id));
+        m_guides.collect(doc(), moving);
     } else
         m_drag = (m_mode == Mode::Free || m_mode == Mode::Rotate) ? Rotate : None;
 }

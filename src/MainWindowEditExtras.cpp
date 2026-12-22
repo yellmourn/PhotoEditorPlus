@@ -107,10 +107,11 @@ void MainWindow::layerMatting(int kind)
     } else {
         // Defringe / decontaminate: edge pixels take the colour of the nearest solid pixel inside.
         std::vector<float> alpha(size_t(w) * h);
+        const LayerMask baked = l->mask.baked();
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
                 const float a = qAlpha(img.pixel(x, y)) / 255.f;
-                alpha[size_t(y) * w + x] = kind == 3 ? a * l->mask.valueAt(x + l->offset.x(), y + l->offset.y()) / 255.f : a;
+                alpha[size_t(y) * w + x] = kind == 3 ? a * baked.valueAt(x + l->offset.x(), y + l->offset.y()) / 255.f : a;
             }
         const int maxDist = kind == 0 ? width : 64;
         std::vector<int> src(size_t(w) * h, -1), dist(size_t(w) * h, INT32_MAX);

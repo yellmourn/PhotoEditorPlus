@@ -31,6 +31,11 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
         emit view->statusMessage("Adjustment and fill layers have no pixels. Paint on their mask instead.");
         return nullptr;
     }
+    if (l->isLocked(Layer::LockPixels)) {
+        emit view->statusMessage(QString("The pixels of \"%1\" are locked. Unlock them with the lock buttons in the Layers panel.")
+                                     .arg(l->name));
+        return nullptr;
+    }
     if (l->smart) {
         emit view->statusMessage("This is a smart object. Rasterize it (Layer › Rasterize › Smart Object) to paint on it, "
                                  "or paint on its mask.");

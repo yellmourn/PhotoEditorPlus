@@ -94,6 +94,7 @@ private:
     bool openFile(const QString& path);
     void addDocument(Document* doc, bool isNew);
     bool saveDocument(CanvasView* view);
+    int askAboutLosses(Document* doc);
     bool saveDocumentAs(CanvasView* view, bool asCopy);
     bool closeTab(int index);
     bool closeAll();
@@ -132,6 +133,15 @@ private:
     class NotesPanel* m_notesPanel = nullptr;
     class MeasurementLogPanel* m_measurePanel = nullptr;
     class CloneSourcePanel* m_cloneSourcePanel = nullptr;   // 0 in place, 1 into selection, 2 outside selection
+    // MainWindowBasics.cpp
+    void revertDocument();
+    void duplicateImage();
+    void fadeLastStep();
+    void scaleEffects();
+    void toggleLayerLocks();
+    void toggleLayerVisibility();
+    void selectAllLayers();
+    void findLayers(bool isolate);
     void layerMatting(int kind);   // 0 defringe, 1 remove black matte, 2 remove white matte, 3 colour decontaminate
 
     // state
@@ -209,6 +219,7 @@ private:
         QAction* duplicate = nullptr;
         QAction* remove = nullptr;
         QAction* group = nullptr;
+        QAction* ungroup = nullptr;
         QAction* clip = nullptr;
         QAction* mergeDown = nullptr;
         QAction* flatten = nullptr;
@@ -388,6 +399,9 @@ private:
     QDockWidget* m_panelAreaDock = nullptr;
     int m_screenMode = 0;
     QAction* m_lastFilterAction = nullptr;
+    QAction* m_isolateAction = nullptr;
+    bool m_pixelsLocked = false;
+    QList<QAction*> m_pixelActions; // greyed out while the layer's pixels are locked
     QString m_lastFilterId;
     QJsonObject m_lastFilterParams;
     AutoSave* m_autoSave = nullptr;

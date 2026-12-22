@@ -19,6 +19,24 @@ namespace ImageOps {
 // Calls fn for every layer under l (depth first, bottom to top).
 void forEachLayer(Layer* l, const std::function<void(Layer*)>& fn);
 
+// While it exists, painting on a layer whose transparent pixels are locked changes colours only: the pixels are
+// treated as solid and get their old transparency back at the end. Does nothing for other layers.
+class KeepTransparency
+{
+public:
+    explicit KeepTransparency(Layer* layer);
+    ~KeepTransparency();
+    KeepTransparency(const KeepTransparency&) = delete;
+    KeepTransparency& operator=(const KeepTransparency&) = delete;
+
+private:
+    Layer* m_layer = nullptr;
+    QImage m_before;
+    QPoint m_offset;
+};
+// Gives `now` (placed at `nowOffset`) the transparency of `before`, e.g. after a filter.
+void restoreTransparency(QImage& now, const QPoint& nowOffset, const QImage& before, const QPoint& beforeOffset);
+
 // ---- painting helpers (layer must cover the canvas)
 void fillLayer(Layer* layer, const QImage& docMask, const QColor& color, double opacity, Document* doc);
 // Paint `src` (plain RGB) with coverage `a` onto premultiplied `dst` using a blend mode (BlendMode
@@ -46,6 +64,17 @@ void cropToSelection(Document* doc, const QColor& background);
 // scaler (optional) gives a layer's new pixels (e.g. AI upscaled); a null image = scale it normally.
 void resizeImage(Document* doc, const QSize& size, bool smooth,
                  const std::function<QImage(Layer*, const QSize&)>& scaler = {}, const QString& historyName = "Image Size");
+// Image > Image Size with all its choices.
+struct ResizeOptions {
+    int method = 0;            // Resample::Method
+    int noiseReduction = 0;    // 0..100, Preserve Details
+    bool scaleStyles = true;   // layer effects grow and shrink with the image
+    double dpi = 0;            // new resolution, 0 = leave it
+    std::function<QImage(Layer*, const QSize&)> scaler;
+};
+void resizeImage(Document* doc, const QSize& size, const ResizeOptions& options, const QString& historyName = "Image Size");
+// Only the print size changes: same pixels, another resolution. Type keeps its look.
+void changeResolution(Document* doc, double dpi, const QString& historyName = "Image Size");
 void resizeCanvas(Document* doc, const QSize& size, const QPoint& anchor, const QColor& background);
 void rotateCanvas(Document* doc, int degrees);   // 90, -90 or 180
 // Any angle (clockwise degrees). keepSize: crop back to the old canvas size (Ruler > Straighten).
