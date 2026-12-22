@@ -21,11 +21,14 @@
 #include <QRegularExpression>
 #include <QPushButton>
 #include <QScreen>
+#include <QSettings>
 #include <QSlider>
 #include <QStackedWidget>
 #include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace Setup {
 
@@ -543,15 +546,16 @@ QWidget* SetupWindow::pageStyle()
                         {"Krita style", "Krita-like dockers, pop-up palette and shortcuts."},
                         {"Affinity style", "Affinity Photo-like studio panels and shortcuts."},
                         {"Paint.NET style", "Paint.NET's simpler layout with floating windows."}};
+    // An update keeps the style chosen before.
+    const QSettings app(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
+    const int current = std::clamp(app.value("prefs/uiStyle", app.value("setup/uiStyle", 0)).toInt(), 0, 4);
     for (int i = 0; i < 5; ++i) {
         auto* c = new Card(styles[i].name, styles[i].text);
-        if (i == 0) {
-            c->setChecked(true);
+        if (i == 0)
             c->setBadge("Default", kAccent);
-        } else {
-            c->setEnabled(false);
-            c->setBadge("Later update", kDim);
-        }
+        else if (i == current)
+            c->setBadge("Current", kDim);
+        c->setChecked(i == current);
         m_styleGroup->addButton(c, i);
         grid->addWidget(c, i / 2, i % 2);
     }

@@ -59,6 +59,9 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     f = addPage("Interface");
     addCombo(f, "Color Theme:", {"Darkest", "Dark", "Medium Gray", "Light Gray"}, &Prefs::theme);
     addCombo(f, "UI Font Size:", {"Small", "Medium", "Large"}, &Prefs::uiScale);
+    addCombo(f, "Workspace style:", {"Standard", "GIMP style", "Krita style", "Affinity style", "Paint.NET style"}, &Prefs::uiStyle);
+    f->addRow(new QLabel("<i>The workspace style lays out the menus, panels and keyboard shortcuts like another editor. "
+                         "Each style keeps its own shortcut changes.</i>", this));
     addCheck(f, "Show tool tips", &Prefs::showToolTips);
     addCheck(f, "Show transformation values", &Prefs::showTransformValues);
     f->addRow(new QLabel("<i>Some parts of the window update their colors and font size the next time the app starts.</i>", this));

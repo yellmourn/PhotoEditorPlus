@@ -62,6 +62,10 @@
 #include <QPainterPath>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <QMenuBar>
+#include <QSet>
+#include "Shortcuts.h"
+#include "UiStyle.h"
 #include "PhotoMerge.h"
 #include "Preferences.h"
 #include "BlurGallery.h"
@@ -3506,6 +3510,61 @@ int main(int argc, char* argv[])
             }
         }
         delete d;
+    }
+
+    // Workspace styles: each style's keys don't clash, its tool names exist, and switching
+    // styles changes the menu keys (and back).
+    {
+        QSet<QString> toolNames;
+        for (const ToolGroup& g : toolGroups())
+            for (const ToolVariant& v : g.items)
+                toolNames.insert(v.name);
+        for (int st = 0; st < UiStyle::kCount; ++st) {
+            QHash<QString, QString> owner;
+            const auto keys = UiStyle::menuKeys(st);
+            for (auto it = keys.begin(); it != keys.end(); ++it)
+                for (const QString& k : it.value()) {
+                    const QString norm = QKeySequence(k).toString();
+                    if (owner.contains(norm)) {
+                        QTextStream(stdout) << "style " << st << " key " << k << " used by " << owner[norm] << " and " << it.key() << "\n";
+                        CHECK(false);
+                    }
+                    owner.insert(norm, it.key());
+                }
+            const auto tools = UiStyle::toolKeys(st);
+            for (auto it = tools.begin(); it != tools.end(); ++it) {
+                if (!toolNames.contains(it.key())) {
+                    QTextStream(stdout) << "style " << st << " unknown tool " << it.key() << "\n";
+                    CHECK(false);
+                }
+                const QString norm = QKeySequence(it.value()).toString();
+                if (owner.contains(norm)) {
+                    QTextStream(stdout) << "style " << st << " tool key " << it.value() << " also used by " << owner[norm] << "\n";
+                    CHECK(false);
+                }
+            }
+        }
+        QMenuBar bar;
+        QMenu* sel = bar.addMenu("&Select");
+        QAction* deselect = sel->addAction("&Deselect");
+        deselect->setShortcut(QKeySequence("Ctrl+D"));
+        QAction* inverse = sel->addAction("&Inverse");
+        inverse->setShortcut(QKeySequence("Ctrl+Shift+I"));
+        QMenu* adj = bar.addMenu("&Image")->addMenu("&Adjustments");
+        QAction* invert = adj->addAction("&Invert");
+        invert->setShortcut(QKeySequence("Ctrl+I"));
+        Shortcuts::setStyle(UiStyle::Standard);
+        Shortcuts::registerMenus(&bar);
+        CHECK(Shortcuts::findCommand("Select/Deselect") == deselect);
+        Shortcuts::setStyle(UiStyle::Gimp);
+        CHECK(deselect->shortcut() == QKeySequence("Ctrl+Shift+A"));
+        CHECK(inverse->shortcut() == QKeySequence("Ctrl+I"));
+        CHECK(invert->shortcut().isEmpty()); // Ctrl+I was claimed by Select > Inverse
+        CHECK(Shortcuts::directToolKeys());
+        Shortcuts::setStyle(UiStyle::Standard);
+        CHECK(deselect->shortcut() == QKeySequence("Ctrl+D") && invert->shortcut() == QKeySequence("Ctrl+I"));
+        CHECK(!Shortcuts::directToolKeys());
+        QTextStream(stdout) << "workspace styles: keys checked for " << UiStyle::kCount << " styles\n";
     }
 
     // Developer check: PEP_DECODE_IN=<file> PEP_DECODE_OUT=<png> decodes with our own readers.

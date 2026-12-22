@@ -330,6 +330,7 @@ bool InstallJob::finish(QString* error)
         s.setValue("prefs/memoryPercent", m_o.memoryPercent);
         s.setValue("setup/aiTier", m_o.aiTier);
         s.setValue("setup/uiStyle", m_o.uiStyle);
+        s.setValue("prefs/uiStyle", m_o.uiStyle); // the app lays itself out again when this changes
         // A new graphics choice starts fresh (forget earlier failures).
         s.remove("gpu/bad");
         s.remove("gpu/starting");

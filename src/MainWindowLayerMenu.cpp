@@ -1,6 +1,7 @@
 // Right-click menu of the Layers panel, laid out like the familiar editor's, plus the
 // commands that live only there (Copy CSS / SVG, link layers, colour labels, shape attributes).
 #include "MainWindow.h"
+#include "Shortcuts.h"
 #include "CanvasView.h"
 #include "Document.h"
 #include "Layer.h"
@@ -62,6 +63,14 @@ QString cssName(const QString& name)
 QAction* MainWindow::findMenuAction(const QString& path) const
 {
     const QStringList parts = path.split('|');
+    {
+        // By the command's id first: workspace styles rename and move menus.
+        QStringList clean;
+        for (const QString& p : parts)
+            clean << Shortcuts::cleanText(p);
+        if (QAction* a = Shortcuts::findCommand(clean.join('/')))
+            return a;
+    }
     for (QAction* top : menuBar()->actions())
         if (top->menu() && plain(top->text()).compare(plain(parts[0]), Qt::CaseInsensitive) == 0)
             if (parts.size() > 1)

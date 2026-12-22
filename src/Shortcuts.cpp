@@ -1,11 +1,14 @@
 #include "Shortcuts.h"
 
 #include "Tools.h"
+#include "UiStyle.h"
 
 #include <QAction>
 #include <QMenu>
 #include <QMenuBar>
 #include <QSettings>
+
+#include <algorithm>
 
 namespace Shortcuts {
 
@@ -40,10 +43,85 @@ void walk(QMenu* menu, const QString& path)
             walk(a->menu(), id);
             continue;
         }
-        commands().push_back({id, a, a->shortcuts()});
+        commands().push_back({id, a, a->shortcuts(), a->shortcuts()});
+    }
+}
+int s_style = 0;
+
+QString group() { return s_style == 0 ? QString("shortcuts") : QString("shortcuts-style%1").arg(s_style); }
+
+// The current style's default keys for every command, then the owner's changes on top.
+void applyKeys()
+{
+    const QHash<QString, QStringList> map = UiStyle::menuKeys(s_style);
+    QList<QKeySequence> claimed;
+    for (auto it = map.begin(); it != map.end(); ++it)
+        for (const QString& k : it.value())
+            claimed << QKeySequence(k, QKeySequence::PortableText);
+    if (s_style != 0) {
+        const QHash<QString, QString> tools = UiStyle::toolKeys(s_style);
+        for (const QString& k : tools)
+            claimed << QKeySequence(k, QKeySequence::PortableText);
+    }
+    for (MenuCommand& c : commands()) {
+        QList<QKeySequence> keys;
+        if (map.contains(c.id)) {
+            for (const QString& k : map.value(c.id))
+                keys << QKeySequence(k, QKeySequence::PortableText);
+        } else {
+            for (const QKeySequence& k : c.standard)
+                if (!claimed.contains(k))
+                    keys << k;
+        }
+        c.defaults = keys;
+    }
+    QSettings s;
+    s.beginGroup(group() + "/menu");
+    for (MenuCommand& c : commands()) {
+        if (!s.contains(c.id)) {
+            c.action->setShortcuts(c.defaults);
+            continue;
+        }
+        QList<QKeySequence> keys;
+        for (const QString& k : s.value(c.id).toStringList())
+            keys << QKeySequence(k, QKeySequence::PortableText);
+        c.action->setShortcuts(keys);
     }
 }
 } // namespace
+
+void setStyle(int style)
+{
+    s_style = std::clamp(style, 0, UiStyle::kCount - 1);
+    applyKeys();
+}
+
+int style() { return s_style; }
+bool directToolKeys() { return s_style != 0; }
+
+QString defaultToolKey(const ToolVariant& v)
+{
+    if (s_style == 0)
+        return v.key;
+    return UiStyle::toolKeys(s_style).value(v.name);
+}
+
+void registerExtra(const QString& id, QAction* action)
+{
+    for (const MenuCommand& c : commands())
+        if (c.id == id)
+            return;
+    commands().push_back({id, action, action->shortcuts(), action->shortcuts()});
+    applyKeys();
+}
+
+QAction* findCommand(const QString& id)
+{
+    for (const MenuCommand& c : commands())
+        if (c.id.compare(id, Qt::CaseInsensitive) == 0)
+            return c.action;
+    return nullptr;
+}
 
 QString cleanText(QString t)
 {
@@ -59,20 +137,16 @@ QString cleanText(QString t)
 
 void registerMenus(QMenuBar* bar)
 {
+    QList<MenuCommand> extras;
+    for (const MenuCommand& c : commands())
+        if (c.id.startsWith("Keys/"))
+            extras << c;
     commands().clear();
     for (QAction* top : bar->actions())
         if (top->menu())
             walk(top->menu(), cleanText(top->text()));
-    QSettings s;
-    s.beginGroup("shortcuts/menu");
-    for (MenuCommand& c : commands()) {
-        if (!s.contains(c.id))
-            continue;
-        QList<QKeySequence> keys;
-        for (const QString& k : s.value(c.id).toStringList())
-            keys << QKeySequence(k, QKeySequence::PortableText);
-        c.action->setShortcuts(keys);
-    }
+    commands() << extras;
+    applyKeys();
 }
 
 const QList<MenuCommand>& menuCommands() { return commands(); }
@@ -85,31 +159,30 @@ void setMenuShortcuts(const QString& id, const QList<QKeySequence>& keys)
         c.action->setShortcuts(keys);
         QSettings s;
         if (toStrings(keys) == toStrings(c.defaults))
-            s.remove("shortcuts/menu/" + id);
+            s.remove(group() + "/menu/" + id);
         else
-            s.setValue("shortcuts/menu/" + id, toStrings(keys));
+            s.setValue(group() + "/menu/" + id, toStrings(keys));
     }
 }
 
 void resetAll()
 {
-    QSettings().remove("shortcuts");
-    for (MenuCommand& c : commands())
-        c.action->setShortcuts(c.defaults);
+    QSettings().remove(group());
+    applyKeys();
 }
 
 QString toolKey(const ToolVariant& v)
 {
-    return QSettings().value("shortcuts/tool/" + v.name, v.key).toString();
+    return QSettings().value(group() + "/tool/" + v.name, defaultToolKey(v)).toString();
 }
 
 void setToolKey(const QString& toolName, const QString& key, const QString& defaultKey)
 {
     QSettings s;
     if (key == defaultKey)
-        s.remove("shortcuts/tool/" + toolName);
+        s.remove(group() + "/tool/" + toolName);
     else
-        s.setValue("shortcuts/tool/" + toolName, key);
+        s.setValue(group() + "/tool/" + toolName, key);
 }
 
 } // namespace Shortcuts

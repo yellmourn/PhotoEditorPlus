@@ -15,6 +15,7 @@
 #include "PanelArea.h"
 #include "DocArea.h"
 #include "Shortcuts.h"
+#include "UiStyle.h"
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -233,7 +234,12 @@ void MainWindow::applyWorkspace(int which)
     static const char* names[] = {"Essentials", "Painting", "Photography", "Motion"};
     QSettings().setValue("workspace/current", names[std::clamp(which, 0, 3)]);
     resetWorkspace();
-    m_panelArea->setLayoutJson(workspaceLayout(which));
+    if (which == 0 && m_appliedStyle > 0) {
+        m_toolBox->setTwoColumns(UiStyle::twoColumnTools(m_appliedStyle));
+        m_panelArea->setLayoutJson(UiStyle::panelLayout(m_appliedStyle, geometry())); // the style's own layout
+    } else {
+        m_panelArea->setLayoutJson(workspaceLayout(which));
+    }
     if (which == 3) {
         m_timelineDock->show();
         m_timelineDock->raise();
@@ -353,7 +359,8 @@ void MainWindow::fillWorkspaceMenu(QMenu* m)
         a->setCheckable(true);
         a->setChecked(name == current);
     };
-    addWs("Essentials (Default)", "Essentials", [this] { applyWorkspace(0); });
+    addWs(m_appliedStyle > 0 ? UiStyle::name(m_appliedStyle) + " (Default)" : QString("Essentials (Default)"), "Essentials",
+          [this] { applyWorkspace(0); });
     addWs("Painting", "Painting", [this] { applyWorkspace(1); });
     addWs("Photography", "Photography", [this] { applyWorkspace(2); });
     addWs("Motion", "Motion", [this] { applyWorkspace(3); });
@@ -375,6 +382,7 @@ void MainWindow::fillWorkspaceMenu(QMenu* m)
     QAction* del = m->addAction("Delete Workspace...", this, &MainWindow::deleteWorkspace);
     del->setEnabled(!saved.isEmpty());
     m->addSeparator();
+    fillStyleMenu(m->addMenu("Style"));
     QAction* lock = m->addAction("Lock Workspace");
     lock->setCheckable(true);
     lock->setChecked(m_panelArea->isLocked());

@@ -46,8 +46,9 @@ QList<Entry> allEntries()
             const QString k = Shortcuts::toolKey(v);
             if (!k.isEmpty())
                 cur << QKeySequence(k);
-            if (!v.key.isEmpty())
-                def << QKeySequence(v.key);
+            const QString dk = Shortcuts::defaultToolKey(v);
+            if (!dk.isEmpty())
+                def << QKeySequence(dk);
             out.push_back({"tool:" + v.name, "Tools", v.name, cur, def});
         }
     return out;

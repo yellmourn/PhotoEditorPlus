@@ -2,6 +2,8 @@
 // brush tools show the brush picker, selection tools a selection menu, the Move tool the layers
 // under the pointer, other tools the common commands.
 #include "MainWindow.h"
+#include "UiStyle.h"
+#include <QApplication>
 #include "BrushPicker.h"
 #include "CanvasView.h"
 #include "Document.h"
@@ -74,6 +76,10 @@ void MainWindow::showCanvasMenu(CanvasView* view, const QPoint& global, const QP
         return;
     const ToolId tool = m_toolBox->currentTool();
     Document* d = view->document();
+    if (Shortcuts::style() == UiStyle::Krita && !(QApplication::keyboardModifiers() & Qt::ShiftModifier)) {
+        showPopupPalette(global); // Krita style: the pop-up palette (Shift+right-click = the usual menu)
+        return;
+    }
 
     if (isBrushTool(tool)) {
         // The brush picker (size, hardness, tips) at the pointer.

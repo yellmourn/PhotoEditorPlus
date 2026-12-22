@@ -41,6 +41,14 @@
         <file>icons/glyph-para.svg</file>
         <file>icons/eye.svg</file>
         <file>icons/folder.svg</file>
+        <file>icons/cmd-new.svg</file>
+        <file>icons/cmd-save.svg</file>
+        <file>icons/cmd-print.svg</file>
+        <file>icons/cmd-cut.svg</file>
+        <file>icons/cmd-paste.svg</file>
+        <file>icons/cmd-undo.svg</file>
+        <file>icons/cmd-redo.svg</file>
+        <file>icons/cmd-deselect.svg</file>
         <file>icons/layer-new.svg</file>
         <file>icons/trash.svg</file>
         <file>icons/camera.svg</file>

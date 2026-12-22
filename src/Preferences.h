@@ -16,7 +16,8 @@ struct Prefs {
     bool resizeOnPaste = true;
     // Interface
     int theme = 1;                  // 0 darkest, 1 dark, 2 medium gray, 3 light
-    int uiScale = 1;                // 0 small, 1 medium, 2 large text
+    int uiScale = 1;
+    int uiStyle = 0;                // workspace style: 0 Standard, 1 GIMP, 2 Krita, 3 Affinity, 4 Paint.NET (UiStyle.h)                // 0 small, 1 medium, 2 large text
     bool showToolTips = true;
     bool showTransformValues = true;
     // Tools

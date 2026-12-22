@@ -296,6 +296,32 @@ void ToolBox::rebuildShortcuts()
         for (const auto& v : g.items)
             if (!Shortcuts::toolKey(v).isEmpty() && v.implemented && !keys.contains(Shortcuts::toolKey(v)))
                 keys << Shortcuts::toolKey(v);
+    if (Shortcuts::directToolKeys()) {
+        // Other workspace styles: each key picks its own tool; pressing it again moves on to the
+        // next tool with the same key.
+        for (const QString& k : keys) {
+            auto* sc = new QShortcut(QKeySequence(k), this);
+            m_shortcuts.push_back(sc);
+            sc->setContext(Qt::WindowShortcut);
+            connect(sc, &QShortcut::activated, this, [this, k] {
+                std::vector<std::pair<int, int>> hits;
+                for (int g = 0; g < int(toolGroups().size()); ++g)
+                    for (int i = 0; i < int(toolGroups()[g].items.size()); ++i)
+                        if (toolGroups()[g].items[i].implemented && Shortcuts::toolKey(toolGroups()[g].items[i]) == k)
+                            hits.push_back({g, i});
+                if (hits.empty())
+                    return;
+                size_t next = 0;
+                for (size_t h = 0; h < hits.size(); ++h)
+                    if (hits[h].first == m_currentGroup && hits[h].second == m_chosen[m_currentGroup])
+                        next = (h + 1) % hits.size();
+                selectEntry(hits[next].first, hits[next].second);
+            });
+        }
+        for (int g = 0; g < int(m_slots.size()); ++g)
+            updateSlot(g);
+        return;
+    }
     for (const QString& k : keys) {
         auto* plain = new QShortcut(QKeySequence(k), this);
         m_shortcuts.push_back(plain);

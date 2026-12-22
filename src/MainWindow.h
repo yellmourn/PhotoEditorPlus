@@ -327,6 +327,20 @@ private:
     QDockWidget* m_actionsDock = nullptr;
     class TimelinePanel* m_timeline = nullptr;
     QDockWidget* m_timelineDock = nullptr;
+    // Workspace styles (MainWindowStyle.cpp, UiStyle.h)
+    void applyUiStyle(int style, bool relayout);
+    void arrangeMenus(int style);
+    void buildStyleBar(int style);
+    void fillStyleMenu(QMenu* m);
+    void showPopupPalette(const QPoint& global);
+    void createStyleActions(class ColorSwatches* sw);
+    int m_appliedStyle = -1;
+    class QToolBar* m_styleBar = nullptr;
+    QList<QPair<QMenu*, QString>> m_stdMenus;       // the top menus in their Standard order, with titles
+    QMenu* m_imageMenu = nullptr;                   // Image menu and its Adjustments submenu (moved by some styles)
+    QAction* m_adjMenuAction = nullptr;
+    QList<QMenu*> m_styleMenus;                     // menus made for a style (deleted when it changes)
+    QList<QPair<QMenu*, QAction*>> m_styleInserted; // submenus a style put inside another menu
     // 2023-style workspace (MainWindowWorkspace.cpp)
     void createWorkspaceDocks(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
     void registerPanels();

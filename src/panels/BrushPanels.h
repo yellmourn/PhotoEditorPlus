@@ -20,13 +20,13 @@ public:
     BrushesPanel(ToolSettings* settings, QWidget* parent = nullptr);
     void setTarget(BrushParams* params); // the current tool's size/hardness
     void refresh();
+    void apply(int index); // picks a preset from the library
 
 signals:
     void brushChanged();
 
 private:
     void rebuild();
-    void apply(int index);
     ToolSettings* m_settings;
     BrushParams* m_params = nullptr;
     QListWidget* m_list;

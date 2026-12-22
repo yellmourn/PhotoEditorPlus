@@ -325,10 +325,7 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_optionsBar, &OptionsBar::brushSettingsRequested, this, [this] {
         showPanel(m_brushSettingsDock);
     });
-    auto* swapShortcut = new QShortcut(QKeySequence("X"), this);
-    connect(swapShortcut, &QShortcut::activated, sw, &ColorSwatches::swap);
-    auto* resetShortcut = new QShortcut(QKeySequence("D"), this);
-    connect(resetShortcut, &QShortcut::activated, sw, &ColorSwatches::reset);
+    createStyleActions(sw); // X, D, Ctrl+F, F (keys change with the workspace style)
 
     registerPanels();
     resetWorkspace();
@@ -341,14 +338,30 @@ MainWindow::MainWindow(QWidget* parent)
             m_toolBox->setQuickMaskChecked(v->document()->quickMask());
     });
     connect(m_toolBox, &ToolBox::screenModeRequested, this, [this] { setScreenMode(m_screenMode + 1); });
-    auto* searchShortcut = new QShortcut(QKeySequence("Ctrl+F"), this);
-    connect(searchShortcut, &QShortcut::activated, this, &MainWindow::showCommandSearch);
-    auto* screenShortcut = new QShortcut(QKeySequence("F"), this);
-    connect(screenShortcut, &QShortcut::activated, this, [this] { setScreenMode(m_screenMode + 1); });
     rebuildRecentMenus();
     Shortcuts::registerMenus(menuBar());
+    {
+        // The workspace style: laid out afresh only when it changed (e.g. picked in the installer).
+        const int style = Preferences::get().uiStyle;
+        applyUiStyle(style, QSettings().value("ui/appliedStyle", 0).toInt() != style);
+    }
+    if (qEnvironmentVariableIsSet("PEP_DUMP_MENUS")) {
+        // Developer aid: every menu command id with its keys (used to write the style shortcut tables).
+        QFile f(qEnvironmentVariable("PEP_DUMP_MENUS"));
+        if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QTextStream out(&f);
+            for (const auto& c : Shortcuts::menuCommands()) {
+                QStringList k;
+                for (const QKeySequence& q : c.standard)
+                    k << q.toString(QKeySequence::PortableText);
+                out << c.id << "\t" << k.join(", ") << "\n";
+            }
+        }
+    }
     installActionRecorder();
     connect(Preferences::instance(), &Preferences::changed, this, [this] {
+        if (Preferences::get().uiStyle != m_appliedStyle)
+            applyUiStyle(Preferences::get().uiStyle, true);
         Theme::apply(*qApp);
         QPixmapCache::clear();
         rebuildRecentMenus();
