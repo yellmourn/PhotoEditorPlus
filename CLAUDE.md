@@ -176,5 +176,14 @@
   (`setCropAllowed`); MainWindow::openFile crops the document with `ImageOps::perspectiveCrop` (remapLayers keeps 16/32-bit
   `Layer::hi`). Lens profiles and masks always run on the processor (developOnGpu returns null). Use 4-point polygons with
   `QTransform::quadToQuad` (QPolygonF(QRectF) has 5 points and fails).
+- Batch N (video): `Audio` (Audio.h: clips in the video JSON "audio" array {id,name,path,s,ip,d,vol,fi,fo,mute,link}, decoded by
+  FFmpeg (`VideoFFmpeg::readAudio/hasAudio`) or our WAV reader to 48 kHz stereo floats, cached; `mix`, `writeWav`,
+  `Player` = Windows waveOut (winmm), silent elsewhere). A video's sound comes in linked to its layer (moves with it in
+  `Video::setClip`; PSD remap of "link"). Render Video muxes a mixed WAV (`VideoFFmpeg::write(..., audioWav)`). Playback in
+  TimelinePanel follows a clock (`m_clock`). Transitions: `Video::Transition` per clip end (JSON "ti"/"to"/"tc"),
+  `Video::stateAt` -> transient `Layer::timeFx` (wipe/iris/tint) applied in Compositor `applyTimeFx` (GPU path bails);
+  cross fades hold the clip that ends (`neighbour`, `crossLength`). PSD frame animations: resource 4000 "mani"/"AnDs" +
+  layer "shmd"/"mlst" read in `importPsdFrames` (when our own "anim" meta is absent) and written on save
+  (`psdAnimResource`, `psdLayerStatesBlock`, lyid); fixture tests/fixtures/ps-frame-anim.psd (made with ag-psd).
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
