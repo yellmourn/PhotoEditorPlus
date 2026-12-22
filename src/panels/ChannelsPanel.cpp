@@ -4,6 +4,7 @@
 #include "Document.h"
 #include "Layer.h"
 #include "dialogs/ColorPickerDialog.h"
+#include "QuickThumb.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -312,7 +313,7 @@ void ChannelsPanel::refreshThumbs()
         return;
     // Thumbnails from a small copy of the image.
     const QSize small = m_doc->size().scaled(kThumb * 2, kThumb * 2, Qt::KeepAspectRatio).expandedTo(QSize(1, 1));
-    const QImage comp = m_doc->image().scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+    const QImage comp = quickThumb(m_doc->image(), small)
                             .convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const ColorMode mode = Channels::setup(m_doc).mode;
     const auto& alphas = Channels::list(m_doc).list;
@@ -329,7 +330,7 @@ void ChannelsPanel::refreshThumbs()
             const int i = c - Channels::kAlphaBase;
             if (i < int(alphas.size()))
             {
-                thumb = alphas[size_t(i)].image.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+                thumb = quickThumb(alphas[size_t(i)].image, small);
                 if (!alphas[size_t(i)].colorMasked)
                     thumb.invertPixels(); // shown as ink: dark = selected
             }

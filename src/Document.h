@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HistoryPixels.h"
 #include "Layer.h"
 
 #include <QImage>
@@ -7,6 +8,7 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <map>
 #include <vector>
 
 // One open image: a tree of layers plus a cached composite of all of them.
@@ -119,7 +121,11 @@ public:
     void commit(const QString& historyName) { structureChanged(historyName); }
     // Like commit() when only `rect` (document pixels) changed and the image is already redrawn there,
     // e.g. after a brush stroke: skips re-rendering the whole document.
-    void commitRegion(const QString& historyName, const QRect& rect);
+    // With strokePixels (a stroke that began with beginStrokePixels), the step only stores the painted part.
+    void commitRegion(const QString& historyName, const QRect& rect, bool strokePixels = false);
+    // A brush stroke starts on this layer: returns its pixels as they are now. When the history already
+    // holds its own copy of them, that one is returned and the layer can be painted without copying it.
+    QImage beginStrokePixels(const Layer* layer);
 
     // ---- selection (Grayscale8 mask the size of the document; null = nothing selected)
     const QImage& selection() const { return m_selection; }
@@ -165,6 +171,9 @@ public:
         QSize size;
         QImage selection;
         double dpi;
+        // Painted layers by id: their pixels are kept here (whole or as changed tiles) and their image in
+        // `root` is empty. Use stateAt() / unpacked() to get a state with every pixel in place.
+        std::map<quint64, HistoryPixels::Ptr> packed;
     };
     void resetHistory(const QString& firstStateName);
     void pushHistory(const QString& name);   // record the current state as a new step
@@ -201,7 +210,9 @@ public:
     void deleteHistoryStep(int index);
     void clearHistory();                 // keeps only the current state
     // State of a step or snapshot, e.g. for "New Document from Current State".
+    // The pointer is valid until the history changes or another step is asked for.
     const HistoryEntry* stateAt(int step, int snapshot) const;
+    static HistoryEntry unpacked(const HistoryEntry& e);
     // A new document holding a copy of a history state.
     static Document* fromState(const HistoryEntry& e, const QString& name, QObject* parent, bool render = true);
     HistoryEntry currentState() const { return captureState(QString()); }
@@ -255,6 +266,17 @@ private:
     std::vector<Guide> m_guides;
     std::vector<HistoryEntry> m_history;
     int m_historyIndex = -1;
+    // The stroke being painted: which layer, on top of which history step, and (at its end) where.
+    struct StrokeRegion {
+        const Layer* historyRoot = nullptr;
+        quint64 layerId = 0;
+        QRect rect;
+    };
+    StrokeRegion m_stroke;
+    void packHistory(size_t prev, const StrokeRegion& stroke);
+    void joinHistory();
+    mutable HistoryEntry m_unpacked;                 // last packed step asked for with stateAt()
+    mutable std::weak_ptr<Layer> m_unpackedFor;
     std::vector<Snapshot> m_snapshots;
     int m_activeSnapshot = -1;
     int m_sourceSnapshot = -1;

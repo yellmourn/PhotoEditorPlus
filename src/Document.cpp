@@ -29,6 +29,7 @@
 #include <QPainter>
 
 #include <functional>
+#include <utility>
 
 static std::vector<int> pathOf(const Layer* layer);
 
@@ -460,8 +461,13 @@ void Document::structureChanged(const QString& historyName)
     emit layersChanged();
 }
 
-void Document::commitRegion(const QString& historyName, const QRect& rect)
+void Document::commitRegion(const QString& historyName, const QRect& rect, bool strokePixels)
 {
+    const Layer* painted = strokePixels && m_stroke.historyRoot ? findLayer(m_stroke.layerId) : nullptr;
+    if (painted)
+        m_stroke.rect = rect.translated(-painted->offset);
+    else
+        m_stroke = StrokeRegion();
     bool clones = false, clarity = false;
     std::function<void(const Layer*)> walk = [&](const Layer* g) {
         for (const auto& c : g->children) {
@@ -1013,8 +1019,13 @@ Document::HistoryEntry Document::captureState(const QString& name) const
     return e;
 }
 
-void Document::restoreState(const HistoryEntry& e)
+void Document::restoreState(const HistoryEntry& packedState)
 {
+    for (const auto& [id, pixels] : packedState.packed) {
+        HistoryPixels::makeWhole(pixels);
+        pixels->liveKey = pixels->whole().cacheKey(); // the layer shares it from here
+    }
+    const HistoryEntry e = unpacked(packedState);
     const bool resized = e.size != m_size;
     m_root = e.root->shallowClone();
     m_active = layerAtPath(m_root.get(), e.activePath);
@@ -1047,7 +1058,7 @@ void Document::resetHistory(const QString& firstStateName)
         QString n = displayName();
         if (n.isEmpty())
             n = "Snapshot 1";
-        m_snapshots.push_back({n, m_history.front()});
+        m_snapshots.push_back({n, unpacked(m_history.front())});
         m_sourceSnapshot = 0;
     }
     emit historyChanged();
@@ -1055,6 +1066,7 @@ void Document::resetHistory(const QString& firstStateName)
 
 void Document::pushHistory(const QString& name)
 {
+    const StrokeRegion stroke = std::exchange(m_stroke, StrokeRegion());
     if (m_historyIndex < 0) {
         resetHistory(name);
         return;
@@ -1062,27 +1074,31 @@ void Document::pushHistory(const QString& name)
     const bool nonLinear = Preferences::get().historyNonLinear;
     if (m_activeSnapshot >= 0 && !nonLinear) {
         // Working from a snapshot: the old steps no longer lead here, so start a new list from it.
-        HistoryEntry base = m_snapshots[size_t(m_activeSnapshot)].state;
+        HistoryEntry base = unpacked(m_snapshots[size_t(m_activeSnapshot)].state);
         base.name = m_snapshots[size_t(m_activeSnapshot)].name;
         m_history.clear();
         m_history.push_back(base);
         m_historySource = 0;
     } else if (m_activeSnapshot >= 0) {
-        HistoryEntry base = m_snapshots[size_t(m_activeSnapshot)].state;
+        HistoryEntry base = unpacked(m_snapshots[size_t(m_activeSnapshot)].state);
         base.name = m_snapshots[size_t(m_activeSnapshot)].name;
         m_history.push_back(base);
     } else if (!nonLinear) {
         m_history.resize(size_t(m_historyIndex + 1)); // drop redo steps
     }
     // Non-linear history keeps the later steps: the new step is simply added at the end.
+    const bool followsStep = m_activeSnapshot < 0;
     m_activeSnapshot = -1;
     m_history.push_back(captureState(name));
+    if (followsStep)
+        packHistory(size_t(m_historyIndex), stroke);
     // Keep the first state (so the document can always be reverted) plus the most recent steps.
     while (int(m_history.size()) > historyLimit() + 1) {
         m_history.erase(m_history.begin() + 1);
         if (m_historySource >= 1)
             m_historySource = std::max(0, m_historySource - 1);
     }
+    joinHistory();
     if (m_historySource >= int(m_history.size()))
         m_historySource = 0;
     m_historyIndex = int(m_history.size()) - 1;
@@ -1110,11 +1126,87 @@ static const Layer* findLayerById(const Layer* l, quint64 id)
 
 const Layer* Document::historySourceLayer(quint64 id) const
 {
-    if (m_sourceSnapshot >= 0 && m_sourceSnapshot < int(m_snapshots.size()))
-        return findLayerById(m_snapshots[size_t(m_sourceSnapshot)].state.root.get(), id);
-    if (m_historySource < 0 || m_historySource >= int(m_history.size()))
-        return nullptr;
-    return findLayerById(m_history[size_t(m_historySource)].root.get(), id);
+    const HistoryEntry* e = stateAt(m_historySource, m_sourceSnapshot);
+    return e ? findLayerById(e->root.get(), id) : nullptr;
+}
+
+// ------------------------------------------------------------------ painted layers in the history
+
+Document::HistoryEntry Document::unpacked(const HistoryEntry& e)
+{
+    HistoryEntry out = e;
+    out.root = e.root->shallowClone(); // its own layers: packing a step empties the images in its tree
+    out.packed.clear();
+    for (const auto& [id, pixels] : e.packed)
+        if (Layer* l = findLayerIn(out.root.get(), id))
+            l->image = pixels->pixels();
+    return out;
+}
+
+QImage Document::beginStrokePixels(const Layer* layer)
+{
+    m_stroke = StrokeRegion();
+    if (!layer->hi.isNull() || m_activeSnapshot >= 0 || m_historyIndex < 0 || m_historyIndex >= int(m_history.size()))
+        return layer->image;
+    // Only when the current step has exactly these pixels can the next one be stored as a difference.
+    const HistoryEntry& cur = m_history[size_t(m_historyIndex)];
+    const qint64 key = layer->image.cacheKey();
+    auto it = cur.packed.find(layer->id());
+    if (it != cur.packed.end()) {
+        if (it->second->liveKey != key || !it->second->isWhole())
+            return layer->image;
+        m_stroke.historyRoot = cur.root.get();
+        m_stroke.layerId = layer->id();
+        return it->second->whole();
+    }
+    const Layer* old = findLayerById(cur.root.get(), layer->id());
+    if (old && old->image.cacheKey() == key) {
+        m_stroke.historyRoot = cur.root.get();
+        m_stroke.layerId = layer->id();
+    }
+    return layer->image;
+}
+
+// The newest step was just added after step `prev`.
+void Document::packHistory(size_t prev, const StrokeRegion& stroke)
+{
+    HistoryEntry& before = m_history[prev];
+    HistoryEntry& now = m_history.back();
+    // Packed layers that didn't change: both steps use the same pixels.
+    for (const auto& [id, pixels] : before.packed) {
+        Layer* l = findLayerIn(now.root.get(), id);
+        if (l && l->image.cacheKey() == pixels->liveKey) {
+            l->image = QImage();
+            now.packed[id] = pixels;
+        }
+    }
+    if (!stroke.historyRoot || stroke.historyRoot != before.root.get() || now.packed.count(stroke.layerId))
+        return;
+    Layer* l = findLayerIn(now.root.get(), stroke.layerId);
+    Layer* old = findLayerIn(before.root.get(), stroke.layerId);
+    if (!l || !old || !l->hi.isNull())
+        return;
+    auto it = before.packed.find(stroke.layerId);
+    const QImage& oldImage = it != before.packed.end() ? it->second->whole() : old->image;
+    if (oldImage.isNull() || oldImage.size() != l->image.size() || oldImage.format() != l->image.format())
+        return;
+    if (it == before.packed.end()) {
+        it = before.packed.emplace(stroke.layerId, HistoryPixels::create(old->image)).first;
+        old->image = QImage();
+    }
+    const HistoryPixels::Ptr pixels = HistoryPixels::advance(it->second, l->image, stroke.rect);
+    pixels->liveKey = l->image.cacheKey();
+    now.packed[stroke.layerId] = pixels;
+    l->image = QImage();
+}
+
+void Document::joinHistory()
+{
+    for (const HistoryEntry& e : m_history)
+        for (const auto& [id, pixels] : e.packed)
+            HistoryPixels::joinUnused(pixels);
+    if (m_unpackedFor.expired())
+        m_unpacked = HistoryEntry();
 }
 
 void Document::undo()
@@ -1146,7 +1238,7 @@ void Document::jumpToHistory(int index)
 Document* Document::fromState(const HistoryEntry& e, const QString& name, QObject* parent, bool render)
 {
     auto* d = new Document(e.size, parent);
-    d->m_root = e.root->shallowClone();
+    d->m_root = unpacked(e).root;
     d->m_dpi = e.dpi;
     if (e.selection.size() == e.size)
         d->m_selection = e.selection;
@@ -1176,7 +1268,7 @@ int Document::newSnapshot(const QString& name, int fromStep, bool mergedOnly)
 {
     HistoryEntry e;
     if (fromStep >= 0 && fromStep < int(m_history.size()))
-        e = m_history[size_t(fromStep)];
+        e = unpacked(m_history[size_t(fromStep)]);
     else
         e = captureState(name);
     if (mergedOnly) {
@@ -1255,6 +1347,7 @@ void Document::deleteHistoryStep(int index)
     } else if (m_historyIndex > index) {
         --m_historyIndex;
     }
+    joinHistory();
     emit historyChanged();
 }
 
@@ -1274,10 +1367,18 @@ const Document::HistoryEntry* Document::stateAt(int step, int snapshot) const
 {
     if (snapshot >= 0 && snapshot < int(m_snapshots.size()))
         return &m_snapshots[size_t(snapshot)].state;
-    if (step >= 0 && step < int(m_history.size()))
-        return &m_history[size_t(step)];
-    return nullptr;
+    if (step < 0 || step >= int(m_history.size()))
+        return nullptr;
+    const HistoryEntry& e = m_history[size_t(step)];
+    if (e.packed.empty())
+        return &e;
+    if (m_unpackedFor.lock() != e.root) {
+        m_unpacked = unpacked(e);
+        m_unpackedFor = e.root;
+    }
+    return &m_unpacked;
 }
+
 
 // ------------------------------------------------------------------ multiple selected layers
 

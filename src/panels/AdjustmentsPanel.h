@@ -38,8 +38,12 @@ protected:
 
 private:
     void refreshThumbs();
+    void nextThumb();
 
     QPointer<Document> m_doc;
     std::vector<QToolButton*> m_presetButtons;
     QTimer* m_thumbTimer = nullptr;
+    QTimer* m_stepTimer = nullptr;  // makes the preset previews one by one
+    QImage m_thumbSource;
+    size_t m_nextThumb = 0;
 };

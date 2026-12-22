@@ -309,8 +309,11 @@ void PaintTool::beginStroke(const ToolEvent& e)
         }
     }
     m_layer = layer;
-    m_base = layer->image;
-    layer->image = m_base.copy();
+    // The history usually has its own copy of these pixels already: use that as the "before" picture and
+    // paint straight into the layer. Copying a big layer for every stroke makes painting stutter.
+    m_base = m_quickMaskLayer ? layer->image : d->beginStrokePixels(layer);
+    if (m_base.constBits() == layer->image.constBits())
+        layer->image = m_base.copy();
     // 16/32-bit document: paint at full depth (not for masks / Quick Mask).
     m_base16 = QImage();
     m_hi16 = QImage();
@@ -322,7 +325,11 @@ void PaintTool::beginStroke(const ToolEvent& e)
         if (HighBit::isFloat(d))
             t_pxMax = 65504.f * 255.f;
     }
-    m_mask.assign(size_t(m_base.width()) * m_base.height(), 0.f);
+    const size_t maskSize = size_t(m_base.width()) * m_base.height();
+    if (m_mask.size() != maskSize) // (kept between strokes; the end of a stroke clears what it used)
+        m_mask.assign(maskSize, 0.f);
+    m_maskWidth = m_base.width();
+    m_maskUsed = QRect();
     m_colorBuf = QImage();
     if (m_settings->dyn.colorOn && (m_kind == ToolId::Brush || m_kind == ToolId::Pencil)) {
         m_colorBuf = QImage(m_base.size(), QImage::Format_RGB32);
@@ -918,6 +925,7 @@ void PaintTool::stamp(const QPointF& center, double radius, double angle, double
         }
     }
     m_dirty |= QRect(QPoint(x0, y0), QPoint(x1, y1));
+    m_maskUsed |= QRect(QPoint(x0, y0), QPoint(x1, y1));
 }
 
 void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
@@ -1386,8 +1394,9 @@ void PaintTool::endStroke()
         else
             d->refresh(region.translated(m_layer->offset));
     }
-    m_mask.clear();
-    m_mask.shrink_to_fit();
+    for (int y = m_maskUsed.top(); y <= m_maskUsed.bottom(); ++y)
+        std::fill_n(m_mask.begin() + qint64(y) * m_maskWidth + m_maskUsed.left(), m_maskUsed.width(), 0.f);
+    m_maskUsed = QRect();
     m_source = QImage();
     m_colorBuf = QImage();
     m_smudgeBuf.clear();
@@ -1421,12 +1430,14 @@ void PaintTool::endStroke()
     }
     m_layer = nullptr;
     if (!m_strokeBounds.isEmpty())
-        d->commitRegion(historyName(m_kind), m_strokeBounds.adjusted(-2, -2, 2, 2));
+        d->commitRegion(historyName(m_kind), m_strokeBounds.adjusted(-2, -2, 2, 2), true);
 }
 
 void PaintTool::deactivate()
 {
     endStroke();
+    m_mask.clear();
+    m_mask.shrink_to_fit();
 }
 
 bool PaintTool::key(QKeyEvent* e)

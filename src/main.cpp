@@ -7,6 +7,7 @@
 #include <QIcon>
 #include <QImageReader>
 #include <QSettings>
+#include <QThread>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QMouseEvent>
@@ -115,6 +116,41 @@ int main(int argc, char* argv[])
                 }
                 send(QEvent::MouseButtonRelease, a + QPointF(0, 40), Qt::NoButton);
                 QApplication::processEvents();
+            }
+            // PEP_BENCH_PAUSES=<n>: strokes with a pause after each; prints what the press, the release and the
+            // slowest thing done during the pause (panel previews on timers) take, as the history fills up.
+            const int pauses = qEnvironmentVariableIntValue("PEP_BENCH_PAUSES");
+            double sumPress = 0, sumRelease = 0, sumIdle = 0;
+            for (int k = 0; k < pauses; ++k) {
+                const QPointF a(sz.width() * (0.1 + 0.8 * (k % 20) / 20.0), sz.height() * (0.2 + 0.01 * (k % 50)));
+                QElapsedTimer t;
+                t.start();
+                send(QEvent::MouseButtonPress, a, Qt::LeftButton);
+                QApplication::processEvents();
+                sumPress += t.nsecsElapsed() / 1e6;
+                for (int i = 1; i <= 5; ++i) {
+                    send(QEvent::MouseMove, a + QPointF(0, i * 8), Qt::LeftButton);
+                    QApplication::processEvents();
+                }
+                t.restart();
+                send(QEvent::MouseButtonRelease, a + QPointF(0, 40), Qt::NoButton);
+                QApplication::processEvents();
+                sumRelease += t.nsecsElapsed() / 1e6;
+                double idle = 0;
+                QElapsedTimer pause;
+                pause.start();
+                while (pause.elapsed() < 1000) {
+                    t.restart();
+                    QApplication::processEvents();
+                    idle = std::max(idle, t.nsecsElapsed() / 1e6);
+                    QThread::msleep(1);
+                }
+                sumIdle += idle;
+                if (k % 10 == 9) {
+                    std::printf("bench: strokes %d-%d: press %.1f ms, release %.1f ms, longest block in the pause %.1f ms\n",
+                                k - 8, k + 1, sumPress / 10, sumRelease / 10, sumIdle / 10);
+                    sumPress = sumRelease = sumIdle = 0;
+                }
             }
             if (strokes > 0)
                 std::printf("bench: %d strokes, %.2f ms per stroke\n", strokes, st.nsecsElapsed() / 1e6 / strokes);

@@ -1,6 +1,7 @@
 #include "NavigatorPanel.h"
 #include "CanvasView.h"
 #include "Document.h"
+#include "QuickThumb.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -53,8 +54,8 @@ void NavigatorThumbnail::refresh()
     m_thumb = QImage();
     if (m_view && m_view->document() && width() > 16 && height() > 16) {
         const QImage& img = m_view->document()->image();
-        m_thumb = img.scaled(QSize(width() - 8, height() - 8) * devicePixelRatioF(), Qt::KeepAspectRatio,
-                             Qt::SmoothTransformation);
+        const QSize box = QSize(width() - 8, height() - 8) * devicePixelRatioF();
+        m_thumb = quickThumb(img, img.size().scaled(box, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
         m_thumb.setDevicePixelRatio(devicePixelRatioF());
     }
     update();
