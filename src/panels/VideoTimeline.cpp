@@ -91,7 +91,7 @@ int VideoTimeline::trackAt(double y) const
 
 int VideoTimeline::audioRowCount() const
 {
-    return m_doc && Video::has(m_doc) ? std::max(1, int(Audio::clips(m_doc).size())) : 0;
+    return m_doc && Video::has(m_doc) ? int(Audio::clips(m_doc).size()) + 1 : 0; // + an empty row for adding sound
 }
 
 int VideoTimeline::audioRowAt(double y) const
@@ -234,8 +234,10 @@ void VideoTimeline::paintEvent(QPaintEvent*)
             wedge(r.right() - c.fadeOut * pps, r.right(), false, c.outType);
         p.setRenderHint(QPainter::Antialiasing, false);
         p.setPen(QColor(240, 240, 240));
-        p.drawText(r.adjusted(6, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                   p.fontMetrics().elidedText((c.sequence ? "▶ " : "") + l->name, Qt::ElideRight, int(r.width()) - 10));
+        // The name starts after a labelled start transition, so the two don't overlap.
+        const double nameLeft = c.fadeIn > 0 && c.inType != Video::Transition::Fade && c.fadeIn * pps > 40 ? c.fadeIn * pps + 4 : 6;
+        p.drawText(r.adjusted(nameLeft, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                   p.fontMetrics().elidedText((c.sequence ? "▶ " : "") + l->name, Qt::ElideRight, int(r.width() - nameLeft) - 4));
         p.restore();
     }
     // Sound rows: one per audio clip, with its waveform.
@@ -251,7 +253,7 @@ void VideoTimeline::paintEvent(QPaintEvent*)
                 p.setPen(QColor(130, 150, 135));
                 p.drawText(QRect(8, row.top(), kNameW - 12, kTrackH), Qt::AlignVCenter | Qt::AlignLeft, "♪ Audio Track");
                 p.drawText(QRect(kNameW + 10, row.top(), width() - kNameW - 20, kTrackH), Qt::AlignVCenter | Qt::AlignLeft,
-                           "Right-click to add sound");
+                           audio.empty() ? "Right-click to add sound" : "Right-click to add more sound");
                 continue;
             }
             Audio::Clip c = audio[size_t(i)];
@@ -282,7 +284,8 @@ void VideoTimeline::paintEvent(QPaintEvent*)
                     float pk = 0;
                     for (int k = ia; k < ib; ++k)
                         pk = std::max(pk, smp->peaks[size_t(k)]);
-                    const double hgt = std::min(1.f, pk * float(c.volume)) * half;
+                    // Square root: quiet sound still shows (closer to how loud it sounds).
+                    const double hgt = std::sqrt(std::min(1.f, pk * float(c.volume))) * half;
                     p.drawLine(QPointF(x + 0.5, mid - hgt), QPointF(x + 0.5, mid + hgt));
                 }
             }

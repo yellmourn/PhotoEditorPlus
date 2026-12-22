@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "Animation.h"
 #include "CameraRaw.h"
 #include "PanelArea.h"
 #include "CrashLog.h"
@@ -1361,7 +1362,7 @@ CanvasView* MainWindow::createView(Document* doc)
         if (view == currentView())
             m_toolBox->setQuickMaskChecked(on);
     });
-    if (Video::has(doc)) {
+    if (Video::has(doc) || Anim::has(doc)) { // video or frame animation (animated GIF, PSD frames)
         m_timelineDock->show();
         m_timelineDock->raise();
     }
