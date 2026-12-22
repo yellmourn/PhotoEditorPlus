@@ -11,7 +11,7 @@
 
 namespace Ai {
 
-namespace {
+namespace detail {
 
 float jnum(const QJsonObject& o, const char* key, float def)
 {
@@ -124,7 +124,7 @@ QImage growMask(const QImage& m, int radius)
     return b;
 }
 
-QRect maskBounds(const QImage& m, int threshold = 8)
+QRect maskBounds(const QImage& m, int threshold)
 {
     int l = m.width(), t = m.height(), r = -1, b = -1;
     for (int y = 0; y < m.height(); ++y) {
@@ -140,7 +140,8 @@ QRect maskBounds(const QImage& m, int threshold = 8)
     return r < 0 ? QRect() : QRect(QPoint(l, t), QPoint(r, b));
 }
 
-} // namespace
+} // namespace detail
+using namespace detail;
 
 Tensor toTensor(const QImage& src, const QJsonObject& input)
 {
@@ -349,8 +350,12 @@ Result Worker::object(Job& job)
     if (!box.isEmpty())
         area = contextRect(box, job.image.rect(), 0.5, 32);
     const QImage crop = job.image.copy(area).convertToFormat(QImage::Format_RGB888);
+    // "pad": longest side to `side`, padded (SAM); "stretch": both sides to `side` (SAM 2).
+    const bool stretch = input.value("resize").toString() == "stretch";
     const double f = double(side) / std::max(crop.width(), crop.height());
-    const QSize scaled(std::max(1, int(std::lround(crop.width() * f))), std::max(1, int(std::lround(crop.height() * f))));
+    const double fx = stretch ? double(side) / crop.width() : f, fy = stretch ? double(side) / crop.height() : f;
+    const QSize scaled = stretch ? QSize(side, side)
+                                 : QSize(std::max(1, int(std::lround(crop.width() * f))), std::max(1, int(std::lround(crop.height() * f))));
     QImage padded(side, side, QImage::Format_RGB888);
     padded.fill(Qt::black);
     {
@@ -375,7 +380,7 @@ Result Worker::object(Job& job)
     for (size_t i = 0; i < embeds.size() && i < enc->outputs().size(); ++i)
         din[enc->outputs()[i].name] = std::move(embeds[i]);
     const QJsonObject names = spec.value("decoderInputs").toObject();
-    auto toModel = [&](QPointF p) { return QPointF((p.x() - area.x()) * f, (p.y() - area.y()) * f); };
+    auto toModel = [&](QPointF p) { return QPointF((p.x() - area.x()) * fx, (p.y() - area.y()) * fy); };
     const QString style = spec.value("prompt").toString("sam2"); // how points/boxes are packed
     if (style == "sam2") {
         // transformers.js SAM / SAM2 export: input_points [1,1,N,2], input_labels [1,1,N], input_boxes [1,1,4]
@@ -388,11 +393,15 @@ Result Worker::object(Job& job)
             lbl.push_back(labels[k]);
         }
         const bool hasBox = !box.isEmpty();
-        if (pts.empty() && hasBox) {
-            // A box alone: give its centre as a positive point too (some exports need one point).
-            const QPointF c = toModel(QPointF(box.center()));
-            pts = {float(c.x()), float(c.y())};
-            lbl = {1};
+        if (hasBox && spec.value("boxAsPoints").toBool()) {
+            // Decoders without a box input take the corners as points labelled 2 and 3.
+            const QPointF a = toModel(QPointF(box.topLeft())), b = toModel(QPointF(box.bottomRight()));
+            pts.insert(pts.end(), {float(a.x()), float(a.y()), float(b.x()), float(b.y())});
+            lbl.insert(lbl.end(), {2, 3});
+        }
+        if (lbl.empty()) {
+            pts = {0.f, 0.f}; // a "not a point" placeholder (label -10) when only a box is given
+            lbl = {-10};
         }
         Tensor tp = Tensor::floats({1, 1, int64_t(lbl.size()), 2});
         tp.f = pts;
@@ -402,11 +411,13 @@ Result Worker::object(Job& job)
         bool wantsBox = false;
         for (const IoInfo& io : dec->inputs())
             wantsBox |= io.name == boxName;
-        if (wantsBox) {
+        if (wantsBox && hasBox && !spec.value("boxAsPoints").toBool()) {
             Tensor tb = Tensor::floats({1, 1, 4});
             const QPointF a = toModel(QPointF(box.topLeft())), b = toModel(QPointF(box.bottomRight()));
             tb.f = {float(a.x()), float(a.y()), float(b.x()), float(b.y())};
             din[boxName] = tb;
+        } else if (wantsBox) {
+            din[boxName] = Tensor::floats({1, 0, 4}); // no box
         }
     } else {
         // Classic SAM export (point_coords [1,N,2], point_labels [1,N]; box = labels 2 and 3, plus a padding point).
@@ -462,6 +473,23 @@ Result Worker::object(Job& job)
         for (int k = 1; k < count && k < int(sc.f.size()); ++k)
             if (sc.f[size_t(k)] > sc.f[size_t(best)])
                 best = k;
+        if (box.isEmpty() && count > 1) {
+            // A click is ambiguous (a grape or the bunch?): take the largest mask that scores nearly as well.
+            const int64_t plane = masks.shape[masks.shape.size() - 1] * masks.shape[masks.shape.size() - 2];
+            auto area = [&](int k) {
+                int64_t n = 0;
+                for (int64_t i = 0; i < plane; ++i)
+                    n += masks.f[size_t(k * plane + i)] > 0.f;
+                return n;
+            };
+            int64_t bestArea = area(best);
+            const float bestScore = sc.f[size_t(best)];
+            for (int k = 0; k < count && k < int(sc.f.size()); ++k)
+                if (sc.f[size_t(k)] >= bestScore - 0.12f && area(k) > bestArea) {
+                    best = k;
+                    bestArea = area(k);
+                }
+        }
     }
     // The mask covers the padded square; cut the image part out and bring it to the area's size.
     QJsonObject mo = spec.value("output").toObject();
@@ -695,7 +723,14 @@ Result Worker::depth(Job& job)
     Session* s = session(m->id, AiCatalog::modelFile(*m, "model"), &r.error);
     if (!s)
         return r;
-    const QSize size = inputSize(input, QSize(518, 518));
+    QSize size = inputSize(input, QSize(518, 518));
+    if (input.value("keepAspect").toBool() && !job.image.isNull()) {
+        // Longest side = size, both sides rounded to the model's step (Depth Anything wants multiples of 14).
+        const int step = std::max(1, input.value("multiple").toInt(1));
+        const double k = double(std::max(size.width(), size.height())) / std::max(job.image.width(), job.image.height());
+        auto snap = [step](double v) { return std::max(step, int(std::lround(v / step)) * step); };
+        size = QSize(snap(job.image.width() * k), snap(job.image.height() * k));
+    }
     std::map<std::string, Tensor> in;
     in[s->inputs().front().name] = toTensor(job.image.convertToFormat(QImage::Format_RGB888).scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), input);
     std::vector<Tensor> out;

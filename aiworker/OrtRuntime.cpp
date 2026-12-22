@@ -451,6 +451,9 @@ bool Session::run(const std::map<std::string, Tensor>& in, std::vector<Tensor>& 
             break;
         }
         }
+        static int64_t emptyData[1] = {0};
+        if (bytes == 0 || !data)
+            data = emptyData; // an empty tensor (e.g. no boxes) still needs a valid pointer
         OrtValue* v = nullptr;
         if (OrtStatus* st = api->CreateTensorWithDataAsOrtValue(mem, data, bytes, t.shape.data(), t.shape.size(), type, &v)) {
             err = takeStatus(api, st);

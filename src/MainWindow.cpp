@@ -25,6 +25,8 @@
 #include "tools/TextTool.h"
 #include "dialogs/ShortcutsDialog.h"
 #include "Shortcuts.h"
+#include "ai/AiCatalog.h"
+#include "ai/AiEdit.h"
 #include "Preferences.h"
 #include <QPixmapCache>
 #include "Theme.h"
@@ -340,6 +342,7 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_toolBox, &ToolBox::screenModeRequested, this, [this] { setScreenMode(m_screenMode + 1); });
     rebuildRecentMenus();
     Shortcuts::registerMenus(menuBar());
+    updateAiActions();
     {
         // The workspace style: laid out afresh only when it changed (e.g. picked in the installer).
         const int style = Preferences::get().uiStyle;
@@ -360,6 +363,7 @@ MainWindow::MainWindow(QWidget* parent)
     }
     installActionRecorder();
     connect(Preferences::instance(), &Preferences::changed, this, [this] {
+        updateAiActions();
         if (Preferences::get().uiStyle != m_appliedStyle)
             applyUiStyle(Preferences::get().uiStyle, true);
         Theme::apply(*qApp);
@@ -644,6 +648,10 @@ void MainWindow::createMenus()
     edit->addSeparator();
     docAction(edit->addAction("&Fill…", QKeySequence("Shift+F5"), this, &MainWindow::editFill));
     docAction(edit->addAction("Content-Aware Fill…", this, [this] { contentAwareFillDialog(); }));
+    docAction(edit->addAction("Remove Selected Area", this, [this] { aiRemoveSelection(); }))
+        ->setToolTip("Takes away what's selected and fills it in (offline AI when installed, otherwise Content-Aware)");
+    m_aiActions << docAction(edit->addAction("Generative Fill…", this, [this] { aiGenerate(false); }));
+    m_aiActions.last()->setData(QString(AiCatalog::kGenerate));
     docAction(edit->addAction("Remove Wires and Power Lines…", this, [this] { runFilter("removeWires", true); }));
     QAction* clear = docAction(edit->addAction("Clear", this, [this] {
         if (auto* v = currentView()) {
@@ -739,6 +747,10 @@ void MainWindow::createMenus()
             QApplication::restoreOverrideCursor();
         }
     }));
+    m_aiActions << docAction(image->addAction("Upscale…", this, [this] { aiUpscale(); }));
+    m_aiActions.last()->setData(QString(AiCatalog::kUpscale));
+    m_aiActions << docAction(image->addAction("Generative Expand…", this, [this] { aiGenerate(true); }));
+    m_aiActions.last()->setData(QString(AiCatalog::kGenerate));
     docAction(image->addAction("Canvas Size…", QKeySequence("Alt+Ctrl+C"), this, [this] {
         auto* v = currentView();
         if (!v) return;
@@ -807,6 +819,8 @@ void MainWindow::createMenus()
         return docAction(a);
     };
     QMenu* newMenu = layer->addMenu("New");
+    m_aiActions << layerAction(layer, "Remove Background", QKeySequence(), [this](Document* d) { AiEdit::removeBackground(d, this); });
+    m_aiActions.last()->setData(QString(AiCatalog::kSubject));
     m_layerActions.newLayer = layerAction(newMenu, "Layer", QKeySequence("Shift+Ctrl+N"), [](Document* d) { d->addLayer(); });
     m_layerActions.newGroup = layerAction(newMenu, "Group", QKeySequence(), [](Document* d) { d->addGroup(); });
     layerAction(newMenu, "Layer via Copy", QKeySequence(), [this](Document* d) { layerViaSelection(d, false); });
@@ -902,6 +916,13 @@ void MainWindow::createMenus()
     docAction(select->addAction("Reselect", QKeySequence("Shift+Ctrl+D"), this, [this] { if (auto* v = currentView()) v->document()->reselect(); }));
     docAction(select->addAction("Inverse", QKeySequence("Shift+Ctrl+I"), this, [this] { if (auto* v = currentView()) v->document()->invertSelection(); }));
     select->addSeparator();
+    m_aiActions << docAction(select->addAction("Subject", this, [this] {
+        if (auto* v = currentView()) {
+            v->finishTool();
+            AiEdit::selectSubject(v->document(), this);
+        }
+    }));
+    m_aiActions.last()->setData(QString(AiCatalog::kSubject));
     docAction(select->addAction("Color Range…", this, [this] { colorRange(); }));
     docAction(select->addAction("Select and Mask…", QKeySequence("Alt+Ctrl+R"), this, [this] { selectAndMask(); }));
     QMenu* modify = select->addMenu("Modify");

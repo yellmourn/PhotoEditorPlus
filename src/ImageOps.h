@@ -43,7 +43,9 @@ void pasteAsLayer(Document* doc, const QImage& image, const QPoint& topLeft);
 void crop(Document* doc, const QRect& rect, bool deletePixels, const QColor& background,
           const QString& historyName = "Crop");
 void cropToSelection(Document* doc, const QColor& background);
-void resizeImage(Document* doc, const QSize& size, bool smooth);
+// scaler (optional) gives a layer's new pixels (e.g. AI upscaled); a null image = scale it normally.
+void resizeImage(Document* doc, const QSize& size, bool smooth,
+                 const std::function<QImage(Layer*, const QSize&)>& scaler = {}, const QString& historyName = "Image Size");
 void resizeCanvas(Document* doc, const QSize& size, const QPoint& anchor, const QColor& background);
 void rotateCanvas(Document* doc, int degrees);   // 90, -90 or 180
 // Any angle (clockwise degrees). keepSize: crop back to the old canvas size (Ruler > Straighten).

@@ -42,6 +42,9 @@
 #include <QFontComboBox>
 #include <QLineEdit>
 #include "panels/TypePanels.h"
+#include "Shortcuts.h"
+#include "ai/AiCatalog.h"
+#include "ai/AiClient.h"
 #include "dialogs/ColorPickerDialog.h"
 #include <cmath>
 
@@ -768,6 +771,24 @@ QWidget* OptionsBar::buildSelectionPage(int kind)
         lay->addWidget(intControl(w, "Size:", 1, 2500, " px", &m_settings->quickSelectSize, true, m_refreshers));
         lay->addWidget(boolControl(w, "Sample All Layers", &m_settings->wandSampleAll, m_refreshers));
     }
+    if (kind == 5 || kind == 6) {
+        // Select Subject (offline AI); greyed out when the AI add-on or its model isn't installed.
+        lay->addSpacing(10);
+        auto* subject = smallButton("Select Subject", w);
+        auto syncSubject = [subject] {
+            const bool on = AiClient::hasTask(AiCatalog::kSubject);
+            subject->setEnabled(on);
+            subject->setToolTip(on ? "Select the main subject of the picture (offline AI)"
+                                   : "Needs the offline AI add-on (Edit > Preferences > Local Models)");
+        };
+        syncSubject();
+        m_refreshers.push_back(syncSubject);
+        connect(subject, &QPushButton::clicked, this, [] {
+            if (QAction* a = Shortcuts::findCommand("Select/Subject"))
+                a->trigger();
+        });
+        lay->addWidget(subject);
+    }
     lay->addSpacing(10);
     auto* refine = smallButton("Select and Mask…", w);
     refine->setToolTip("Refine the selection edge (Alt+Ctrl+R)");
@@ -778,7 +799,8 @@ QWidget* OptionsBar::buildSelectionPage(int kind)
                            "Click to add corners. Double-click or click the first point to close. Backspace removes a point.",
                            "Click once, then move along an edge. Double-click or Enter closes. Backspace removes a point.",
                            "Click a colour to select it. Shift adds, Alt subtracts.",
-                           "Paint over an area to select it. Alt subtracts. [ and ] change the size."};
+                           "Paint over an area to select it. Alt subtracts. [ and ] change the size.",
+                           "Drag a box around an object (or click it) to select it. Shift adds, Alt subtracts."};
     lay->addWidget(hintLabel(hints[kind], w));
     lay->addStretch();
     return w;
@@ -1662,6 +1684,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::MagneticLasso: w = buildSelectionPage(3); break;
     case ToolId::MagicWand: w = buildSelectionPage(4); break;
     case ToolId::QuickSelect: w = buildSelectionPage(5); break;
+    case ToolId::ObjectSelect: w = buildSelectionPage(6); break;
     case ToolId::Move: w = buildMovePage(); break;
     case ToolId::Crop: w = buildCropPage(); break;
     case ToolId::PaintBucket: w = buildBucketPage(); break;
@@ -1682,7 +1705,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::PerspectiveCrop: w = buildPerspectiveCropPage(); break;
     case ToolId::Frame: w = buildFramePage(); break;
     case ToolId::ArtHistoryBrush: w = buildArtHistoryPage(); break;
-    case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: w = buildMaskBrushPage(id); break;
+    case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: case ToolId::RemoveTool: w = buildMaskBrushPage(id); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
     }
     if (auto* box = qobject_cast<QBoxLayout*>(w->layout()))
@@ -2049,6 +2072,14 @@ QWidget* OptionsBar::buildMaskBrushPage(ToolId id)
     lay->addWidget(intControl(w, "Size:", 1, 2500, " px", &b.size, true, m_refreshers));
     lay->addWidget(intControl(w, "Hardness:", 0, 100, "%", &b.hardness, true, m_refreshers));
     lay->addWidget(intControl(w, "Strength:", 1, 100, "%", &b.opacity, true, m_refreshers));
+    if (id == ToolId::RemoveTool) {
+        const bool ai = AiClient::hasTask(AiCatalog::kInpaint);
+        lay->addWidget(hintLabel(ai ? "Paint over what you want gone; it is removed when you let go (offline AI, into a \"Remove\" layer)."
+                                    : "Paint over what you want gone; it is filled from its surroundings (Content-Aware) into a \"Remove\" layer.",
+                                 w));
+        lay->addStretch();
+        return w;
+    }
     if (id == ToolId::SelectionBrush) {
         lay->addWidget(comboControl(w, "Paint:", {"Add to Selection", "Subtract from Selection"}, &m_settings->selBrushMode,
                                     m_refreshers));

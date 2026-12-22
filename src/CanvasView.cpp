@@ -28,6 +28,7 @@
 #include "tools/FillTools.h"
 #include "tools/MoveTool.h"
 #include "tools/MaskBrushTools.h"
+#include "tools/AiTools.h"
 #include "tools/SelectionTools.h"
 #include "tools/Tool.h"
 
@@ -478,6 +479,8 @@ Tool* CanvasView::currentTool()
     case ToolId::MagneticLasso: t = std::make_unique<PolygonLassoTool>(this, m_settings, true); break;
     case ToolId::MagicWand: t = std::make_unique<MagicWandTool>(this, m_settings); break;
     case ToolId::QuickSelect: t = std::make_unique<QuickSelectTool>(this, m_settings); break;
+    case ToolId::ObjectSelect: t = std::make_unique<ObjectSelectTool>(this, m_settings); break;
+    case ToolId::RemoveTool: t = std::make_unique<RemoveTool>(this, m_settings); break;
     case ToolId::Type: t = std::make_unique<TextTool>(this, m_settings); break;
     case ToolId::Pen: t = std::make_unique<PenTool>(this, m_settings); break;
     case ToolId::PathSelect: t = std::make_unique<PathSelectTool>(this, m_settings); break;

@@ -1,1 +1,464 @@
-{"version":1,"packs":[],"models":[]}
+{
+ "version": 1,
+ "packs": [
+  {
+   "id": "t0",
+   "tier": 0,
+   "name": "Tier 0 - Essentials (processor)",
+   "description": "Select Subject, Remove Background, Object Selection, Remove tool and 4x Upscale. Runs on any PC.",
+   "minVramMB": 0,
+   "minRamMB": 8192,
+   "license": "Apache-2.0, BSD-3-Clause, MIT",
+   "files": [
+    {
+     "name": "birefnet-lite/model.onnx",
+     "url": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
+     "size": 224005088,
+     "sha256": "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333"
+    },
+    {
+     "name": "lama/lama_fp32.onnx",
+     "url": "https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx",
+     "size": 208044816,
+     "sha256": "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"
+    },
+    {
+     "name": "sam2-tiny/vision_encoder.onnx",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/vision_encoder.onnx",
+     "size": 354238,
+     "sha256": "4f30aacd3aaefbca81a0b7fe4c1fc96345570ea0a6f80ced599493d1b3be2e8c"
+    },
+    {
+     "name": "sam2-tiny/vision_encoder.onnx_data",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/vision_encoder.onnx_data",
+     "size": 134084864,
+     "sha256": "e83df9866a5afe68ea7f0f721f18f65137fc3acbf0da1c74e946d363e09c69cc"
+    },
+    {
+     "name": "sam2-tiny/prompt_encoder_mask_decoder.onnx",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/prompt_encoder_mask_decoder.onnx",
+     "size": 213114,
+     "sha256": "874414704c5d686db7d206a35f6e15d26563d50c8c4468fccc6739bd7e491dcf"
+    },
+    {
+     "name": "sam2-tiny/prompt_encoder_mask_decoder.onnx_data",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/prompt_encoder_mask_decoder.onnx_data",
+     "size": 20958208,
+     "sha256": "e9874d900dd4134ed60eab1e97910327c2419e0b2954485d8fd6e7f1a1470f47"
+    },
+    {
+     "name": "realesr-general/model.onnx",
+     "url": "https://huggingface.co/TheGuy444/Real-ESRGAN-ONNX/resolve/4c80f3da1a8a85f0757a9e7f79e08d0307220eb5/onnx/model.onnx",
+     "size": 42443,
+     "sha256": "2d1810f8b75c6a899487decf933697241eafbe6327d7b723674ba6df73a08fda"
+    },
+    {
+     "name": "realesr-general/model.data",
+     "url": "https://huggingface.co/TheGuy444/Real-ESRGAN-ONNX/resolve/4c80f3da1a8a85f0757a9e7f79e08d0307220eb5/onnx/model.data",
+     "size": 4836096,
+     "sha256": "512d0ec9940c2e9d85d27f2952f12a0b77b7841dc22df4ce9f3ea458bc98f37f"
+    }
+   ]
+  },
+  {
+   "id": "t1",
+   "tier": 1,
+   "name": "Tier 1 - Quality (4 GB graphics card)",
+   "description": "Finer subject edges and hair, a stronger SAM 2 object selection and sharper Real-ESRGAN upscaling.",
+   "minVramMB": 3584,
+   "minRamMB": 8192,
+   "license": "Apache-2.0, BSD-3-Clause, MIT",
+   "files": [
+    {
+     "name": "birefnet/model_fp16.onnx",
+     "url": "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/534d3c82d3bb8b2f0867db6dfbc3a525b8e42f67/onnx/model_fp16.onnx",
+     "size": 489666272,
+     "sha256": "3654c741eb80bd926ada8fed1713b506ccf8d30eb1f6487e87eb9f234f33df09"
+    },
+    {
+     "name": "sam2-small/vision_encoder.onnx",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/vision_encoder.onnx",
+     "size": 467440,
+     "sha256": "aacf1f7137bb6fffcf6bf166abcfabe28f57a76059254f3fb611c4a64a208119"
+    },
+    {
+     "name": "sam2-small/vision_encoder.onnx_data",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/vision_encoder.onnx_data",
+     "size": 162476288,
+     "sha256": "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456"
+    },
+    {
+     "name": "sam2-small/prompt_encoder_mask_decoder.onnx",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/prompt_encoder_mask_decoder.onnx",
+     "size": 213114,
+     "sha256": "079c59b261f723ff5c6a125e69b0170a957b21c58738c28d2b0394ecd0587d7f"
+    },
+    {
+     "name": "sam2-small/prompt_encoder_mask_decoder.onnx_data",
+     "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/prompt_encoder_mask_decoder.onnx_data",
+     "size": 20958208,
+     "sha256": "f9e59a584ab8ced21fa812c211bc01084204db1c9e92a5ef4fb3a49972b4e864"
+    },
+    {
+     "name": "realesrgan-x4plus/model.onnx",
+     "url": "https://huggingface.co/imgdesignart/realesrgan-x4-onnx/resolve/138909edd364e7da67b5803c3918281e0428d19b/onnx/model.onnx",
+     "size": 67051787,
+     "sha256": "fa18ce70de3a55f3149d0cc898d335d2d69fca29edc0692cb362c856b2942c3f"
+    }
+   ]
+  },
+  {
+   "id": "t2",
+   "tier": 2,
+   "name": "Tier 2 - Generative (8 GB graphics card)",
+   "description": "Generative Fill and Generative Expand at 512 pixels, and depth maps for Relight. Uses the graphics card heavily.",
+   "minVramMB": 7680,
+   "minRamMB": 16384,
+   "license": "Apache-2.0, CreativeML-OpenRAIL-M",
+   "files": [
+    {
+     "name": "sd15/tokenizer/vocab.json",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-v1-5-inpainting-onnx-fp16/resolve/a612b433500340de363966b9305a204e734822f6/tokenizer/vocab.json",
+     "size": 1059962,
+     "sha256": ""
+    },
+    {
+     "name": "sd15/tokenizer/merges.txt",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-v1-5-inpainting-onnx-fp16/resolve/a612b433500340de363966b9305a204e734822f6/tokenizer/merges.txt",
+     "size": 524619,
+     "sha256": ""
+    },
+    {
+     "name": "sd15/text_encoder/model.onnx",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-v1-5-inpainting-onnx-fp16/resolve/a612b433500340de363966b9305a204e734822f6/text_encoder/model.onnx",
+     "size": 246368629,
+     "sha256": "8af516fb184866f8caed192ca3bf0636ef9d40d4f7799c05600cae431d18d8d1"
+    },
+    {
+     "name": "sd15/unet/model.onnx",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-v1-5-inpainting-onnx-fp16/resolve/a612b433500340de363966b9305a204e734822f6/unet/model.onnx",
+     "size": 1720173976,
+     "sha256": "a3726e1944ec2fbc9596096cd001520aea789367f329360ee34eb520c751de16"
+    },
+    {
+     "name": "sd15/vae_encoder/model.onnx",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-v1-5-inpainting-onnx-fp16/resolve/a612b433500340de363966b9305a204e734822f6/vae_encoder/model.onnx",
+     "size": 68430178,
+     "sha256": "f0da9070d007def0d6a4e7c10a21462bb6172e460ef2587c3fe91191397b4cea"
+    },
+    {
+     "name": "sd15/vae_decoder/model.onnx",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-v1-5-inpainting-onnx-fp16/resolve/a612b433500340de363966b9305a204e734822f6/vae_decoder/model.onnx",
+     "size": 99093889,
+     "sha256": "ce0ffca3fcfd0a2729a88d8d90dabf35c66d237404997e0461d52e46ac7a91bc"
+    },
+    {
+     "name": "depth-small/model.onnx",
+     "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx",
+     "size": 99060839,
+     "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+    }
+   ]
+  },
+  {
+   "id": "t3",
+   "tier": 3,
+   "name": "Tier 3 - Generative HD (16 GB graphics card)",
+   "description": "Generative Fill and Expand with the larger Stable Diffusion 2 model (better detail and prompt following).",
+   "minVramMB": 15360,
+   "minRamMB": 16384,
+   "license": "CreativeML-OpenRAIL++-M",
+   "files": [
+    {
+     "name": "sd2/tokenizer/vocab.json",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-2-inpainting-onnx-fp16/resolve/ecf7f939685f7e00db351ffdde2583e85cc6957b/tokenizer/vocab.json",
+     "size": 1059962,
+     "sha256": ""
+    },
+    {
+     "name": "sd2/tokenizer/merges.txt",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-2-inpainting-onnx-fp16/resolve/ecf7f939685f7e00db351ffdde2583e85cc6957b/tokenizer/merges.txt",
+     "size": 524619,
+     "sha256": ""
+    },
+    {
+     "name": "sd2/text_encoder/model.onnx",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-2-inpainting-onnx-fp16/resolve/ecf7f939685f7e00db351ffdde2583e85cc6957b/text_encoder/model.onnx",
+     "size": 681257528,
+     "sha256": "8d52bd737a50e31e965a0d1e18ef22133e4bffec50efa9b14246472e00394e5d"
+    },
+    {
+     "name": "sd2/unet/model.onnx",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-2-inpainting-onnx-fp16/resolve/ecf7f939685f7e00db351ffdde2583e85cc6957b/unet/model.onnx",
+     "size": 1732953907,
+     "sha256": "a0ebd54f7e4f926b0172b907cb7ee26dde7abc19054085159e2375eac3fbbaa6"
+    },
+    {
+     "name": "sd2/vae_encoder/model.onnx",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-2-inpainting-onnx-fp16/resolve/ecf7f939685f7e00db351ffdde2583e85cc6957b/vae_encoder/model.onnx",
+     "size": 68430178,
+     "sha256": "f0da9070d007def0d6a4e7c10a21462bb6172e460ef2587c3fe91191397b4cea"
+    },
+    {
+     "name": "sd2/vae_decoder/model.onnx",
+     "url": "https://huggingface.co/RanaLLC/stable-diffusion-2-inpainting-onnx-fp16/resolve/ecf7f939685f7e00db351ffdde2583e85cc6957b/vae_decoder/model.onnx",
+     "size": 99093889,
+     "sha256": "99e90cbf50fcc39e8701206be456c2e872cee4ff72f5ed63a64307ece88be1d3"
+    }
+   ]
+  }
+ ],
+ "models": [
+  {
+   "id": "subject-birefnet-lite",
+   "pack": "t0",
+   "task": "subject",
+   "label": "BiRefNet lite",
+   "quality": 10,
+   "vramMB": 1500,
+   "files": {
+    "model": "birefnet-lite/model.onnx"
+   },
+   "input": {
+    "size": 1024,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "output": {
+    "index": 0,
+    "activation": "sigmoid"
+   }
+  },
+  {
+   "id": "remove-lama",
+   "pack": "t0",
+   "task": "inpaint",
+   "label": "LaMa",
+   "quality": 10,
+   "vramMB": 1500,
+   "files": {
+    "model": "lama/lama_fp32.onnx"
+   },
+   "input": {
+    "size": 512
+   },
+   "maskValue": "hole",
+   "output": {
+    "range": 255
+   }
+  },
+  {
+   "id": "object-sam2-tiny",
+   "pack": "t0",
+   "task": "object",
+   "label": "SAM 2.1 tiny",
+   "quality": 10,
+   "vramMB": 1200,
+   "files": {
+    "encoder": "sam2-tiny/vision_encoder.onnx",
+    "decoder": "sam2-tiny/prompt_encoder_mask_decoder.onnx"
+   },
+   "input": {
+    "size": 1024,
+    "resize": "stretch",
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "prompt": "sam2"
+  },
+  {
+   "id": "upscale-realesr-general",
+   "pack": "t0",
+   "task": "upscale",
+   "label": "Real-ESRGAN general",
+   "quality": 10,
+   "style": "photo",
+   "vramMB": 300,
+   "scale": 4,
+   "tile": 128,
+   "overlap": 8,
+   "files": {
+    "model": "realesr-general/model.onnx"
+   },
+   "input": {},
+   "output": {
+    "range": 1
+   }
+  },
+  {
+   "id": "subject-birefnet",
+   "pack": "t1",
+   "task": "subject",
+   "label": "BiRefNet",
+   "quality": 20,
+   "vramMB": 3000,
+   "files": {
+    "model": "birefnet/model_fp16.onnx"
+   },
+   "input": {
+    "size": 1024,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "output": {
+    "index": 0,
+    "activation": "sigmoid"
+   }
+  },
+  {
+   "id": "object-sam2-small",
+   "pack": "t1",
+   "task": "object",
+   "label": "SAM 2.1 small",
+   "quality": 20,
+   "vramMB": 1500,
+   "files": {
+    "encoder": "sam2-small/vision_encoder.onnx",
+    "decoder": "sam2-small/prompt_encoder_mask_decoder.onnx"
+   },
+   "input": {
+    "size": 1024,
+    "resize": "stretch",
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "prompt": "sam2"
+  },
+  {
+   "id": "upscale-realesrgan-x4plus",
+   "pack": "t1",
+   "task": "upscale",
+   "label": "Real-ESRGAN x4plus",
+   "quality": 20,
+   "style": "photo",
+   "vramMB": 1500,
+   "scale": 4,
+   "tile": 64,
+   "overlap": 8,
+   "files": {
+    "model": "realesrgan-x4plus/model.onnx"
+   },
+   "input": {},
+   "output": {
+    "range": 1
+   }
+  },
+  {
+   "padToken": "<|endoftext|>",
+   "id": "generate-sd15",
+   "pack": "t2",
+   "task": "generate",
+   "label": "Stable Diffusion 1.5 inpainting",
+   "quality": 20,
+   "vramMB": 6000,
+   "files": {
+    "vocab": "sd15/tokenizer/vocab.json",
+    "merges": "sd15/tokenizer/merges.txt",
+    "text": "sd15/text_encoder/model.onnx",
+    "unet": "sd15/unet/model.onnx",
+    "vaeEncoder": "sd15/vae_encoder/model.onnx",
+    "vaeDecoder": "sd15/vae_decoder/model.onnx"
+   },
+   "size": 512,
+   "latentScale": 0.18215,
+   "steps": 25,
+   "guidance": 7.5,
+   "scheduler": {
+    "type": "ddim",
+    "trainSteps": 1000,
+    "betaStart": 0.00085,
+    "betaEnd": 0.012,
+    "prediction": "epsilon"
+   }
+  },
+  {
+   "id": "depth-anything-small",
+   "pack": "t2",
+   "task": "depth",
+   "label": "Depth Anything V2 small",
+   "quality": 20,
+   "vramMB": 800,
+   "files": {
+    "model": "depth-small/model.onnx"
+   },
+   "input": {
+    "size": 518,
+    "multiple": 14,
+    "keepAspect": true,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "output": {
+    "normalize": "minmax"
+   }
+  },
+  {
+   "padToken": "!",
+   "id": "generate-sd2",
+   "pack": "t3",
+   "task": "generate",
+   "label": "Stable Diffusion 2 inpainting",
+   "quality": 30,
+   "vramMB": 9000,
+   "files": {
+    "vocab": "sd2/tokenizer/vocab.json",
+    "merges": "sd2/tokenizer/merges.txt",
+    "text": "sd2/text_encoder/model.onnx",
+    "unet": "sd2/unet/model.onnx",
+    "vaeEncoder": "sd2/vae_encoder/model.onnx",
+    "vaeDecoder": "sd2/vae_decoder/model.onnx"
+   },
+   "size": 512,
+   "latentScale": 0.18215,
+   "steps": 25,
+   "guidance": 7.5,
+   "scheduler": {
+    "type": "ddim",
+    "trainSteps": 1000,
+    "betaStart": 0.00085,
+    "betaEnd": 0.012,
+    "prediction": "epsilon"
+   }
+  }
+ ]
+}

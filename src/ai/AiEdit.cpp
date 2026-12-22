@@ -1,0 +1,303 @@
+#include "AiEdit.h"
+
+#include "AiCatalog.h"
+#include "AiClient.h"
+#include "ContentAware.h"
+#include "Document.h"
+#include "Layer.h"
+#include "tools/Tool.h"
+
+#include <QApplication>
+#include <QJsonArray>
+#include <QMessageBox>
+#include <QPainter>
+
+#include <algorithm>
+#include <cmath>
+
+namespace AiEdit {
+
+namespace {
+
+QRect bounds(const QImage& gray)
+{
+    int l = gray.width(), t = gray.height(), r = -1, b = -1;
+    for (int y = 0; y < gray.height(); ++y) {
+        const uchar* row = gray.constScanLine(y);
+        for (int x = 0; x < gray.width(); ++x)
+            if (row[x] > 8) {
+                l = std::min(l, x);
+                r = std::max(r, x);
+                t = std::min(t, y);
+                b = std::max(b, y);
+            }
+    }
+    return r < 0 ? QRect() : QRect(QPoint(l, t), QPoint(r, b));
+}
+
+QImage placed(const QImage& part, const QRect& rect, const QSize& size)
+{
+    QImage full(size, QImage::Format_Grayscale8);
+    full.fill(0);
+    QPainter p(&full);
+    p.drawImage(rect.isEmpty() ? QPoint() : rect.topLeft(), part.convertToFormat(QImage::Format_Grayscale8));
+    return full;
+}
+
+} // namespace
+
+QImage subjectMask(Document* d, QWidget* parent, QString* why)
+{
+    if (!AiClient::hasTask(AiCatalog::kSubject)) {
+        *why = "Select Subject needs the offline AI add-on (Preferences > Local Models).";
+        return QImage();
+    }
+    const AiResult r = AiClient::runWithProgress(parent, "Select Subject", AiCatalog::kSubject, d->composite8());
+    if (!r.ok) {
+        *why = r.error;
+        return QImage();
+    }
+    return placed(r.image, r.rect, d->size());
+}
+
+QImage classicObjectMask(const QImage& src, const QRect& boxIn)
+{
+    const QRect box = boxIn & src.rect();
+    QImage out(src.size(), QImage::Format_Grayscale8);
+    out.fill(0);
+    if (box.width() < 3 || box.height() < 3)
+        return out;
+    const QImage img = src.convertToFormat(QImage::Format_RGB888);
+    // Background colours: a few clusters from the box edge. Foreground: from the middle half.
+    auto clusters = [&](const QList<QPoint>& pts, int k) {
+        std::vector<std::array<float, 3>> c;
+        for (int i = 0; i < k && !pts.isEmpty(); ++i) {
+            const QPoint p = pts[int((i + 0.5) * pts.size() / k)];
+            const uchar* s = img.constScanLine(p.y()) + p.x() * 3;
+            c.push_back({float(s[0]), float(s[1]), float(s[2])});
+        }
+        for (int it = 0; it < 6; ++it) {
+            std::vector<std::array<double, 4>> sum(c.size(), {0, 0, 0, 0});
+            for (const QPoint& p : pts) {
+                const uchar* s = img.constScanLine(p.y()) + p.x() * 3;
+                size_t best = 0;
+                float bd = 1e30f;
+                for (size_t j = 0; j < c.size(); ++j) {
+                    const float dd = (s[0] - c[j][0]) * (s[0] - c[j][0]) + (s[1] - c[j][1]) * (s[1] - c[j][1]) + (s[2] - c[j][2]) * (s[2] - c[j][2]);
+                    if (dd < bd)
+                        bd = dd, best = j;
+                }
+                sum[best][0] += s[0], sum[best][1] += s[1], sum[best][2] += s[2], sum[best][3] += 1;
+            }
+            for (size_t j = 0; j < c.size(); ++j)
+                if (sum[j][3] > 0)
+                    c[j] = {float(sum[j][0] / sum[j][3]), float(sum[j][1] / sum[j][3]), float(sum[j][2] / sum[j][3])};
+        }
+        return c;
+    };
+    QList<QPoint> edge, middle;
+    const int stepE = std::max(1, (box.width() + box.height()) / 400);
+    for (int x = box.left(); x <= box.right(); x += stepE)
+        edge << QPoint(x, box.top()) << QPoint(x, box.bottom());
+    for (int y = box.top(); y <= box.bottom(); y += stepE)
+        edge << QPoint(box.left(), y) << QPoint(box.right(), y);
+    const QRect mid = box.adjusted(box.width() / 4, box.height() / 4, -box.width() / 4, -box.height() / 4);
+    const int stepM = std::max(1, int(std::sqrt(double(mid.width()) * mid.height() / 4000.0)));
+    for (int y = mid.top(); y <= mid.bottom(); y += stepM)
+        for (int x = mid.left(); x <= mid.right(); x += stepM)
+            middle << QPoint(x, y);
+    const auto bg = clusters(edge, 5), fg = clusters(middle, 5);
+    auto nearest = [](const uchar* s, const std::vector<std::array<float, 3>>& c) {
+        float bd = 1e30f;
+        for (const auto& m : c)
+            bd = std::min(bd, (s[0] - m[0]) * (s[0] - m[0]) + (s[1] - m[1]) * (s[1] - m[1]) + (s[2] - m[2]) * (s[2] - m[2]));
+        return bd;
+    };
+    QImage m(box.size(), QImage::Format_Grayscale8);
+    for (int y = 0; y < box.height(); ++y) {
+        const uchar* s = img.constScanLine(box.top() + y) + box.left() * 3;
+        uchar* d = m.scanLine(y);
+        for (int x = 0; x < box.width(); ++x)
+            d[x] = nearest(s + x * 3, fg) < nearest(s + x * 3, bg) ? 255 : 0;
+    }
+    // Keep what touches the middle (flood from the centre area), drop specks.
+    QImage keep(m.size(), QImage::Format_Grayscale8);
+    keep.fill(0);
+    QList<QPoint> stack;
+    for (int y = mid.top() - box.top(); y <= mid.bottom() - box.top(); y += std::max(1, stepM))
+        for (int x = mid.left() - box.left(); x <= mid.right() - box.left(); x += std::max(1, stepM))
+            if (m.constScanLine(y)[x])
+                stack << QPoint(x, y);
+    while (!stack.isEmpty()) {
+        const QPoint p = stack.takeLast();
+        if (p.x() < 0 || p.y() < 0 || p.x() >= m.width() || p.y() >= m.height())
+            continue;
+        uchar& k = keep.scanLine(p.y())[p.x()];
+        if (k || !m.constScanLine(p.y())[p.x()])
+            continue;
+        k = 255;
+        stack << QPoint(p.x() + 1, p.y()) << QPoint(p.x() - 1, p.y()) << QPoint(p.x(), p.y() + 1) << QPoint(p.x(), p.y() - 1);
+    }
+    QPainter p(&out);
+    p.drawImage(box.topLeft(), ToolUtil::featherMask(keep, 1));
+    return out;
+}
+
+QImage objectMask(Document* d, const QRect& box, const QList<QPointF>& points, const QList<int>& labels, QWidget* parent,
+                  QString* why, bool* usedAi)
+{
+    const QImage comp = d->composite8();
+    if (usedAi)
+        *usedAi = false;
+    if (AiClient::hasTask(AiCatalog::kObject)) {
+        QJsonObject params;
+        if (!box.isEmpty())
+            params["box"] = QJsonArray{box.x(), box.y(), box.width(), box.height()};
+        QJsonArray pts;
+        for (int i = 0; i < points.size(); ++i)
+            pts.append(QJsonArray{points[i].x(), points[i].y(), labels.value(i, 1)});
+        if (!pts.isEmpty())
+            params["points"] = pts;
+        const AiResult r = AiClient::runWithProgress(parent, "Object Selection", AiCatalog::kObject, comp, QImage(), params);
+        if (r.ok) {
+            if (usedAi)
+                *usedAi = true;
+            return placed(r.image, r.rect, d->size());
+        }
+        if (r.error == "Cancelled.") {
+            *why = r.error;
+            return QImage();
+        }
+        // Fall through to the classic way, but say why the AI didn't do it.
+        *why = r.error;
+    }
+    if (box.isEmpty()) {
+        if (why->isEmpty())
+            *why = "Drag a box around the object.";
+        return QImage();
+    }
+    return classicObjectMask(comp, box);
+}
+
+bool removeArea(Document* d, const QImage& holeIn, QWidget* parent, QString* why, bool* usedAi)
+{
+    if (usedAi)
+        *usedAi = false;
+    const QImage hole = holeIn.convertToFormat(QImage::Format_Grayscale8);
+    const QRect hb = bounds(hole);
+    if (hb.isEmpty()) {
+        *why = "Paint over (or select) what you want to remove first.";
+        return false;
+    }
+    const QImage comp = d->composite8();
+    QImage patch;
+    QRect rect;
+    if (AiClient::hasTask(AiCatalog::kInpaint)) {
+        const AiResult r = AiClient::runWithProgress(parent, "Remove", AiCatalog::kInpaint, comp, hole, {});
+        if (r.ok) {
+            patch = r.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            rect = r.rect;
+            if (usedAi)
+                *usedAi = true;
+        } else if (r.error == "Cancelled.") {
+            *why = r.error;
+            return false;
+        }
+    }
+    if (patch.isNull()) {
+        // Classic: Content-Aware fill around the hole.
+        const QRect area = hb.adjusted(-hb.width() - 32, -hb.height() - 32, hb.width() + 32, hb.height() + 32) & comp.rect();
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const QImage filled = ContentAware::fill(comp.copy(area).convertToFormat(QImage::Format_ARGB32_Premultiplied),
+                                                 hole.copy(area), QImage());
+        QApplication::restoreOverrideCursor();
+        if (filled.isNull()) {
+            *why = "There isn't enough of the picture around it to fill from.";
+            return false;
+        }
+        // Keep only the filled part (slightly feathered).
+        const QImage soft = ToolUtil::featherMask(hole.copy(area), 2);
+        patch = QImage(area.size(), QImage::Format_ARGB32_Premultiplied);
+        patch.fill(Qt::transparent);
+        for (int y = 0; y < patch.height(); ++y) {
+            const QRgb* s = reinterpret_cast<const QRgb*>(filled.constScanLine(y));
+            const uchar* a = soft.constScanLine(y);
+            QRgb* o = reinterpret_cast<QRgb*>(patch.scanLine(y));
+            for (int x = 0; x < patch.width(); ++x) {
+                const int k = std::max<int>(a[x], hole.constScanLine(area.top() + y)[area.left() + x]);
+                const QRgb c = s[x];
+                o[x] = qRgba(qRed(c) * k / 255, qGreen(c) * k / 255, qBlue(c) * k / 255, qAlpha(c) * k / 255);
+            }
+        }
+        rect = area;
+    }
+    // Into a "Remove" layer: the active one if it is one, otherwise a new one above it.
+    Layer* active = d->activeLayer();
+    const bool reuse = active && !active->isGroup && active->name.startsWith("Remove") && !active->text && !active->adjustment &&
+                       !active->smart && !active->shape && !active->fill;
+    if (reuse) {
+        const QRect old(active->offset, active->image.size());
+        const QRect all = old.isEmpty() ? rect : (old | rect);
+        QImage merged(all.size(), QImage::Format_ARGB32_Premultiplied);
+        merged.fill(Qt::transparent);
+        QPainter p(&merged);
+        if (!active->image.isNull())
+            p.drawImage(old.topLeft() - all.topLeft(), active->image);
+        p.drawImage(rect.topLeft() - all.topLeft(), patch);
+        p.end();
+        active->image = merged;
+        active->offset = all.topLeft();
+        d->refresh(all);
+    } else {
+        d->insertLayer(Layer::createPixelLayer(d->nextLayerName("Remove"), patch, rect.topLeft()));
+    }
+    d->commit("Remove");
+    return true;
+}
+
+bool selectSubject(Document* d, QWidget* parent)
+{
+    QString why;
+    const QImage m = subjectMask(d, parent, &why);
+    if (m.isNull()) {
+        if (why != "Cancelled.")
+            QMessageBox::information(parent, "Select Subject", why);
+        return false;
+    }
+    d->setSelection(m, "Select Subject");
+    return true;
+}
+
+bool removeBackground(Document* d, QWidget* parent)
+{
+    Layer* l = d->activeLayer();
+    if (!l || l->isGroup || l->image.isNull()) {
+        QMessageBox::information(parent, "Remove Background", "Pick a layer with pixels first.");
+        return false;
+    }
+    if (!AiClient::hasTask(AiCatalog::kSubject)) {
+        QMessageBox::information(parent, "Remove Background", "Remove Background needs the offline AI add-on (Preferences > Local Models).");
+        return false;
+    }
+    // Look at the layer on its own (its own pixels decide what the subject is).
+    const AiResult r = AiClient::runWithProgress(parent, "Remove Background", AiCatalog::kSubject,
+                                                 l->image.convertToFormat(QImage::Format_RGBA8888));
+    if (!r.ok) {
+        if (r.error != "Cancelled.")
+            QMessageBox::information(parent, "Remove Background", r.error);
+        return false;
+    }
+    const QImage m = r.image.convertToFormat(QImage::Format_Grayscale8);
+    l = d->activeLayer();
+    l->mask.image = m.size() == l->image.size() ? m : m.scaled(l->image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    l->mask.offset = l->offset;
+    l->mask.defaultColor = 0;
+    l->mask.enabled = true;
+    if (l->isBackground)
+        l->isBackground = false; // a background can't have a mask
+    d->refresh();
+    d->commit("Remove Background");
+    return true;
+}
+
+} // namespace AiEdit

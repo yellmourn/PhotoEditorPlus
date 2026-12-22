@@ -59,6 +59,13 @@ private:
     Session* m_running = nullptr;
 };
 
+namespace detail {
+QRect contextRect(const QRect& r, const QRect& bounds, double grow, int minMargin);
+QImage blurMask(const QImage& m, int radius);
+QImage growMask(const QImage& m, int radius);
+QRect maskBounds(const QImage& m, int threshold = 8);
+} // namespace detail
+
 // Image <-> tensor helpers shared by the tasks (exposed for the self-checks).
 Tensor toTensor(const QImage& rgb, const QJsonObject& input); // NCHW float, normalised as "input" says
 QImage maskFromTensor(const Tensor& t, int index, const QJsonObject& output, QSize size);

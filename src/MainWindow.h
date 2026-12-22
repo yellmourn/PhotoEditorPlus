@@ -329,11 +329,17 @@ private:
     QDockWidget* m_timelineDock = nullptr;
     // Workspace styles (MainWindowStyle.cpp, UiStyle.h)
     void applyUiStyle(int style, bool relayout);
+    // Offline AI (MainWindowAi.cpp)
+    void aiRemoveSelection();
+    void aiUpscale();
+    void aiGenerate(bool expand);
+    void updateAiActions(); // AI-only commands show only when their models are installed
     void arrangeMenus(int style);
     void buildStyleBar(int style);
     void fillStyleMenu(QMenu* m);
     void showPopupPalette(const QPoint& global);
     void createStyleActions(class ColorSwatches* sw);
+    QList<QAction*> m_aiActions;
     int m_appliedStyle = -1;
     class QToolBar* m_styleBar = nullptr;
     QList<QPair<QMenu*, QString>> m_stdMenus;       // the top menus in their Standard order, with titles

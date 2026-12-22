@@ -61,6 +61,8 @@ enum class ToolId {
     CageWarp,        // Edit > Cage Warp on the canvas; not shown in the tool bar
     Relight,         // Filter > Render > Relight on the canvas; not shown in the tool bar
     WireBrush,       // Remove Wire brush (healing group)
+    ObjectSelect,    // Object Selection (offline AI, classic colour guess without it)
+    RemoveTool,      // Remove tool: paint over things to take them away (offline AI or Content-Aware)
 };
 
 struct ToolInfo {
@@ -103,6 +105,8 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::Heal,        "Healing Brush Tool",       ":/icons/heal.svg",       QKeySequence("J"), true, false},
         {ToolId::Patch,       "Patch Tool",               ":/icons/patch.svg",      QKeySequence("J"), true, false},
         {ToolId::WireBrush,   "Remove Wire Brush Tool",   ":/icons/wire-brush.svg", QKeySequence("J"), true, false},
+        {ToolId::ObjectSelect,"Object Selection Tool",    ":/icons/object-select.svg", QKeySequence("W"), true, false},
+        {ToolId::RemoveTool,  "Remove Tool",              ":/icons/remove-tool.svg", QKeySequence("J"), true, false},
         {ToolId::RedEye,      "Red Eye Tool",             ":/icons/red-eye.svg",    QKeySequence("J"), true, false},
         {ToolId::ContentAwareMove, "Content-Aware Move Tool", ":/icons/ca-move.svg", QKeySequence("J"), true, false},
         {ToolId::HistoryBrush,"History Brush Tool",       ":/icons/history-brush.svg", QKeySequence("Y"), true, false},
@@ -169,7 +173,8 @@ inline const std::vector<ToolGroup>& toolGroups()
         {{{"Lasso Tool", ":/icons/lasso.svg", "L", ToolId::Lasso, 0, true},
           {"Polygonal Lasso Tool", ":/icons/lasso-polygon.svg", "L", ToolId::PolyLasso, 0, true},
           {"Magnetic Lasso Tool", ":/icons/lasso-magnetic.svg", "L", ToolId::MagneticLasso, 0, true}}, false},
-        {{{"Quick Selection Tool", ":/icons/quick-select.svg", "W", ToolId::QuickSelect, 0, true},
+        {{{"Object Selection Tool", ":/icons/object-select.svg", "W", ToolId::ObjectSelect, 0, true},
+          {"Quick Selection Tool", ":/icons/quick-select.svg", "W", ToolId::QuickSelect, 0, true},
           {"Magic Wand Tool", ":/icons/magic-wand.svg", "W", ToolId::MagicWand, 0, true},
           {"Selection Brush Tool", ":/icons/selection-brush.svg", "W", ToolId::SelectionBrush, 0, true}}, false},
         {{{"Crop Tool", ":/icons/crop.svg", "C", ToolId::Crop, 0, true},
@@ -182,6 +187,7 @@ inline const std::vector<ToolGroup>& toolGroups()
           {"Note Tool", ":/icons/note.svg", "I", ToolId::Note, 0, true},
           {"Count Tool", ":/icons/count.svg", "I", ToolId::Count, 0, true}}, false},
         {{{"Spot Healing Brush Tool", ":/icons/spot-heal.svg", "J", ToolId::SpotHeal, 0, true},
+          {"Remove Tool", ":/icons/remove-tool.svg", "J", ToolId::RemoveTool, 0, true},
           {"Healing Brush Tool", ":/icons/heal.svg", "J", ToolId::Heal, 0, true},
           {"Patch Tool", ":/icons/patch.svg", "J", ToolId::Patch, 0, true},
           {"Content-Aware Move Tool", ":/icons/ca-move.svg", "J", ToolId::ContentAwareMove, 0, true},

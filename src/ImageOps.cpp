@@ -566,7 +566,8 @@ void cropToSelection(Document* doc, const QColor& background)
         crop(doc, r, true, background);
 }
 
-void resizeImage(Document* doc, const QSize& size, bool smooth)
+void resizeImage(Document* doc, const QSize& size, bool smooth, const std::function<QImage(Layer*, const QSize&)>& scaler,
+                 const QString& historyName)
 {
     const double sx = double(size.width()) / doc->width();
     const double sy = double(size.height()) / doc->height();
@@ -580,7 +581,9 @@ void resizeImage(Document* doc, const QSize& size, bool smooth)
     forEachLayer(doc->root(), [&](Layer* l) {
         if (!l->isGroup && !l->image.isNull()) {
             const QRect r = scaleRect(l->bounds());
-            l->image = l->image.scaled(r.size(), Qt::IgnoreAspectRatio, mode);
+            QImage own = scaler ? scaler(l, r.size()) : QImage();
+            l->image = !own.isNull() ? own.convertToFormat(l->image.format()).scaled(r.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                                     : l->image.scaled(r.size(), Qt::IgnoreAspectRatio, mode);
             l->offset = r.topLeft();
         }
         if (!l->mask.image.isNull()) {
@@ -592,7 +595,7 @@ void resizeImage(Document* doc, const QSize& size, bool smooth)
     Channels::remap(doc, [&size, mode](const QImage& img) { return img.scaled(size, Qt::IgnoreAspectRatio, mode); });
     doc->setCanvasSize(size);
     smart.apply(doc);
-    doc->commit("Image Size");
+    doc->commit(historyName);
 }
 
 void resizeCanvas(Document* doc, const QSize& size, const QPoint& anchor, const QColor& background)
