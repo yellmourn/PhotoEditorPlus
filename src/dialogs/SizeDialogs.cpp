@@ -172,7 +172,7 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, double dpi, const QImage&
     };
     add("Fit to:", m_fit);
     add("Width:", m_w, m_unit);
-    add("Height:", m_h);
+    add("Height:", m_h, new QWidget(this)); // as wide as the Width field
     form->addWidget(m_constrain, row++, 1, 1, 2);
     add("Resolution:", m_res, m_resUnit);
     form->addWidget(m_resampleOn, row, 0);

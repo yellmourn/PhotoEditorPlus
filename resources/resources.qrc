@@ -40,6 +40,9 @@
         <file>icons/comps.svg</file>
         <file>icons/glyph-para.svg</file>
         <file>icons/eye.svg</file>
+        <file>icons/arrow-left.svg</file>
+        <file>icons/arrow-right.svg</file>
+        <file>icons/export.svg</file>
         <file>icons/folder.svg</file>
         <file>icons/cmd-new.svg</file>
         <file>icons/cmd-save.svg</file>

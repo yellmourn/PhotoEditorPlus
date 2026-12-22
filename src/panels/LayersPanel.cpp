@@ -80,6 +80,14 @@ QIcon smallIcon(const std::function<void(QPainter&)>& draw)
     return icon;
 }
 
+// An icon file inside a smallIcon, taken large and scaled down so it stays sharp on high-density screens.
+void drawSmall(QPainter& p, const char* file)
+{
+    const QPixmap pm = QIcon(file).pixmap(QSize(56, 56));
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawPixmap(QRectF(1, 1, 14, 14), pm, QRectF(pm.rect()));
+}
+
 // Paints the visibility column: a small eye (white eyeball, dark pupil) when the
 // layer is shown, an empty square when hidden. Small enough for narrow panels.
 class VisibilityDelegate : public QStyledItemDelegate {
@@ -612,7 +620,7 @@ void LayersPanel::buildLockRow(QHBoxLayout* row)
                     if ((x + y) % 2 == 0)
                         p.fillRect(QRectF(3.2 + x * 3.2, 3.2 + y * 3.2, 3.2, 3.2), c);
         }),
-        smallIcon([](QPainter& p) { QIcon(":/icons/brush.svg").paint(&p, QRect(1, 1, 14, 14)); }),
+        smallIcon([](QPainter& p) { drawSmall(p, ":/icons/brush.svg"); }),
         smallIcon([](QPainter& p) {
             // Four arrows: position.
             p.drawLine(QPointF(8, 2), QPointF(8, 14));
@@ -668,15 +676,15 @@ void LayersPanel::buildFilterRow(QHBoxLayout* row)
     row->addWidget(m_filterNote, 1);
     const QColor c(0xd0, 0xd0, 0xd0);
     const QIcon icons[5] = {
-        smallIcon([](QPainter& p) { QIcon(":/icons/landscape.svg").paint(&p, QRect(1, 1, 14, 14)); }),
+        smallIcon([](QPainter& p) { drawSmall(p, ":/icons/landscape.svg"); }),
         smallIcon([c](QPainter& p) {
             p.setBrush(Qt::NoBrush);
             p.drawEllipse(QRectF(2.5, 2.5, 11, 11));
             p.setBrush(c);
             p.drawPie(QRectF(2.5, 2.5, 11, 11), 270 * 16, 180 * 16);
         }),
-        smallIcon([](QPainter& p) { QIcon(":/icons/type.svg").paint(&p, QRect(1, 1, 14, 14)); }),
-        smallIcon([](QPainter& p) { QIcon(":/icons/shape-rect.svg").paint(&p, QRect(1, 1, 14, 14)); }),
+        smallIcon([](QPainter& p) { drawSmall(p, ":/icons/type.svg"); }),
+        smallIcon([](QPainter& p) { drawSmall(p, ":/icons/shape-rect.svg"); }),
         smallIcon([c](QPainter& p) {
             p.drawRect(QRectF(2.5, 2.5, 11, 11));
             p.fillRect(QRectF(7.5, 7.5, 6, 6), c);
@@ -704,7 +712,7 @@ void LayersPanel::buildFilterRow(QHBoxLayout* row)
     m_filterSwitch->setCheckable(true);
     m_filterSwitch->setAutoRaise(true);
     m_filterSwitch->setFocusPolicy(Qt::NoFocus);
-    m_filterSwitch->setIcon(smallIcon([](QPainter& p) { QIcon(":/icons/search.svg").paint(&p, QRect(1, 1, 14, 14)); }));
+    m_filterSwitch->setIcon(smallIcon([](QPainter& p) { drawSmall(p, ":/icons/search.svg"); }));
     m_filterSwitch->setToolTip("Turn layer filtering on or off");
     row->addWidget(m_filterSwitch);
     connect(m_filterSwitch, &QToolButton::clicked, this, [this](bool on) {
