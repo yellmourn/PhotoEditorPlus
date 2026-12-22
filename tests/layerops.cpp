@@ -3293,6 +3293,43 @@ int main(int argc, char* argv[])
         CHECK(worst <= 1);
     }
 
+
+    // ---------------------------------------------------------- Photoshop frame animation import
+    {
+        QString err;
+        Document* d = Document::load(QString(PEP_FIXTURES) + "/ps-frame-anim.psd", &err);
+        CHECK(d && Anim::has(d) && Anim::count(d) == 3);
+        if (d && Anim::count(d) == 3) {
+            CHECK(std::abs(Anim::delay(d, 0) - 0.5) < 1e-6 && std::abs(Anim::delay(d, 1) - 0.25) < 1e-6
+                  && std::abs(Anim::delay(d, 2) - 1.0) < 1e-6);
+            CHECK(Anim::loops(d) == 3);
+            Layer* red = nullptr;
+            Layer* blue = nullptr;
+            for (const auto& c : d->root()->children) {
+                if (c->name == "red") red = c.get();
+                if (c->name == "blue") blue = c.get();
+            }
+            CHECK(red && blue);
+            if (red && blue) {
+                const quint64 rid = red->id(), bid = blue->id();
+                const QPoint start = red->offset;
+                Anim::show(d, 1);
+                red = d->findLayer(rid);
+                blue = d->findLayer(bid);
+                CHECK(red->visible && red->offset == start + QPoint(20, 10) && !blue->visible);
+                Anim::show(d, 2);
+                red = d->findLayer(rid);
+                blue = d->findLayer(bid);
+                CHECK(!red->visible && blue->visible && std::abs(blue->opacity - 128) <= 1);
+                Anim::show(d, 0);
+                red = d->findLayer(rid);
+                CHECK(red->visible && red->offset == start);
+                QTextStream(stdout) << "PSD frame animation: 3 frames, loops " << Anim::loops(d) << "\n";
+            }
+        }
+        delete d;
+    }
+
     // Developer check: PEP_DECODE_IN=<file> PEP_DECODE_OUT=<png> decodes with our own readers.
     if (qEnvironmentVariableIsSet("PEP_DECODE_IN")) {
         QString why, fmt;

@@ -285,6 +285,7 @@ struct LayerRecord {
     QByteArray artboard;          // artb / artd / abdd descriptor
     QByteArray vmsk, vscg, vstk;  // vector mask, shape fill, shape stroke
     std::vector<std::vector<uchar>> planes; // decoded, same order as channels
+    QByteArray shmd;              // metadata items (Photoshop frame animation states: mlst)
 };
 
 // Blend If ranges in a PSD: grey, then each colour channel; for each a source (this layer) and a
@@ -462,6 +463,8 @@ void parseLayerInfo(Reader& r, Context& ctx, qint64 end, std::vector<LayerRecord
                 L.artboard = r.bytes(int(len));
             } else if (key == "pepL") {
                 L.ownLayerJson = r.bytes(int(len));
+            } else if (key == "shmd" && len >= 4 && len < (64 << 20)) {
+                L.shmd = r.bytes(int(len));
             } else if (key == "lclr" && len >= 2) {
                 L.colorLabel = r.u16();
             } else if (key == "lfx2") {
@@ -1492,6 +1495,9 @@ struct OutLayer {
     QByteArray ownJson;  // pepL block
     int colorLabel = 0;  // lclr block
     QByteArray vmsk;     // vector mask
+    const Layer* src = nullptr; // the layer this record saves (not group end markers)
+    QByteArray shmd;     // frame animation states for Photoshop (mlst)
+    int psdId = 0;       // lyid
 };
 
 void collectLayers(const Layer& group, std::vector<OutLayer>& out)
@@ -1510,6 +1516,7 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
         }
 
         OutLayer o;
+        o.src = &l;
         o.name = l.name;
         o.opacity = l.opacity;
         o.fillOpacity = l.fillOpacity;
@@ -1735,6 +1742,104 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
     }
 }
 
+// Frame ids we give our animation frames in Photoshop's data.
+constexpr int kPsdFrameIdBase = 1000;
+
+// Photoshop's own frame animation data for our Anim frames: the plug-in resource ("mani").
+QByteArray psdAnimResource(const QJsonObject& anim)
+{
+    const QJsonArray frames = anim.value("frames").toArray();
+    PsdDescWriter dw;
+    dw.u32(16);
+    dw.begin("null", 3);
+    dw.lng("AFSt", 0);
+    dw.list("FrIn", int(frames.size()));
+    for (int i = 0; i < frames.size(); ++i) {
+        dw.d.append("Objc");
+        dw.begin("null", 3);
+        dw.lng("FrID", kPsdFrameIdBase + i);
+        dw.lng("FrDl", int(std::lround(frames[i].toObject().value("d").toDouble() * 100)));
+        dw.enumv("FrDs", "FrmD", "Auto");
+    }
+    dw.list("FSts", 1);
+    dw.d.append("Objc");
+    dw.begin("null", 4);
+    dw.lng("FsID", 1);
+    dw.lng("AFrm", std::clamp(anim.value("cur").toInt(), 0, std::max(0, int(frames.size()) - 1)));
+    dw.list("FsFr", int(frames.size()));
+    for (int i = 0; i < frames.size(); ++i) {
+        dw.d.append("long");
+        dw.u32(quint32(kPsdFrameIdBase + i));
+    }
+    dw.lng("LCnt", std::max(0, anim.value("loops").toInt()));
+    QByteArray ands = dw.d;
+    while (ands.size() % 2)
+        ands.append('\0');
+
+    Writer w;
+    w.raw("mani", 4);
+    w.raw("IRFR", 4);
+    Writer body;
+    body.raw("8BIM", 4);
+    body.raw("AnDs", 4);
+    body.u32(quint32(ands.size()));
+    body.raw(ands);
+    body.raw("8BIM", 4);
+    body.raw("Roll", 4);
+    body.u32(8);
+    body.zeros(8);
+    w.u32(quint32(body.data.size()));
+    w.raw(body.data);
+    return w.data;
+}
+
+// A layer's states in each frame (Photoshop "shmd" block holding one "mlst" item). The saved
+// pixels are where the layer is now, so offsets are measured from there.
+QByteArray psdLayerStatesBlock(const QJsonObject& anim, const Layer& l, int psdId)
+{
+    const QJsonArray frames = anim.value("frames").toArray();
+    const int cur = anim.value("cur").toInt();
+    const QString key = QString::number(l.id());
+    PsdDescWriter dw;
+    dw.u32(16);
+    dw.begin("null", 2);
+    dw.lng("LaID", psdId);
+    dw.list("LaSt", int(frames.size()));
+    for (int i = 0; i < frames.size(); ++i) {
+        const QJsonObject st = frames[i].toObject().value("layers").toObject().value(key).toObject();
+        const bool live = i == cur || st.isEmpty();
+        const bool vis = live ? l.visible : st.value("v").toBool(true);
+        const int op = live ? l.opacity : st.value("op").toInt(255);
+        QPoint d;
+        if (!live && !l.isGroup && st.contains("x"))
+            d = QPoint(st.value("x").toInt(), st.value("y").toInt()) - l.offset;
+        dw.d.append("Objc");
+        dw.begin("null", l.isGroup ? 3 : 4);
+        dw.boolean("enab", vis);
+        dw.list("FrLs", 1);
+        dw.d.append("long");
+        dw.u32(quint32(kPsdFrameIdBase + i));
+        if (!l.isGroup) {
+            dw.object("Ofst", "null", 2);
+            dw.lng("Hrzn", d.x());
+            dw.lng("Vrtc", d.y());
+        }
+        dw.object("blendOptions", "null", 1);
+        dw.unitF("Opct", "#Prc", op / 255.0 * 100.0);
+    }
+    QByteArray mlst = dw.d;
+    while (mlst.size() % 2)
+        mlst.append('\0');
+    Writer w;
+    w.u32(1);
+    w.raw("8BIM", 4);
+    w.raw("mlst", 4);
+    w.zeros(4); // copy flag + padding
+    w.u32(quint32(mlst.size()));
+    w.raw(mlst);
+    return w.data;
+}
+
 void writeTaggedBlock(Writer& w, const char* key, const QByteArray& payload)
 {
     w.raw("8BIM", 4);
@@ -1747,6 +1852,183 @@ void writeTaggedBlock(Writer& w, const char* key, const QByteArray& payload)
     else
         w.u32(quint32(p.size()));
     w.raw(p);
+}
+
+
+// Photoshop frame animations: the frame list lives in a plug-in image resource ("mani" > "AnDs"),
+// and each layer says how it looks in which frames in its metadata block ("shmd" > "mlst").
+// Builds our Anim data (frames with per-layer visibility, position and opacity).
+struct BigReader {
+    const QByteArray& d;
+    int pos = 0;
+    bool need(int n) const { return pos >= 0 && pos + n <= d.size(); }
+    quint32 u32()
+    {
+        if (!need(4)) { pos = d.size() + 1; return 0; }
+        const quint32 v = qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(d.constData() + pos));
+        pos += 4;
+        return v;
+    }
+    QByteArray bytes(int n)
+    {
+        if (n < 0 || !need(n)) { pos = d.size() + 1; return {}; }
+        const QByteArray b = d.mid(pos, n);
+        pos += n;
+        return b;
+    }
+};
+
+QVariantMap psdAnimDescriptor(const QByteArray& plugin)
+{
+    BigReader r{plugin};
+    if (r.bytes(4) != "mani" || r.bytes(4) != "IRFR")
+        return {};
+    const quint32 len = r.u32();
+    const int end = std::min(int(plugin.size()), r.pos + int(std::min<quint32>(len, 1u << 30)));
+    while (r.pos + 12 <= end) {
+        if (r.bytes(4) != "8BIM")
+            break;
+        const QByteArray key = r.bytes(4);
+        const quint32 n = r.u32();
+        const int next = r.pos + int(std::min<quint32>(n, 1u << 30));
+        if (key == "AnDs" && n > 4) {
+            const QByteArray body = plugin.mid(r.pos, int(n));
+            PsdDescReader dr{body};
+            dr.pos = 4; // version
+            QVariantMap m = dr.descriptor();
+            if (!m.isEmpty())
+                return m;
+        }
+        r.pos = next;
+    }
+    return {};
+}
+
+QVariantList psdLayerStates(const QByteArray& shmd)
+{
+    BigReader r{shmd};
+    const quint32 count = r.u32();
+    for (quint32 i = 0; i < count && i < 1000 && r.need(16); ++i) {
+        r.bytes(4); // 8BIM / 8ELE
+        const QByteArray key = r.bytes(4);
+        r.bytes(4); // copy flag + padding
+        const quint32 n = r.u32();
+        if (!r.need(int(std::min<quint32>(n, 1u << 30))))
+            break;
+        if (key == "mlst" && n > 4) {
+            const QByteArray body = shmd.mid(r.pos, int(n));
+            PsdDescReader dr{body};
+            dr.pos = 4;
+            return dr.descriptor().value("LaSt").toList();
+        }
+        r.pos += int(n);
+    }
+    return {};
+}
+
+void importPsdFrames(Document* doc, const QList<QByteArray>& plugins,
+                     const std::vector<std::pair<const LayerRecord*, Layer*>>& links)
+{
+    QVariantMap anim;
+    for (const QByteArray& p : plugins) {
+        anim = psdAnimDescriptor(p);
+        if (!anim.isEmpty())
+            break;
+    }
+    const QVariantList info = anim.value("FrIn").toList();
+    if (info.isEmpty())
+        return;
+    QHash<qint64, double> delays;
+    QList<qint64> order;
+    for (const QVariant& v : info) {
+        const QVariantMap f = v.toMap();
+        const qint64 id = f.value("FrID").toLongLong();
+        delays.insert(id, f.value("FrDl").toDouble() / 100.0);
+        order << id;
+    }
+    // The first frame set (Photoshop has one) gives the order, loops and the frame shown now.
+    int loops = 0, active = 0;
+    const QVariantList sets = anim.value("FSts").toList();
+    if (!sets.isEmpty()) {
+        const QVariantMap fs = sets.first().toMap();
+        QList<qint64> o;
+        for (const QVariant& id : fs.value("FsFr").toList())
+            if (delays.contains(id.toLongLong()))
+                o << id.toLongLong();
+        if (!o.isEmpty())
+            order = o;
+        loops = std::max(0, fs.value("LCnt").toInt());
+        active = std::clamp(fs.value("AFrm").toInt(), 0, int(order.size()) - 1);
+    }
+    const qint64 activeId = order.value(active);
+
+    struct State { bool set = false; bool v = true; double op = -1; double x = 0, y = 0; bool hasOfs = false; };
+    // Per layer: the state for each frame id.
+    std::vector<QHash<qint64, State>> perLayer(links.size());
+    for (size_t i = 0; i < links.size(); ++i) {
+        if (!links[i].first || links[i].first->shmd.isEmpty())
+            continue;
+        for (const QVariant& v : psdLayerStates(links[i].first->shmd)) {
+            const QVariantMap m = v.toMap();
+            State s;
+            s.set = true;
+            s.v = m.contains("enab") ? m.value("enab").toBool() : true;
+            if (m.contains("Ofst")) {
+                const QVariantMap o = m.value("Ofst").toMap();
+                s.x = o.value("Hrzn").toDouble();
+                s.y = o.value("Vrtc").toDouble();
+                s.hasOfs = true;
+            }
+            const QVariantMap bo = m.value("blendOptions").toMap();
+            if (bo.contains("Opct"))
+                s.op = std::clamp(bo.value("Opct").toDouble(), 0.0, 100.0) / 100.0;
+            for (const QVariant& id : m.value("FrLs").toList())
+                perLayer[i].insert(id.toLongLong(), s);
+        }
+    }
+    QJsonArray frames;
+    for (qint64 fid : order) {
+        QJsonObject layers;
+        for (size_t i = 0; i < links.size(); ++i) {
+            Layer* l = links[i].second;
+            if (!l)
+                continue;
+            const State s = perLayer[i].value(fid);
+            const State base = perLayer[i].value(activeId);
+            QJsonObject o;
+            o["v"] = s.set ? s.v : l->visible;
+            o["op"] = s.set && s.op >= 0 ? int(std::lround(s.op * 255)) : l->opacity;
+            if (!l->isGroup) {
+                // The layer's pixels sit where the active frame puts them.
+                QPoint d;
+                if (s.set && s.hasOfs)
+                    d = QPoint(int(std::lround(s.x - (base.hasOfs ? base.x : 0))), int(std::lround(s.y - (base.hasOfs ? base.y : 0))));
+                o["x"] = l->offset.x() + d.x();
+                o["y"] = l->offset.y() + d.y();
+                o["mx"] = l->mask.offset.x() + d.x();
+                o["my"] = l->mask.offset.y() + d.y();
+            }
+            layers.insert(QString::number(l->id()), o);
+        }
+        QJsonObject f;
+        f["d"] = delays.value(fid);
+        f["layers"] = layers;
+        frames.append(f);
+    }
+    // Show the active frame (the saved visibility may not match it).
+    const QJsonObject shown = frames.at(active).toObject().value("layers").toObject();
+    for (const auto& link : links) {
+        if (Layer* l = link.second) {
+            const QJsonObject st = shown.value(QString::number(l->id())).toObject();
+            l->visible = st.value("v").toBool(l->visible);
+            l->opacity = st.value("op").toInt(l->opacity);
+        }
+    }
+    QJsonObject o;
+    o["frames"] = frames;
+    o["cur"] = active;
+    o["loops"] = loops;
+    doc->root()->anim = std::make_shared<const QJsonObject>(o);
 }
 
 } // namespace
@@ -1837,6 +2119,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         QStringList alphaNames, unicodeAlphaNames;
         std::vector<AlphaChannel> alphaInfo;
         std::vector<std::pair<int, std::pair<QString, QByteArray>>> psdPaths;
+        QList<QByteArray> pluginRes;
+        std::vector<std::pair<const LayerRecord*, Layer*>> animLinks;
         const quint32 resLen = r.u32();
         const qint64 resEnd = r.pos() + resLen;
         while (r.pos() + 12 <= resEnd) {
@@ -1858,6 +2142,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 psdPaths.push_back({id, {resName, r.bytes(size)}});
             } else if (id == kOwnResourceId && size > 4) {
                 ownMeta = QJsonDocument::fromJson(r.bytes(size)).object();
+            } else if (id >= 4000 && id < 5000 && size > 8 && size < (64u << 20)) {
+                pluginRes << r.bytes(int(size));
             } else if (id == 1039 && size > 0) {
                 iccProfile = r.bytes(size);
             } else if (id == 1006 && size > 0) {
@@ -2021,12 +2307,14 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                         g->mask.enabled = !(L.maskFlags & 0x02);
                     }
                     readBlendRanges(L.blendRanges, *g);
+                    animLinks.push_back({&L, g});
                     current = g->parent ? g->parent : doc->root();
                 } else {
                     LayerPtr layer = buildPixelLayer(ctx, L);
                     if (!layer->unsupportedNote.isEmpty())
                         unsupported << layer->unsupportedNote;
                     current->addChild(layer);
+                    animLinks.push_back({&L, layer.get()});
                 }
             }
             // A bottom layer without its own transparency is the Background.
@@ -2141,6 +2429,11 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 doc->root()->anim = std::make_shared<const QJsonObject>(doc->meta().value("anim").toObject());
                 doc->meta().remove("anim");
             }
+        }
+        if (!doc->root()->anim && !pluginRes.isEmpty() && !animLinks.empty())
+        {
+            importPsdFrames(doc, pluginRes, animLinks); // Photoshop frame animation
+            doc->refresh();
         }
         if (!doc->root()->paths && !psdPaths.empty()) {
             PathList pl;
@@ -2310,6 +2603,9 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             if (data.size() % 2)
                 res.raw(QByteArray(1, '\0'));
         };
+        if (doc.root()->anim && !doc.root()->anim->value("frames").toArray().isEmpty()
+            && !doc.root()->anim->contains("video"))
+            resource(4000, psdAnimResource(*doc.root()->anim)); // so Photoshop sees the frame animation
         if (mode == RGB && !cs.icc.isEmpty())
             resource(1039, cs.icc);
         if (mode == Grayscale && t_grayLut)
@@ -2384,6 +2680,16 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     std::vector<OutLayer> layers;
     if (layered)
         collectLayers(*doc.root(), layers);
+    if (layered && doc.root()->anim && !doc.root()->anim->value("frames").toArray().isEmpty()
+        && !doc.root()->anim->contains("video")) {
+        int next = 1;
+        for (OutLayer& o : layers) {
+            if (!o.src)
+                continue;
+            o.psdId = next++;
+            o.shmd = psdLayerStatesBlock(*doc.root()->anim, *o.src, o.psdId);
+        }
+    }
 
     const int lmLenAt = w.pos();
     psb ? w.u64(0) : w.u32(0);
@@ -2460,6 +2766,13 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             }
             writeTaggedBlock(extra, "lsct", s.data);
         }
+        if (L.psdId > 0) {
+            Writer f;
+            f.u32(quint32(L.psdId));
+            writeTaggedBlock(extra, "lyid", f.data);
+        }
+        if (!L.shmd.isEmpty())
+            writeTaggedBlock(extra, "shmd", L.shmd);
         if (!L.vmsk.isEmpty())
             writeTaggedBlock(extra, "vmsk", L.vmsk);
         if (L.fillOpacity != 255) {
