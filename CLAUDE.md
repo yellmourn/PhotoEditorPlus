@@ -185,5 +185,13 @@
   cross fades hold the clip that ends (`neighbour`, `crossLength`). PSD frame animations: resource 4000 "mani"/"AnDs" +
   layer "shmd"/"mlst" read in `importPsdFrames` (when our own "anim" meta is absent) and written on save
   (`psdAnimResource`, `psdLayerStatesBlock`, lyid); fixture tests/fixtures/ps-frame-anim.psd (made with ag-psd).
+- Batch O (workspace styles): `UiStyle` (0 Standard, 1 GIMP, 2 Krita, 3 Affinity, 4 Paint.NET = installer order; menuKeys/toolKeys/
+  panelLayout/twoColumnTools), Prefs.uiStyle (falls back to QSettings setup/uiStyle; QSettings ui/appliedStyle = last laid out).
+  `MainWindowStyle.cpp`: applyUiStyle, arrangeMenus (moves/renames the standard QMenus, never rebuilds them; GIMP/Krita Tools
+  menu), style bar (Paint.NET commands, Affinity personas), Krita `PopupPalette` on right-click (Shift+right-click = menu).
+  Shortcuts: per-style key maps over the standard keys (claimed keys removed from other commands), overrides saved in
+  QSettings group shortcuts-style<N>, "Keys/..." extras (swap/default colours, command search, screen mode), findCommand(id)
+  (use it, not menu walking: menus move). Non-Standard styles use direct tool keys (each key cycles its tools).
+  `PEP_DUMP_MENUS=<file>` on the app writes every menu command id and its standard keys.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
