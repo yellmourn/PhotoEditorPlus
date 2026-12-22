@@ -5,6 +5,7 @@
 #include "ImageOps.h"
 #include "Layer.h"
 
+#include <QColor>
 #include <QJsonObject>
 #include <QVariant>
 
@@ -52,7 +53,95 @@ QJsonObject clipJson(const Clip& c)
         o["ip"] = c.inPoint;
     if (c.sequence)
         o["vfps"] = c.videoFps;
+    if (c.inType != Transition::Fade)
+        o["ti"] = int(c.inType);
+    if (c.outType != Transition::Fade)
+        o["to"] = int(c.outType);
+    if ((c.inType == Transition::Color || c.outType == Transition::Color) && c.color != 0xff000000)
+        o["tc"] = QColor(c.color).name();
     return o;
+}
+
+Transition transitionFrom(const QJsonValue& v)
+{
+    const int i = v.toInt(0);
+    return i > 0 && i < int(Transition::Count) ? Transition(i) : Transition::Fade;
+}
+
+// Another clip in the same group that ends (or starts) at time `at`, for cross fades.
+const Layer* neighbour(const Document* doc, const Layer* layer, double at, bool endingThere)
+{
+    if (!layer->parent)
+        return nullptr;
+    const double tol = 0.5 / fps(doc);
+    for (const LayerPtr& o : layer->parent->children) {
+        if (o.get() == layer || !hasClip(doc, o.get()))
+            continue;
+        const double edge = endingThere ? clipEnd(doc, o.get()) : clip(doc, o.get()).start;
+        if (std::abs(edge - at) <= tol)
+            return o.get();
+    }
+    return nullptr;
+}
+
+// How long the cross fade from clip `a` (ending) into clip `b` (starting) lasts; 0 = none.
+double crossLength(const Document* doc, const Layer* a, const Layer* b)
+{
+    const Clip ca = clip(doc, a), cb = clip(doc, b);
+    double d = 0;
+    if (cb.inType == Transition::CrossFade)
+        d = std::max(d, cb.fadeIn);
+    if (ca.outType == Transition::CrossFade)
+        d = std::max(d, ca.fadeOut);
+    return d;
+}
+
+bool isAbove(const Layer* a, const Layer* b)
+{
+    return a->parent == b->parent && a->indexInParent() > b->indexInParent();
+}
+
+int wipeOf(Transition t)
+{
+    switch (t) {
+    case Transition::WipeLeft: return 1;
+    case Transition::WipeRight: return 2;
+    case Transition::WipeDown: return 3;
+    case Transition::WipeUp: return 4;
+    case Transition::Iris: return 5;
+    default: return 0;
+    }
+}
+
+// One end of a clip: p = 0 at the hidden end, 1 when fully shown.
+void applyEdge(LayerState& s, Transition type, double p, QRgb color)
+{
+    p = std::clamp(p, 0.0, 1.0);
+    switch (type) {
+    case Transition::Fade:
+    case Transition::CrossFade:
+        s.opacity = std::min(s.opacity, p);
+        break;
+    case Transition::Black:
+    case Transition::White:
+    case Transition::Color:
+        if (1 - p > s.tintAmount) {
+            s.tintAmount = 1 - p;
+            s.tint = type == Transition::Black ? 0xff000000 : type == Transition::White ? 0xffffffff : color;
+        }
+        break;
+    default:
+        if (p < s.reveal) {
+            s.reveal = p;
+            s.wipe = wipeOf(type);
+        }
+        break;
+    }
+}
+
+int lastFrame(const Clip& c, double end)
+{
+    return std::max(0, int(std::floor((end - c.start + c.inPoint) * c.videoFps - 1e-3)));
 }
 
 } // namespace
@@ -83,6 +172,9 @@ Clip clip(const Document* doc, const Layer* layer)
     c.sequence = o.value("seq").toBool(false);
     c.inPoint = o.value("ip").toDouble(0);
     c.videoFps = std::clamp(o.value("vfps").toDouble(30), 1.0, 240.0);
+    c.inType = transitionFrom(o.value("ti"));
+    c.outType = transitionFrom(o.value("to"));
+    c.color = o.contains("tc") ? QColor(o.value("tc").toString()).rgb() : 0xff000000;
     return c;
 }
 
@@ -108,7 +200,10 @@ void remove(Document* doc)
         return;
     doc->setProperty(kTimeProp, 0.0);
     setData(doc, {}, "Delete Timeline");
-    ImageOps::forEachLayer(doc->root(), [](Layer* l) { l->timeOpacity = 1.f; });
+    ImageOps::forEachLayer(doc->root(), [](Layer* l) {
+        l->timeOpacity = 1.f;
+        l->timeFx = Layer::TimeFx();
+    });
     doc->refresh();
 }
 
@@ -217,25 +312,80 @@ Layer* addVideoLayer(Document* doc, const QString& name, const std::vector<QImag
     return doc->activeLayer();
 }
 
-double visibility(const Document* doc, const Layer* layer, double t, int* sequenceFrame)
+QString transitionName(Transition t)
 {
-    if (sequenceFrame)
-        *sequenceFrame = -1;
+    switch (t) {
+    case Transition::Fade: return "Fade";
+    case Transition::CrossFade: return "Cross Fade";
+    case Transition::Black: return "Fade With Black";
+    case Transition::White: return "Fade With White";
+    case Transition::Color: return "Fade With Color";
+    case Transition::WipeLeft: return "Wipe From Left";
+    case Transition::WipeRight: return "Wipe From Right";
+    case Transition::WipeUp: return "Wipe Up";
+    case Transition::WipeDown: return "Wipe Down";
+    case Transition::Iris: return "Iris";
+    default: return {};
+    }
+}
+
+LayerState stateAt(const Document* doc, const Layer* layer, double t)
+{
+    LayerState s;
     if (!hasClip(doc, layer))
-        return 1;
+        return s;
     const Clip c = clip(doc, layer);
     const double end = c.length > 0 ? c.start + c.length : duration(doc);
     const double eps = 1e-6;
-    if (t + eps < c.start || t + eps >= end)
-        return 0;
-    double v = 1;
-    if (c.fadeIn > 0)
-        v = std::min(v, (t - c.start) / c.fadeIn);
-    if (c.fadeOut > 0)
-        v = std::min(v, (end - t) / c.fadeOut);
-    if (sequenceFrame && c.sequence)
-        *sequenceFrame = int(std::floor((t - c.start + c.inPoint) * c.videoFps + 1e-4));
-    return std::clamp(v, 0.0, 1.0);
+    if (t + eps < c.start) {
+        s.opacity = 0;
+        return s;
+    }
+    if (t + eps >= end) {
+        // Held on during a cross fade into the clip that starts where this one ends.
+        if (const Layer* next = neighbour(doc, layer, end, false)) {
+            const double d = crossLength(doc, layer, next);
+            if (d > 0 && t + eps < end + d) {
+                const double p = (t - end) / d;
+                s.opacity = isAbove(layer, next) ? std::clamp(1 - p, 0.0, 1.0) : 1.0;
+                if (c.sequence)
+                    s.frame = lastFrame(c, end);
+                return s;
+            }
+        }
+        s.opacity = 0;
+        return s;
+    }
+    if (c.sequence)
+        s.frame = int(std::floor((t - c.start + c.inPoint) * c.videoFps + 1e-4));
+    // Start.
+    bool crossed = false;
+    if (const Layer* prev = neighbour(doc, layer, c.start, true)) {
+        const double d = crossLength(doc, prev, layer);
+        if (d > 0) {
+            crossed = true;
+            if (t < c.start + d && isAbove(layer, prev))
+                s.opacity = std::clamp((t - c.start) / d, 0.0, 1.0);
+        }
+    }
+    if (!crossed && c.fadeIn > 0)
+        applyEdge(s, c.inType, (t - c.start) / c.fadeIn, c.color);
+    // End: a cross fade happens after the end (on the next clip), so nothing changes here.
+    const bool crossOut = c.outType == Transition::CrossFade && neighbour(doc, layer, end, false);
+    if (!crossOut && c.fadeOut > 0) {
+        const Layer* next = neighbour(doc, layer, end, false);
+        if (!(next && crossLength(doc, layer, next) > 0))
+            applyEdge(s, c.outType, (end - t) / c.fadeOut, c.color);
+    }
+    return s;
+}
+
+double visibility(const Document* doc, const Layer* layer, double t, int* sequenceFrame)
+{
+    const LayerState s = stateAt(doc, layer, t);
+    if (sequenceFrame)
+        *sequenceFrame = s.frame;
+    return std::clamp(s.opacity, 0.0, 1.0);
 }
 
 static bool applyAt(Document* doc, double t)
@@ -248,10 +398,24 @@ static bool applyAt(Document* doc, double t)
                 continue; // set by the group below
             float v = 1.f;
             int frame = -1;
-            if (on)
-                v = float(visibility(doc, c.get(), t, &frame));
+            Layer::TimeFx fx;
+            if (on) {
+                const LayerState st = stateAt(doc, c.get(), t);
+                v = float(std::clamp(st.opacity, 0.0, 1.0));
+                frame = st.frame;
+                fx.wipe = st.wipe;
+                fx.reveal = float(st.reveal);
+                fx.tint = st.tint;
+                fx.tintAmount = float(st.tintAmount);
+                if (fx.wipe)
+                    fx.canvas = doc->size();
+            }
             if (c->timeOpacity != v) {
                 c->timeOpacity = v;
+                changed = true;
+            }
+            if (c->timeFx != fx) {
+                c->timeFx = fx;
                 changed = true;
             }
             const bool seq = on && c->isGroup && hasClip(doc, c.get()) && clip(doc, c.get()).sequence;

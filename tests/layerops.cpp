@@ -1624,6 +1624,78 @@ int main(int argc, char* argv[])
         delete doc;
     }
 
+
+    // Video transitions: fade with black, wipe, iris, cross fade (held previous clip), PSD round trip.
+    {
+        Document* doc = Document::createBlank(40, 20, Qt::white, 72, "trans", nullptr);
+        Video::create(doc);
+        auto solid = [&](const QString& name, QColor col) {
+            Layer* l = doc->addLayer(name);
+            l->image = QImage(40, 20, QImage::Format_ARGB32_Premultiplied);
+            l->image.fill(col);
+            doc->commit(name);
+            return l->id();
+        };
+        const quint64 a = solid("A", Qt::red);
+        Video::Clip ca;
+        ca.start = 0;
+        ca.length = 2;
+        ca.fadeIn = 1;
+        ca.inType = Video::Transition::Black;
+        ca.fadeOut = 1;
+        ca.outType = Video::Transition::WipeLeft;
+        Video::setClip(doc, doc->findLayer(a), ca);
+        Video::setTime(doc, 0.5); // halfway from black
+        QRgb px = doc->image().pixel(20, 10);
+        CHECK(std::abs(qRed(px) - 128) < 6 && qGreen(px) < 4);
+        Video::setTime(doc, 1.5); // wipe closing: half left. The wipe from the left keeps the left side.
+        CHECK(doc->image().pixel(2, 10) == qRgb(255, 0, 0) && doc->image().pixel(37, 10) == qRgb(255, 255, 255));
+        Video::Clip ci = Video::clip(doc, doc->findLayer(a));
+        ci.outType = Video::Transition::Iris;
+        Video::setClip(doc, doc->findLayer(a), ci);
+        Video::setTime(doc, 1.5);
+        CHECK(doc->image().pixel(20, 10) == qRgb(255, 0, 0) && doc->image().pixel(1, 1) == qRgb(255, 255, 255));
+        // Cross fade: B (above A) starts where A ends; A stays during the fade.
+        ci.outType = Video::Transition::Fade;
+        ci.fadeOut = 0;
+        Video::setClip(doc, doc->findLayer(a), ci);
+        const quint64 b = solid("B", Qt::blue);
+        Video::Clip cb;
+        cb.start = 2;
+        cb.length = 2;
+        cb.fadeIn = 1;
+        cb.inType = Video::Transition::CrossFade;
+        Video::setClip(doc, doc->findLayer(b), cb);
+        Video::setTime(doc, 2.5);
+        px = doc->image().pixel(20, 10);
+        CHECK(std::abs(qRed(px) - 128) < 6 && std::abs(qBlue(px) - 128) < 6 && qGreen(px) < 4);
+        Video::setTime(doc, 3.5);
+        CHECK(doc->image().pixel(20, 10) == qRgb(0, 0, 255));
+        // B moved below A: A fades out over B instead.
+        {
+            Layer* bl = doc->findLayer(b);
+            LayerPtr taken = doc->root()->takeChild(bl);
+            doc->root()->addChild(taken, 1);
+            doc->commit("order");
+        }
+        Video::setTime(doc, 2.5);
+        px = doc->image().pixel(20, 10);
+        CHECK(std::abs(qRed(px) - 128) < 6 && std::abs(qBlue(px) - 128) < 6);
+        // Saved and opened again: transition kinds come back.
+        QTemporaryDir tmp;
+        QString err;
+        CHECK(doc->save(tmp.filePath("t.psd"), 90, &err, true));
+        Document* back = Document::load(tmp.filePath("t.psd"), &err, nullptr);
+        CHECK(back);
+        if (back) {
+            Layer* b2 = nullptr;
+            ImageOps::forEachLayer(back->root(), [&](Layer* l) { if (l->name == "B") b2 = l; });
+            CHECK(b2 && Video::clip(back, b2).inType == Video::Transition::CrossFade);
+            delete back;
+        }
+        delete doc;
+    }
+
     // Bundled FFmpeg (an installed one on Linux): write every codec, read it back.
     if (VideoFFmpeg::available()) {
         for (const auto& c : VideoFFmpeg::codecs()) {

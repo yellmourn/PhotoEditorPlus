@@ -536,6 +536,41 @@ void applyBlendIf(const Layer& layer, const Buffer& under, Buffer& src)
     }
 }
 
+// Video transitions on one layer's pixels: tint towards a colour, wipe / iris coverage.
+void applyTimeFx(const Layer& layer, const QRect& tile, Buffer& src)
+{
+    const Layer::TimeFx& fx = layer.timeFx;
+    const int w = tile.width();
+    if (fx.tintAmount > 0.f) {
+        const float k = std::min(1.f, fx.tintAmount);
+        const float tr = qRed(fx.tint) / 255.f, tg = qGreen(fx.tint) / 255.f, tb = qBlue(fx.tint) / 255.f;
+        for (Px& p : src) {
+            p.r += (tr - p.r) * k;
+            p.g += (tg - p.g) * k;
+            p.b += (tb - p.b) * k;
+        }
+    }
+    if (fx.wipe && fx.reveal < 1.f) {
+        const float W = float(std::max(1, fx.canvas.width())), H = float(std::max(1, fx.canvas.height()));
+        const float R = std::hypot(W, H) / 2.f;
+        const float span = fx.wipe <= 2 ? W : fx.wipe <= 4 ? H : R;
+        const float soft = std::max(1.f, span * 0.03f);
+        const float edge = std::max(0.f, fx.reveal) * (span + soft);
+        for (size_t k = 0; k < src.size(); ++k) {
+            const float x = float(tile.left() + int(k) % w) + 0.5f, y = float(tile.top() + int(k) / w) + 0.5f;
+            float d;
+            switch (fx.wipe) {
+            case 1: d = x; break;
+            case 2: d = W - x; break;
+            case 3: d = y; break;
+            case 4: d = H - y; break;
+            default: d = std::hypot(x - W / 2.f, y - H / 2.f); break;
+            }
+            src[k].a *= clamp01((edge - d) / soft);
+        }
+    }
+}
+
 void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
 {
     const size_t n = size_t(tile.width()) * tile.height();
@@ -578,7 +613,8 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         }
 
         const bool passThrough = layer.isGroup && !layer.isArtboard() && layer.blend == BlendMode::PassThrough
-                                 && layer.opacity == 255 && layer.timeOpacity >= 1.f && layer.fillOpacity == 255 && !hasMask(layer);
+                                 && layer.opacity == 255 && layer.timeOpacity >= 1.f && layer.fillOpacity == 255 && !hasMask(layer)
+                                 && !layer.timeFx.active();
         if (passThrough && !isClipped) {
             // Children blend straight onto what's below.
             compositeChildren(layer, tile, dst);
@@ -629,6 +665,8 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
             }
         }
 
+        if (layer.timeFx.active())
+            applyTimeFx(layer, tile, src);
         if (layer.blendIfActive())
             applyBlendIf(layer, dst, src);
         if (layer.linearBlend)
@@ -761,7 +799,7 @@ void gpuChildren(GpuSteps& g, const Layer& group)
         if (!layer.visible || layer.timeOpacity <= 0.f || (isClipped && !baseVisible))
             continue;
         if (layer.adjustment || layer.fill || layer.style || layer.isArtboard() || (layer.vmask && layer.vmask->enabled) ||
-            layer.blendIfActive() || layer.linearBlend || HighBit::has(layer)) {
+            layer.blendIfActive() || layer.linearBlend || HighBit::has(layer) || layer.timeFx.active()) {
             g.ok = false;
             return;
         }
@@ -830,6 +868,8 @@ void hashLayer(quint64& h, const Layer& l, bool pixels = true)
                    | quint64(l.clipped) << 40 | quint64(l.isGroup) << 41 | quint64(l.mask.enabled) << 42
                    | quint64(l.linearBlend) << 43);
     hashMix(h, quint64(l.timeOpacity * 65535.f));
+    hashMix(h, quint64(l.timeFx.wipe) ^ (quint64(l.timeFx.reveal * 65535.f) << 8) ^ (quint64(l.timeFx.tintAmount * 65535.f) << 24)
+                   ^ (quint64(l.timeFx.tint) << 32));
     if (pixels)
         hashMix(h, quint64(l.mask.image.cacheKey()));
     hashMix(h, quint64(quint32(l.mask.offset.x())) << 32 | quint32(l.mask.offset.y()) | quint64(l.mask.defaultColor) << 24);

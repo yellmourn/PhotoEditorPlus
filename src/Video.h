@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QImage>
+#include <QRgb>
 #include <QString>
 
 #include <functional>
@@ -17,6 +18,22 @@ class Layer;
 // The playhead time is not part of the document (moving it is not an undo step).
 namespace Video {
 
+// How a clip starts or ends over its fade time.
+enum class Transition {
+    Fade,      // opacity
+    CrossFade, // dissolves from / into the clip that ends / starts there (on any track)
+    Black,     // fades from / to black
+    White,
+    Color,     // fades from / to the clip's transition colour
+    WipeLeft,  // a wipe that moves in from the left edge
+    WipeRight,
+    WipeUp,    // moves in from the bottom edge upwards
+    WipeDown,
+    Iris,      // a circle that opens from / closes to the middle
+    Count
+};
+QString transitionName(Transition t);
+
 struct Clip {
     double start = 0;     // seconds
     double length = 0;    // seconds; 0 = to the end of the timeline
@@ -25,7 +42,21 @@ struct Clip {
     bool sequence = false; // group made from a video: children are frames (bottom child first)
     double inPoint = 0;    // video layers: seconds trimmed off the front of the video
     double videoFps = 30;  // video layers: frames per second of the video itself
+    Transition inType = Transition::Fade;  // used over fadeIn seconds
+    Transition outType = Transition::Fade; // used over fadeOut seconds
+    QRgb color = 0xff000000;               // Transition::Color
 };
+
+// Everything the timeline does to a layer at one moment.
+struct LayerState {
+    double opacity = 1;    // 0 = not shown
+    int frame = -1;        // video layers: child frame shown (-1 none)
+    int wipe = 0;          // see Layer::TimeFx
+    double reveal = 1;
+    QRgb tint = 0;
+    double tintAmount = 0;
+};
+LayerState stateAt(const Document* doc, const Layer* layer, double t);
 
 bool has(const Document* doc);
 double fps(const Document* doc);

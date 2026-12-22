@@ -128,6 +128,22 @@ public:
     // Video timeline: how much of the layer shows at the playhead (0 hidden, <1 fading). Set by
     // Video::apply, not saved and not part of the layer's own settings.
     float timeOpacity = 1.f;
+    // Video timeline transitions at the playhead (set by Video::apply, never saved): a wipe or iris
+    // that reveals part of the layer, and a tint towards a colour (fade through black/white/colour).
+    struct TimeFx {
+        int wipe = 0;          // 0 none, 1 from left, 2 from right, 3 from top, 4 from bottom, 5 iris
+        float reveal = 1.f;    // how much of the wipe is open (0..1)
+        QSize canvas;          // document size (wipes run across the canvas)
+        QRgb tint = 0;
+        float tintAmount = 0.f; // 0 = the layer's own colours, 1 = all tint colour
+        bool active() const { return (wipe != 0 && reveal < 1.f) || tintAmount > 0.f; }
+        bool operator==(const TimeFx& o) const
+        {
+            return wipe == o.wipe && reveal == o.reveal && canvas == o.canvas && tint == o.tint && tintAmount == o.tintAmount;
+        }
+        bool operator!=(const TimeFx& o) const { return !(*this == o); }
+    };
+    TimeFx timeFx;
     // 16-bit documents: the pixels at 16 bits per channel (see HighBit.h); null otherwise.
     QImage hi;
     QPoint hiOffset;

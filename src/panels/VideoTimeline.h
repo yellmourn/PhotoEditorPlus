@@ -7,6 +7,7 @@
 
 class Document;
 class Layer;
+class QMenu;
 
 // The video timeline view: a time ruler with the playhead, and one track per top-level layer
 // with its clip. Drag a clip to move it, drag its ends to trim, drag in the ruler to scrub,
@@ -19,6 +20,9 @@ public:
     void setDocument(Document* doc);
     void setZoom(double z); // 1 = whole timeline fits
     QSize sizeHint() const override { return {600, 160}; }
+    // "Start Transition" / "End Transition" submenus for a clip (timeline right-click and the
+    // panel's Transitions button).
+    static void addTransitionMenus(QMenu* menu, Document* doc, quint64 layerId, QWidget* dialogParent);
 
 signals:
     void timeScrubbed(); // the playhead moved

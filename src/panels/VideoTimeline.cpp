@@ -3,7 +3,10 @@
 #include "Document.h"
 #include "Layer.h"
 
+#include <QActionGroup>
+#include <QColorDialog>
 #include <QContextMenuEvent>
+#include <QInputDialog>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -12,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace {
 constexpr int kNameW = 150;
@@ -172,20 +176,42 @@ void VideoTimeline::paintEvent(QPaintEvent*)
         p.setPen(QPen(active ? QColor(235, 235, 235) : base.lighter(150), 1));
         p.drawPath(path);
         // Fades: a dark wedge at the start / end.
-        auto wedge = [&](double x0, double x1, bool in) {
+        // Transitions: a wedge at the start / end, coloured by kind.
+        auto wedge = [&](double x0, double x1, bool in, Video::Transition type) {
             QPolygonF poly;
             if (in)
                 poly << QPointF(x0, r.top()) << QPointF(x1, r.top()) << QPointF(x0, r.bottom());
             else
                 poly << QPointF(x0, r.top()) << QPointF(x1, r.top()) << QPointF(x1, r.bottom());
+            QColor col(0, 0, 0, 110);
+            switch (type) {
+            case Video::Transition::White: col = QColor(255, 255, 255, 120); break;
+            case Video::Transition::Color: col = QColor(c.color); col.setAlpha(150); break;
+            case Video::Transition::CrossFade: col = QColor(240, 190, 60, 130); break;
+            case Video::Transition::Fade:
+            case Video::Transition::Black: break;
+            default: col = QColor(90, 200, 230, 130); break; // wipes and iris
+            }
             p.setPen(Qt::NoPen);
-            p.setBrush(QColor(0, 0, 0, 110));
+            p.setBrush(col);
             p.drawPolygon(poly);
+            if (type != Video::Transition::Fade && std::abs(x1 - x0) > 40) {
+                p.setPen(QColor(255, 255, 255, 200));
+                QFont tf = p.font();
+                tf.setPointSizeF(tf.pointSizeF() * 0.8);
+                p.save();
+                p.setFont(tf);
+                const QRectF tr = in ? QRectF(x0 + 2, r.top(), x1 - x0 - 4, r.height() / 2)
+                                     : QRectF(x0 + 2, r.center().y(), x1 - x0 - 4, r.height() / 2);
+                p.drawText(tr, (in ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter,
+                           p.fontMetrics().elidedText(Video::transitionName(type), Qt::ElideRight, int(tr.width())));
+                p.restore();
+            }
         };
         if (c.fadeIn > 0)
-            wedge(r.left(), r.left() + c.fadeIn * pps, true);
+            wedge(r.left(), r.left() + c.fadeIn * pps, true, c.inType);
         if (c.fadeOut > 0)
-            wedge(r.right() - c.fadeOut * pps, r.right(), false);
+            wedge(r.right() - c.fadeOut * pps, r.right(), false, c.outType);
         p.setRenderHint(QPainter::Antialiasing, false);
         p.setPen(QColor(240, 240, 240));
         p.drawText(r.adjusted(6, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
@@ -360,6 +386,72 @@ void VideoTimeline::wheelEvent(QWheelEvent* e)
     e->accept();
 }
 
+void VideoTimeline::addTransitionMenus(QMenu* menu, Document* docIn, quint64 id, QWidget* dialogParent)
+{
+    QPointer<Document> doc = docIn;
+    Layer* l = doc ? doc->findLayer(id) : nullptr;
+    if (!l)
+        return;
+    const Video::Clip c = Video::clip(doc, l);
+    auto change = [doc, id](const QString& history, const std::function<void(Video::Clip&)>& f) {
+        Layer* layer = doc ? doc->findLayer(id) : nullptr;
+        if (!layer)
+            return;
+        Video::Clip c2 = Video::clip(doc, layer);
+        if (!Video::hasClip(doc, layer))
+            c2.length = 0;
+        f(c2);
+        Video::setClip(doc, layer, c2, history);
+    };
+    for (bool in : {true, false}) {
+        QMenu* sub = menu->addMenu(in ? "Start Transition" : "End Transition");
+        const Video::Transition cur = in ? c.inType : c.outType;
+        const double len = in ? c.fadeIn : c.fadeOut;
+        auto* types = new QActionGroup(sub);
+        for (int t = 0; t < int(Video::Transition::Count); ++t) {
+            const auto type = Video::Transition(t);
+            QAction* a = sub->addAction(Video::transitionName(type), sub, [change, type, in] {
+                change(in ? "Start Transition" : "End Transition", [type, in](Video::Clip& c2) {
+                    (in ? c2.inType : c2.outType) = type;
+                    double& d = in ? c2.fadeIn : c2.fadeOut;
+                    if (d <= 0)
+                        d = 1;
+                });
+            });
+            a->setCheckable(true);
+            a->setChecked(len > 0 && cur == type);
+            types->addAction(a);
+        }
+        sub->addSeparator();
+        QMenu* dur = sub->addMenu("Duration");
+        for (double s : {0.0, 0.25, 0.5, 1.0, 2.0, 3.0}) {
+            QAction* a = dur->addAction(s == 0 ? QString("None") : QString("%1 sec").arg(s), dur, [change, s, in] {
+                change(in ? "Fade In" : "Fade Out", [s, in](Video::Clip& c2) { (in ? c2.fadeIn : c2.fadeOut) = s; });
+            });
+            a->setCheckable(true);
+            a->setChecked(std::abs(len - s) < 1e-6);
+        }
+        dur->addAction("Custom…", dur, [change, len, in, dialogParent] {
+            bool ok = false;
+            const double s = QInputDialog::getDouble(dialogParent, in ? "Start Transition" : "End Transition",
+                                                     "Duration (seconds):", len > 0 ? len : 1.0, 0, 60, 2, &ok);
+            if (ok)
+                change(in ? "Fade In" : "Fade Out", [s, in](Video::Clip& c2) { (in ? c2.fadeIn : c2.fadeOut) = s; });
+        });
+        sub->addAction("Transition Color…", sub, [change, c, dialogParent] {
+            const QColor col = QColorDialog::getColor(QColor(c.color), dialogParent, "Transition Color");
+            if (col.isValid())
+                change("Transition Color", [col](Video::Clip& c2) { c2.color = col.rgb(); });
+        })->setEnabled(cur == Video::Transition::Color);
+        sub->addAction("Remove", sub, [change, in] {
+            change(in ? "Fade In" : "Fade Out", [in](Video::Clip& c2) {
+                (in ? c2.fadeIn : c2.fadeOut) = 0;
+                (in ? c2.inType : c2.outType) = Video::Transition::Fade;
+            });
+        })->setEnabled(len > 0);
+    }
+}
+
 void VideoTimeline::contextMenuEvent(QContextMenuEvent* e)
 {
     if (!m_doc || !Video::has(m_doc))
@@ -372,26 +464,7 @@ void VideoTimeline::contextMenuEvent(QContextMenuEvent* e)
     const quint64 id = l->id();
     QPointer<Document> doc = m_doc;
     QMenu menu(this);
-    auto fadeMenu = [&](const QString& title, bool in) {
-        QMenu* sub = menu.addMenu(title);
-        const Video::Clip c = Video::clip(doc, l);
-        for (double s : {0.0, 0.25, 0.5, 1.0, 2.0}) {
-            QAction* a = sub->addAction(s == 0 ? QString("None") : QString("%1 sec").arg(s), this, [doc, id, s, in] {
-                Layer* layer = doc ? doc->findLayer(id) : nullptr;
-                if (!layer)
-                    return;
-                Video::Clip c2 = Video::clip(doc, layer);
-                if (!Video::hasClip(doc, layer))
-                    c2.length = 0;
-                (in ? c2.fadeIn : c2.fadeOut) = s;
-                Video::setClip(doc, layer, c2, in ? "Fade In" : "Fade Out");
-            });
-            a->setCheckable(true);
-            a->setChecked(std::abs((in ? c.fadeIn : c.fadeOut) - s) < 1e-6);
-        }
-    };
-    fadeMenu("Fade In", true);
-    fadeMenu("Fade Out", false);
+    addTransitionMenus(&menu, m_doc, id, this);
     menu.addAction("Split at Playhead", this, [doc, id] {
         if (Layer* layer = doc ? doc->findLayer(id) : nullptr)
             Video::splitAt(doc, layer, Video::time(doc));
