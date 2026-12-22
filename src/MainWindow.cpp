@@ -542,6 +542,7 @@ void MainWindow::createMenus()
     docAction(file->addAction("Place Lin&ked…", this, [this] { placeEmbedded(true); }));
     QMenu* importMenu = file->addMenu("&Import");
     importMenu->addAction("Video Frames to Layers…", this, [this] { importVideo(); });
+    importMenu->addAction("Audio…", this, [this] { addAudio(); });
     file->addSeparator();
     docAction(file->addAction("&Close", QKeySequence("Ctrl+W"), this, [this] { closeTab(m_tabs->currentIndex()); }));
     docAction(file->addAction("Close A&ll", QKeySequence("Alt+Ctrl+W"), this, [this] { closeAll(); }));

@@ -89,6 +89,26 @@ int VideoTimeline::trackAt(double y) const
     return t < int(tracks().size()) ? t : -1;
 }
 
+int VideoTimeline::audioRowCount() const
+{
+    return m_doc && Video::has(m_doc) ? std::max(1, int(Audio::clips(m_doc).size())) : 0;
+}
+
+int VideoTimeline::audioRowAt(double y) const
+{
+    if (y < kRulerH)
+        return -1;
+    const int r = int((y - kRulerH) / kTrackH) - int(tracks().size());
+    return r >= 0 && r < audioRowCount() ? r : -1;
+}
+
+QRectF VideoTimeline::audioRect(int row, const Audio::Clip& c) const
+{
+    const double len = std::max(1.0 / Video::fps(m_doc), Audio::clipLength(m_doc, c));
+    const double x0 = timeToX(c.start), x1 = timeToX(c.start + len);
+    return QRectF(x0, kRulerH + (int(tracks().size()) + row) * kTrackH + 3, std::max(2.0, x1 - x0), kTrackH - 6);
+}
+
 // Snaps a time to whole frames, and to the playhead when within a few pixels.
 double VideoTimeline::snap(double t, double px) const
 {
@@ -218,6 +238,85 @@ void VideoTimeline::paintEvent(QPaintEvent*)
                    p.fontMetrics().elidedText((c.sequence ? "▶ " : "") + l->name, Qt::ElideRight, int(r.width()) - 10));
         p.restore();
     }
+    // Sound rows: one per audio clip, with its waveform.
+    {
+        const std::vector<Audio::Clip> audio = Audio::clips(m_doc);
+        const int base = int(tr.size());
+        for (int i = 0; i < audioRowCount(); ++i) {
+            const QRect row(0, kRulerH + (base + i) * kTrackH, width(), kTrackH);
+            p.fillRect(row, (base + i) % 2 ? QColor(36, 42, 38) : QColor(39, 45, 41));
+            p.setPen(QColor(30, 30, 30));
+            p.drawLine(row.bottomLeft(), row.bottomRight());
+            if (i >= int(audio.size())) {
+                p.setPen(QColor(130, 150, 135));
+                p.drawText(QRect(8, row.top(), kNameW - 12, kTrackH), Qt::AlignVCenter | Qt::AlignLeft, "♪ Audio Track");
+                p.drawText(QRect(kNameW + 10, row.top(), width() - kNameW - 20, kTrackH), Qt::AlignVCenter | Qt::AlignLeft,
+                           "Right-click to add sound");
+                continue;
+            }
+            Audio::Clip c = audio[size_t(i)];
+            if (m_dragAudio == i && m_drag != None && m_drag != Scrub)
+                c = m_audioDrag;
+            p.setPen(c.mute ? QColor(120, 120, 120) : QColor(210, 225, 212));
+            p.drawText(QRect(8, row.top(), kNameW - 12, kTrackH), Qt::AlignVCenter | Qt::AlignLeft,
+                       p.fontMetrics().elidedText("♪ " + c.name, Qt::ElideRight, kNameW - 12));
+            p.save();
+            p.setClipRect(QRect(kNameW, row.top(), width() - kNameW, kTrackH));
+            const QRectF r = audioRect(i, c);
+            const Audio::SamplesPtr smp = Audio::load(Audio::resolvePath(m_doc, c.path));
+            const QColor col = !smp ? QColor(150, 60, 60) : c.mute ? QColor(80, 90, 82) : QColor(48, 130, 80);
+            QPainterPath path;
+            path.addRoundedRect(r, 4, 4);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.fillPath(path, col);
+            p.setPen(QPen(col.lighter(150), 1));
+            p.drawPath(path);
+            p.setRenderHint(QPainter::Antialiasing, false);
+            if (smp && !smp->peaks.empty()) {
+                p.setPen(QColor(170, 230, 190, c.mute ? 90 : 200));
+                const double mid = r.center().y(), half = r.height() / 2 - 2;
+                const int x0 = std::max(kNameW, int(r.left())), x1 = std::min(width(), int(r.right()));
+                for (int x = x0; x < x1; ++x) {
+                    const double ta = xToTime(x) - c.start + c.inPoint, tb = xToTime(x + 1) - c.start + c.inPoint;
+                    const int ia = std::max(0, int(ta * 100)), ib = std::min(int(smp->peaks.size()), std::max(ia + 1, int(tb * 100)));
+                    float pk = 0;
+                    for (int k = ia; k < ib; ++k)
+                        pk = std::max(pk, smp->peaks[size_t(k)]);
+                    const double hgt = std::min(1.f, pk * float(c.volume)) * half;
+                    p.drawLine(QPointF(x + 0.5, mid - hgt), QPointF(x + 0.5, mid + hgt));
+                }
+            }
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0, 0, 0, 110));
+            if (c.fadeIn > 0) {
+                QPolygonF w;
+                w << r.topLeft() << QPointF(r.left() + c.fadeIn * pps, r.top()) << r.bottomLeft();
+                p.drawPolygon(w);
+            }
+            if (c.fadeOut > 0) {
+                QPolygonF w;
+                w << QPointF(r.right() - c.fadeOut * pps, r.top()) << r.topRight() << r.bottomRight();
+                p.drawPolygon(w);
+            }
+            p.setPen(QColor(240, 240, 240));
+            QString label = c.name;
+            if (!smp)
+                label += "  (file missing)";
+            else if (c.mute)
+                label += "  (muted)";
+            else if (std::abs(c.volume - 1) > 1e-6)
+                label += QString("  %1%").arg(int(std::lround(c.volume * 100)));
+            if (c.link)
+                label = "🔗 " + label;
+            p.drawText(r.adjusted(6, 0, -4, 0), Qt::AlignTop | Qt::AlignLeft,
+                       p.fontMetrics().elidedText(label, Qt::ElideRight, int(r.width()) - 10));
+            p.restore();
+        }
+        const int needed = kRulerH + kTrackH * (base + audioRowCount()) + 4;
+        if (minimumHeight() != needed)
+            const_cast<VideoTimeline*>(this)->setMinimumHeight(needed);
+    }
+
     // Name column edge.
     p.setPen(QColor(25, 25, 25));
     p.drawLine(kNameW, 0, kNameW, height());
@@ -249,6 +348,28 @@ void VideoTimeline::mousePressEvent(QMouseEvent* e)
             m_doc->setActiveLayer(tracks()[size_t(t)]);
         update();
         return;
+    }
+    const int ar = audioRowAt(pos.y());
+    if (ar >= 0) {
+        const std::vector<Audio::Clip> audio = Audio::clips(m_doc);
+        if (ar < int(audio.size())) {
+            const QRectF r = audioRect(ar, audio[size_t(ar)]);
+            if (pos.x() >= r.left() - kEdge && pos.x() <= r.right() + kEdge) {
+                m_dragAudio = ar;
+                m_audioOrig = m_audioDrag = audio[size_t(ar)];
+                const Audio::SamplesPtr smp = Audio::load(Audio::resolvePath(m_doc, m_audioOrig.path));
+                m_audioMax = smp ? smp->seconds() : 0;
+                m_pressTime = xToTime(pos.x());
+                if (std::abs(pos.x() - r.left()) <= kEdge)
+                    m_drag = TrimStart;
+                else if (std::abs(pos.x() - r.right()) <= kEdge)
+                    m_drag = TrimEnd;
+                else
+                    m_drag = Move;
+                update();
+                return;
+            }
+        }
     }
     const int t = trackAt(pos.y());
     if (pos.y() < kRulerH || t < 0) {
@@ -299,12 +420,45 @@ void VideoTimeline::mouseMoveEvent(QMouseEvent* e)
             else if (r.contains(pos))
                 shape = Qt::OpenHandCursor;
         }
+        const int ar = audioRowAt(pos.y());
+        if (ar >= 0 && pos.x() > kNameW) {
+            const std::vector<Audio::Clip> audio = Audio::clips(m_doc);
+            if (ar < int(audio.size())) {
+                const QRectF r = audioRect(ar, audio[size_t(ar)]);
+                if (std::abs(pos.x() - r.left()) <= kEdge || std::abs(pos.x() - r.right()) <= kEdge)
+                    shape = Qt::SizeHorCursor;
+                else if (r.contains(pos))
+                    shape = Qt::OpenHandCursor;
+            }
+        }
         setCursor(shape);
         return;
     }
     const double tNow = xToTime(pos.x());
     const double fps = Video::fps(m_doc);
     const double minLen = 1.0 / fps;
+    if (m_dragAudio >= 0 && m_drag != Scrub) {
+        const Audio::Clip& o = m_audioOrig;
+        const double origLen = Audio::clipLength(m_doc, o);
+        const double origEnd = o.start + origLen;
+        Audio::Clip& c = m_audioDrag;
+        if (m_drag == Move) {
+            c.start = std::max(0.0, snap(o.start + (tNow - m_pressTime), 6));
+        } else if (m_drag == TrimStart) {
+            // Can't start before the beginning of the sound.
+            const double s0 = std::clamp(snap(tNow, 6), std::max(0.0, o.start - o.inPoint), origEnd - minLen);
+            c.start = s0;
+            c.inPoint = std::max(0.0, o.inPoint + (s0 - o.start));
+            c.length = origEnd - s0;
+        } else if (m_drag == TrimEnd) {
+            double en = std::max(o.start + minLen, snap(tNow, 6));
+            if (m_audioMax > 0)
+                en = std::min(en, o.start + (m_audioMax - o.inPoint));
+            c.length = en - o.start;
+        }
+        update();
+        return;
+    }
     Layer* l = m_doc->findLayer(m_dragLayer);
     const double maxLen = l ? Video::maxLength(m_doc, l) : 0;
     switch (m_drag) {
@@ -356,6 +510,23 @@ void VideoTimeline::mouseReleaseEvent(QMouseEvent*)
         return;
     const Drag d = m_drag;
     m_drag = None;
+    if (m_dragAudio >= 0) {
+        const int idx = m_dragAudio;
+        m_dragAudio = -1;
+        std::vector<Audio::Clip> audio = Audio::clips(m_doc);
+        const Audio::Clip& c = m_audioDrag;
+        const bool changed = std::abs(c.start - m_audioOrig.start) > 1e-9 || std::abs(c.length - m_audioOrig.length) > 1e-9
+                             || std::abs(c.inPoint - m_audioOrig.inPoint) > 1e-9;
+        if (idx < int(audio.size()) && changed && (d == Move || d == TrimStart || d == TrimEnd)) {
+            audio[size_t(idx)] = c;
+            const double end = c.start + Audio::clipLength(m_doc, c);
+            if (end > Video::duration(m_doc) + 1e-9)
+                Video::setDuration(m_doc, end);
+            Audio::setClips(m_doc, audio, d == Move ? "Move Audio" : "Trim Audio");
+        }
+        update();
+        return;
+    }
     if (d == Move || d == TrimStart || d == TrimEnd) {
         Layer* l = m_doc->findLayer(m_dragLayer);
         const bool changed = std::abs(m_dragClip.start - m_origClip.start) > 1e-9 || std::abs(m_dragEnd - m_origEnd) > 1e-9;
@@ -456,6 +627,11 @@ void VideoTimeline::contextMenuEvent(QContextMenuEvent* e)
 {
     if (!m_doc || !Video::has(m_doc))
         return;
+    const int ar = audioRowAt(e->pos().y());
+    if (ar >= 0) {
+        audioMenu(e->globalPos(), ar);
+        return;
+    }
     const int t = trackAt(e->pos().y());
     if (t < 0)
         return;
@@ -482,5 +658,96 @@ void VideoTimeline::contextMenuEvent(QContextMenuEvent* e)
         Video::setClip(doc, layer, c, "Move Clip");
     });
     menu.exec(e->globalPos());
+    update();
+}
+
+void VideoTimeline::audioMenu(const QPoint& globalPos, int index)
+{
+    QPointer<Document> doc = m_doc;
+    const std::vector<Audio::Clip> audio = Audio::clips(doc);
+    QMenu menu(this);
+    menu.addAction("Add Audio…", this, [this] { emit addAudioRequested(); });
+    if (index < int(audio.size())) {
+        const Audio::Clip c = audio[size_t(index)];
+        const QString id = c.id;
+        auto change = [doc, id](const QString& history, const std::function<void(Audio::Clip&)>& f) {
+            if (!doc)
+                return;
+            std::vector<Audio::Clip> list = Audio::clips(doc);
+            for (Audio::Clip& a : list)
+                if (a.id == id)
+                    f(a);
+            Audio::setClips(doc, list, history);
+        };
+        menu.addSeparator();
+        menu.addAction(QString("Volume (%1%)…").arg(int(std::lround(c.volume * 100))), this, [this, change, c] {
+            bool ok = false;
+            const int v = QInputDialog::getInt(this, "Audio Volume", "Volume (%):", int(std::lround(c.volume * 100)), 0, 200, 5, &ok);
+            if (ok)
+                change("Audio Volume", [v](Audio::Clip& a) { a.volume = v / 100.0; });
+        });
+        for (bool in : {true, false}) {
+            QMenu* sub = menu.addMenu(in ? "Fade In" : "Fade Out");
+            for (double s : {0.0, 0.25, 0.5, 1.0, 2.0, 3.0}) {
+                QAction* a = sub->addAction(s == 0 ? QString("None") : QString("%1 sec").arg(s), this, [change, s, in] {
+                    change(in ? "Audio Fade In" : "Audio Fade Out", [s, in](Audio::Clip& a2) { (in ? a2.fadeIn : a2.fadeOut) = s; });
+                });
+                a->setCheckable(true);
+                a->setChecked(std::abs((in ? c.fadeIn : c.fadeOut) - s) < 1e-6);
+            }
+        }
+        QAction* mute = menu.addAction("Mute", this, [change, c] {
+            change(c.mute ? "Unmute Audio" : "Mute Audio", [](Audio::Clip& a) { a.mute = !a.mute; });
+        });
+        mute->setCheckable(true);
+        mute->setChecked(c.mute);
+        menu.addAction("Split at Playhead", this, [doc, id] {
+            if (!doc)
+                return;
+            std::vector<Audio::Clip> list = Audio::clips(doc);
+            const double t = Video::time(doc);
+            for (size_t i = 0; i < list.size(); ++i) {
+                if (list[i].id != id)
+                    continue;
+                const Audio::Clip a = list[i];
+                const double len = Audio::clipLength(doc, a);
+                if (t <= a.start + 1e-3 || t >= a.start + len - 1e-3)
+                    return;
+                Audio::Clip first = a, second = a;
+                first.length = t - a.start;
+                first.fadeOut = 0;
+                second.start = t;
+                second.inPoint = a.inPoint + (t - a.start);
+                second.length = len - (t - a.start);
+                second.fadeIn = 0;
+                int n = 1;
+                QStringList ids;
+                for (const Audio::Clip& o : list)
+                    ids << o.id;
+                while (ids.contains(QString("a%1").arg(n)))
+                    ++n;
+                second.id = QString("a%1").arg(n);
+                list[i] = first;
+                list.insert(list.begin() + long(i) + 1, second);
+                Audio::setClips(doc, list, "Split Audio");
+                return;
+            }
+        });
+        menu.addAction("Move to Playhead", this, [change, doc] {
+            const double t = doc ? Video::time(doc) : 0;
+            change("Move Audio", [t](Audio::Clip& a) { a.start = t; });
+        });
+        if (c.link)
+            menu.addAction("Unlink From Video", this, [change] { change("Unlink Audio", [](Audio::Clip& a) { a.link = 0; }); });
+        menu.addSeparator();
+        menu.addAction("Delete Audio", this, [doc, id] {
+            if (!doc)
+                return;
+            std::vector<Audio::Clip> list = Audio::clips(doc);
+            list.erase(std::remove_if(list.begin(), list.end(), [&id](const Audio::Clip& a) { return a.id == id; }), list.end());
+            Audio::setClips(doc, list, "Delete Audio");
+        });
+    }
+    menu.exec(globalPos);
     update();
 }

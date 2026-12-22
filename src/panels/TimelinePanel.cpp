@@ -19,6 +19,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -142,7 +143,14 @@ TimelinePanel::TimelinePanel(QWidget* parent)
                           "QListWidget::item:selected { background: #3d5a80; }");
     m_stack->addWidget(m_list);
     m_video = new VideoTimeline(this);
-    m_stack->addWidget(m_video);
+    auto* videoScroll = new QScrollArea(this);
+    videoScroll->setWidget(m_video);
+    videoScroll->setWidgetResizable(true);
+    videoScroll->setFrameShape(QFrame::NoFrame);
+    videoScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_stack->addWidget(videoScroll);
+    m_player = new Audio::Player(this);
+    connect(m_video, &VideoTimeline::addAudioRequested, this, [this] { emit addAudioRequested(); });
 
     auto mk = [this](const QString& text, const QString& tip) {
         auto* b = new QToolButton(this);
@@ -174,6 +182,7 @@ TimelinePanel::TimelinePanel(QWidget* parent)
         Video::create(m_doc);
     });
     menu->addAction("Import Video…", this, [this] { emit importVideoRequested(); });
+    menu->addAction("Add Audio…", this, [this] { emit addAudioRequested(); });
     menu->addAction("Render Video…", this, [this] { emit renderVideoRequested(); });
     menu->addAction("Delete Timeline", this, [this] { if (m_doc) { stop(); Video::remove(m_doc); } });
     menu->addSeparator();
@@ -243,9 +252,19 @@ TimelinePanel::TimelinePanel(QWidget* parent)
             stop();
             return;
         }
-        videoStep(1);
+        const double dur = Video::duration(m_doc);
+        double t = m_playStart + m_clock.elapsed() / 1000.0;
+        if (t >= dur - 0.5 / Video::fps(m_doc)) {
+            // Loop from the start, sound too.
+            t = 0;
+            m_playStart = 0;
+            m_clock.restart();
+            startSound(0);
+        }
+        Video::setTime(m_doc, t);
+        m_video->update();
     });
-    connect(m_video, &VideoTimeline::timeScrubbed, this, [this] { m_videoTimer->stop(); m_play->setText("▶"); });
+    connect(m_video, &VideoTimeline::timeScrubbed, this, [this] { stopVideo(); });
     connect(m_fps, &QComboBox::activated, this, [this](int i) {
         static const double rates[] = {12, 15, 23.976, 24, 25, 29.97, 30, 50, 60};
         if (m_doc && Video::has(m_doc))
@@ -293,8 +312,7 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     });
     connect(m_first, &QToolButton::clicked, this, [this] {
         if (m_doc && Video::has(m_doc)) {
-            m_videoTimer->stop();
-            m_play->setText("▶");
+            stopVideo();
             Video::setTime(m_doc, 0);
             m_video->update();
             return;
@@ -378,22 +396,43 @@ void TimelinePanel::videoStep(int frames)
 {
     if (!m_doc || !Video::has(m_doc))
         return;
+    if (m_videoTimer->isActive())
+        stopVideo();
     const double fps = Video::fps(m_doc);
-    double t = Video::time(m_doc) + frames / fps;
-    if (m_videoTimer->isActive() && t > Video::duration(m_doc) - 0.5 / fps)
-        t = 0; // playback loops
+    const double t = Video::time(m_doc) + frames / fps;
     Video::setTime(m_doc, std::clamp(t, 0.0, Video::duration(m_doc)));
     m_video->update();
+}
+
+void TimelinePanel::startSound(double from)
+{
+    m_player->stop();
+    if (!m_doc || !Audio::Player::supported() || Audio::clips(m_doc).empty())
+        return;
+    const double len = std::min(600.0, Video::duration(m_doc) - from);
+    if (len > 0)
+        m_player->play(Audio::mix(m_doc, from, len));
+}
+
+void TimelinePanel::stopVideo()
+{
+    m_videoTimer->stop();
+    m_player->stop();
+    m_play->setText("▶");
+    m_play->setToolTip("Play");
 }
 
 void TimelinePanel::toggleVideoPlay()
 {
     if (m_videoTimer->isActive()) {
-        m_videoTimer->stop();
-        m_play->setText("▶");
-        m_play->setToolTip("Play");
+        stopVideo();
         return;
     }
+    m_playStart = Video::time(m_doc);
+    if (m_playStart >= Video::duration(m_doc) - 0.5 / Video::fps(m_doc))
+        m_playStart = 0;
+    startSound(m_playStart);
+    m_clock.start();
     m_videoTimer->start(std::max(8, int(std::lround(1000.0 / Video::fps(m_doc)))));
     m_play->setText("■");
     m_play->setToolTip("Stop");
@@ -401,10 +440,8 @@ void TimelinePanel::toggleVideoPlay()
 
 void TimelinePanel::stop()
 {
-    if (m_videoTimer && m_videoTimer->isActive()) {
-        m_videoTimer->stop();
-        m_play->setText("▶");
-    }
+    if (m_videoTimer && m_videoTimer->isActive())
+        stopVideo();
     if (!m_timer->isActive() && m_playFrame < 0)
         return;
     m_timer->stop();

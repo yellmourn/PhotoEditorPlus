@@ -1,6 +1,7 @@
 #include "Document.h"
 #include "XcfFormat.h"
 #include "ExtraFormats.h"
+#include "Audio.h"
 #include "Video.h"
 #include "HighBit.h"
 #include "HdrFormats.h"
@@ -99,6 +100,9 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
         video["dur"] = double(frames.size()) / fps;
         anim["video"] = video;
         doc->m_root->anim = std::make_shared<const QJsonObject>(anim);
+        // The video's sound as an audio clip linked to the video layer.
+        if (Audio::hasSound(path))
+            Audio::add(doc, path, 0, doc->m_root->children.back()->id(), nullptr, false);
         Video::apply(doc);
     } else {
         QImage img;

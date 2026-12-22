@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace VideoFFmpeg {
 
@@ -154,15 +155,78 @@ const std::vector<Codec>& codecs()
     return c;
 }
 
+bool hasAudio(const QString& path)
+{
+    if (!available())
+        return false;
+    QProcess p;
+    p.start(tool("ffprobe"), {"-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path});
+    if (!p.waitForFinished(20000)) {
+        p.kill();
+        return false;
+    }
+    return !p.readAllStandardOutput().trimmed().isEmpty();
+}
+
+bool readAudio(const QString& path, std::vector<float>* stereo, QString* error)
+{
+    if (!available()) {
+        if (error)
+            *error = "FFmpeg is not available.";
+        return false;
+    }
+    QProcess p;
+    p.setReadChannel(QProcess::StandardOutput);
+    p.start(ffmpegPath(), {"-v", "error", "-i", path, "-vn", "-ac", "2", "-ar", "48000", "-f", "f32le", "-"});
+    if (!p.waitForStarted(10000)) {
+        if (error)
+            *error = "FFmpeg could not be started.";
+        return false;
+    }
+    QByteArray all;
+    constexpr qint64 kMax = qint64(48000) * 2 * 4 * 60 * 60; // an hour
+    while (p.state() != QProcess::NotRunning || p.bytesAvailable() > 0) {
+        if (!p.bytesAvailable() && !p.waitForReadyRead(30000) && p.state() != QProcess::NotRunning)
+            break;
+        all += p.readAllStandardOutput();
+        if (all.size() > kMax) {
+            p.kill();
+            break;
+        }
+    }
+    p.waitForFinished(10000);
+    all += p.readAllStandardOutput();
+    if (all.size() < 8) {
+        if (error)
+            *error = QString::fromUtf8(p.readAllStandardError()).trimmed().section('\n', -1);
+        if (error && error->isEmpty())
+            *error = "The file has no sound.";
+        return false;
+    }
+    const size_t n = size_t(std::min<qint64>(all.size(), kMax) / 8) * 2;
+    stereo->resize(n);
+    std::memcpy(stereo->data(), all.constData(), n * sizeof(float));
+    return true;
+}
+
 bool write(const QString& path, const QString& codec, int count, double fps, const QSize& size, int quality,
-           const std::function<QImage(int)>& frame, QString* error)
+           const std::function<QImage(int)>& frame, QString* error, const QString& audioWav)
 {
     quality = std::clamp(quality, 0, 3);
     const int w = size.width(), h = size.height();
     QStringList args{"-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", QString("%1x%2").arg(w).arg(h),
-                     "-r", QString::number(fps, 'g', 8), "-i", "-",
-                     // most players need even sizes
-                     "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"};
+                     "-r", QString::number(fps, 'g', 8), "-i", "-"};
+    if (!audioWav.isEmpty())
+        args << "-i" << audioWav << "-map" << "0:v:0" << "-map" << "1:a:0";
+    args << "-vf" << "pad=ceil(iw/2)*2:ceil(ih/2)*2"; // most players need even sizes
+    if (!audioWav.isEmpty()) {
+        if (codec == "vp9")
+            args << "-c:a" << "libopus" << "-b:a" << "160k";
+        else if (codec == "prores")
+            args << "-c:a" << "pcm_s16le";
+        else
+            args << "-c:a" << "aac" << "-b:a" << "192k";
+    }
     if (codec == "h264") {
         const int crf[] = {28, 23, 19, 15};
         args << "-c:v" << "libx264" << "-preset" << "medium" << "-crf" << QString::number(crf[quality]) << "-pix_fmt" << "yuv420p"

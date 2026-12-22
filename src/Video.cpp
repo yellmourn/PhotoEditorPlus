@@ -6,6 +6,7 @@
 #include "Layer.h"
 
 #include <QColor>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QVariant>
 
@@ -214,6 +215,19 @@ void setClip(Document* doc, const Layer* layer, const Clip& c, const QString& hi
     Clip fixed = c;
     fixed.start = std::max(0.0, fixed.start);
     fixed.length = std::max(0.0, fixed.length);
+    // The sound of a video layer moves with it.
+    const double shift = fixed.start - clip(doc, layer).start;
+    if (std::abs(shift) > 1e-9 && v.contains("audio")) {
+        QJsonArray audio = v.value("audio").toArray();
+        for (int i = 0; i < audio.size(); ++i) {
+            QJsonObject a = audio[i].toObject();
+            if (a.value("link").toString() == QString::number(layer->id())) {
+                a["s"] = std::max(0.0, a.value("s").toDouble() + shift);
+                audio[i] = a;
+            }
+        }
+        v["audio"] = audio;
+    }
     clips[QString::number(layer->id())] = clipJson(fixed);
     v["clips"] = clips;
     setData(doc, v, history);

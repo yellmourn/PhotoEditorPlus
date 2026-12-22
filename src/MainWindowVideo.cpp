@@ -3,12 +3,17 @@
 
 #include "CanvasView.h"
 #include "Document.h"
+#include "Audio.h"
 #include "GifWriter.h"
+#include "Layer.h"
 #include "Video.h"
 #include "VideoFFmpeg.h"
+#include "panels/TimelinePanel.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QTemporaryDir>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
@@ -67,11 +72,47 @@ void MainWindow::importVideo()
         QMessageBox::warning(this, "Import Video", why);
         return;
     }
-    Video::addVideoLayer(d, QFileInfo(path).completeBaseName(), frames, fps);
+    Layer* layer = Video::addVideoLayer(d, QFileInfo(path).completeBaseName(), frames, fps);
+    // Its sound comes along as an audio clip that moves with the video layer.
+    if (layer && Audio::hasSound(path)) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        QString err;
+        Audio::add(d, path, Video::clip(d, layer).start, layer->id(), &err);
+        QApplication::restoreOverrideCursor();
+    }
     m_timelineDock->show();
     m_timelineDock->raise();
     if (int(frames.size()) >= kMaxImportFrames)
         statusBar()->showMessage(QString("Only the first %1 frames were imported.").arg(kMaxImportFrames), 8000);
+}
+
+void MainWindow::addAudio()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    Document* d = v->document();
+    v->finishTool();
+    QSettings s;
+    const QString path = QFileDialog::getOpenFileName(this, "Add Audio", s.value("lastAudioDir", s.value("lastOpenDir")).toString(),
+                                                      Audio::fileFilter());
+    if (path.isEmpty())
+        return;
+    s.setValue("lastAudioDir", QFileInfo(path).path());
+    const bool hadTimeline = Video::has(d);
+    QString why;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const bool ok = Audio::add(d, path, hadTimeline ? Video::time(d) : 0, 0, &why);
+    QApplication::restoreOverrideCursor();
+    if (!ok) {
+        QMessageBox::warning(this, "Add Audio", "The sound could not be added. " + why);
+        return;
+    }
+    Video::apply(d);
+    m_timelineDock->show();
+    m_timelineDock->raise();
+    if (m_timeline)
+        m_timeline->setDocument(d); // shows the video timeline if this made one
 }
 
 void MainWindow::renderVideo()
@@ -149,10 +190,20 @@ void MainWindow::renderVideo()
     form->addRow("Size:", scale);
     form->addRow("", sizeLabel);
     form->addRow("Range:", range);
-    connect(format, &QComboBox::currentIndexChanged, &dlg, [format, quality] {
+    auto* sound = new QCheckBox("Include sound", &dlg);
+    const bool hasSound = !Audio::clips(d).empty();
+    sound->setChecked(hasSound);
+    sound->setEnabled(hasSound);
+    if (!hasSound)
+        sound->setToolTip("The timeline has no audio clips.");
+    form->addRow("Audio:", sound);
+    auto syncFormat = [format, quality, sound, hasSound] {
         const QString k = format->currentData().toString();
         quality->setEnabled(k == "mp4" || k.startsWith("ff:"));
-    });
+        sound->setEnabled(hasSound && k.startsWith("ff:")); // GIF / PNG have no sound
+    };
+    connect(format, &QComboBox::currentIndexChanged, &dlg, syncFormat);
+    syncFormat();
     auto* box = new QDialogButtonBox(QDialogButtonBox::Cancel, &dlg);
     box->addButton("Render", QDialogButtonBox::AcceptRole);
     connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
@@ -194,7 +245,15 @@ void MainWindow::renderVideo()
     QString why;
     bool ok = true;
     if (kind.startsWith("ff:")) {
-        ok = VideoFFmpeg::write(path, kind.mid(3), count, Video::fps(d), outSize, quality->currentIndex(), frameAt, &why);
+        QString wav;
+        QTemporaryDir tmp;
+        if (sound->isEnabled() && sound->isChecked() && tmp.isValid()) {
+            wav = tmp.filePath("sound.wav");
+            const std::vector<float> mixed = Audio::mix(d, a / Video::fps(d), count / Video::fps(d));
+            if (!Audio::writeWav(wav, mixed, &why))
+                wav.clear();
+        }
+        ok = VideoFFmpeg::write(path, kind.mid(3), count, Video::fps(d), outSize, quality->currentIndex(), frameAt, &why, wav);
     } else if (kind == "mp4") {
         const int kbps[] = {2000, 6000, 12000, 25000};
         ok = VideoIO::writeMp4(path, count, Video::fps(d), outSize, kbps[quality->currentIndex()], frameAt, &why);

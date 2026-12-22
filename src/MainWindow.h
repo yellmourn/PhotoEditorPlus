@@ -319,6 +319,7 @@ private:
     void exportAs();
     void importVideo();
     void renderVideo();
+    void addAudio();
     void saveForWeb();
     void exportToFiles(int what); // 0 artboards, 1 layer comps, 2 layers
     void printDocument(bool oneCopy);

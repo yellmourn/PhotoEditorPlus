@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Audio.h"
+
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QWidget>
 
@@ -28,6 +31,7 @@ signals:
     void exportRequested();
     void importVideoRequested();
     void renderVideoRequested();
+    void addAudioRequested();
 
 private:
     void rebuild();
@@ -53,6 +57,11 @@ private:
     QTimer* m_videoTimer = nullptr;
     void videoStep(int frames);
     void toggleVideoPlay();
+    void stopVideo();
+    void startSound(double from);
+    Audio::Player* m_player = nullptr;
+    QElapsedTimer m_clock;   // playback follows the clock (and the sound), skipping frames if drawing is slow
+    double m_playStart = 0;
     QTimer* m_timer = nullptr;
     QTimer* m_thumbTimer = nullptr;
     int m_playFrame = -1;

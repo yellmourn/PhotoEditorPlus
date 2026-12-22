@@ -8,6 +8,8 @@
 #include "Liquify.h"
 #include "Puppet.h"
 #include "Video.h"
+#include "Audio.h"
+#include "VideoFFmpeg.h"
 #include "HighBit.h"
 #include "Compositor.h"
 #include <set>
@@ -1692,6 +1694,110 @@ int main(int argc, char* argv[])
             ImageOps::forEachLayer(back->root(), [&](Layer* l) { if (l->name == "B") b2 = l; });
             CHECK(b2 && Video::clip(back, b2).inType == Video::Transition::CrossFade);
             delete back;
+        }
+        delete doc;
+    }
+
+
+    // Sound on the video timeline: WAV decode + resample, clips, mix (volume, fade, mute), linked move,
+    // undo, PSD round trip, and muxing into a rendered video.
+    {
+        QTemporaryDir tmp;
+        // 1 s mono 44.1 kHz 16-bit sine at 440 Hz, amplitude 0.5.
+        const int rate = 44100, n = rate;
+        QByteArray wav(44 + n * 2, '\0');
+        auto* u = reinterpret_cast<uchar*>(wav.data());
+        std::memcpy(u, "RIFF", 4);
+        qToLittleEndian<quint32>(36 + n * 2, u + 4);
+        std::memcpy(u + 8, "WAVEfmt ", 8);
+        qToLittleEndian<quint32>(16, u + 16);
+        qToLittleEndian<quint16>(1, u + 20);
+        qToLittleEndian<quint16>(1, u + 22);
+        qToLittleEndian<quint32>(rate, u + 24);
+        qToLittleEndian<quint32>(rate * 2, u + 28);
+        qToLittleEndian<quint16>(2, u + 32);
+        qToLittleEndian<quint16>(16, u + 34);
+        std::memcpy(u + 36, "data", 4);
+        qToLittleEndian<quint32>(n * 2, u + 40);
+        for (int i = 0; i < n; ++i)
+            qToLittleEndian<qint16>(qint16(std::lround(0.5 * 32767 * std::sin(2 * 3.14159265358979 * 440 * i / rate))), u + 44 + i * 2);
+        const QString wavPath = tmp.filePath("tone.wav");
+        {
+            QFile f(wavPath);
+            CHECK(f.open(QIODevice::WriteOnly) && f.write(wav) == wav.size());
+        }
+        Audio::Samples smp;
+        CHECK(Audio::decodeWav(wav, &smp) && std::abs(smp.seconds() - 1.0) < 0.002 && smp.peaks.size() == 100);
+        CHECK(smp.peaks.size() == 100 && std::abs(smp.peaks[50] - 0.5f) < 0.02f);
+
+        Document* doc = Document::createBlank(32, 16, Qt::white, 72, "snd", nullptr);
+        Video::create(doc);
+        QString err;
+        CHECK(Audio::add(doc, wavPath, 1.0, 0, &err));
+        CHECK(Audio::clips(doc).size() == 1 && std::abs(Audio::clipLength(doc, Audio::clips(doc)[0]) - 1.0) < 0.002);
+        auto peak = [](const std::vector<float>& v, size_t from, size_t to) {
+            float m = 0;
+            for (size_t i = from * 2; i < std::min(v.size(), to * 2); ++i)
+                m = std::max(m, std::abs(v[i]));
+            return m;
+        };
+        const int R = Audio::kRate;
+        std::vector<float> m = Audio::mix(doc, 0, 3);
+        CHECK(m.size() == size_t(3 * R * 2));
+        CHECK(peak(m, 0, size_t(R) - 10) < 1e-6 && std::abs(peak(m, size_t(R) + 100, size_t(R) * 2 - 100) - 0.5f) < 0.02f
+              && peak(m, size_t(R) * 2 + 10, size_t(R) * 3) < 1e-6);
+        std::vector<Audio::Clip> list = Audio::clips(doc);
+        list[0].volume = 0.5;
+        list[0].fadeIn = 0.5;
+        Audio::setClips(doc, list, "vol");
+        m = Audio::mix(doc, 0, 3);
+        CHECK(std::abs(peak(m, size_t(R * 1.6), size_t(R * 1.9)) - 0.25f) < 0.02f);
+        CHECK(peak(m, size_t(R), size_t(R * 1.1)) < 0.06f); // fading in
+        list[0].mute = true;
+        Audio::setClips(doc, list, "mute");
+        CHECK(peak(Audio::mix(doc, 0, 3), 0, size_t(3 * R)) < 1e-6);
+        doc->undo();
+        CHECK(!Audio::clips(doc)[0].mute);
+        // Linked to a video layer: moves with it.
+        std::vector<QImage> frames(5, QImage(32, 16, QImage::Format_ARGB32_Premultiplied));
+        for (QImage& f : frames)
+            f.fill(Qt::blue);
+        Video::setTime(doc, 0);
+        Layer* v = Video::addVideoLayer(doc, "clip", frames, 10);
+        CHECK(v);
+        list = Audio::clips(doc);
+        list[0].link = v->id();
+        Audio::setClips(doc, list, "link");
+        Video::Clip vc = Video::clip(doc, doc->findLayer(v->id()));
+        vc.start += 0.5;
+        Video::setClip(doc, doc->findLayer(v->id()), vc, "Move Clip");
+        CHECK(std::abs(Audio::clips(doc)[0].start - 1.5) < 1e-9);
+        // Saved and opened again.
+        CHECK(doc->save(tmp.filePath("snd.psd"), 90, &err, true));
+        Document* back = Document::load(tmp.filePath("snd.psd"), &err, nullptr);
+        CHECK(back && Audio::clips(back).size() == 1 && std::abs(Audio::clips(back)[0].volume - 0.5) < 1e-9);
+        if (back && !Audio::clips(back).empty()) {
+            Layer* v2 = nullptr;
+            ImageOps::forEachLayer(back->root(), [&](Layer* l) { if (l->name == "clip") v2 = l; });
+            CHECK(v2 && Audio::clips(back)[0].link == v2->id()); // layer ids are remapped on open
+        }
+        delete back;
+        // Rendered with sound (FFmpeg).
+        if (VideoFFmpeg::available()) {
+            const QString wavMix = tmp.filePath("mix.wav");
+            CHECK(Audio::writeWav(wavMix, Audio::mix(doc, 0, 3), &err));
+            const QString mp4 = tmp.filePath("snd.mp4");
+            auto frame = [](int) {
+                QImage img(64, 48, QImage::Format_ARGB32_Premultiplied);
+                img.fill(Qt::red);
+                return img;
+            };
+            CHECK(VideoFFmpeg::write(mp4, "h264", 90, 30, QSize(64, 48), 1, frame, &err, wavMix));
+            CHECK(VideoFFmpeg::hasAudio(mp4));
+            Audio::SamplesPtr back2 = Audio::load(mp4, &err);
+            CHECK(back2 && std::abs(back2->seconds() - 3.0) < 0.1 && back2->peaks.size() > 200
+                  && std::abs(back2->peaks[200] - 0.25f) < 0.05f);
+            QTextStream(stdout) << "Video with sound: " << (back2 ? back2->seconds() : 0) << " s\n";
         }
         delete doc;
     }

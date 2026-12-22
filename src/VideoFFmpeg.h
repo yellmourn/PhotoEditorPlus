@@ -27,7 +27,12 @@ bool read(const QString& path, int maxFrames, int maxSide, std::vector<QImage>* 
 // Output kinds: "h264" (MP4), "hevc" (MP4), "vp9" (WebM), "prores" (MOV).
 struct Codec { const char* id; const char* name; const char* suffix; };
 const std::vector<Codec>& codecs();
+// `audioWav` (optional): a WAV file muxed in as the sound track (AAC in MP4, Opus in WebM, PCM in MOV).
 bool write(const QString& path, const QString& codec, int count, double fps, const QSize& size, int quality /*0..3*/,
-           const std::function<QImage(int)>& frame, QString* error);
+           const std::function<QImage(int)>& frame, QString* error, const QString& audioWav = {});
+
+// Sound: whether a file has a sound track, and its sound as 48 kHz stereo floats (interleaved).
+bool hasAudio(const QString& path);
+bool readAudio(const QString& path, std::vector<float>* stereo, QString* error);
 
 } // namespace VideoFFmpeg

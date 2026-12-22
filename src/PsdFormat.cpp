@@ -828,6 +828,8 @@ QJsonObject remapLayerIds(const QJsonObject& o, const QHash<QString, QString>& r
                 if (remap.contains(j.key()))
                     m.insert(remap.value(j.key()), *j);
             out.insert(it.key(), m);
+        } else if (it.key() == "link" && it->isString()) {
+            out.insert(it.key(), remap.value(it->toString(), QString())); // audio clip of a video layer
         } else if (it->isObject()) {
             out.insert(it.key(), remapLayerIds(it->toObject(), remap));
         } else if (it->isArray()) {

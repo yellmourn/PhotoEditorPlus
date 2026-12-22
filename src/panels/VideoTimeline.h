@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Audio.h"
 #include "Video.h"
 
 #include <QPointer>
@@ -26,6 +27,7 @@ public:
 
 signals:
     void timeScrubbed(); // the playhead moved
+    void addAudioRequested();
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -42,7 +44,11 @@ private:
     double xToTime(double x) const;
     double timeToX(double t) const;
     QRectF clipRect(int track, const Video::Clip& c, double end) const;
-    int trackAt(double y) const;
+    int trackAt(double y) const;     // layer rows only (-1 elsewhere)
+    int audioRowAt(double y) const;  // audio clip index (-1 elsewhere; >= clip count = the empty row)
+    int audioRowCount() const;
+    QRectF audioRect(int row, const Audio::Clip& c) const;
+    void audioMenu(const QPoint& globalPos, int index);
     double snap(double t, double px) const;
 
     QPointer<Document> m_doc;
@@ -55,4 +61,7 @@ private:
     double m_pressTime = 0;
     Video::Clip m_origClip;
     double m_origEnd = 0;
+    int m_dragAudio = -1; // audio clip being dragged
+    Audio::Clip m_audioOrig, m_audioDrag;
+    double m_audioMax = 0; // seconds of sound in the file after the in-point
 };
