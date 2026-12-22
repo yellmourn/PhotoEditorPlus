@@ -66,6 +66,14 @@
 #include <QSet>
 #include "Shortcuts.h"
 #include "UiStyle.h"
+#include "ai/AiPacks.h"
+#include "SystemCheck.h"
+#include <QCryptographicHash>
+#include <QEventLoop>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "PhotoMerge.h"
@@ -3614,6 +3622,123 @@ int main(int argc, char* argv[])
         AiClient::instance()->stop();
         r = AiClient::runWithProgress(nullptr, "Select Subject", AiCatalog::kSubject, img);
         CHECK(r.ok);
+    }
+
+    // Offline AI catalog: every model's files belong to its pack, every file can be checked, tiers 0..3 exist.
+    if (!qEnvironmentVariableIsSet("PEP_AI_TEST")) {
+        AiCatalog::reload();
+        int models = 0;
+        for (const AiCatalog::Model& m : AiCatalog::models()) {
+            const AiCatalog::Pack* p = AiCatalog::findPack(m.pack);
+            CHECK(p && !p->isEngine());
+            if (!p)
+                continue;
+            const QJsonObject files = m.spec.value("files").toObject();
+            CHECK(!files.isEmpty());
+            for (auto it = files.begin(); it != files.end(); ++it) {
+                bool listed = false;
+                for (const AiCatalog::PackFile& f : p->files)
+                    listed |= f.name == it.value().toString();
+                if (!listed)
+                    QTextStream(stdout) << "model " << m.id << ": " << it.value().toString() << " isn't in pack " << p->id << "\n";
+                CHECK(listed);
+            }
+            ++models;
+        }
+        for (const AiCatalog::Pack& p : AiCatalog::packs())
+            for (const AiCatalog::PackFile& f : p.files)
+                CHECK(f.sha256.size() == 64 && f.size > 0 && f.url.startsWith("https://"));
+        for (const QString& task : {QString(AiCatalog::kSubject), QString(AiCatalog::kObject), QString(AiCatalog::kInpaint),
+                                    QString(AiCatalog::kUpscale)})
+            CHECK(std::any_of(AiCatalog::models().begin(), AiCatalog::models().end(),
+                              [&task](const AiCatalog::Model& m) { return m.task == task && AiCatalog::findPack(m.pack)->tier == 0; }));
+        CHECK(Setup::aiTiers().size() == 4 && Setup::aiTiers()[3].packs.size() == 4 && !Setup::aiTiers()[0].needsGpu);
+        Setup::SystemInfo weak;
+        weak.ramMB = 4096;
+        CHECK(!Setup::tierFits(weak, Setup::aiTiers()[0]));
+        weak.ramMB = 16384;
+        weak.vramMB = 8192;
+        CHECK(Setup::tierFits(weak, Setup::aiTiers()[2]) && !Setup::tierFits(weak, Setup::aiTiers()[3]));
+        QTextStream(stdout) << "ai catalog: " << models << " models in " << AiCatalog::packs().size() << " packs\n";
+    }
+
+    // Pack installs (file:// downloads, no network): checksums, archive unpacking, a bad file refused, import.
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QTemporaryDir tmp;
+        const QString src = tmp.path() + "/src", models = tmp.path() + "/Models";
+        QDir().mkpath(src + "/lib");
+        auto write = [](const QString& path, const QByteArray& data) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
+        };
+        const QByteArray model(300000, 'm');
+#ifdef Q_OS_WIN
+        const QString lib = "onnxruntime.dll";
+#else
+        const QString lib = "libonnxruntime.so";
+#endif
+        CHECK(write(src + "/model.onnx", model) && write(src + "/lib/" + lib, QByteArray(1000, 'e')) && write(src + "/lib/other.txt", "x"));
+        QProcess tar;
+        tar.setWorkingDirectory(src);
+        tar.start("tar", {"-cf", src + "/engine.tar", "lib"});
+        CHECK(tar.waitForFinished(30000) && tar.exitCode() == 0);
+        auto fileEntry = [](const QString& name, const QString& path, const QJsonArray& keep = {}) {
+            QFile f(path);
+            f.open(QIODevice::ReadOnly);
+            const QByteArray all = f.readAll();
+            QJsonObject o{{"name", name}, {"url", QUrl::fromLocalFile(path).toString()}, {"size", double(all.size())},
+                          {"sha256", QString::fromLatin1(QCryptographicHash::hash(all, QCryptographicHash::Sha256).toHex())}};
+            if (!keep.isEmpty())
+                o["keep"] = keep;
+            return o;
+        };
+        QJsonObject bad = fileEntry("sub/bad.onnx", src + "/model.onnx");
+        bad["sha256"] = QString(64, '0');
+        const QJsonObject cat{{"version", 1},
+                              {"packs", QJsonArray{QJsonObject{{"id", "ok"}, {"tier", 0}, {"files", QJsonArray{fileEntry("sub/model.onnx", src + "/model.onnx")}}},
+                                                   QJsonObject{{"id", "bad"}, {"tier", 1}, {"files", QJsonArray{bad}}},
+                                                   QJsonObject{{"id", "eng"}, {"tier", -1}, {"target", "engine:testeng"},
+                                                               {"files", QJsonArray{fileEntry("engine.tar", src + "/engine.tar", {lib})}}}}},
+                              {"models", QJsonArray{}}};
+        QDir().mkpath(models);
+        CHECK(write(models + "/models.json", QJsonDocument(cat).toJson()));
+        qputenv("PEP_AI_MODELS", models.toUtf8());
+        AiCatalog::reload();
+        auto runInstall = [](const QStringList& ids, QString* error) {
+            AiPackInstaller inst;
+            QEventLoop loop;
+            bool ok = false;
+            QObject::connect(&inst, &AiPackInstaller::finished, &loop, [&](bool k, const QString& e) {
+                ok = k;
+                *error = e;
+                loop.quit();
+            });
+            inst.install(ids);
+            if (inst.busy())
+                loop.exec();
+            return ok;
+        };
+        QString err;
+        CHECK(runInstall({"ok", "eng"}, &err));
+        if (!err.isEmpty())
+            QTextStream(stdout) << "install: " << err << "\n";
+        CHECK(AiCatalog::packInstalled("ok") && AiCatalog::packInstalled("eng"));
+        CHECK(QFileInfo(AiCatalog::engineUserDir("testeng") + "/" + lib).size() == 1000);
+        CHECK(!QFileInfo::exists(AiCatalog::engineUserDir("testeng") + "/other.txt"));
+        CHECK(!runInstall({"bad"}, &err) && err.contains("checksum") && !AiCatalog::packInstalled("bad"));
+        CHECK(!QFileInfo::exists(AiCatalog::packDir("bad") + "/sub/bad.onnx"));
+        // Import from a folder: a good copy goes in; removing a pack deletes its folder.
+        CHECK(AiPackInstaller::removePack("ok", &err) && !AiCatalog::packInstalled("ok"));
+        QDir().mkpath(tmp.path() + "/usb/ok/sub");
+        QFile::copy(src + "/model.onnx", tmp.path() + "/usb/ok/sub/model.onnx");
+        const QStringList got = AiPackInstaller::importFolder(tmp.path() + "/usb", &err);
+        CHECK(got == QStringList{"ok"} && AiCatalog::packInstalled("ok"));
+        QDir(AiCatalog::engineUserDir("testeng")).removeRecursively();
+        qunsetenv("PEP_AI_MODELS");
+        AiCatalog::reload();
+        QStandardPaths::setTestModeEnabled(false);
+        QTextStream(stdout) << "ai packs: download, checksum, unpack and import checked\n";
     }
 
     // Developer check: PEP_DECODE_IN=<file> PEP_DECODE_OUT=<png> decodes with our own readers.

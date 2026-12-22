@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 
 #include "CanvasView.h"
+#include "Filters.h"
 #include "Document.h"
 #include "ImageOps.h"
 #include "Layer.h"
@@ -20,6 +21,12 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QMessageBox>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPushButton>
+#include <QRandomGenerator>
+#include <QSettings>
+#include <QSpinBox>
 
 void MainWindow::updateAiActions()
 {
@@ -122,12 +129,145 @@ void MainWindow::aiUpscale()
     ImageOps::resizeImage(d, d->size() * k, true, [&done](Layer* l, const QSize&) { return done.value(l->id()); }, "Upscale");
 }
 
+// Relight's depth map: made once per picture (the document and its look when asked), kept by Filters.
+bool MainWindow::ensureDepthMap(Document* d)
+{
+    if (!d || !AiClient::hasTask(AiCatalog::kDepth))
+        return false;
+    static const Document* lastDoc = nullptr;
+    static int lastState = -1;
+    const QImage& have = Filters::depthMap();
+    if (!have.isNull() && have.size() == d->size() && lastDoc == d && lastState == d->historyIndex())
+        return true;
+    const QImage comp = d->composite8();
+    const AiResult r = AiClient::runWithProgress(this, "Finding depth", AiCatalog::kDepth, comp.convertToFormat(QImage::Format_RGBA8888));
+    if (!r.ok) {
+        if (r.error != "Cancelled.")
+            QMessageBox::information(this, "Relight", r.error);
+        return false;
+    }
+    Filters::setDepthMap(r.image.scaled(d->size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    lastDoc = d;
+    lastState = d->historyIndex();
+    return true;
+}
+
+// Generative Fill (selection) and Generative Expand (bigger canvas): a prompt window, then one layer per
+// variation above the active layer (the first one shown). Nothing changes if it's cancelled.
 void MainWindow::aiGenerate(bool expand)
 {
     CanvasView* v = currentView();
     if (!v)
         return;
     v->finishTool();
-    QMessageBox::information(this, expand ? "Generative Expand" : "Generative Fill",
-                             "This needs a generative model pack (Tier 2 or 3).");
+    Document* d = v->document();
+    const QString title = expand ? "Generative Expand" : "Generative Fill";
+    if (!AiClient::hasTask(AiCatalog::kGenerate)) {
+        QMessageBox::information(this, title, "This needs a generative model pack (Tier 2 or 3). Add one in Edit > Preferences > Local Models.");
+        return;
+    }
+    if (!expand && !d->hasSelection()) {
+        QMessageBox::information(this, title, "Select the area to fill first. A loose selection around it works best.");
+        return;
+    }
+    QSettings st;
+    QDialog dlg(this);
+    dlg.setWindowTitle(title);
+    auto* form = new QFormLayout(&dlg);
+    auto* prompt = new QLineEdit(st.value("ai/lastPrompt").toString(), &dlg);
+    prompt->setPlaceholderText(expand ? "Optional: what the new area shows (empty = continue the picture)"
+                                      : "What to add, e.g. \"a wooden bench\" (empty = fill in the background)");
+    prompt->setMinimumWidth(420);
+    auto* negative = new QLineEdit(st.value("ai/lastNegative").toString(), &dlg);
+    negative->setPlaceholderText("Optional: what to avoid");
+    form->addRow("Prompt:", prompt);
+    form->addRow("Avoid:", negative);
+    QSpinBox* sides[4] = {};
+    if (expand) {
+        const char* names[4] = {"Left:", "Top:", "Right:", "Bottom:"};
+        const int def = std::max(64, std::min(d->width(), d->height()) / 4);
+        for (int i = 0; i < 4; ++i) {
+            sides[i] = new QSpinBox(&dlg);
+            sides[i]->setRange(0, 4096);
+            sides[i]->setSuffix(" px");
+            sides[i]->setValue(i == 2 ? def : 0);
+            form->addRow(QString("Add %1").arg(names[i]).toLower().replace(0, 1, "A"), sides[i]);
+        }
+    }
+    auto* count = new QSpinBox(&dlg);
+    count->setRange(1, 4);
+    count->setValue(st.value("ai/variations", 1).toInt());
+    form->addRow("Variations:", count);
+    auto* quality = new QComboBox(&dlg);
+    quality->addItem("Fast (15 steps)", 15);
+    quality->addItem("Balanced (25 steps)", 25);
+    quality->addItem("Best (40 steps)", 40);
+    quality->setCurrentIndex(st.value("ai/quality", 1).toInt());
+    form->addRow("Quality:", quality);
+    auto* note = new QLabel("Runs offline on this PC. Each variation goes on its own layer; only the first is shown.\n"
+                            "Works best on areas up to about 1000 pixels across.", &dlg);
+    form->addRow(note);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    buttons->button(QDialogButtonBox::Ok)->setText("Generate");
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    st.setValue("ai/lastPrompt", prompt->text());
+    st.setValue("ai/lastNegative", negative->text());
+    st.setValue("ai/variations", count->value());
+    st.setValue("ai/quality", quality->currentIndex());
+
+    // What the model sees: the picture (on a bigger transparent canvas for Expand) and the area to make.
+    QImage image = d->composite8().convertToFormat(QImage::Format_RGBA8888);
+    QImage hole;
+    QRect newCanvas(QPoint(0, 0), d->size());
+    if (expand) {
+        const int l = sides[0]->value(), t = sides[1]->value(), r = sides[2]->value(), b = sides[3]->value();
+        if (l + t + r + b == 0)
+            return;
+        newCanvas = QRect(-l, -t, d->width() + l + r, d->height() + t + b);
+        QImage big(newCanvas.size(), QImage::Format_RGBA8888);
+        big.fill(Qt::transparent);
+        QPainter p(&big);
+        p.drawImage(l, t, image);
+        p.end();
+        image = big;
+        hole = QImage(newCanvas.size(), QImage::Format_Grayscale8);
+        hole.fill(255);
+        QPainter hp(&hole);
+        // Keep the old picture, except a thin strip along the new edges so the join blends.
+        hp.fillRect(QRect(l, t, d->width(), d->height()).adjusted(l ? 8 : 0, t ? 8 : 0, r ? -8 : 0, b ? -8 : 0), Qt::black);
+        hp.end();
+    } else {
+        hole = d->selection().convertToFormat(QImage::Format_Grayscale8);
+    }
+    const QString text = prompt->text().trimmed();
+    QList<AiResult> results;
+    for (int i = 0; i < count->value(); ++i) {
+        QJsonObject params{{"prompt", text}, {"negative", negative->text().trimmed()}, {"steps", quality->currentData().toInt()},
+                           {"seed", double(QRandomGenerator::global()->bounded(1u << 30))}};
+        const QString what = count->value() > 1 ? QString("%1 (%2 of %3)").arg(title).arg(i + 1).arg(count->value()) : title;
+        const AiResult r = AiClient::runWithProgress(this, what, AiCatalog::kGenerate, image, hole, params);
+        if (!r.ok) {
+            if (r.error != "Cancelled.")
+                QMessageBox::information(this, title, r.error);
+            if (results.isEmpty() || r.error != "Cancelled.")
+                return;
+            break; // keep the variations already made
+        }
+        results << r;
+    }
+    if (expand)
+        ImageOps::crop(d, newCanvas, false, Qt::transparent, title);
+    const QString base = text.isEmpty() ? title : QString("%1: %2").arg(title, text.left(40));
+    for (int i = results.size() - 1; i >= 0; --i) {
+        const AiResult& r = results[i];
+        LayerPtr layer = Layer::createPixelLayer(results.size() > 1 ? QString("%1 (%2)").arg(base).arg(i + 1) : base,
+                                                 r.image.convertToFormat(QImage::Format_ARGB32_Premultiplied), r.rect.topLeft());
+        layer->visible = i == 0;
+        d->insertLayer(layer);
+    }
+    d->commit(title);
 }

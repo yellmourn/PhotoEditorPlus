@@ -329,6 +329,8 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     }
     v->finishTool();
     Document* d = v->document();
+    if (id == "relight")
+        ensureDepthMap(d); // used only when the "depth" option is on
     Layer* l = d->activeLayer();
     if (!l || l->isGroup || l->isSpecial()) {
         QMessageBox::information(this, "Filter", "Select a pixel layer, a layer mask or a smart object to filter.");

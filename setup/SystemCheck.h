@@ -3,6 +3,7 @@
 // What the installer learns about the PC (System check page), and the settings it recommends.
 
 #include <QString>
+#include <QJsonObject>
 #include <QStringList>
 
 namespace Setup {
@@ -35,8 +36,13 @@ struct AiTier {
     QString name, tools, needs;
     qint64 minVramMB = 0, minRamMB = 0;
     bool needsGpu = false;
+    qint64 downloadMB = 0;  // all its packs together
+    QStringList packs;      // catalog pack ids it installs (t0..tN)
 };
-const QList<AiTier>& aiTiers();
+const QList<AiTier>& aiTiers();  // index = tier (0 = T0 ... 3 = T3)
 bool tierFits(const SystemInfo& s, const AiTier& t);
+bool isNvidia(const SystemInfo& s);
+// hardware_profile.json for the AI tools (engines = the AI helper's --probe answer, may be empty).
+QJsonObject hardwareProfile(const SystemInfo& s, const QJsonObject& engines);
 
 } // namespace Setup

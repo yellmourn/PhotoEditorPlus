@@ -51,6 +51,9 @@ void registerExternal(std::vector<Def> defs);
 const std::vector<Def>& external();
 QStringList menus();         // submenu order
 QJsonObject defaults(const Def& d);
+// Relight's "depth map" option: a document-sized Grayscale16 map (near = bright) made by the offline AI.
+void setDepthMap(const QImage& depth);
+const QImage& depthMap();
 
 // Runs a filter (params missing a key use defaults).
 void run(const QString& id, QImage& img, const QJsonObject& params, const Context& c);

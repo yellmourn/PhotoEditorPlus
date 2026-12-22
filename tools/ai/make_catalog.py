@@ -17,8 +17,13 @@ def file(repo, path, name):
     for s in info["siblings"]:
         if s["rfilename"] == path:
             lfs = s.get("lfs") or {}
-            return {"name": name, "url": f"https://huggingface.co/{repo}/resolve/{sha}/{path}",
-                    "size": s.get("size") or lfs.get("size"), "sha256": lfs.get("sha256", "")}
+            url = f"https://huggingface.co/{repo}/resolve/{sha}/{path}"
+            digest = lfs.get("sha256", "")
+            if not digest:  # small files aren't in LFS: hash them here
+                import hashlib
+                with urllib.request.urlopen(url, timeout=120) as r:
+                    digest = hashlib.sha256(r.read()).hexdigest()
+            return {"name": name, "url": url, "size": s.get("size") or lfs.get("size"), "sha256": digest}
     sys.exit(f"{repo}: no {path}")
 
 IMAGENET = {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}
@@ -112,6 +117,30 @@ models += [
     sdModel("generate-sd2", "t3", "sd2", "Stable Diffusion 2 inpainting", 30, 9000, 512,
             {"type": "ddim", "trainSteps": 1000, "betaStart": 0.00085, "betaEnd": 0.012, "prediction": "epsilon"}, pad="!"),
 ]
+
+# CUDA engine (NVIDIA only, Windows): ONNX Runtime's CUDA build plus NVIDIA's CUDA 12 / cuDNN 9 libraries.
+def nv(kind, path, keep):
+    base = "https://developer.download.nvidia.com/compute/" + kind + "/redist/"
+    info = json.load(urllib.request.urlopen(base + ("redistrib_12.9.1.json" if kind == "cuda" else "redistrib_9.14.0.json"), timeout=60))
+    key = path
+    w = info[key]["windows-x86_64"]
+    w = w.get("cuda12", w)
+    return {"name": w["relative_path"].split("/")[-1], "url": base + w["relative_path"], "size": int(w["size"]),
+            "sha256": w["sha256"], "keep": keep}
+ORT_GPU = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.windows/1.24.4/microsoft.ml.onnxruntime.gpu.windows.1.24.4.nupkg"
+packs.append({"id": "cuda", "tier": -1, "name": "CUDA engine (NVIDIA graphics cards)", "target": "engine:cuda", "os": "windows",
+              "description": "Runs the AI tools with NVIDIA's CUDA instead of DirectML. Often faster on GeForce RTX cards.",
+              "minVramMB": 3584, "minRamMB": 8192,
+              "license": "MIT (ONNX Runtime), NVIDIA CUDA and cuDNN license",
+              "files": [
+    {"name": "microsoft.ml.onnxruntime.gpu.windows.1.24.4.nupkg", "url": ORT_GPU, "size": 172417405,
+     "sha256": "e897a13d318483e71e1eef91005634846201ab50bc6a582ae913dc5a6ccc0240",
+     "keep": ["onnxruntime.dll", "onnxruntime_providers_cuda.dll", "onnxruntime_providers_shared.dll"]},
+    nv("cuda", "cuda_cudart", ["cudart64_12.dll"]),
+    nv("cuda", "libcublas", ["cublas64_12.dll", "cublasLt64_12.dll"]),
+    nv("cuda", "libcufft", ["cufft64_11.dll"]),
+    nv("cudnn", "cudnn", ["cudnn*.dll"]),
+]})
 
 json.dump({"version": 1, "packs": packs, "models": models}, sys.stdout, indent=1, ensure_ascii=False)
 print()

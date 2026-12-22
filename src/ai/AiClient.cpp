@@ -93,7 +93,7 @@ bool AiClient::ensureWorker(QString* why)
     });
     static const char* engines[] = {"auto", "dml", "cuda", "cpu"};
     const Prefs& p = Preferences::get();
-    const QStringList args = {"--connect", m_server->fullServerName(), "--engine", engines[std::clamp(p.aiEngine, 0, 3)],
+    const QStringList args = {"--connect", m_server->fullServerName(), "--engine", qEnvironmentVariable("PEP_AI_ENGINE", engines[std::clamp(p.aiEngine, 0, 3)]),
                               "--device", QString::number(p.aiDevice), "--idle", QString::number(std::max(1, p.aiIdleMinutes) * 60)};
     m_ready = false;
     m_proc->start(exe, args);

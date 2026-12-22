@@ -37,7 +37,8 @@ struct Options {
     bool writeSettings = true;
     int graphics = 0;
     int memoryPercent = 70;
-    int aiTier = 0;   // remembered for the Offline AI update
+    int aiTier = 0;   // 0 = No Offline AI (Core-Only: no AI helper, engine or models), 1..4 = tiers T0..T3
+    bool aiCuda = false; // also download the CUDA engine (NVIDIA cards)
     int uiStyle = 0;  // remembered for the UI styles update
 };
 
@@ -68,7 +69,7 @@ class UninstallJob : public QObject
 {
     Q_OBJECT
 public:
-    UninstallJob(const QString& dir, bool removeSettings, QObject* parent = nullptr);
+    UninstallJob(const QString& dir, bool removeSettings, bool removeModels, QObject* parent = nullptr);
     void run(); // worker thread
 signals:
     void progress(int percent, const QString& what);
@@ -77,7 +78,14 @@ signals:
 private:
     QString m_dir;
     bool m_removeSettings;
+    bool m_removeModels;
 };
+
+// Offline AI files in the setup folder (the AI helper and its engine). Core-Only installs leave them out.
+bool isAiFile(const QString& relativePath);
+// Downloaded AI models and engines (Models + AI folders in the app's local data) and their size.
+QStringList aiDataDirs();
+qint64 aiDataSize();
 
 // Uninstall from a program inside the install folder: copies this setup program and the
 // files it needs to a temporary folder and starts it from there (a running program can't

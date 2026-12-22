@@ -55,6 +55,8 @@ private:
     void startInstall();
     void startUninstall();
     void updateAiCards();
+    void downloadAi(const Options& o); // after the files are in: AI packs + hardware profile
+    void showDone(bool ok, const QString& error, const QString& aiNote = QString());
     Options options() const;
 
     Mode m_mode;
@@ -91,6 +93,9 @@ private:
     QButtonGroup* m_aiGroup = nullptr;
     QList<QWidget*> m_aiCards;
     QCheckBox* m_aiShowAll = nullptr;
+    QCheckBox* m_aiCuda = nullptr;
+    QLabel* m_aiNote = nullptr;
+    bool m_aiTouched = false;
     QButtonGroup* m_styleGroup = nullptr;
 
     QLabel* m_progressTitle = nullptr;
@@ -100,6 +105,7 @@ private:
     QLabel* m_doneText = nullptr;
     QCheckBox* m_launch = nullptr;
     QCheckBox* m_removeSettings = nullptr;
+    QCheckBox* m_removeModels = nullptr;
 };
 
 } // namespace Setup

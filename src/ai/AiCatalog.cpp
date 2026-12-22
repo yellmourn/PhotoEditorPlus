@@ -65,8 +65,12 @@ void load()
             f.url = fo.value("url").toString();
             f.sha256 = fo.value("sha256").toString().toLower();
             f.size = qint64(fo.value("size").toDouble());
+            for (const QJsonValue& k : fo.value("keep").toArray())
+                f.keep << k.toString();
             p.files.push_back(f);
         }
+        p.target = o.value("target").toString();
+        p.os = o.value("os").toString();
         if (!p.id.isEmpty())
             d.packs.push_back(p);
     }
@@ -99,6 +103,15 @@ qint64 Pack::totalSize() const
     for (const PackFile& f : files)
         n += f.size;
     return n;
+}
+
+bool Pack::forThisOs() const
+{
+#ifdef Q_OS_WIN
+    return os.isEmpty() || os == "windows";
+#else
+    return os.isEmpty() || os != "windows";
+#endif
 }
 
 const QList<Pack>& packs()
@@ -172,6 +185,8 @@ bool packInstalled(const QString& id)
     const Pack* p = findPack(id);
     if (!p || p->files.isEmpty())
         return false;
+    if (p->isEngine())
+        return engineInstalled(p->target.mid(7));
     for (const PackFile& f : p->files) {
         const QString path = findPackFile(id, f.name);
         if (path.isEmpty() || (f.size > 0 && QFileInfo(path).size() != f.size))
@@ -247,6 +262,16 @@ bool engineInstalled(const QString& engine)
         if (QFileInfo::exists(d + "/" + engine + "/" + lib) || (engine == "cpu" && QFileInfo::exists(d + "/" + lib)))
             return true;
     return false;
+}
+
+QString engineUserDir(const QString& engine)
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/AI/" + engine;
+}
+
+QString packTargetDir(const Pack& p)
+{
+    return p.isEngine() ? engineUserDir(p.target.mid(7)) : packDir(p.id);
 }
 
 bool runtimeInstalled()

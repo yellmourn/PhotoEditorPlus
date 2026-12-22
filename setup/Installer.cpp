@@ -207,6 +207,27 @@ int savedSetting(const QString& key)
     return s.contains(key) ? s.value(key).toInt() : -1;
 }
 
+bool isAiFile(const QString& rel)
+{
+    const QString r = QDir::fromNativeSeparators(rel);
+    return r.startsWith("ai/", Qt::CaseInsensitive) || r.startsWith("PhotoEditorPlus.AIWorker", Qt::CaseInsensitive);
+}
+
+QStringList aiDataDirs()
+{
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    return {base + "/Models", base + "/AI"};
+}
+
+qint64 aiDataSize()
+{
+    qint64 n = 0;
+    for (const QString& d : aiDataDirs())
+        for (const QString& f : listFiles(d))
+            n += QFileInfo(f).size();
+    return n;
+}
+
 // ---- install
 
 InstallJob::InstallJob(const Options& o, QObject* parent)
@@ -237,6 +258,11 @@ void InstallJob::copyFiles()
     QStringList installed;
     for (const QString& f : files) {
         const QString rel = f.mid(src.size() + 1);
+        if (m_o.aiTier == 0 && isAiFile(rel)) {
+            // Core-Only: no AI helper or engine (an earlier AI install's copies are removed).
+            QFile::remove(m_o.dir + "/" + rel);
+            continue;
+        }
         installed << rel;
         const QString dst = m_o.dir + "/" + rel;
         QDir().mkpath(QFileInfo(dst).absolutePath());
@@ -329,6 +355,10 @@ bool InstallJob::finish(QString* error)
         s.setValue("prefs/gpuApi", m_o.graphics);
         s.setValue("prefs/memoryPercent", m_o.memoryPercent);
         s.setValue("setup/aiTier", m_o.aiTier);
+        if (m_o.aiTier > 0) {
+            s.setValue("prefs/aiMaxTier", m_o.aiTier - 1);
+            s.setValue("prefs/aiEngine", m_o.aiCuda ? 2 : 0);
+        }
         s.setValue("setup/uiStyle", m_o.uiStyle);
         s.setValue("prefs/uiStyle", m_o.uiStyle); // the app lays itself out again when this changes
         // A new graphics choice starts fresh (forget earlier failures).
@@ -350,10 +380,11 @@ bool InstallJob::finish(QString* error)
 
 // ---- uninstall
 
-UninstallJob::UninstallJob(const QString& dir, bool removeSettings, QObject* parent)
+UninstallJob::UninstallJob(const QString& dir, bool removeSettings, bool removeModels, QObject* parent)
     : QObject(parent)
     , m_dir(cleanDir(dir))
     , m_removeSettings(removeSettings)
+    , m_removeModels(removeModels)
 {
 }
 
@@ -422,11 +453,26 @@ void UninstallJob::run()
         s.clear();
         // Presets, crash reports and recovery files.
         // (This program uses the app's organisation and name, so these are the app's own folders.)
+        // The AI models (gigabytes of downloads) go only when that was ticked too.
         for (auto loc : {QStandardPaths::AppDataLocation, QStandardPaths::AppLocalDataLocation}) {
             const QString base = QStandardPaths::writableLocation(loc);
-            if (base.endsWith("PhotoEditorPlus/PhotoEditorPlus"))
-                QDir(base).removeRecursively();
+            if (!base.endsWith("PhotoEditorPlus/PhotoEditorPlus"))
+                continue;
+            for (const QFileInfo& fi : QDir(base).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
+                if (!m_removeModels && loc == QStandardPaths::AppLocalDataLocation && (fi.fileName() == "Models" || fi.fileName() == "AI"))
+                    continue;
+                if (fi.isDir())
+                    QDir(fi.filePath()).removeRecursively();
+                else
+                    QFile::remove(fi.filePath());
+            }
+            QDir().rmdir(base);
         }
+    }
+    if (m_removeModels) {
+        emit progress(98, "AI models");
+        for (const QString& d : aiDataDirs())
+            QDir(d).removeRecursively();
     }
     emit progress(100, "Done");
     emit done(true, allGone ? QString() : QString("A few files were in use and stay until the next restart."));

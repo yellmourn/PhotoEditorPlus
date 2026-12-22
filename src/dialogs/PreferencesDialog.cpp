@@ -29,12 +29,14 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "LocalModelsPage.h"
+
 #include <algorithm>
 
 QStringList PreferencesDialog::pageNames()
 {
     return {"General", "Interface", "Tools", "File Handling", "Performance", "Scratch Disks",
-            "Cursors", "Transparency", "Units & Rulers", "Guides & Grid", "Plug-ins", "Type"};
+            "Cursors", "Transparency", "Units & Rulers", "Guides & Grid", "Plug-ins", "Type", "Local Models"};
 }
 
 PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
@@ -136,6 +138,18 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     addCheck(f, "Use smart quotes", &Prefs::smartQuotes);
     addCheck(f, "Show font names in English", &Prefs::fontNamesInEnglish);
     addCombo(f, "Font Preview Size:", {"Small", "Medium", "Large", "Extra Large"}, &Prefs::fontPreviewSize);
+
+    f = addPage("Local Models");
+    {
+        // Offline AI: its own layout, filling the page.
+        QWidget* page = m_pages->widget(m_pages->count() - 1);
+        auto* outer = static_cast<QVBoxLayout*>(page->layout());
+        auto* lm = new LocalModelsPage(&m_prefs, page);
+        outer->insertWidget(1, lm, 1);
+        outer->removeItem(outer->itemAt(outer->count() - 1));
+        m_loaders.push_back([lm] { lm->load(); });
+        connect(lm, &LocalModelsPage::packsChanged, this, [] { emit Preferences::instance()->changed(); });
+    }
 
     // Right-hand buttons: OK, Cancel, Prev, Next (and Restore Defaults at the bottom).
     auto* ok = new QPushButton("OK", this);

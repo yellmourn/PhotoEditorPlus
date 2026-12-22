@@ -4,6 +4,7 @@
 #include "ai/AiClient.h"
 
 #include <QApplication>
+#include <QColor>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QJsonDocument>
@@ -16,6 +17,36 @@ int main(int argc, char* argv[])
     QApplication::setApplicationName("PhotoEditorPlus");
     QTextStream out(stdout);
     const QStringList a = app.arguments();
+    if (a.size() == 2 && a[1] == "--selftest") {
+        // Build-machine check: every installed task once on a made-up picture (PEP_AI_ENGINE picks the engine).
+        QImage img(96, 64, QImage::Format_RGBA8888);
+        img.fill(QColor(20, 40, 200));
+        for (int y = 16; y < 48; ++y)
+            for (int x = 32; x < 64; ++x)
+                img.setPixelColor(x, y, QColor(240, 200, 30));
+        QImage hole(img.size(), QImage::Format_Grayscale8);
+        hole.fill(0);
+        for (int y = 20; y < 30; ++y)
+            for (int x = 5; x < 15; ++x)
+                hole.setPixel(x, y, 255);
+        int fails = 0, ran = 0;
+        for (const QString& task : {QString(AiCatalog::kSubject), QString(AiCatalog::kUpscale), QString(AiCatalog::kInpaint), QString(AiCatalog::kDepth)}) {
+            if (!AiCatalog::bestModel(task, 3))
+                continue;
+            QElapsedTimer t;
+            t.start();
+            const AiResult r = AiClient::runWithProgress(nullptr, task, task, img, task == AiCatalog::kInpaint ? hole : QImage(),
+                                                         task == AiCatalog::kUpscale ? QJsonObject{{"scale", 2}} : QJsonObject{});
+            ++ran;
+            fails += !r.ok || r.image.isNull();
+            out << (r.ok ? "ok   " : "FAIL ") << task << " in " << t.elapsed() << " ms, engine " << AiClient::instance()->engineInUse()
+                << (r.ok ? QString() : " (" + r.error + ")") << "\n";
+            out.flush();
+        }
+        AiClient::instance()->stop();
+        out << (ran && !fails ? "AI CHECK PASSED\n" : "AI CHECK FAILED\n");
+        return ran && !fails ? 0 : 1;
+    }
     if (a.size() < 4) {
         out << "aitool <task> <image> <out.png> [mask.png] [params json] [model id]\n";
         return 2;

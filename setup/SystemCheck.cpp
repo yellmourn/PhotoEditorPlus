@@ -1,5 +1,10 @@
 #include "SystemCheck.h"
 
+#include "ai/AiCatalog.h"
+
+#include <QDateTime>
+#include <QJsonObject>
+
 #include <QFile>
 #include <QGuiApplication>
 #include <QOperatingSystemVersion>
@@ -238,22 +243,79 @@ int recommendedMemoryPercent(const SystemInfo& s)
 
 const QList<AiTier>& aiTiers()
 {
-    static const QList<AiTier> t = {
-        {"Basic", "Select Subject, Object Selection, Select Sky", "8 GB memory (runs on the processor)", 0, 8 * 1024, false},
-        {"Standard", "Basic tools plus Remove Tool and AI Upscale", "Graphics card with 4 GB of its own memory", 4 * 1024, 8 * 1024, true},
-        {"Advanced", "Standard tools plus Generative Fill", "Graphics card with 8 GB, 16 GB memory", 8 * 1024, 16 * 1024, true},
-        {"Maximum", "Everything, with the largest and best models", "Graphics card with 12 GB, 32 GB memory", 12 * 1024, 32 * 1024, true},
-    };
+    // From the AI catalog: tier N installs the packs of tiers 0..N.
+    static QList<AiTier> t;
+    if (!t.isEmpty())
+        return t;
+    const QStringList names = {"Basic", "Standard", "Advanced", "Maximum"};
+    const QStringList tools = {
+        "Select Subject, Remove Background, Object Selection, Remove tool and AI Upscale (runs on the processor)",
+        "Basic tools with finer edges and hair, a stronger Object Selection and sharper upscaling",
+        "Standard tools plus Generative Fill, Generative Expand and depth-aware Relight",
+        "Everything, with the larger generative model"};
+    qint64 size = 0;
+    for (int tier = 0; tier < 4; ++tier) {
+        const AiCatalog::Pack* p = nullptr;
+        for (const AiCatalog::Pack& k : AiCatalog::packs())
+            if (k.tier == tier && !k.isEngine())
+                p = &k;
+        if (!p)
+            break;
+        size += p->totalSize();
+        AiTier a;
+        a.name = names.value(tier);
+        a.tools = tools.value(tier);
+        a.minVramMB = p->minVramMB;
+        a.minRamMB = p->minRamMB;
+        a.needsGpu = p->minVramMB > 0;
+        a.downloadMB = size / (1024 * 1024);
+        for (const AiCatalog::Pack& k : AiCatalog::packs())
+            if (k.tier >= 0 && k.tier <= tier && !k.isEngine())
+                a.packs << k.id;
+        auto gb = [](qint64 mb) { return QString::number(double(mb) / 1024.0, 'f', mb % 1024 ? 1 : 0) + " GB"; };
+        a.needs = a.needsGpu ? QString("Graphics card with %1 of its own memory, %2 memory").arg(gb(a.minVramMB), gb(a.minRamMB))
+                             : QString("%1 memory (runs on the processor)").arg(gb(a.minRamMB));
+        t << a;
+    }
     return t;
 }
 
 bool tierFits(const SystemInfo& s, const AiTier& t)
 {
-    if (s.ramMB < t.minRamMB)
+    // Small allowances: cards report a little less than their label (an "8 GB" card shows 7.9 GB).
+    if (s.ramMB < t.minRamMB - 512)
         return false;
-    if (t.needsGpu && (s.softwareGpu || s.vramMB < t.minVramMB))
+    if (t.needsGpu && (s.softwareGpu || s.vramMB < t.minVramMB - 256))
         return false;
     return true;
+}
+
+bool isNvidia(const SystemInfo& s)
+{
+    return s.gpu.contains("NVIDIA", Qt::CaseInsensitive) || s.gpu.contains("GeForce", Qt::CaseInsensitive)
+           || s.gpu.contains("Quadro", Qt::CaseInsensitive);
+}
+
+QJsonObject hardwareProfile(const SystemInfo& s, const QJsonObject& engines)
+{
+    int rec = -1;
+    const QList<AiTier>& tiers = aiTiers();
+    for (int i = 0; i < tiers.size(); ++i)
+        if (tierFits(s, tiers[i]))
+            rec = i;
+    return QJsonObject{{"version", 1},
+                       {"detected", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                       {"os", s.os},
+                       {"cpu", s.cpu},
+                       {"threads", s.threads},
+                       {"ramMB", double(s.ramMB)},
+                       {"gpu", s.gpu},
+                       {"vramMB", double(s.vramMB)},
+                       {"softwareGpu", s.softwareGpu},
+                       {"directx12", s.d3d12},
+                       {"nvidia", isNvidia(s)},
+                       {"recommendedTier", rec},
+                       {"engines", engines}};
 }
 
 } // namespace Setup

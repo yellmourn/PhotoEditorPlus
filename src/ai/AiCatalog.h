@@ -14,6 +14,7 @@ struct PackFile {
     QString url;    // where setup / Local Models downloads it from
     QString sha256; // lower-case hex
     qint64 size = 0;
+    QStringList keep; // an archive (zip / nupkg): only these files (wildcards) are kept, without folders
 };
 
 struct Pack {
@@ -23,7 +24,11 @@ struct Pack {
     int minVramMB = 0;   // dedicated VRAM the tier wants (0 = runs on the processor)
     int minRamMB = 0;
     QList<PackFile> files;
+    QString target;      // empty = a model pack; "engine:cuda" = an ONNX Runtime engine folder
+    QString os;          // empty = any; "windows" = Windows only
     qint64 totalSize() const;
+    bool isEngine() const { return target.startsWith("engine:"); }
+    bool forThisOs() const;
 };
 
 struct Model {
@@ -61,6 +66,8 @@ const Model* bestModel(const QString& task, int maxTier = 3); // installed, high
 QString workerPath();
 QStringList engineDirs(); // folders that may contain dml/, cuda/, cpu/
 bool engineInstalled(const QString& engine); // "dml", "cuda", "cpu"
+QString engineUserDir(const QString& engine); // <AppLocalData>/AI/<engine> (downloaded engines go there)
+QString packTargetDir(const Pack& p);         // where install/import puts a pack's files
 bool runtimeInstalled(); // worker + at least one engine
 bool aiAvailable();      // runtime + at least one installed model
 

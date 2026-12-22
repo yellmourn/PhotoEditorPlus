@@ -507,7 +507,7 @@ void addRemoveFilters(std::vector<Def>& v)
                  P("height", "Light Height", 1, 200, 40, " %"), P("brightness", "Light Brightness", 0, 300, 100, " %"),
                  P("reach", "Light Reach", 5, 300, 80, " %"), P("ambient", "Darken the Rest", 0, 100, 35, " %"),
                  P("relief", "Surface Relief", 0, 100, 40, " %"), P("smooth", "Relief Smoothness", 1, 60, 8, " px"),
-                 Col("color", "Light Color", qRgb(255, 244, 225))};
+                 Col("color", "Light Color", qRgb(255, 244, 225)), B("depth", "Shape From Depth (offline AI)", false)};
     rl.run = [](QImage& img, const QJsonObject& p, const Context& c) {
         FImg f = toF(img);
         if (f.w < 2 || f.h < 2)
@@ -524,15 +524,27 @@ void addRemoveFilters(std::vector<Def>& v)
         const double relief = num(p, "relief", 40) / 100.0 * 12.0;
         const QColor lc = QColor::fromRgba(QRgb(quint32(num(p, "color", double(qRgb(255, 244, 225))))));
         const float cr = float(lc.redF()), cg = float(lc.greenF()), cb = float(lc.blueF());
-        // Relief: blurred brightness as a height map.
+        // Relief: blurred brightness as a height map, or the AI depth map (the real shape of the scene).
         FImg hmap{f.w, f.h, {}};
         hmap.d.resize(f.d.size());
-        for (size_t i = 0; i < f.d.size(); i += 4) {
-            const float a = f.d[i + 3];
-            const float l = a > 0 ? lumf(f.d[i], f.d[i + 1], f.d[i + 2]) / a : 0.f;
-            hmap.d[i] = hmap.d[i + 1] = hmap.d[i + 2] = l;
-            hmap.d[i + 3] = 1;
-        }
+        const QImage& dm = depthMap();
+        const bool useDepth = p.value("depth").toBool() && !dm.isNull() && dm.size() == ds;
+        // Depth 0..1 becomes a height in pixels (Surface Relief still scales it).
+        const float depthScale = float(diag * 0.025);
+        for (int y = 0; y < f.h; ++y)
+            for (int x = 0; x < f.w; ++x) {
+                const size_t i = (size_t(y) * f.w + x) * 4;
+                float l;
+                if (useDepth) {
+                    const int dx = std::clamp(x + c.offset.x(), 0, dm.width() - 1), dy = std::clamp(y + c.offset.y(), 0, dm.height() - 1);
+                    l = reinterpret_cast<const quint16*>(dm.constScanLine(dy))[dx] / 65535.f * depthScale;
+                } else {
+                    const float a = f.d[i + 3];
+                    l = a > 0 ? lumf(f.d[i], f.d[i + 1], f.d[i + 2]) / a : 0.f;
+                }
+                hmap.d[i] = hmap.d[i + 1] = hmap.d[i + 2] = l;
+                hmap.d[i + 3] = 1;
+            }
         blurF(hmap, num(p, "smooth", 8) / 2.0);
         parallelRows(f.h, [&](int y) {
             for (int x = 0; x < f.w; ++x) {
@@ -567,6 +579,24 @@ void addRemoveFilters(std::vector<Def>& v)
     v.push_back(rl);
 }
 
+} // namespace Filters
+
+namespace Filters {
+namespace {
+QImage& depthStore()
+{
+    static QImage s;
+    return s;
+}
+} // namespace
+void setDepthMap(const QImage& depth)
+{
+    depthStore() = depth.isNull() ? QImage() : depth.convertToFormat(QImage::Format_Grayscale16);
+}
+const QImage& depthMap()
+{
+    return depthStore();
+}
 } // namespace Filters
 
 namespace WireRemoval {

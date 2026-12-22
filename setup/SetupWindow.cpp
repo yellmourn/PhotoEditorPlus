@@ -1,5 +1,11 @@
 #include "SetupWindow.h"
 
+#include "ai/AiCatalog.h"
+#include "ai/AiPacks.h"
+
+#include <QJsonDocument>
+#include <QJsonObject>
+
 #include <QAbstractButton>
 #include <QApplication>
 #include <QButtonGroup>
@@ -498,25 +504,37 @@ QWidget* SetupWindow::pageAi()
 {
     QVBoxLayout* v;
     QWidget* w = page("AI tools (optional)",
-                      "Offline AI tools run on this PC only; nothing is sent online. They arrive in a later update: "
-                      "setup remembers your choice now, and nothing is downloaded yet.",
+                      "Offline AI tools run on this PC only; nothing you edit is sent anywhere. Pick a tier and setup downloads "
+                      "its model packs from the model makers and checks every file. Without AI, nothing AI-related is installed.",
                       &v);
     m_aiGroup = new QButtonGroup(this);
-    auto* none = new Card("No AI tools", "Just the editor. You can add AI tools later by running setup again.");
+    auto* none = new Card("No AI tools (Core-Only)", "Just the editor: no AI helper, no AI engine and no models. You can add AI later "
+                                                     "by running setup again.");
     none->setChecked(true);
     m_aiGroup->addButton(none, 0);
     v->addWidget(none);
     m_aiCards << none;
     const QList<AiTier>& tiers = aiTiers();
     for (int i = 0; i < tiers.size(); ++i) {
-        auto* c = new Card(tiers[i].name, tiers[i].tools + "\nNeeds: " + tiers[i].needs);
+        auto* c = new Card(QString("Tier %1 · %2").arg(i).arg(tiers[i].name),
+                           tiers[i].tools + "\nNeeds: " + tiers[i].needs + QString(" · download %1").arg(mb(tiers[i].downloadMB)));
         c->setMinimumHeight(84);
         m_aiGroup->addButton(c, i + 1);
         v->addWidget(c);
         m_aiCards << c;
     }
+    connect(m_aiGroup, &QButtonGroup::idClicked, this, [this] {
+        m_aiTouched = true;
+        updateAiCards();
+    });
+    m_aiCuda = new QCheckBox("Also download the CUDA engine for NVIDIA cards (about 1.5 GB; often faster on GeForce RTX)");
+    m_aiCuda->setVisible(false);
+    v->addWidget(m_aiCuda);
     m_aiShowAll = new QCheckBox("Show tiers this PC isn't strong enough for");
     v->addWidget(m_aiShowAll);
+    m_aiNote = label("", 12, false, kDim);
+    m_aiNote->setWordWrap(true);
+    v->addWidget(m_aiNote);
     connect(m_aiShowAll, &QCheckBox::toggled, this, [this](bool on) {
         if (on && ask(this, "Tiers above this PC",
                       "These tiers need more graphics memory or main memory than this PC has.\n\n"
@@ -612,6 +630,13 @@ QWidget* SetupWindow::pageUninstall()
     m_removeSettings = new QCheckBox("Also remove my settings, presets, workspaces and recovery files");
     v->addWidget(m_removeSettings);
     v->addWidget(label("Leave this off to keep them for a later install.", 12, false, kDim));
+    const qint64 ai = aiDataSize();
+    if (ai > 0) {
+        v->addSpacing(8);
+        m_removeModels = new QCheckBox(QString("Also remove the downloaded AI models and engines (%1)").arg(mb(ai / (1024 * 1024))));
+        v->addWidget(m_removeModels);
+        v->addWidget(label("Leave this off to keep them: a later install with AI tools won't download them again.", 12, false, kDim));
+    }
     v->addStretch();
     return w;
 }
@@ -726,7 +751,7 @@ void SetupWindow::runCheck()
             model->setItemData(i, 0, Qt::UserRole - 1); // (greyed out: not available on this PC)
 #endif
     const int savedAi = savedSetting("setup/aiTier");
-    if (savedAi > 0 && m_aiGroup->button(savedAi))
+    if (!m_aiTouched && savedAi > 0 && m_aiGroup->button(savedAi))
         m_aiGroup->button(savedAi)->setChecked(true);
     updateAiCards();
     updateDiskRow();
@@ -787,15 +812,32 @@ void SetupWindow::updateAiCards()
 {
     const bool all = m_aiShowAll->isChecked();
     const QList<AiTier>& tiers = aiTiers();
+    int best = -1;
+    for (int i = 0; i < tiers.size(); ++i)
+        if (m_checked && tierFits(m_info, tiers[i]))
+            best = i;
     for (int i = 0; i < tiers.size(); ++i) {
         auto* c = static_cast<Card*>(m_aiCards[i + 1]);
         const bool fits = m_checked && tierFits(m_info, tiers[i]);
-        c->setBadge(!m_checked ? QString() : fits ? QString("Fits this PC") : QString("Too much for this PC"),
+        c->setBadge(!m_checked ? QString() : i == best ? QString("Recommended") : fits ? QString("Fits this PC") : QString("Too much for this PC"),
                     fits ? kOk : kWarn);
-        c->setVisible(fits || all);
-        if (!c->isVisible() && c->isChecked())
-            m_aiGroup->button(0)->setChecked(true);
+        c->setVisible(fits || all || c->isChecked());
     }
+    const int pick = m_aiGroup->checkedId();
+    const bool nvidia = m_checked && isNvidia(m_info) && !m_info.softwareGpu;
+    m_aiCuda->setVisible(nvidia && pick >= 2); // GPU tiers only
+    QString note;
+    if (pick > 0) {
+        const AiTier& t = tiers[pick - 1];
+        note = QString("Setup will download %1 after installing.").arg(mb(t.downloadMB + (m_aiCuda->isVisible() && m_aiCuda->isChecked() ? 1550 : 0)));
+        if (m_existing.found && aiDataSize() > 0)
+            note += " Packs already on this PC are kept and not downloaded again.";
+        if (m_checked && !tierFits(m_info, t))
+            note += " This tier is more than this PC has: AI tools may be slow or fail.";
+    } else if (m_checked && best >= 0) {
+        note = QString("This PC can run Tier %1. You can add AI tools later by running setup again.").arg(best);
+    }
+    m_aiNote->setText(note);
 }
 
 Options SetupWindow::options() const
@@ -808,6 +850,7 @@ Options SetupWindow::options() const
         o.graphics = m_graphics->currentIndex();
         o.memoryPercent = m_memory->value();
         o.aiTier = m_aiGroup->checkedId();
+        o.aiCuda = o.aiTier > 0 && m_aiCuda->isVisible() && m_aiCuda->isChecked();
         o.uiStyle = m_styleGroup->checkedId();
         // When updating, the app's settings stay unless something was changed here.
         o.writeSettings = !m_existing.found || m_settingsTouched || savedSetting("prefs/gpuApi") < 0;
@@ -845,19 +888,72 @@ void SetupWindow::startInstall()
         }
         job->deleteLater();
         thread->deleteLater();
+        if (ok && options().aiTier > 0) {
+            downloadAi(options());
+            return;
+        }
         m_busy = false;
-        m_doneTitle->setText(ok ? (m_existing.found ? "PhotoEditorPlus is up to date" : "PhotoEditorPlus is ready")
-                                : "Setup couldn't finish");
-        m_doneText->setText(ok ? QString("Version %1 is installed in %2. You'll find it in the Start menu%3.")
-                                     .arg(setupVersion(), QDir::toNativeSeparators(options().dir),
-                                          options().desktopShortcut ? " and on the desktop" : "")
-                               : err + "\n\nNothing was removed: run setup again after fixing this.");
-        m_launch->setVisible(ok);
-        m_launch->setChecked(ok);
-        go(PDone);
+        showDone(ok, err);
     });
     connect(thread, &QThread::started, job, &InstallJob::copyFiles);
     thread->start();
+}
+
+void SetupWindow::showDone(bool ok, const QString& err, const QString& aiNote)
+{
+    m_busy = false;
+    m_doneTitle->setText(ok ? (m_existing.found ? "PhotoEditorPlus is up to date" : "PhotoEditorPlus is ready")
+                            : "Setup couldn't finish");
+    m_doneText->setText(ok ? QString("Version %1 is installed in %2. You'll find it in the Start menu%3.%4")
+                                 .arg(setupVersion(), QDir::toNativeSeparators(options().dir),
+                                      options().desktopShortcut ? " and on the desktop" : "", aiNote.isEmpty() ? QString() : "\n\n" + aiNote)
+                           : err + "\n\nNothing was removed: run setup again after fixing this.");
+    m_launch->setVisible(ok);
+    m_launch->setChecked(ok);
+    go(PDone);
+}
+
+// Offline AI: hardware profile (with what the installed AI helper can load), then the chosen packs.
+void SetupWindow::downloadAi(const Options& o)
+{
+    m_progressTitle->setText("Checking the AI engines…");
+    m_bar->setValue(0);
+    m_progressFile->clear();
+    QJsonObject engines;
+    {
+        QProcess p;
+        p.start(o.dir + "/PhotoEditorPlus.AIWorker.exe", {"--probe"});
+        if (p.waitForFinished(60000))
+            engines = QJsonDocument::fromJson(p.readAllStandardOutput().trimmed()).object();
+    }
+    AiCatalog::writeHardwareProfile(hardwareProfile(m_info, engines));
+    QStringList ids = aiTiers()[std::clamp(o.aiTier - 1, 0, int(aiTiers().size()) - 1)].packs;
+    if (o.aiCuda)
+        ids << "cuda";
+    auto* inst = new AiPackInstaller(this);
+    m_progressTitle->setText("Downloading AI model packs…");
+    m_cancel->setEnabled(true);
+    m_cancel->setText("Skip");
+    connect(m_cancel, &QPushButton::clicked, inst, &AiPackInstaller::cancel);
+    connect(inst, &AiPackInstaller::progress, this, [this](const QString&, const QString& file, qint64 done, qint64 total) {
+        m_bar->setValue(total > 0 ? int(done * 100 / total) : 0);
+        m_progressFile->setText(QString("%1 of %2  ·  %3").arg(mb(done / (1024 * 1024)), mb(total / (1024 * 1024)), file));
+    });
+    connect(inst, &AiPackInstaller::finished, this, [this, inst](bool ok, const QString& error) {
+        inst->deleteLater();
+        m_cancel->setText("Cancel");
+        QString note;
+        if (ok)
+            note = "The offline AI tools are ready. Find them in Select > Subject, the Object Selection and Remove tools, "
+                   "Image > Upscale and more. Manage them in Edit > Preferences > Local Models.";
+        else if (error == "Cancelled.")
+            note = "The AI downloads were skipped. Add the packs later in Edit > Preferences > Local Models.";
+        else
+            note = "The AI packs couldn't be downloaded (" + error + "). The editor is installed; try again later in Edit > "
+                   "Preferences > Local Models.";
+        showDone(true, QString(), note);
+    });
+    inst->install(ids);
 }
 
 void SetupWindow::startUninstall()
@@ -870,7 +966,7 @@ void SetupWindow::startUninstall()
     go(1);
     m_busy = true;
     m_progressTitle->setText("Removing files…");
-    auto* job = new UninstallJob(m_uninstallDir, m_removeSettings->isChecked());
+    auto* job = new UninstallJob(m_uninstallDir, m_removeSettings->isChecked(), m_removeModels && m_removeModels->isChecked());
     auto* thread = new QThread(this);
     job->moveToThread(thread);
     connect(job, &UninstallJob::progress, this, [this](int pct, const QString& what) {

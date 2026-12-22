@@ -333,7 +333,8 @@ private:
     void aiRemoveSelection();
     void aiUpscale();
     void aiGenerate(bool expand);
-    void updateAiActions(); // AI-only commands show only when their models are installed
+    void updateAiActions();
+    bool ensureDepthMap(Document* d); // Relight's AI depth map for the document (false when there's none) // AI-only commands show only when their models are installed
     void arrangeMenus(int style);
     void buildStyleBar(int style);
     void fillStyleMenu(QMenu* m);

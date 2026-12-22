@@ -1332,6 +1332,24 @@ QWidget* OptionsBar::buildRelightPage()
                 continue;
             }
             const QString key = prm.key;
+            if (prm.type == Filters::Param::Bool) {
+                // "Shape From Depth": only with the offline AI depth model.
+                if (key == "depth" && !AiClient::hasTask(AiCatalog::kDepth))
+                    continue;
+                auto* cb = new QCheckBox(key == "depth" ? "Use Depth (AI)" : prm.label, w);
+                cb->setToolTip("Let offline AI work out how near each part of the picture is, so the light falls on real shapes");
+                cb->setChecked(m_settings->relight.value(key).toBool(prm.def != 0));
+                connect(cb, &QCheckBox::toggled, this, [this, key](bool on) {
+                    m_settings->relight[key] = on;
+                    emit relightRequested(0);
+                });
+                m_refreshers.push_back([this, cb, key, prm] {
+                    QSignalBlocker b(cb);
+                    cb->setChecked(m_settings->relight.value(key).toBool(prm.def != 0));
+                });
+                lay->addWidget(cb);
+                continue;
+            }
             auto* f = new ScrubField(shortName.value(key, prm.label + ":"), int(prm.min), int(prm.max), prm.suffix, false, w);
             f->setValue(m_settings->relight.value(key).toInt(int(prm.def)));
             connect(f, &ScrubField::valueChanged, this, [this, key](int v) {

@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QMessageBox>
 #include <QSettings>
+#include <QProcess>
 #include <QTextStream>
 
 namespace {
@@ -41,6 +42,31 @@ int selfTest(const QString& dir)
     QString err;
     expect(job.finish(&err), "shortcuts and entries: " + err);
     expect(QFile::exists(dir + "/PhotoEditorPlus.exe") && QFile::exists(dir + "/install-files.txt"), "program in place");
+    // Core-Only (no AI tier): no AI helper and no AI engine.
+    expect(!QFile::exists(dir + "/PhotoEditorPlus.AIWorker.exe") && !QFile::exists(dir + "/ai/dml/onnxruntime.dll"),
+           "Core-Only install has no AI files");
+    const bool sourceHasAi = QFile::exists(Setup::sourceDir() + "/PhotoEditorPlus.AIWorker.exe");
+    if (sourceHasAi) {
+        // With an AI tier the helper and the DirectML engine are installed; the helper loads its engine.
+        Setup::Options ai = o;
+        ai.aiTier = 1;
+        Setup::InstallJob aiJob(ai);
+        bool aiCopied = false;
+        QObject::connect(&aiJob, &Setup::InstallJob::copied, [&](bool ok) { aiCopied = ok; });
+        aiJob.copyFiles();
+        expect(aiCopied && QFile::exists(dir + "/PhotoEditorPlus.AIWorker.exe") && QFile::exists(dir + "/ai/dml/onnxruntime.dll"),
+               "AI tier install has the AI helper and engine");
+        QProcess probe;
+        probe.start(dir + "/PhotoEditorPlus.AIWorker.exe", {"--probe"});
+        const bool ran = probe.waitForFinished(60000);
+        const QByteArray answer = probe.readAllStandardOutput().trimmed();
+        out << "AI helper probe: " << answer << "\n";
+        expect(ran && answer.contains("\"dml\":{\"ok\":true"), "AI helper loads the DirectML engine");
+        // Back to Core-Only: the AI files go again.
+        Setup::InstallJob back(o);
+        back.copyFiles();
+        expect(!QFile::exists(dir + "/PhotoEditorPlus.AIWorker.exe"), "switching to Core-Only removes the AI helper");
+    }
 #ifdef Q_OS_WIN
     const Setup::Existing e = Setup::findExisting();
     expect(e.found && QDir(e.dir) == QDir(dir), "installed copy found again (" + e.dir + ")");
@@ -49,7 +75,7 @@ int selfTest(const QString& dir)
     if (mine.open(QIODevice::WriteOnly))
         mine.write("keep");
     mine.close();
-    Setup::UninstallJob un(dir, false);
+    Setup::UninstallJob un(dir, false, false);
     bool removed = false;
     QObject::connect(&un, &Setup::UninstallJob::done, [&](bool ok, const QString& e2) { removed = ok; err = e2; });
     un.run();

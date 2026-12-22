@@ -27,6 +27,7 @@
 #include "Shortcuts.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiEdit.h"
+#include "Filters.h"
 #include "Preferences.h"
 #include <QPixmapCache>
 #include "Theme.h"
@@ -244,8 +245,11 @@ MainWindow::MainWindow(QWidget* parent)
         if (!v)
             return;
         RelightTool* t = v->relightTool();
-        if (what == 0)
+        if (what == 0) {
+            if (m_settings.relight.value("depth").toBool())
+                ensureDepthMap(v->document());
             t->optionsChanged();
+        }
         else if (what == 2)
             t->cancel();
         else
@@ -2063,6 +2067,9 @@ bool MainWindow::startRelight()
     if (t->active())
         return true;
     v->finishTool();
+    Filters::setDepthMap(QImage());
+    if (m_settings.relight.value("depth").toBool() && !ensureDepthMap(d))
+        m_settings.relight["depth"] = false;
     if (!t->begin())
         return true;
     v->setTool(ToolId::Relight);
