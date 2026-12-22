@@ -1,10 +1,11 @@
 #include "HistoryPanel.h"
 
 #include "Compositor.h"
-#include <QSettings>
 #include "Document.h"
 #include "Preferences.h"
+#include "QuickThumb.h"
 
+#include <QSettings>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -25,8 +26,9 @@ namespace {
 enum Role { KindRole = Qt::UserRole + 1, IndexRole };
 enum Kind { SnapshotItem = 0, StepItem = 1, SeparatorItem = 2 };
 
-QIcon stateThumb(const Document::HistoryEntry& e)
+QIcon stateThumb(const Document::HistoryEntry& packedState)
 {
+    const Document::HistoryEntry e = Document::unpacked(packedState);
     const int px = 28;
     QImage img = Compositor::render(*e.root, e.size);
     QPixmap pm(px, px);
@@ -36,7 +38,7 @@ QIcon stateThumb(const Document::HistoryEntry& e)
     s = s.expandedTo(QSize(1, 1));
     const QRect r((px - s.width()) / 2, (px - s.height()) / 2, s.width(), s.height());
     p.fillRect(r, QColor(255, 255, 255));
-    p.drawImage(r, img.scaled(s, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    p.drawImage(r, quickThumb(img, s));
     p.setPen(QColor(0x18, 0x18, 0x18));
     p.drawRect(r.adjusted(0, 0, -1, -1));
     return QIcon(pm);

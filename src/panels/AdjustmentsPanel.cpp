@@ -1,7 +1,9 @@
 #include "panels/AdjustmentsPanel.h"
 
 #include "Document.h"
+#include "QuickThumb.h"
 
+#include <QApplication>
 #include <QGridLayout>
 #include <QJsonArray>
 #include <QLabel>
@@ -238,6 +240,9 @@ AdjustmentsPanel::AdjustmentsPanel(QWidget* parent)
     m_thumbTimer->setSingleShot(true);
     m_thumbTimer->setInterval(700);
     connect(m_thumbTimer, &QTimer::timeout, this, &AdjustmentsPanel::refreshThumbs);
+    m_stepTimer = new QTimer(this);
+    m_stepTimer->setInterval(15);
+    connect(m_stepTimer, &QTimer::timeout, this, &AdjustmentsPanel::nextThumb);
     refreshThumbs();
 }
 
@@ -259,13 +264,33 @@ void AdjustmentsPanel::showEvent(QShowEvent* e)
 
 void AdjustmentsPanel::refreshThumbs()
 {
+    m_stepTimer->stop();
     if (!isVisible() && !m_presetButtons.front()->icon().isNull())
         return;
+    if (QApplication::mouseButtons() != Qt::NoButton) { // painting or dragging: wait until it's done
+        m_thumbTimer->start();
+        return;
+    }
     QImage src = m_doc ? m_doc->image() : samplePicture();
     if (src.isNull())
         src = samplePicture();
-    src = src.scaled(QSize(kThumbW, kThumbH) * 2, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    src = quickThumb(src, src.size().scaled(QSize(kThumbW, kThumbH) * 2, Qt::KeepAspectRatioByExpanding));
+    m_thumbSource = src;
+    m_nextThumb = 0;
+    m_stepTimer->start();
+}
+
+// One preset at a time: all of them together would freeze the app for a moment after every brush stroke.
+void AdjustmentsPanel::nextThumb()
+{
+    if (QApplication::mouseButtons() != Qt::NoButton)
+        return; // carries on when the button is released
     const auto& list = presets();
-    for (size_t i = 0; i < list.size() && i < m_presetButtons.size(); ++i)
-        m_presetButtons[i]->setIcon(thumbIcon(previewPreset(src, list[i])));
+    if (m_nextThumb >= list.size() || m_nextThumb >= m_presetButtons.size()) {
+        m_stepTimer->stop();
+        m_thumbSource = QImage();
+        return;
+    }
+    m_presetButtons[m_nextThumb]->setIcon(thumbIcon(previewPreset(m_thumbSource, list[m_nextThumb])));
+    ++m_nextThumb;
 }

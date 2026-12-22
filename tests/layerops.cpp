@@ -2224,6 +2224,112 @@ int main(int argc, char* argv[])
         delete d;
     }
 
+    // ---------------------------------------------------------- history of brush strokes: only changed tiles are kept
+    {
+        const bool nonLinear = Preferences::get().historyNonLinear;
+        const int states = Preferences::get().historyStates;
+        for (int pass = 0; pass < 2; ++pass) { // 0 = linear history, 1 = non-linear
+            Prefs p = Preferences::get();
+            p.historyNonLinear = pass == 1;
+            p.historyStates = 12;
+            Preferences::instance()->set(p);
+            QImage base(700, 500, QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < base.height(); ++y)
+                for (int x = 0; x < base.width(); ++x)
+                    base.setPixel(x, y, qRgb(x % 256, y % 256, (x * y) % 256));
+            Document* d = new Document(base);
+            d->resetHistory("New");
+            ToolSettings settings;
+            settings.foreground = QColor(200, 30, 60);
+            CanvasView view(d, &settings);
+            d->setActiveLayer(d->root()->children.front().get());
+            QRandomGenerator rng(7);
+            auto live = [&] { return d->activeLayer()->image.copy(); };
+            auto stroke = [&](ToolId t) {
+                view.setTool(t);
+                PaintTool::paramsFor(&settings, t).size = 24;
+                ToolEvent e;
+                e.pos = QPointF(rng.bounded(700), rng.bounded(500));
+                e.button = Qt::LeftButton;
+                e.buttons = Qt::LeftButton;
+                e.pressure = 1.0;
+                view.currentTool()->press(e);
+                for (int i = 0; i < 4; ++i) {
+                    e.pos += QPointF(rng.bounded(80) - 40, rng.bounded(80) - 40);
+                    view.currentTool()->move(e);
+                }
+                view.currentTool()->release(e);
+            };
+            // What every step looked like, kept beside the history as whole pictures.
+            std::vector<QImage> seen{live()};
+            const ToolId tools[] = {ToolId::Brush, ToolId::Pencil, ToolId::Eraser, ToolId::Smudge, ToolId::Dodge,
+                                    ToolId::Blur, ToolId::SpotHeal, ToolId::MixerBrush, ToolId::Brush};
+            auto paint = [&](ToolId t) {
+                if (pass == 0)
+                    seen.resize(size_t(d->historyIndex() + 1));
+                stroke(t);
+                seen.push_back(live());
+                while (int(seen.size()) > Document::historyLimit() + 1)
+                    seen.erase(seen.begin() + 1);
+                CHECK(seen.size() == d->history().size());
+            };
+            auto allMatch = [&] {
+                for (int i = 0; i < int(seen.size()); ++i) {
+                    const auto* e = d->stateAt(i, -1);
+                    if (!e || e->root->children.front()->image != seen[size_t(i)])
+                        return false;
+                }
+                return live() == seen[size_t(d->historyIndex())] && d->composite8() == live();
+            };
+            for (ToolId t : tools)
+                paint(t);
+            CHECK(allMatch());
+            CHECK(!d->history()[3].packed.empty() && !d->history()[3].packed.begin()->second->isWhole());
+            CHECK(d->history()[3].packed.begin()->second->tileBytes() < base.sizeInBytes() / 2);
+            for (int to : {5, 2, 7, 0, 8, 3}) { // back and forth, with strokes in between
+                d->jumpToHistory(to);
+                CHECK(allMatch());
+                if (to == 7 || to == 3) {
+                    paint(ToolId::Brush);
+                    CHECK(allMatch());
+                }
+            }
+            for (int i = 0; i < 30; ++i) // the oldest steps are dropped
+                paint(tools[i % 9]);
+            CHECK(allMatch());
+            d->jumpToHistory(4);
+            d->activeLayer()->opacity = 200; // a step that isn't a stroke
+            d->commit("Opacity");
+            d->activeLayer()->opacity = 255;
+            d->commit("Opacity");
+            const QImage before = live();
+            stroke(ToolId::Brush);
+            const QImage after = live();
+            const int s = d->newSnapshot("mid", d->historyIndex() - 1);
+            CHECK(d->snapshots()[size_t(s)].state.root->children.front()->image == before);
+            d->undo();
+            CHECK(live() == before);
+            d->redo();
+            CHECK(live() == after);
+            d->deleteHistoryStep(d->historyIndex());
+            CHECK(live() == before);
+            d->setHistorySource(0);
+            CHECK(d->historySourceLayer(d->activeLayer()->id())->image == base);
+            d->restoreSnapshot(0);
+            CHECK(live() == base);
+            stroke(ToolId::Brush);
+            CHECK(live() != base);
+            d->undo();
+            CHECK(live() == base);
+            CHECK(d->snapshots()[0].state.root->children.front()->image == base);
+            delete d;
+        }
+        Prefs p = Preferences::get();
+        p.historyNonLinear = nonLinear;
+        p.historyStates = states;
+        Preferences::instance()->set(p);
+    }
+
     // ---------------------------------------------------------- 32-bit painting, smudge and healing keep HDR values
     {
         QImage base(60, 60, QImage::Format_ARGB32_Premultiplied);

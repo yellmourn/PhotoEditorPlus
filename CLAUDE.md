@@ -15,6 +15,10 @@
 - Undo: `Document` keeps up to 50 snapshots of the layer tree (`Layer::shallowClone`, pixel data shared
   copy-on-write). Every change must end with `doc->commit(name)` (or a Document method that records history).
   Undo rebuilds `Layer` objects, so never keep `Layer*` across an undo.
+  Brush strokes are stored as changed 128 px tiles (`HistoryPixels`, `HistoryEntry::packed`; the entry's own layer image
+  is then empty): read a step through `stateAt()`/`unpacked()`, never `history()[i].root` pixels. `beginStrokePixels` +
+  `commitRegion(..., true)` let a stroke paint without copying the layer. Panel previews use `quickThumb` (QuickThumb.h) and
+  must not do long work in one go after a stroke; `PEP_BENCH_PAINT=20 PEP_BENCH_PAUSES=20` prints press/release/pause times.
 - Tools live in `src/tools/` (one `Tool` subclass each, created by `CanvasView::currentTool`), settings in
   `ToolSettings`, per-tool options UI in `OptionsBar`. Pixel/geometry ops in `ImageOps`, dialogs in `src/dialogs/`.
 - Don't use `QKeySequence::Undo` (on Windows it includes Alt+Backspace, which is Fill with Foreground).

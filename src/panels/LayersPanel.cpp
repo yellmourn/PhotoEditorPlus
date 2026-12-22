@@ -6,6 +6,7 @@
 #include "Document.h"
 #include "Adjustments.h"
 #include "LayerStyle.h"
+#include "QuickThumb.h"
 
 #include <QGuiApplication>
 #include <QApplication>
@@ -638,8 +639,7 @@ QPixmap LayersPanel::thumbnail(const Layer& layer) const
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.setClipRect(r);
     if (!layer.image.isNull())
-        p.drawImage(target, layer.image.scaled((target.size() * dpr).toSize().expandedTo(QSize(1, 1)),
-                                               Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+        p.drawImage(target, quickThumb(layer.image, (target.size() * dpr).toSize().expandedTo(QSize(1, 1))));
     p.setClipping(false);
     p.setPen(QColor(0x14, 0x14, 0x14));
     p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));

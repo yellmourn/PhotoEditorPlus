@@ -61,7 +61,9 @@ private:
     QImage m_base16, m_hi16;        // 16/32-bit documents: pixels before the stroke / painted result (RGBA64 or float premultiplied)
     QImage m_sourceF;               // deep clone / healing source (same layout as m_source), or null
     bool sourceAtDeep(int lx, int ly, float* out255) const; // deep m_sourceF pixel on the 0..255 scale
-    std::vector<float> m_mask;      // stroke coverage per layer pixel
+    std::vector<float> m_mask;      // stroke coverage per layer pixel (all zero between strokes)
+    int m_maskWidth = 0;
+    QRect m_maskUsed;               // part of m_mask this stroke wrote
     QImage m_colorBuf;              // per-pixel colour when colour dynamics are on
     QImage m_source;                // clone / history / blur / sharpen source, layer coordinates
     QPoint m_sourceOffset;          // clone: source = pixel + offset (layer coordinates)
