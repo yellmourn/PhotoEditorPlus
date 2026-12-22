@@ -1,0 +1,78 @@
+// Talks to PhotoEditorPlus.AIWorker (started on first use, stopped when the app quits). Never loads any
+// AI library into the editor itself. When the AI add-on isn't installed, available() is false and the
+// callers use their classic (non-AI) versions.
+#pragma once
+
+#include <QImage>
+#include <QJsonObject>
+#include <QObject>
+#include <QPointer>
+#include <QProcess>
+#include <QRect>
+
+#include <functional>
+#include <map>
+
+class QLocalServer;
+class QLocalSocket;
+class QWidget;
+
+namespace AiProtocol {
+class Reader;
+}
+
+struct AiResult {
+    bool ok = false;
+    QString error;
+    QImage image;   // RGBA8888 / Grayscale8 / Grayscale16
+    QRect rect;     // place in the input image (empty = the whole image)
+    QJsonObject info;
+};
+
+class AiClient : public QObject
+{
+    Q_OBJECT
+public:
+    static AiClient* instance();
+    static bool available();                    // worker + engine + at least one model installed
+    static bool hasTask(const QString& task);   // an installed model can do this task
+
+    using Callback = std::function<void(const AiResult&)>;
+    // Starts a job; the callback runs on the main thread. Returns a job id.
+    int run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, Callback done,
+            const QString& modelId = QString());
+    void cancel(int id);
+    void stop();                                // ends the worker (it restarts on the next job)
+    QString engineInUse() const { return m_engine; }
+
+    // Runs a job with a progress window (Cancel works). Returns the result; a cancelled job has
+    // ok=false and error "Cancelled.".
+    static AiResult runWithProgress(QWidget* parent, const QString& title, const QString& task, const QImage& image,
+                                    const QImage& mask = QImage(), const QJsonObject& params = {},
+                                    const QString& modelId = QString());
+
+signals:
+    void progress(int id, double value);
+    void workerChanged(); // started, stopped or crashed
+
+private:
+    AiClient();
+    ~AiClient() override;
+    bool ensureWorker(QString* why);
+    void onData();
+    void failAll(const QString& why);
+
+    struct Pending {
+        Callback done;
+        QByteArray message; // sent once the worker is connected
+    };
+    QLocalServer* m_server = nullptr;
+    QLocalSocket* m_sock = nullptr;
+    QProcess* m_proc = nullptr;
+    AiProtocol::Reader* m_reader = nullptr;
+    std::map<int, Pending> m_pending;
+    QList<int> m_queue;   // waiting for the connection
+    bool m_ready = false;
+    QString m_engine;
+    int m_nextId = 1;
+};

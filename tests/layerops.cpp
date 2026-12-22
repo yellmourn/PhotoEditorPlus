@@ -66,6 +66,8 @@
 #include <QSet>
 #include "Shortcuts.h"
 #include "UiStyle.h"
+#include "ai/AiCatalog.h"
+#include "ai/AiClient.h"
 #include "PhotoMerge.h"
 #include "Preferences.h"
 #include "BlurGallery.h"
@@ -3565,6 +3567,53 @@ int main(int argc, char* argv[])
         CHECK(deselect->shortcut() == QKeySequence("Ctrl+D") && invert->shortcut() == QKeySequence("Ctrl+I"));
         CHECK(!Shortcuts::directToolKeys());
         QTextStream(stdout) << "workspace styles: keys checked for " << UiStyle::kCount << " styles\n";
+    }
+
+    // Offline AI (needs ONNX Runtime): PEP_AI_TEST=1 with PEP_AI_MODELS / PEP_AI_ENGINES pointing at the
+    // test pack made by tests/ai/make_test_models.py.
+    if (qEnvironmentVariableIsSet("PEP_AI_TEST")) {
+        AiCatalog::reload();
+        CHECK(AiCatalog::aiAvailable());
+        const AiCatalog::Pack* tp = AiCatalog::findPack("test");
+        CHECK(tp && AiCatalog::packInstalled("test"));
+        if (tp)
+            for (const AiCatalog::PackFile& f : tp->files)
+                CHECK(AiCatalog::checkFile(AiCatalog::packDir("test") + "/" + f.name, f).isEmpty());
+        QImage img(100, 70, QImage::Format_RGBA8888);
+        img.fill(QColor(20, 20, 20));
+        {
+            QPainter p(&img);
+            p.fillRect(QRect(30, 20, 40, 30), QColor(240, 240, 240));
+        }
+        AiResult r = AiClient::runWithProgress(nullptr, "Select Subject", AiCatalog::kSubject, img);
+        QTextStream(stdout) << "AI subject: " << (r.ok ? "ok" : r.error) << " engine " << AiClient::instance()->engineInUse() << "\n";
+        CHECK(r.ok && r.image.size() == img.size() && qGray(r.image.pixel(50, 35)) > 200 && qGray(r.image.pixel(5, 5)) < 40);
+        r = AiClient::runWithProgress(nullptr, "Upscale", AiCatalog::kUpscale, img);
+        CHECK(r.ok && r.image.size() == img.size() * 4);
+        if (r.ok)
+            CHECK(qRed(r.image.pixel(200, 140)) > 230 && qRed(r.image.pixel(10, 10)) < 30 && qAlpha(r.image.pixel(10, 10)) == 255);
+        QImage mask(img.size(), QImage::Format_Grayscale8);
+        mask.fill(0);
+        {
+            QPainter p(&mask);
+            p.fillRect(QRect(40, 30, 10, 10), Qt::white);
+        }
+        r = AiClient::runWithProgress(nullptr, "Remove", AiCatalog::kInpaint, img, mask);
+        CHECK(r.ok && r.rect.contains(QRect(40, 30, 10, 10)));
+        if (r.ok) {
+            const QColor c = r.image.pixelColor(QPoint(45, 35) - r.rect.topLeft());
+            QTextStream(stdout) << "AI remove: patch " << r.rect.width() << "x" << r.rect.height() << " centre " << c.red() << " alpha " << c.alpha() << "\n";
+            CHECK(std::abs(c.red() - 128) < 12 && c.alpha() == 255 && r.image.pixelColor(0, 0).alpha() == 0);
+        }
+        r = AiClient::runWithProgress(nullptr, "Depth", AiCatalog::kDepth, img);
+        CHECK(r.ok && r.image.format() == QImage::Format_Grayscale16 && r.image.size() == img.size());
+        // A broken engine choice falls back; a missing model gives a plain message.
+        r = AiClient::runWithProgress(nullptr, "Generate", AiCatalog::kGenerate, img);
+        CHECK(!r.ok && !r.error.isEmpty());
+        // The helper crashing mid-job: the editor gets an error, the next job starts a new helper.
+        AiClient::instance()->stop();
+        r = AiClient::runWithProgress(nullptr, "Select Subject", AiCatalog::kSubject, img);
+        CHECK(r.ok);
     }
 
     // Developer check: PEP_DECODE_IN=<file> PEP_DECODE_OUT=<png> decodes with our own readers.

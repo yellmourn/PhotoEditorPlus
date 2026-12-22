@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent PrintSupport OpenGL OpenGLWidgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent PrintSupport OpenGL OpenGLWidgets Network)
 
 # Little CMS 2 (MIT): colour profiles (ICC) and conversions.
 # LibRaw (LGPL 2.1 / CDDL), vendored in third_party/libraw: decodes camera RAW files.
@@ -38,10 +38,10 @@ endif()
 # Everything except main.cpp goes into one object library shared by the app and the dev tools.
 file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-add_library(pepcore OBJECT ${PEP_ALL_SOURCES} resources/shaders.qrc resources/lensfun.qrc)
+add_library(pepcore OBJECT ${PEP_ALL_SOURCES} resources/shaders.qrc resources/lensfun.qrc resources/ai.qrc)
 target_include_directories(pepcore PUBLIC src)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(pepcore PUBLIC lcms2 libraw Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::OpenGL Qt6::OpenGLWidgets)
+target_link_libraries(pepcore PUBLIC lcms2 libraw Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
 
 # GPU drawing (Direct3D 11/12, Vulkan, OpenGL) goes through Qt's RHI, public from Qt 6.6 on.
 # Older Qt (local Linux checks use 6.4) builds without it: the canvas then always draws with the processor.
@@ -78,6 +78,22 @@ if(WIN32)
     if(MSVC)
         target_compile_options(pep8bf PRIVATE /W3 /utf-8 /EHa)
     endif()
+endif()
+
+# Offline AI worker: runs ONNX Runtime models in their own process. ONNX Runtime itself is loaded at run
+# time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it.
+add_executable(PEPAIWorker aiworker/main.cpp aiworker/OrtRuntime.cpp aiworker/Tasks.cpp aiworker/Diffusion.cpp
+               aiworker/Tokenizer.cpp src/ai/AiCatalog.cpp resources/ai.qrc)
+set_target_properties(PEPAIWorker PROPERTIES OUTPUT_NAME "PhotoEditorPlus.AIWorker")
+target_include_directories(PEPAIWorker PRIVATE third_party/onnxruntime/include src)
+target_link_libraries(PEPAIWorker PRIVATE Qt6::Gui Qt6::Network)
+if(NOT WIN32)
+    target_link_libraries(PEPAIWorker PRIVATE ${CMAKE_DL_LIBS})
+endif()
+if(MSVC)
+    target_compile_options(PEPAIWorker PRIVATE /W4 /permissive- /utf-8)
+else()
+    target_compile_options(PEPAIWorker PRIVATE -Wall -Wextra)
 endif()
 
 # The installer (setup, update, uninstall): its own small program using only Qt Widgets.

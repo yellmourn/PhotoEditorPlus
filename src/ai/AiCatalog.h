@@ -1,0 +1,77 @@
+// Offline AI: the model catalog (models.json), installed packs, engines and the hardware profile.
+// Qt Core only: the AI worker compiles this file too.
+#pragma once
+
+#include <QJsonObject>
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+namespace AiCatalog {
+
+struct PackFile {
+    QString name;   // file name inside the pack folder
+    QString url;    // where setup / Local Models downloads it from
+    QString sha256; // lower-case hex
+    qint64 size = 0;
+};
+
+struct Pack {
+    QString id;          // "t0", "t1", "t2", "t3", "cuda"...
+    int tier = 0;        // 0..3 (-1 = engine pack)
+    QString name, description, license;
+    int minVramMB = 0;   // dedicated VRAM the tier wants (0 = runs on the processor)
+    int minRamMB = 0;
+    QList<PackFile> files;
+    qint64 totalSize() const;
+};
+
+struct Model {
+    QString id, pack, task, label, license;
+    int quality = 0;     // the best installed model for a task wins
+    int vramMB = 0;
+    QJsonObject spec;    // task-specific settings (files, input size, normalisation, outputs)
+};
+
+// Tasks the editor asks for.
+inline const char* kSubject = "subject";       // mask of the main subject
+inline const char* kMatting = "matting";       // fine alpha (hair) for a subject mask
+inline const char* kObject = "object";         // mask of the object in a box / at points
+inline const char* kInpaint = "inpaint";       // remove: fill the masked area
+inline const char* kUpscale = "upscale";       // 2x/4x super resolution
+inline const char* kDepth = "depth";           // depth map (relight)
+inline const char* kGenerate = "generate";     // generative fill / expand with a prompt
+
+const QList<Pack>& packs();
+const QList<Model>& models();
+const Pack* findPack(const QString& id);
+const Model* findModel(const QString& id);
+void reload(); // after installs or imports
+
+// Folders. Packs are looked up in the user folder first, then beside the program.
+QString userModelsDir();                 // <AppLocalData>/Models
+QStringList packDirs(const QString& id); // existing pack folders
+QString packDir(const QString& id);      // where a pack is (or will be) installed in the user folder
+bool packInstalled(const QString& id);   // every file present (sizes match)
+QString modelFile(const Model& m, const QString& key); // absolute path of spec["files"][key]
+bool modelInstalled(const Model& m);
+const Model* bestModel(const QString& task, int maxTier = 3); // installed, highest quality
+
+// The worker program and the engine folders (each holds onnxruntime + its helpers).
+QString workerPath();
+QStringList engineDirs(); // folders that may contain dml/, cuda/, cpu/
+bool engineInstalled(const QString& engine); // "dml", "cuda", "cpu"
+bool runtimeInstalled(); // worker + at least one engine
+bool aiAvailable();      // runtime + at least one installed model
+
+// hardware_profile.json (written by setup's system check or "Re-detect Hardware").
+QString hardwareProfilePath();
+QJsonObject hardwareProfile();
+bool writeHardwareProfile(const QJsonObject& o);
+int recommendedTier(int dedicatedVramMB, int ramMB, bool hasDirectX12); // -1 = No Offline AI
+
+// Verifies a downloaded/imported file. Returns an empty string when it matches.
+QString checkFile(const QString& path, const PackFile& f);
+QString sha256Of(const QString& path);
+
+} // namespace AiCatalog

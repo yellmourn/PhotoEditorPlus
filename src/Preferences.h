@@ -40,6 +40,10 @@ struct Prefs {
     bool useGpu = false;            // old on/off switch (before the GPU batch); no longer used
     int gpuApi = 0;                 // Gpu::Api: 0 Automatic, 1 DirectX 11, 2 DirectX 12, 3 Vulkan, 4 OpenGL, 5 Off
     int gpuDrawingMode = 1;         // 0 basic, 1 normal, 2 advanced
+    int aiEngine = 0;               // Offline AI engine: 0 Automatic, 1 DirectML (any card), 2 CUDA (NVIDIA), 3 Processor only
+    int aiDevice = 0;               // graphics adapter index for the AI engine
+    int aiIdleMinutes = 3;          // the AI helper gives its memory back after this long unused
+    int aiMaxTier = 3;              // highest tier of models to use (a lower one is faster)
     bool gpuAntialiasGuides = true;
     bool multithreadedCompositing = true;
     QStringList scratchDisks;       // folders; empty = system temp folder

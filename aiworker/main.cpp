@@ -1,0 +1,191 @@
+// PhotoEditorPlus.AIWorker: runs the offline AI models in their own process, so a model or graphics
+// driver failure can never take the editor (or the open documents) down with it.
+// Usage: PhotoEditorPlus.AIWorker --connect <socket name> [--engine auto|dml|cuda|cpu] [--device N] [--idle seconds]
+//        PhotoEditorPlus.AIWorker --probe   (prints which engines load, as JSON)
+#include "OrtRuntime.h"
+#include "Tasks.h"
+
+#include "../src/ai/AiCatalog.h"
+#include "../src/ai/AiProtocol.h"
+
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QLocalSocket>
+#include <QPointer>
+#include <QTextStream>
+#include <QTimer>
+
+#include <atomic>
+#include <thread>
+
+namespace {
+
+QStringList engineSearchDirs()
+{
+    return AiCatalog::engineDirs();
+}
+
+class Server : public QObject {
+public:
+    Server(Ai::Runtime* rt, int idleSeconds) : m_rt(rt), m_worker(rt)
+    {
+        m_idle.setSingleShot(true);
+        m_idle.setInterval(idleSeconds * 1000);
+        QObject::connect(&m_idle, &QTimer::timeout, this, [this] {
+            if (!m_busy)
+                m_worker.unloadAll();
+        });
+    }
+
+    bool connectTo(const QString& name)
+    {
+        m_sock.connectToServer(name);
+        if (!m_sock.waitForConnected(10000))
+            return false;
+        QObject::connect(&m_sock, &QLocalSocket::readyRead, this, [this] { onRead(); });
+        QObject::connect(&m_sock, &QLocalSocket::disconnected, qApp, &QCoreApplication::quit);
+        return true;
+    }
+
+    void send(const QJsonObject& o, const QList<QByteArray>& blobs = {})
+    {
+        m_sock.write(AiProtocol::encode(o, blobs));
+        m_sock.flush();
+    }
+
+private:
+    void onRead()
+    {
+        m_reader.feed(m_sock.readAll());
+        AiProtocol::Message msg;
+        while (m_reader.next(msg))
+            handle(msg);
+    }
+
+    void handle(const AiProtocol::Message& msg)
+    {
+        const QString cmd = msg.json.value("cmd").toString();
+        if (cmd == "hello") {
+            QJsonObject o{{"type", "hello"}, {"engine", Ai::engineName(m_rt->engine())}, {"version", m_rt->runtimeVersion()},
+                          {"library", m_rt->libraryPath()}};
+            send(o);
+        } else if (cmd == "cancel") {
+            m_cancel = true;
+            m_worker.cancel();
+        } else if (cmd == "unload") {
+            if (!m_busy)
+                m_worker.unloadAll();
+        } else if (cmd == "quit") {
+            qApp->quit();
+        } else if (cmd == "run") {
+            if (m_busy) {
+                send({{"type", "result"}, {"id", msg.json.value("id")}, {"ok", false}, {"error", "The AI is busy with another job."}});
+                return;
+            }
+            start(msg);
+        }
+    }
+
+    void start(const AiProtocol::Message& msg)
+    {
+        auto job = std::make_shared<Ai::Job>();
+        const QJsonObject j = msg.json;
+        const int id = j.value("id").toInt();
+        job->task = j.value("task").toString();
+        job->modelId = j.value("model").toString();
+        job->params = j.value("params").toObject();
+        const int w = j.value("w").toInt(), h = j.value("h").toInt();
+        if (!msg.blobs.isEmpty())
+            job->image = AiProtocol::blobImage(msg.blobs[0], w, h, j.value("fmt").toString("rgba8"));
+        if (msg.blobs.size() > 1)
+            job->mask = AiProtocol::blobImage(msg.blobs[1], w, h, "gray8");
+        m_busy = true;
+        m_cancel = false;
+        m_idle.stop();
+        job->cancelled = &m_cancel;
+        QPointer<Server> self(this);
+        job->progress = [self, id](double v) {
+            QMetaObject::invokeMethod(qApp, [self, id, v] {
+                if (self)
+                    self->send({{"type", "progress"}, {"id", id}, {"value", v}});
+            });
+        };
+        std::thread([self, job, id, worker = &m_worker] {
+            Ai::Result res = worker->run(*job);
+            QMetaObject::invokeMethod(qApp, [self, id, res] {
+                if (!self)
+                    return;
+                self->m_busy = false;
+                self->m_idle.start();
+                if (!res.error.isEmpty() || res.image.isNull()) {
+                    self->send({{"type", "result"}, {"id", id}, {"ok", false},
+                                {"error", res.error.isEmpty() ? QString("The AI gave no result.") : res.error}});
+                    return;
+                }
+                QString fmt;
+                const QByteArray blob = AiProtocol::imageBlob(res.image, &fmt);
+                QJsonObject o{{"type", "result"}, {"id", id}, {"ok", true}, {"w", res.image.width()}, {"h", res.image.height()},
+                              {"fmt", fmt}, {"info", res.info}};
+                if (!res.rect.isEmpty())
+                    o["rect"] = QJsonArray{res.rect.x(), res.rect.y(), res.rect.width(), res.rect.height()};
+                self->send(o, {blob});
+            });
+        }).detach();
+    }
+
+    Ai::Runtime* m_rt;
+    Ai::Worker m_worker;
+    QLocalSocket m_sock;
+    AiProtocol::Reader m_reader;
+    QTimer m_idle;
+    bool m_busy = false;
+    std::atomic<bool> m_cancel{false};
+};
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    QCoreApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("PhotoEditorPlus");
+    QCoreApplication::setApplicationName("PhotoEditorPlus");
+    const QStringList args = app.arguments();
+    auto arg = [&](const QString& name, const QString& def) {
+        const int i = args.indexOf(name);
+        return i >= 0 && i + 1 < args.size() ? args[i + 1] : def;
+    };
+    QTextStream out(stdout);
+    if (args.contains("--probe")) {
+        // Which engines load on this PC (used by Local Models > Re-detect Hardware).
+        QJsonObject o;
+        for (const QString& e : {QString("cuda"), QString("dml"), QString("cpu")}) {
+            Ai::Runtime rt;
+            QString why;
+            const bool ok = rt.load(Ai::engineFromName(e), engineSearchDirs(), &why);
+            o[e] = ok ? QJsonObject{{"ok", true}, {"version", rt.runtimeVersion()}} : QJsonObject{{"ok", false}, {"why", why}};
+        }
+        out << QJsonDocument(o).toJson(QJsonDocument::Compact) << "\n";
+        return 0;
+    }
+    Ai::Runtime rt;
+    rt.deviceId = arg("--device", "0").toInt();
+    rt.threads = arg("--threads", "0").toInt();
+    QString why;
+    const Ai::Engine wanted = Ai::engineFromName(arg("--engine", "auto"));
+    bool loaded = rt.load(wanted, engineSearchDirs(), &why);
+    if (!loaded && wanted != Ai::Engine::Auto)
+        loaded = rt.load(Ai::Engine::Auto, engineSearchDirs(), &why); // the chosen engine is missing: use what's there
+    Server server(&rt, std::max(30, arg("--idle", "180").toInt()));
+    const QString name = arg("--connect", QString());
+    if (name.isEmpty()) {
+        out << "PhotoEditorPlus.AIWorker: start it from PhotoEditorPlus (needs --connect).\n";
+        return 2;
+    }
+    if (!server.connectTo(name))
+        return 3;
+    if (!loaded) {
+        server.send({{"type", "hello"}, {"error", why}});
+        QTimer::singleShot(500, &app, &QCoreApplication::quit);
+    }
+    return app.exec();
+}

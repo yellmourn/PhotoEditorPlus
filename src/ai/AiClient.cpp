@@ -1,0 +1,266 @@
+#include "AiClient.h"
+
+#include "AiCatalog.h"
+#include "AiProtocol.h"
+#include "CrashLog.h"
+#include "Preferences.h"
+
+#include <QCoreApplication>
+#include <QEventLoop>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QProgressDialog>
+#include <QRandomGenerator>
+#include <QTimer>
+
+AiClient* AiClient::instance()
+{
+    static AiClient* c = new AiClient;
+    return c;
+}
+
+AiClient::AiClient()
+{
+    m_reader = new AiProtocol::Reader;
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &AiClient::stop);
+}
+
+AiClient::~AiClient()
+{
+    delete m_reader;
+}
+
+bool AiClient::available()
+{
+    return AiCatalog::aiAvailable();
+}
+
+bool AiClient::hasTask(const QString& task)
+{
+    return AiCatalog::runtimeInstalled() && AiCatalog::bestModel(task, Preferences::get().aiMaxTier) != nullptr;
+}
+
+bool AiClient::ensureWorker(QString* why)
+{
+    if (m_proc && m_proc->state() != QProcess::NotRunning)
+        return true;
+    const QString exe = AiCatalog::workerPath();
+    if (!QFileInfo::exists(exe)) {
+        *why = "The offline AI add-on isn't installed.";
+        return false;
+    }
+    if (!m_server) {
+        m_server = new QLocalServer(this);
+        connect(m_server, &QLocalServer::newConnection, this, [this] {
+            QLocalSocket* s = m_server->nextPendingConnection();
+            if (!s)
+                return;
+            if (m_sock)
+                m_sock->deleteLater();
+            m_sock = s;
+            connect(s, &QLocalSocket::readyRead, this, &AiClient::onData);
+            s->write(AiProtocol::encode({{"cmd", "hello"}}));
+        });
+    }
+    if (!m_server->isListening()) {
+        const QString name = QString("pep-ai-%1-%2").arg(QCoreApplication::applicationPid()).arg(QRandomGenerator::global()->generate(), 0, 16);
+        QLocalServer::removeServer(name);
+        m_server->setSocketOptions(QLocalServer::UserAccessOption);
+        if (!m_server->listen(name)) {
+            *why = "The AI helper's connection couldn't be opened: " + m_server->errorString();
+            return false;
+        }
+    }
+    delete m_proc;
+    m_proc = new QProcess(this);
+    m_proc->setProcessChannelMode(QProcess::ForwardedChannels);
+    connect(m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus st) {
+        const bool unexpected = st == QProcess::CrashExit || !m_pending.empty();
+        if (unexpected) {
+            CrashLog::note(QString("AI helper stopped (exit %1, %2)").arg(code).arg(st == QProcess::CrashExit ? "crash" : "normal"));
+            failAll("The AI helper stopped unexpectedly (it may have run out of graphics memory). Your document is safe; "
+                    "try again, or pick a smaller tier or the Processor engine in Preferences > Local Models.");
+        }
+        m_ready = false;
+        m_engine.clear();
+        if (m_sock) {
+            m_sock->deleteLater();
+            m_sock = nullptr;
+        }
+        emit workerChanged();
+    });
+    static const char* engines[] = {"auto", "dml", "cuda", "cpu"};
+    const Prefs& p = Preferences::get();
+    const QStringList args = {"--connect", m_server->fullServerName(), "--engine", engines[std::clamp(p.aiEngine, 0, 3)],
+                              "--device", QString::number(p.aiDevice), "--idle", QString::number(std::max(1, p.aiIdleMinutes) * 60)};
+    m_ready = false;
+    m_proc->start(exe, args);
+    if (!m_proc->waitForStarted(10000)) {
+        *why = "The AI helper didn't start: " + m_proc->errorString();
+        return false;
+    }
+    CrashLog::note("AI helper started");
+    emit workerChanged();
+    return true;
+}
+
+int AiClient::run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, Callback done,
+                  const QString& modelId)
+{
+    const int id = m_nextId++;
+    QString model = modelId;
+    if (model.isEmpty()) {
+        if (const AiCatalog::Model* m = AiCatalog::bestModel(task, Preferences::get().aiMaxTier))
+            model = m->id;
+    }
+    auto fail = [done](const QString& why) {
+        QTimer::singleShot(0, qApp, [done, why] {
+            AiResult r;
+            r.error = why;
+            done(r);
+        });
+    };
+    if (model.isEmpty()) {
+        fail("No AI model for this is installed (see Preferences > Local Models).");
+        return id;
+    }
+    QString why;
+    if (!ensureWorker(&why)) {
+        fail(why);
+        return id;
+    }
+    QString fmt;
+    QList<QByteArray> blobs{AiProtocol::imageBlob(image, &fmt)};
+    if (!mask.isNull())
+        blobs << AiProtocol::imageBlob(mask.convertToFormat(QImage::Format_Grayscale8).scaled(image.size()), &why);
+    const QJsonObject msg{{"cmd", "run"}, {"id", id}, {"task", task}, {"model", model}, {"params", params},
+                          {"w", image.width()}, {"h", image.height()}, {"fmt", fmt}};
+    Pending p;
+    p.done = std::move(done);
+    p.message = AiProtocol::encode(msg, blobs);
+    if (m_ready && m_sock) {
+        m_sock->write(p.message);
+        p.message.clear();
+    } else {
+        m_queue << id;
+    }
+    m_pending.emplace(id, std::move(p));
+    CrashLog::note(QString("AI job %1 (%2)").arg(task, model));
+    return id;
+}
+
+void AiClient::cancel(int id)
+{
+    if (m_sock && m_pending.count(id))
+        m_sock->write(AiProtocol::encode({{"cmd", "cancel"}, {"id", id}}));
+}
+
+void AiClient::stop()
+{
+    if (!m_proc)
+        return;
+    if (m_sock && m_sock->state() == QLocalSocket::ConnectedState) {
+        m_sock->write(AiProtocol::encode({{"cmd", "quit"}}));
+        m_sock->flush();
+    }
+    if (!m_proc->waitForFinished(1500))
+        m_proc->kill();
+    failAll("Cancelled.");
+}
+
+void AiClient::failAll(const QString& why)
+{
+    auto pending = std::move(m_pending);
+    m_pending.clear();
+    m_queue.clear();
+    for (auto& [id, p] : pending) {
+        AiResult r;
+        r.error = why;
+        if (p.done)
+            p.done(r);
+    }
+}
+
+void AiClient::onData()
+{
+    if (!m_sock)
+        return;
+    m_reader->feed(m_sock->readAll());
+    AiProtocol::Message msg;
+    while (m_reader->next(msg)) {
+        const QString type = msg.json.value("type").toString();
+        if (type == "hello") {
+            if (msg.json.contains("error")) {
+                failAll(msg.json.value("error").toString());
+                continue;
+            }
+            m_engine = msg.json.value("engine").toString();
+            m_ready = true;
+            for (int id : std::as_const(m_queue)) {
+                auto it = m_pending.find(id);
+                if (it != m_pending.end()) {
+                    m_sock->write(it->second.message);
+                    it->second.message.clear();
+                }
+            }
+            m_queue.clear();
+            emit workerChanged();
+        } else if (type == "progress") {
+            emit progress(msg.json.value("id").toInt(), msg.json.value("value").toDouble());
+        } else if (type == "result") {
+            const int id = msg.json.value("id").toInt();
+            auto it = m_pending.find(id);
+            if (it == m_pending.end())
+                continue;
+            Callback done = std::move(it->second.done);
+            m_pending.erase(it);
+            AiResult r;
+            r.ok = msg.json.value("ok").toBool();
+            r.error = msg.json.value("error").toString();
+            r.info = msg.json.value("info").toObject();
+            if (r.ok && !msg.blobs.isEmpty())
+                r.image = AiProtocol::blobImage(msg.blobs[0], msg.json.value("w").toInt(), msg.json.value("h").toInt(),
+                                                msg.json.value("fmt").toString());
+            const QJsonArray ra = msg.json.value("rect").toArray();
+            if (ra.size() == 4)
+                r.rect = QRect(ra[0].toInt(), ra[1].toInt(), ra[2].toInt(), ra[3].toInt());
+            if (r.ok && r.image.isNull()) {
+                r.ok = false;
+                r.error = "The AI result couldn't be read.";
+            }
+            if (done)
+                done(r);
+        }
+    }
+}
+
+AiResult AiClient::runWithProgress(QWidget* parent, const QString& title, const QString& task, const QImage& image,
+                                   const QImage& mask, const QJsonObject& params, const QString& modelId)
+{
+    AiClient* c = instance();
+    AiResult result;
+    bool finished = false;
+    QEventLoop loop;
+    const int id = c->run(task, image, mask, params, [&](const AiResult& r) {
+        result = r;
+        finished = true;
+        loop.quit();
+    }, modelId);
+    QProgressDialog dlg(title + "…", "Cancel", 0, 1000, parent);
+    dlg.setWindowTitle(title);
+    dlg.setWindowModality(Qt::WindowModal);
+    dlg.setMinimumDuration(400);
+    dlg.setAutoClose(false);
+    dlg.setAutoReset(false);
+    QObject::connect(c, &AiClient::progress, &dlg, [&dlg, id](int jid, double v) {
+        if (jid == id)
+            dlg.setValue(int(v * 1000));
+    });
+    QObject::connect(&dlg, &QProgressDialog::canceled, c, [c, id] { c->cancel(id); });
+    dlg.setValue(0);
+    if (!finished)
+        loop.exec();
+    return result;
+}
