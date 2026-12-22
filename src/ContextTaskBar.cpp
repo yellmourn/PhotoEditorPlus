@@ -1,5 +1,8 @@
 #include "ContextTaskBar.h"
 
+#include "ai/AiCatalog.h"
+#include "ai/AiClient.h"
+
 #include "CanvasView.h"
 #include "Document.h"
 #include "Layer.h"
@@ -150,10 +153,16 @@ void ContextTaskBar::rebuild(int mode)
         button("Invert", "select/invert", "Select everything that isn't selected (Shift+Ctrl+I)");
         button("Create mask", "layer/mask", "Hide everything outside the selection with a layer mask");
         button("Fill selection", "edit/fill", "Fill the selection (Shift+F5)");
+        if (AiClient::hasTask(AiCatalog::kGenerate))
+            button("Generative Fill", "ai/generate", "Fill the selection from a prompt with offline AI (new layer)");
+        if (AiClient::hasTask(AiCatalog::kInpaint))
+            button("Remove", "ai/remove", "Remove what's selected with offline AI (new layer)");
         button("Content-Aware Fill", "edit/cafill", "Fill the selection with matching surroundings");
         button("Transform", "edit/transform", "Free Transform the selected pixels (Ctrl+T)");
         button("Deselect", "select/none", "Deselect (Ctrl+D)");
     } else {
+        if (AiClient::hasTask(AiCatalog::kSubject))
+            button("Select subject", "ai/subject", "Select the main subject with offline AI");
         button("Select all", "select/all", "Select the whole canvas (Ctrl+A)");
         button("Color range", "select/colorrange", "Select by colour (Select > Color Range)");
         button("Transform", "edit/transform", "Free Transform the layer (Ctrl+T)");

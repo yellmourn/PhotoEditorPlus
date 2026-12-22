@@ -511,6 +511,7 @@ QWidget* SetupWindow::pageAi()
     auto* none = new Card("No AI tools (Core-Only)", "Just the editor: no AI helper, no AI engine and no models. You can add AI later "
                                                      "by running setup again.");
     none->setChecked(true);
+    none->setFixedHeight(58);
     m_aiGroup->addButton(none, 0);
     v->addWidget(none);
     m_aiCards << none;
@@ -518,7 +519,7 @@ QWidget* SetupWindow::pageAi()
     for (int i = 0; i < tiers.size(); ++i) {
         auto* c = new Card(QString("Tier %1 · %2").arg(i).arg(tiers[i].name),
                            tiers[i].tools + "\nNeeds: " + tiers[i].needs + QString(" · download %1").arg(mb(tiers[i].downloadMB)));
-        c->setMinimumHeight(84);
+        c->setFixedHeight(72);
         m_aiGroup->addButton(c, i + 1);
         v->addWidget(c);
         m_aiCards << c;
@@ -531,6 +532,7 @@ QWidget* SetupWindow::pageAi()
     m_aiCuda->setVisible(false);
     v->addWidget(m_aiCuda);
     m_aiShowAll = new QCheckBox("Show tiers this PC isn't strong enough for");
+    v->addSpacing(4);
     v->addWidget(m_aiShowAll);
     m_aiNote = label("", 12, false, kDim);
     m_aiNote->setWordWrap(true);

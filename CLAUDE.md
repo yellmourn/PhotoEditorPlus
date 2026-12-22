@@ -193,5 +193,17 @@
   QSettings group shortcuts-style<N>, "Keys/..." extras (swap/default colours, command search, screen mode), findCommand(id)
   (use it, not menu walking: menus move). Non-Standard styles use direct tool keys (each key cycles its tools).
   `PEP_DUMP_MENUS=<file>` on the app writes every menu command id and its standard keys.
+- Offline AI batch: separate helper `aiworker/` (target PEPAIWorker = PhotoEditorPlus.AIWorker.exe, loads ONNX Runtime 1.24
+  at run time from `<dir>/{cuda,dml,cpu}` engine folders: PEP_AI_ENGINES, AppLocalData/AI, appdir/ai; `--probe`), talks to the
+  editor over QLocalSocket (`ai/AiProtocol`, `ai/AiClient` singleton, `runWithProgress`). Tasks in aiworker/Tasks.cpp (subject,
+  object = SAM 2.1, inpaint = LaMa, upscale = Real-ESRGAN tiles, depth = Depth Anything V2) and Diffusion.cpp (generate =
+  SD 1.5 / SD 2 inpainting fp16, DDIM, CLIP BPE in Tokenizer.cpp). Catalog resources/ai/models.json (made by
+  tools/ai/make_catalog.py, pinned HF commits + sha256; packs t0..t3 + "cuda" engine pack with archive `keep` lists).
+  `ai/AiPacks` = download/verify/import/remove (used by setup and `dialogs/LocalModelsPage`, Preferences > Local Models).
+  Editor side: `ai/AiEdit` (subject/object masks, removeArea with ContentAware fallback), `tools/AiTools` (Object Selection,
+  Remove Tool), MainWindowAi.cpp (Upscale, Generative Fill/Expand, `ensureDepthMap` for Relight "depth" -> `Filters::setDepthMap`).
+  Setup: aiTier 0 = Core-Only (skips `isAiFile`: worker + ai/), tiers from `Setup::aiTiers()` (catalog), downloads after install,
+  writes hardware_profile.json (`Setup::hardwareProfile`); SystemCheck.cpp is also compiled into pepcore. Checks: layerops (catalog +
+  file:// pack installs; PEP_AI_TEST=1 with tests/ai/make_test_models.py), `aitool --selftest` (CI, PEP_AI_ENGINE=cpu|dml).
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

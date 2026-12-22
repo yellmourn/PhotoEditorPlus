@@ -104,6 +104,10 @@ LocalModelsPage::LocalModelsPage(Prefs* prefs, QWidget* parent) : QWidget(parent
     m_packs->setHeaderLabels({"Pack", "Size", "Licence", "Status"});
     m_packs->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_packs->setMinimumHeight(150);
+    // Tick boxes that show up on the dark themes.
+    m_packs->setStyleSheet("QTreeWidget::indicator { width: 13px; height: 13px; border: 1px solid #9a9a9a; border-radius: 3px; "
+                           "background: transparent; } QTreeWidget::indicator:checked { background: #3d8bfd; border-color: #3d8bfd; }");
+    m_packs->setToolTip("Tick packs, then press Download Ticked or Remove Ticked");
     pv->addWidget(m_packs, 1);
     auto* buttons = new QHBoxLayout;
     m_download = new QPushButton("Download Ticked", pk);
@@ -208,9 +212,10 @@ void LocalModelsPage::refreshStatus()
         for (auto it = e.begin(); it != e.end(); ++it)
             if (it.value().toObject().value("ok").toBool())
                 engines << it.key().toUpper();
-        m_hardware->setText(QString("Graphics: %1 (%2 of its own memory)\nMemory: %3\nProcessor: %4\nRecommended: %5%6\nChecked: %7")
+        const qint64 vram = qint64(hp.value("vramMB").toDouble());
+        m_hardware->setText(QString("Graphics: %1 (%2)\nMemory: %3\nProcessor: %4\nRecommended: %5%6\nChecked: %7")
                                 .arg(hp.value("gpu").toString("unknown"),
-                                     sizeText(qint64(hp.value("vramMB").toDouble()) * 1024 * 1024),
+                                     vram > 0 ? sizeText(vram * 1024 * 1024) + " of its own memory" : QString("shares main memory"),
                                      sizeText(qint64(hp.value("ramMB").toDouble()) * 1024 * 1024), hp.value("cpu").toString(),
                                      rec < 0 ? QString("no AI tier (not enough memory)") : tierNames.value(rec),
                                      engines.isEmpty() ? QString() : QString("\nEngines that load: %1").arg(engines.join(", ")),

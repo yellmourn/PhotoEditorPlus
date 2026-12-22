@@ -1,5 +1,6 @@
 // Workspaces (Essentials and friends), the panel columns (PanelArea), the Adjustments panel,
 // command search (Ctrl+F) and screen modes.
+#include "ai/AiEdit.h"
 #include "MainWindow.h"
 
 #include "Adjustments.h"
@@ -767,6 +768,9 @@ void MainWindow::attachTaskBar(CanvasView* view)
         else if (cmd == "layer/mask") addLayerMask(d->hasSelection() ? 2 : 0);
         else if (cmd == "edit/fill") editFill();
         else if (cmd == "edit/cafill") contentAwareFillDialog();
+        else if (cmd == "ai/generate") aiGenerate(false);
+        else if (cmd == "ai/remove") aiRemoveSelection();
+        else if (cmd == "ai/subject") AiEdit::selectSubject(d, this);
         else if (cmd == "edit/transform") startTransform(0, false);
         else if (cmd.startsWith("panel/")) showPanelByName(cmd.mid(6));
         else if (cmd.startsWith("mask/")) maskCommand(view, cmd.mid(5));
