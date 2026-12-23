@@ -166,9 +166,13 @@ struct ToolVariant {
 struct ToolGroup {
     std::vector<ToolVariant> items;
     bool separatorBefore;
+    bool extra = false; // the tools put away under the ⋯ button (last group, when there are any)
 };
 
-inline const std::vector<ToolGroup>& toolGroups()
+// The tool bar as it is now: the standard one, or the person's own (Edit > Customize Toolbar, ToolLayout.h).
+const std::vector<ToolGroup>& toolGroups();
+
+inline const std::vector<ToolGroup>& defaultToolGroups()
 {
     static const std::vector<ToolGroup> groups = {
         {{{"Move Tool", ":/icons/move.svg", "V", ToolId::Move, 0, true},

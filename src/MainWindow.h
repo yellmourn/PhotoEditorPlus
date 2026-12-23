@@ -44,6 +44,8 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
 
     void openFiles(const QStringList& paths);
+    // A droplet: runs its job on the files dropped on it. False when windows were left open to look at.
+    bool runDroplet(const QString& jobFile, const QStringList& paths);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -183,7 +185,7 @@ private:
     void guidesFromShape();
     // MainWindowScript.cpp
     void createDroplet();
-    bool runJsx(const QString& path);
+    QString runJsx(const QString& path); // "" = fine
     void customizeToolbar();
     // MainWindowTypeExtras.cpp
     void typeToOutlines(int kind);       // 0 Work Path, 1 shape layer, 2 frame
@@ -214,6 +216,8 @@ private:
     HomePage* m_home = nullptr;
     QList<QPointer<QWidget>> m_hiddenForHome;
     bool m_homeHiding = false;
+    int m_unattended = 0;     // > 0 while a batch or script works: problems are collected instead of shown
+    QString m_openProblem;    // why the last file couldn't be opened
     int m_quietOpen = 0; // > 0 while batch tools open files (no Camera Raw window for RAW files)
     ToolBox* m_toolBox = nullptr;
     OptionsBar* m_optionsBar = nullptr;
@@ -353,6 +357,12 @@ private:
     void createActionsDock(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock);
     void installActionRecorder();
     void playAction(int set, int action, int fromStep);
+    // Plays without asking; returns what went wrong ("" = fine, kStopped = stopped by the person).
+    static constexpr const char* kStopped = "stopped";
+    QString playSteps(const struct ActionSet& set, int action, int fromStep, int depth = 0);
+    QString playStep(const struct ActionStep& step, const struct ActionSet* set, int depth = 0);
+    // Runs a job on files; returns the problems.
+    QStringList runBatch(const struct BatchJob& job, const QStringList& files);
     void applyAdjustmentStep(int kind, const QJsonObject& params, bool dialog);
     void batchDialog();
     void createExportMenu(QMenu* file);

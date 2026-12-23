@@ -176,6 +176,7 @@ MainWindow::MainWindow(QWidget* parent)
     m_optionsBar = new OptionsBar(&m_settings, this);
     addToolBar(Qt::TopToolBarArea, m_optionsBar);
 
+    connect(m_toolBox, &ToolBox::customizeRequested, this, &MainWindow::customizeToolbar);
     connect(m_toolBox, &ToolBox::toolChanged, this, &MainWindow::onToolChanged);
     connect(m_toolBox, &ToolBox::variantChosen, this, [this](ToolId id, int variant) {
         if (id == ToolId::RectMarquee)
@@ -615,7 +616,7 @@ void MainWindow::createMenus()
     scripts->addSeparator();
     docAction(scripts->addAction("Export Layers to Files…", this, [this] { exportToFiles(2); }));
     scripts->addSeparator();
-    scripts->addAction("Browse… (run a script file)", this, [this] { runScriptFile(QString()); });
+    scripts->addAction("Browse… (run a script file)", this, [this] { runScriptFile(QString()); })->setProperty("pepSelfRecord", true);
     m_scriptsMenu = scripts;
     file->addSeparator();
     createPrintMenu(file);
@@ -715,6 +716,7 @@ void MainWindow::createMenus()
     edit->addSeparator();
     createColorEditActions(edit);
     edit->addSeparator();
+    edit->addAction("Customize Toolbar…", this, [this] { customizeToolbar(); });
     edit->addAction("Keyboard Shortcuts…", QKeySequence("Alt+Shift+Ctrl+K"), this, [this] {
         ShortcutsDialog dlg(this);
         if (dlg.exec() == QDialog::Accepted && dlg.toolsChanged())
@@ -1322,8 +1324,10 @@ bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
     QString error;
     Document* doc = Document::load(path, &error, this);
     QApplication::restoreOverrideCursor();
+    m_openProblem = error;
     if (!doc) {
-        QMessageBox::warning(this, "Open",
+        if (m_unattended == 0)
+            QMessageBox::warning(this, "Open",
             QString("Could not open \"%1\".\n\n%2").arg(QFileInfo(path).fileName(), error));
         return false;
     }
@@ -1381,7 +1385,7 @@ bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
             return true;
         }
     }
-    if (!doc->loadWarnings().isEmpty())
+    if (!doc->loadWarnings().isEmpty() && m_unattended == 0)
         QMessageBox::information(this, "Open", QString("\"%1\" opened with some notes:\n\n• %2")
                                      .arg(doc->displayName(), doc->loadWarnings().join("\n• ")));
     if (m_quietOpen == 0 && !ActionManager::get().playing())

@@ -1276,6 +1276,16 @@ void Document::jumpToHistory(int index)
     emit historyChanged();
 }
 
+void Document::joinHistorySince(int index, const QString& name)
+{
+    if (index < 0 || m_historyIndex <= index)
+        return;
+    const HistoryEntry now = currentState();
+    jumpToHistory(index);
+    restoreState(now);
+    pushHistory(name);
+}
+
 Document* Document::fromState(const HistoryEntry& e, const QString& name, QObject* parent, bool render)
 {
     auto* d = new Document(e.size, parent);

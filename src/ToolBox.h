@@ -48,6 +48,7 @@ public:
     void selectEntry(int group, int index);  // picks a specific tool of a group
     const ToolVariant& currentEntry() const;
     void rebuildShortcuts();                 // after the tool letters change
+    void reloadGroups();                     // after Edit > Customize Toolbar
     ColorSwatches* swatches() const { return m_swatches; }
 
 signals:
@@ -55,6 +56,7 @@ signals:
     void variantChosen(ToolId id, int variant); // e.g. elliptical marquee
     void quickMaskRequested();
     void screenModeRequested();
+    void customizeRequested();
 
 public:
     void setQuickMaskChecked(bool on) { if (m_quickMask) m_quickMask->setChecked(on); }
@@ -63,6 +65,7 @@ private:
     void showFlyout(int group);
     void cycle(const QString& key);
     void updateSlot(int group);
+    void buildSlots();
 
     std::vector<ToolSlotButton*> m_slots;
     std::vector<int> m_chosen; // chosen index per group
