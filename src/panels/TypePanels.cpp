@@ -266,6 +266,29 @@ CharacterPanel::CharacterPanel(QWidget* parent) : QWidget(parent)
     }
     grid->addWidget(label("Anti-aliasing", "How smooth the letter edges are", this), 9, 0, 1, 2);
     grid->addWidget(m_aa, 9, 2, 1, 2);
+    // Asian type.
+    m_tsume = new QComboBox(this);
+    for (int i = 0; i <= 10; ++i)
+        m_tsume->addItem(QString("%1%").arg(i * 10), i * 10);
+    m_tsume->setToolTip("Tsume: takes out the empty space around Chinese, Japanese and Korean characters");
+    connect(m_tsume, &QComboBox::activated, this, [this](int i) { emit charEdited(int(CharField::Tsume), i * 10); });
+    auto wide = [this](const QString& text, const QString& tip, CharField field) {
+        QToolButton* b = flatButton(this);
+        b->setText(text);
+        b->setToolTip(tip);
+        b->setFixedSize(34, 24);
+        connect(b, &QToolButton::toggled, this, [this, field](bool on) { emit charEdited(int(field), on); });
+        return b;
+    };
+    m_tcy = wide("12", "Tate-Chu-Yoko: selected characters stand side by side in one cell of vertical text", CharField::TateChuYoko);
+    m_rotate = wide("A\u21bb", "Vertical Latin: Roman letters lie on their side in vertical text", CharField::RotateRoman);
+    auto* asian = new QHBoxLayout;
+    asian->setSpacing(4);
+    asian->addWidget(m_tsume, 1);
+    asian->addWidget(m_tcy);
+    asian->addWidget(m_rotate);
+    grid->addWidget(label("Asian type", "For Chinese, Japanese and Korean text", this), 10, 0, 1, 2);
+    grid->addLayout(asian, 10, 2, 1, 2);
     grid->setColumnStretch(1, 1);
     grid->setColumnStretch(3, 1);
 
@@ -375,6 +398,12 @@ void CharacterPanel::setState(const CharStyle& s, int antiAlias)
         m_ss->setCurrentIndex(std::clamp(s.stylisticSet, 0, 20));
     }
     m_axesBtn->setText(s.axes.isEmpty() ? QString("Variable Font…") : QString("Variable Font ✓"));
+    {
+        QSignalBlocker b1(m_tsume), b2(m_tcy), b3(m_rotate);
+        m_tsume->setCurrentIndex(std::clamp(int(std::lround(s.tsume / 10.0)), 0, 10));
+        m_tcy->setChecked(s.tcy);
+        m_rotate->setChecked(s.rotateRoman);
+    }
     QSignalBlocker b(m_aa);
     m_aa->setCurrentIndex(std::clamp(antiAlias, 0, 4));
 }
@@ -495,6 +524,14 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     grid->addWidget(m_hyphenate, 4, 0, 1, 2);
     grid->addWidget(m_list, 4, 2, 1, 2);
     grid->addWidget(m_direction, 5, 0, 1, 4);
+    m_kinsoku = new QComboBox(this);
+    m_kinsoku->addItems({"Line breaks: None", "Line breaks: Loose", "Line breaks: Strict"});
+    m_kinsoku->setToolTip("Kinsoku: which Asian punctuation may not start or end a line");
+    m_mojikumi = new QComboBox(this);
+    m_mojikumi->addItems({"Punctuation: Full Width", "Punctuation: Half Width"});
+    m_mojikumi->setToolTip("Mojikumi: how much room Asian punctuation takes");
+    grid->addWidget(m_kinsoku, 6, 0, 1, 2);
+    grid->addWidget(m_mojikumi, 6, 2, 1, 2);
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(8, 8, 8, 8);
     lay->addLayout(grid);
@@ -502,7 +539,7 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     for (int i = 0; i < grid->count(); ++i) {
         int row, col, rs, cs;
         grid->getItemPosition(i, &row, &col, &rs, &cs);
-        if (QWidget* w = grid->itemAt(i)->widget(); w && ((row >= 1 && row <= 3) || row == 5))
+        if (QWidget* w = grid->itemAt(i)->widget(); w && ((row >= 1 && row <= 3) || row >= 5))
             m_more.push_back(w);
     }
     const std::pair<QDoubleSpinBox*, ParaField> fields[] = {{m_left, ParaField::IndentLeft},
@@ -517,6 +554,8 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     connect(m_hyphenate, &QCheckBox::toggled, this, [this](bool on) { emit paraEdited(int(ParaField::Hyphenate), on); });
     connect(m_list, &QComboBox::currentIndexChanged, this, [this](int i) { emit paraEdited(int(ParaField::List), i); });
     connect(m_direction, &QComboBox::currentIndexChanged, this, [this](int i) { emit paraEdited(int(ParaField::Direction), i); });
+    connect(m_kinsoku, &QComboBox::activated, this, [this](int i) { emit paraEdited(int(ParaField::Kinsoku), i); });
+    connect(m_mojikumi, &QComboBox::activated, this, [this](int i) { emit paraEdited(int(ParaField::Mojikumi), i); });
     setState(ParaStyle());
 }
 
@@ -544,4 +583,6 @@ void ParagraphPanel::setState(const ParaStyle& s)
     m_list->setCurrentIndex(std::clamp(s.list, 0, 2));
     QSignalBlocker db(m_direction);
     m_direction->setCurrentIndex(std::clamp(s.direction, 0, 2));
+    m_kinsoku->setCurrentIndex(std::clamp(s.kinsoku, 0, 2));
+    m_mojikumi->setCurrentIndex(std::clamp(s.mojikumi, 0, m_mojikumi->count() - 1));
 }

@@ -1,0 +1,28 @@
+<RCC>
+    <qresource prefix="/spell">
+        <file alias="en-us.aff">spell/en-us.aff</file>
+        <file alias="en-us.dic">spell/en-us.dic</file>
+        <file alias="en-us.hyp">spell/en-us.hyp</file>
+        <file alias="en-gb.aff">spell/en-gb.aff</file>
+        <file alias="en-gb.dic">spell/en-gb.dic</file>
+        <file alias="en-gb.hyp">spell/en-gb.hyp</file>
+        <file alias="es.aff">spell/es.aff</file>
+        <file alias="es.dic">spell/es.dic</file>
+        <file alias="es.hyp">spell/es.hyp</file>
+        <file alias="fr.aff">spell/fr.aff</file>
+        <file alias="fr.dic">spell/fr.dic</file>
+        <file alias="fr.hyp">spell/fr.hyp</file>
+        <file alias="de.aff">spell/de.aff</file>
+        <file alias="de.dic">spell/de.dic</file>
+        <file alias="de.hyp">spell/de.hyp</file>
+        <file alias="it.aff">spell/it.aff</file>
+        <file alias="it.dic">spell/it.dic</file>
+        <file alias="it.hyp">spell/it.hyp</file>
+        <file alias="pt.aff">spell/pt.aff</file>
+        <file alias="pt.dic">spell/pt.dic</file>
+        <file alias="pt.hyp">spell/pt.hyp</file>
+        <file alias="nl.aff">spell/nl.aff</file>
+        <file alias="nl.dic">spell/nl.dic</file>
+        <file alias="nl.hyp">spell/nl.hyp</file>
+    </qresource>
+</RCC>

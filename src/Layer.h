@@ -140,7 +140,7 @@ public:
     quint64 cloneOf = 0;
     QPoint cloneDelta;          // offset from the source layer
     QPoint cloneSeen;           // source offset at the last sync (tells a moved clone from a moved source)
-    int frameShape = 0;         // Frame tool: 0 not a frame, 1 rectangle, 2 ellipse
+    int frameShape = 0;         // Frame tool: 0 not a frame, 1 rectangle, 2 ellipse, 3 the vector mask's path
     QRect frameRect;            // the frame's area (document coordinates)
     LayerMask mask;
     // Locks (Layers panel): bits of LockFlag.

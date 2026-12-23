@@ -109,6 +109,13 @@ PresetGridPanel::PresetGridPanel(const QString& newTip, const QString& emptyText
     lay->addLayout(foot);
 }
 
+void PresetGridPanel::fillPanelMenu(QMenu* menu)
+{
+    menu->addAction("New…", this, &PresetGridPanel::newRequested);
+    if (menuExtras)
+        menuExtras(menu);
+}
+
 void PresetGridPanel::reload()
 {
     const int keep = m_list->currentRow();

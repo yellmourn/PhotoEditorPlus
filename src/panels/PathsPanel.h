@@ -6,7 +6,10 @@
 class Document;
 class QListWidget;
 class QToolButton;
+class QMenu;
+class CanvasView;
 struct ToolSettings;
+enum class ToolId;
 
 // Window > Paths: the document's saved paths and the Work Path.
 class PathsPanel : public QWidget
@@ -23,6 +26,11 @@ public:
     void makeWorkPath();
     void newPath();
     void deletePath();
+    // Strokes the selected path with a painting tool.
+    static bool strokePathWith(CanvasView* view, const ToolSettings& settings, ToolId tool, bool simulatePressure);
+
+public slots:
+    void fillPanelMenu(QMenu* menu);
 
 private:
     void rebuild();

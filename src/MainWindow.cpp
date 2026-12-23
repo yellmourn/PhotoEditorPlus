@@ -693,8 +693,12 @@ void MainWindow::createMenus()
     }));
     docAction(edit->addAction("Stro&ke…", this, &MainWindow::editStroke));
     edit->addSeparator();
+    docAction(edit->addAction("Check Spelling…", this, &MainWindow::checkSpelling));
+    docAction(edit->addAction("Find and Replace Text…", this, &MainWindow::findReplaceText));
+    edit->addSeparator();
     docAction(edit->addAction("Define Brush Preset…", this, &MainWindow::defineBrush));
     docAction(edit->addAction("Define Pattern…", this, &MainWindow::definePattern));
+    docAction(edit->addAction("Define Custom Shape…", this, &MainWindow::defineCustomShape));
     edit->addSeparator();
     createColorEditActions(edit);
     edit->addSeparator();

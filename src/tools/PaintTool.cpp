@@ -605,6 +605,45 @@ void PaintTool::release(const ToolEvent& e)
     endStroke();
 }
 
+void PaintTool::strokeLines(const std::vector<QPolygonF>& lines, bool simulatePressure, const QString& name)
+{
+    m_strokeName = name;
+    auto pressureAt = [&](double t) { return simulatePressure ? std::pow(std::sin(kPi * std::clamp(t, 0.0, 1.0)), 0.8) : 1.0; };
+    for (const QPolygonF& line : lines) {
+        if (line.isEmpty())
+            continue;
+        if (!m_painting) {
+            ToolEvent e;
+            e.pos = line.first();
+            e.button = Qt::LeftButton;
+            e.pressure = pressureAt(0);
+            beginStroke(e);
+            if (!m_painting)
+                break; // nothing to paint on (a message was shown)
+        } else {
+            // Jump to the next line without painting in between.
+            m_last = m_smoothPos = line.first();
+            m_carry = 0;
+            m_haveInitialAngle = false;
+            m_smudgeBuf.clear();
+            m_lastPressure = pressureAt(0);
+            dab(m_last, m_lastPressure);
+        }
+        double total = 0, done = 0;
+        for (int i = 1; i < line.size(); ++i)
+            total += QLineF(line[i - 1], line[i]).length();
+        for (int i = 1; i < line.size(); ++i) {
+            done += QLineF(line[i - 1], line[i]).length();
+            strokeTo(line[i], pressureAt(total > 0 ? done / total : 0));
+        }
+        if (!smudgeLike())
+            composite(m_dirty);
+    }
+    if (m_painting)
+        endStroke();
+    m_strokeName.clear();
+}
+
 void PaintTool::strokeTo(const QPointF& p, qreal pressure)
 {
     const QLineF line(m_last, p);
@@ -1444,22 +1483,22 @@ void PaintTool::endStroke()
         if (m_alphaTarget >= 0) {
             m_alphaTarget = -1;
             if (!m_strokeBounds.isEmpty())
-                d->commit(historyName(m_kind));
+                d->commit((m_strokeName.isEmpty() ? historyName(m_kind) : m_strokeName));
             d->notifyChannelsChanged();
             return;
         }
         if (target) {
             if (!m_strokeBounds.isEmpty())
-                d->commit(historyName(m_kind));
+                d->commit((m_strokeName.isEmpty() ? historyName(m_kind) : m_strokeName));
             return;
         }
         if (!m_strokeBounds.isEmpty())
-            d->setSelection(d->selection(), "Quick Mask " + historyName(m_kind));
+            d->setSelection(d->selection(), "Quick Mask " + (m_strokeName.isEmpty() ? historyName(m_kind) : m_strokeName));
         return;
     }
     m_layer = nullptr;
     if (!m_strokeBounds.isEmpty())
-        d->commitRegion(historyName(m_kind), m_strokeBounds.adjusted(-2, -2, 2, 2), true);
+        d->commitRegion((m_strokeName.isEmpty() ? historyName(m_kind) : m_strokeName), m_strokeBounds.adjusted(-2, -2, 2, 2), true);
 }
 
 void PaintTool::deactivate()

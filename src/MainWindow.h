@@ -9,6 +9,7 @@
 
 #include <functional>
 
+class TextSearch;
 class QAction;
 class QDockWidget;
 class QLabel;
@@ -172,6 +173,18 @@ private:
     void toggleTypeOrientation();
     void setTypeOrientation(bool vertical);
     void convertTypeKind();
+    // MainWindowTypeExtras.cpp
+    void typeToOutlines(int kind);       // 0 Work Path, 1 shape layer, 2 frame
+    TextSearch textSearch();
+    void findReplaceText();
+    void checkSpelling();
+    void matchFont();
+    void setTextLanguage(const QString& code);
+    void fillLanguageMenu(QMenu* menu);
+    void defineCustomShape();
+    void refreshShapeLists();
+    QPointer<class FindReplaceDialog> m_findText;
+    QPointer<class SpellDialog> m_spelling;
     void warpText();
     void updateDynamicText(); // Type > Insert Dynamic Text > Update All
     void rasterizeType();

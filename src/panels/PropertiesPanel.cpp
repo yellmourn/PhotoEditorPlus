@@ -281,7 +281,8 @@ void PropertiesPanel::rebuild()
             buildAlign();
             const QString smart = "Layer|Smart Objects|Convert to Smart Object";
             if (l->text)
-                buildQuickActions({{"Warp Text", "Type|Warp Text…"}, {"Free Transform", "Edit|Free Transform"},
+                buildQuickActions({{"Convert to Shape", "Type|Convert to Shape"}, {"Convert to Frame", "Type|Convert to Frame"},
+                                   {"Warp Text", "Type|Warp Text…"}, {"Free Transform", "Edit|Free Transform"},
                                    {"Rasterize", "Type|Rasterize Type Layer"}, {"To Smart Object", smart}});
             else if (l->shape)
                 buildQuickActions({{"Free Transform", "Edit|Free Transform"}, {"Rasterize", "Layer|Rasterize|Shape"},

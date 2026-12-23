@@ -98,6 +98,8 @@ int runPhotoChecks();                      // PhotoChecks.cpp
 int fileChecks();                          // FileChecks.cpp
 int runRawChecks();                        // RawChecks.cpp
 
+int runTypeChecks();                       // TypeChecks.cpp
+
 int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -108,6 +110,8 @@ int main(int argc, char* argv[])
     CanvasView::viewOptions().smartGuides = false; // exact positions in these checks
     if (qEnvironmentVariableIsSet("PEP_ONLY_PHOTO")) // just the photo and selection checks
         return runPhotoChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes
+        return runTypeChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_FILES")) // just photo information and the newer file kinds
         return fileChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_RAW")) // just the Camera Raw checks
@@ -3880,6 +3884,7 @@ int main(int argc, char* argv[])
     failures += runPhotoChecks();
     failures += runRawChecks();
     failures += fileChecks();
+    failures += runTypeChecks();
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;

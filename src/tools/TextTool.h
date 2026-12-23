@@ -4,6 +4,7 @@
 #include "tools/Tool.h"
 
 #include <QElapsedTimer>
+#include <QCursor>
 #include <QPointF>
 #include <QRectF>
 
@@ -27,7 +28,7 @@ public:
     void release(const ToolEvent& e) override;
     bool key(QKeyEvent* e) override;
     void paintOverlay(QPainter& p) override;
-    QCursor cursor() const override { return Qt::IBeamCursor; }
+    QCursor cursor() const override;
     void deactivate() override { commit(); }
     bool isBusy() const override { return m_drag != Drag::None; }
     bool capturesKeyboard() const override { return m_editing; }
@@ -44,6 +45,10 @@ public:
     void applyPara(ParaField f, const QVariant& v);
     // Whole-text changes while typing (orientation, anti-aliasing, warp).
     const TextData& data() const { return m_data; }
+    quint64 editingLayer() const { return m_layerId; }
+    int cursorPos() const { return std::min(m_cursor, m_anchor); }
+    int anchorPos() const { return std::max(m_cursor, m_anchor); }
+    void selectRange(int from, int to);  // while typing: selects a stretch of the text
     void insertText(const QString& s); // at the cursor (Glyphs panel too)
     void modifyData(const std::function<void(TextData&)>& f);
 
@@ -52,6 +57,7 @@ public:
                             const QString& historyName);
     // The type layer's data with any move by the Move tool applied.
     static TextData currentData(const Layer* layer);
+    static TextData drawnData(const Document* doc, const Layer* layer); // as drawn: {date} and the like filled in
     static void renderInto(Document* doc, Layer* layer, TextData& data);
 
 private:
@@ -65,6 +71,8 @@ private:
     bool isMask() const;
     void beginNew(const QPointF& docPos, const QSizeF& box);
     bool beginOnPath(const QPointF& docPos); // type on a path when clicked on one
+    bool beginInShape(const QPointF& docPos); // type inside a closed path or shape when clicked inside it
+    int pathHit(const QPointF& docPos) const; // 0 nothing, 1 on a path's line, 2 inside a closed path
     void relayout();
     void render();
     void edited();
@@ -80,6 +88,8 @@ private:
     Layer* textLayerAt(const QPointF& docPos) const;
     void stateChanged();
 
+    mutable QCursor m_shapeCursor, m_pathCursor;
+    int m_hoverKind = 0;         // pathHit() under the pointer
     bool m_editing = false;
     bool m_isNew = false;
     bool m_changed = false;

@@ -974,6 +974,20 @@ QWidget* OptionsBar::buildPenPage(bool shapeTool)
         star->setToolTip("Star ratio: 100% is a plain polygon, lower values make the points sharper");
         auto* weight = intControl(w, "Weight:", 1, 1000, " px", &m_settings->lineWeight, true, m_refreshers);
         auto* custom = comboControl(w, "Shape:", Shapes::customNames(), &m_settings->customShape, m_refreshers);
+        // The list follows the user's own shapes.
+        m_refreshers.push_back([this, box = custom->findChild<QComboBox*>()] {
+            const QStringList names = Shapes::customNames();
+            bool same = names.size() == box->count();
+            for (int i = 0; same && i < names.size(); ++i)
+                same = names[i] == box->itemText(i);
+            if (!same) {
+                QSignalBlocker b(box);
+                box->clear();
+                box->addItems(names);
+            }
+            QSignalBlocker b(box);
+            box->setCurrentIndex(m_settings->customShape);
+        });
         for (QWidget* x : {radius, sides, star, weight, custom})
             lay->addWidget(x);
         m_refreshers.push_back([this, radius, sides, star, weight, custom] {

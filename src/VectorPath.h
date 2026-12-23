@@ -38,6 +38,8 @@ struct VectorPath {
     static VectorPath fromJson(const QJsonObject& o);
     // From any QPainterPath (curves kept; closed sub-paths stay closed).
     static VectorPath fromPainterPath(const QPainterPath& path);
+    // From letter outlines: each letter part becomes a sub-path; overlapping letters are joined first.
+    static VectorPath fromGlyphs(const QPainterPath& path);
     // From a selection outline (polygons): simplified to corner points.
     static VectorPath fromOutline(const QPainterPath& outline, double tolerance);
     // Photoshop path records (vmsk/vsms blocks and path resources), coordinates relative to `docSize`.
@@ -125,7 +127,13 @@ VectorPath polygon(const QRectF& r, int sides, double starRatio); // starRatio 1
 VectorPath triangle(const QRectF& r);
 VectorPath line(const QPointF& a, const QPointF& b, double weight);
 VectorPath custom(int index, const QRectF& r);
-QStringList customNames();
+QStringList customNames();            // the app's shapes, then the user's own
+double customAspect(int index);       // width / height as drawn (1 for the app's shapes)
+bool isUserCustom(int index);
+int addCustom(const QString& name, const VectorPath& path); // Edit > Define Custom Shape; returns its index
+void removeCustom(int index);         // the user's own only
+void renameCustom(int index, const QString& name);
+int importCsh(const QString& path, QString* why); // Photoshop custom shapes (.csh); returns how many were added
 
 // Shape data with its path moved by the Move tool since the last render.
 ShapeData current(const Layer& layer);

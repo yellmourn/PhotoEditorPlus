@@ -5,6 +5,7 @@
 #include "Layer.h"
 #include "SmartGuides.h"
 
+#include <QApplication>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QtMath>
@@ -231,6 +232,41 @@ int insertPoint(VectorPath& path, int sub, int seg, double t)
     return seg + 1;
 }
 
+void autoCurve(SubPath& s, int around)
+{
+    const int n = int(s.pts.size());
+    for (int i = 0; i < n; ++i) {
+        if (around >= 0) {
+            int d = std::abs(i - around);
+            if (s.closed)
+                d = std::min(d, n - d);
+            if (d > 1)
+                continue;
+        }
+        PathPoint& p = s.pts[size_t(i)];
+        const bool hasPrev = i > 0 || (s.closed && n > 2), hasNext = i + 1 < n || (s.closed && n > 2);
+        p.in = p.out = p.p;
+        if (!p.smooth || !hasPrev || !hasNext)
+            continue;
+        const QPointF a = p.p - s.pts[size_t((i + n - 1) % n)].p, b = s.pts[size_t((i + 1) % n)].p - p.p;
+        const double la = std::hypot(a.x(), a.y()), lb = std::hypot(b.x(), b.y());
+        if (la < 1e-6 || lb < 1e-6)
+            continue;
+        // The tangent of the arc through the three points; handle lengths as for a circle.
+        QPointF t = a / la * lb + b / lb * la;
+        const double lt = std::hypot(t.x(), t.y());
+        if (lt < 1e-6)
+            continue;
+        t /= lt;
+        auto length = [&](const QPointF& chord, double l) {
+            const double c = (chord.x() * t.x() + chord.y() * t.y()) / l;
+            return l / 3 * std::min(2.0, 2 / (1 + std::max(-0.5, c)));
+        };
+        p.in = p.p - t * length(a, la);
+        p.out = p.p + t * length(b, lb);
+    }
+}
+
 void draw(QPainter& p, const CanvasView* view, const VectorPath& path, const PointSet& selected, bool anchors)
 {
     p.save();
@@ -280,6 +316,86 @@ void PenTool::commitEdit(const QString& name)
     updateView();
 }
 
+void PenTool::pressCurvature(const ToolEvent& e)
+{
+    Document* d = doc();
+    const bool twice = m_clickTimer.isValid() && m_clickTimer.elapsed() < QApplication::doubleClickInterval()
+                       && dist(m_lastClick, e.pos) * m_view->zoom() < 6;
+    m_clickTimer.start();
+    m_lastClick = e.pos;
+    m_curveNew = false;
+    const Hit h = m_target.valid() ? hitTest(m_view, m_target.path, e.pos, {}) : Hit();
+    if (h.part == 0) {
+        SubPath& sp = m_target.path.subs[size_t(h.sub)];
+        PathPoint& p = sp.pts[size_t(h.pt)];
+        m_selected = {{h.sub, h.pt}};
+        if (twice || (e.modifiers & Qt::AltModifier)) { // corner <-> curve
+            p.smooth = !p.smooth;
+            autoCurve(sp, h.pt);
+            m_clickTimer.invalidate();
+            commitEdit("Convert Point");
+            return;
+        }
+        const int last = int(sp.pts.size()) - 1;
+        if (m_drawing == h.sub && h.pt == 0 && last >= 2 && !sp.closed) {
+            sp.closed = true;
+            autoCurve(sp);
+            m_drawing = -1;
+            commitEdit("Close Path");
+            return;
+        }
+        if (m_drawing != h.sub && !sp.closed && (h.pt == 0 || h.pt == last)) {
+            // Pick up an open end and go on drawing from it.
+            if (h.pt == 0 && last > 0) {
+                std::reverse(sp.pts.begin(), sp.pts.end());
+                for (PathPoint& q : sp.pts)
+                    std::swap(q.in, q.out);
+            }
+            m_drawing = h.sub;
+            m_selected = {{h.sub, last}};
+            m_sub = h.sub;
+            m_pt = last;
+        } else {
+            m_sub = h.sub;
+            m_pt = h.pt;
+        }
+        m_drag = CurveMove;
+        updateView();
+        return;
+    }
+    if (h.part == 3) {
+        m_pt = insertPoint(m_target.path, h.sub, h.pt, h.t);
+        m_sub = h.sub;
+        m_target.path.subs[size_t(m_sub)].pts[size_t(m_pt)].smooth = true;
+        m_selected = {{m_sub, m_pt}};
+        m_curveNew = true;
+        m_drag = CurveMove;
+        updateView();
+        return;
+    }
+    if (m_drawing < 0) {
+        if (m_target.valid() && m_target.kind == 1 && (m_settings->shapeMode != 0 || m_settings->pathOp == 0))
+            m_target = Target();
+        if (!m_target.valid())
+            m_target = m_settings->shapeMode == 0 ? newShapeLayer(d, *m_settings, "Shape") : workPath(d);
+        SubPath sp;
+        sp.op = m_target.path.subs.empty() ? 0 : m_settings->pathOp;
+        m_target.path.subs.push_back(sp);
+        m_drawing = int(m_target.path.subs.size()) - 1;
+        status("Click to add points and the line curves through them. Double-click for a corner. Drag points to move "
+               "them, click the first point to close, Enter or Esc to finish.");
+    }
+    SubPath& sp = m_target.path.subs[size_t(m_drawing)];
+    sp.pts.push_back(PathPoint{e.pos, e.pos, e.pos, !(e.modifiers & Qt::AltModifier)});
+    m_sub = m_drawing;
+    m_pt = int(sp.pts.size()) - 1;
+    autoCurve(sp, m_pt);
+    m_selected = {{m_sub, m_pt}};
+    m_curveNew = true;
+    m_drag = CurveMove;
+    updateView();
+}
+
 void PenTool::press(const ToolEvent& e)
 {
     if (e.button != Qt::LeftButton)
@@ -299,6 +415,10 @@ void PenTool::press(const ToolEvent& e)
     m_press = e.pos;
     m_moved = false;
     const int variant = m_settings->penVariant;
+    if (variant == 5 && !(e.modifiers & Qt::ControlModifier)) {
+        pressCurvature(e);
+        return;
+    }
     const bool directSelect = e.modifiers & Qt::ControlModifier;
     const bool convert = variant == 4 || (e.modifiers & Qt::AltModifier);
     const Hit h = m_target.valid() ? hitTest(m_view, m_target.path, e.pos, m_selected) : Hit();
@@ -499,6 +619,12 @@ void PenTool::move(const ToolEvent& e)
         }
         break;
     }
+    case CurveMove:
+        if (!m_moved)
+            break;
+        p.p = pos;
+        autoCurve(m_target.path.subs[size_t(m_sub)], m_pt);
+        break;
     case MoveHandle: {
         QPointF& h = m_handle == 1 ? p.in : p.out;
         QPointF& other = m_handle == 1 ? p.out : p.in;
@@ -560,7 +686,10 @@ void PenTool::release(const ToolEvent& e)
         p.in = p.out = p.p;
         p.smooth = false;
     }
-    const char* names[] = {"", "Add Anchor Point", "Drag Anchor Point", "Drag Direction Point", "Convert Point", "", "Close Path"};
+    if (was == CurveMove && !m_curveNew && !m_moved)
+        return; // only picked a point
+    const char* names[] = {"", "Add Anchor Point", "Drag Anchor Point", "Drag Direction Point", "Convert Point", "", "Close Path",
+                           m_curveNew ? "Add Anchor Point" : "Drag Anchor Point"};
     commitEdit(names[was]);
 }
 
@@ -574,6 +703,27 @@ bool PenTool::key(QKeyEvent* e)
             return true;
         }
         return false;
+    }
+    if ((e->key() == Qt::Key_Backspace || e->key() == Qt::Key_Delete) && m_settings->penVariant == 5 && m_target.valid()
+        && m_selected.size() == 1) {
+        const auto [s, i] = *m_selected.begin();
+        if (s < int(m_target.path.subs.size()) && i < int(m_target.path.subs[size_t(s)].pts.size())) {
+            SubPath& sp = m_target.path.subs[size_t(s)];
+            sp.pts.erase(sp.pts.begin() + i);
+            m_selected.clear();
+            if (sp.pts.empty()) {
+                m_target.path.subs.erase(m_target.path.subs.begin() + s);
+                m_drawing = -1;
+            } else {
+                autoCurve(sp, std::min(i, int(sp.pts.size()) - 1));
+                if (i > 0)
+                    autoCurve(sp, i - 1);
+                if (m_drawing == s)
+                    m_selected = {{s, int(sp.pts.size()) - 1}};
+            }
+            commitEdit("Delete Anchor Point");
+            return true;
+        }
     }
     if ((e->key() == Qt::Key_Backspace || e->key() == Qt::Key_Delete) && m_drawing >= 0 && m_target.valid()) {
         auto& pts = m_target.path.subs[size_t(m_drawing)].pts;
@@ -607,14 +757,33 @@ void PenTool::paintOverlay(QPainter& p)
     if (!t.valid() && m_drag != Freeform)
         return;
     const VectorPath& path = m_drag != None ? m_target.path : t.path;
-    draw(p, m_view, path, m_selected, true);
+    draw(p, m_view, path, m_settings->penVariant == 5 ? PointSet() : m_selected, true);
+    if (m_settings->penVariant == 5 && m_selected.size() == 1) { // the picked point, without handles
+        const auto [s, i] = *m_selected.begin();
+        if (s < int(path.subs.size()) && i < int(path.subs[size_t(s)].pts.size())) {
+            const QPointF v = m_view->imageToView(path.subs[size_t(s)].pts[size_t(i)].p);
+            p.fillRect(QRectF(v.x() - 3, v.y() - 3, 6, 6), kPathColor);
+        }
+    }
     // Rubber band from the last point to the cursor while drawing.
     if (m_drawing >= 0 && m_drag == None && m_hoverValid && m_settings->penRubberBand
         && m_drawing < int(path.subs.size()) && !path.subs[size_t(m_drawing)].pts.empty()) {
         const PathPoint& last = path.subs[size_t(m_drawing)].pts.back();
         QPainterPath seg;
-        seg.moveTo(last.p);
-        seg.cubicTo(last.out, m_hover, m_hover);
+        if (m_settings->penVariant == 5) {
+            // How the curve would run with a point here.
+            VectorPath preview;
+            preview.subs = {path.subs[size_t(m_drawing)]};
+            SubPath& sp = preview.subs[0];
+            sp.pts.push_back(PathPoint{m_hover, m_hover, m_hover, true});
+            autoCurve(sp, int(sp.pts.size()) - 1);
+            if (sp.pts.size() > 3)
+                sp.pts.erase(sp.pts.begin(), sp.pts.end() - 3);
+            seg = preview.outline(0);
+        } else {
+            seg.moveTo(last.p);
+            seg.cubicTo(last.out, m_hover, m_hover);
+        }
         p.save();
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(QPen(QColor(0x22, 0xa0, 0xff, 160), 1, Qt::DashLine));
@@ -925,8 +1094,10 @@ QPointF ShapeTool::endPoint(const ToolEvent& e) const
             end = constrain45(m_start, end);
         } else {
             const QPointF d = end - m_start;
-            const double m = std::max(std::abs(d.x()), std::abs(d.y()));
-            end = m_start + QPointF(d.x() < 0 ? -m : m, d.y() < 0 ? -m : m);
+            // Equal sides, or a custom shape's own proportions.
+            const double k = m_settings->shapeKind == 6 ? Shapes::customAspect(m_settings->customShape) : 1.0;
+            const double m = std::max(std::abs(d.x()) / k, std::abs(d.y()));
+            end = m_start + QPointF(d.x() < 0 ? -m * k : m * k, d.y() < 0 ? -m : m);
         }
     }
     return end;
@@ -992,8 +1163,12 @@ void ShapeTool::release(const ToolEvent& e)
         t.path = VectorPath();
     }
     VectorPath path = t.path;
+    const int joinOp = (combine && !path.subs.empty()) ? m_settings->pathOp : 0;
+    bool firstSub = true;
     for (SubPath sp : shape.subs) {
-        sp.op = (combine && !path.subs.empty()) ? m_settings->pathOp : 0;
+        if (firstSub || sp.op == 0) // (custom shapes with holes keep how their parts combine)
+            sp.op = joinOp;
+        firstSub = false;
         path.subs.push_back(sp);
     }
     if (t.kind == 1) {

@@ -3,6 +3,7 @@
         <file>icons/move.svg</file>
         <file>icons/pen.svg</file>
         <file>icons/pen-freeform.svg</file>
+        <file>icons/pen-curvature.svg</file>
         <file>icons/anchor-add.svg</file>
         <file>icons/anchor-delete.svg</file>
         <file>icons/anchor-convert.svg</file>

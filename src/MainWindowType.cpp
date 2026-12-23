@@ -255,8 +255,15 @@ void MainWindow::createTypeMenu(QMenuBar* mb)
     QMenu* orient = type->addMenu("Orientation");
     orient->addAction("Horizontal", this, [this] { setTypeOrientation(false); });
     orient->addAction("Vertical", this, [this] { setTypeOrientation(true); });
+    QMenu* lang = type->addMenu("Language");
+    connect(lang, &QMenu::aboutToShow, this, [this, lang] { fillLanguageMenu(lang); });
+    fillLanguageMenu(lang);
     type->addSeparator();
     m_typeConvertAction = type->addAction("Convert to Paragraph Text", this, &MainWindow::convertTypeKind);
+    type->addAction("Create Work Path", this, [this] { typeToOutlines(0); });
+    type->addAction("Convert to Shape", this, [this] { typeToOutlines(1); });
+    type->addAction("Convert to Frame", this, [this] { typeToOutlines(2); });
+    type->addSeparator();
     type->addAction("Warp Text…", this, &MainWindow::warpText);
     type->addAction("Flip Type on Path", this, [this] {
         if (TextTool* t = editingTextTool())
@@ -272,6 +279,7 @@ void MainWindow::createTypeMenu(QMenuBar* mb)
             d.pathStart = d.path.length() - d.pathStart;
         }, "Flip Type on Path");
     });
+    type->addAction("Match Font…", this, &MainWindow::matchFont);
     type->addAction("Font Browser…", this, [this] {
         const QString f = FontBrowserDialog::pick(m_settings.typeStyle.family, this);
         if (f.isEmpty())

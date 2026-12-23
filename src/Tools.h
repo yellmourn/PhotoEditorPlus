@@ -217,6 +217,7 @@ inline const std::vector<ToolGroup>& toolGroups()
           {"Vertical Type Mask Tool", ":/icons/type-vertical-mask.svg", "T", ToolId::Type, 2, true},
           {"Horizontal Type Mask Tool", ":/icons/type-mask.svg", "T", ToolId::Type, 3, true}}, true},
         {{{"Pen Tool", ":/icons/pen.svg", "P", ToolId::Pen, 0, true},
+          {"Curvature Pen Tool", ":/icons/pen-curvature.svg", "P", ToolId::Pen, 5, true},
           {"Freeform Pen Tool", ":/icons/pen-freeform.svg", "P", ToolId::Pen, 1, true},
           {"Add Anchor Point Tool", ":/icons/anchor-add.svg", "", ToolId::Pen, 2, true},
           {"Delete Anchor Point Tool", ":/icons/anchor-delete.svg", "", ToolId::Pen, 3, true},
