@@ -14,6 +14,8 @@ struct ToolSettings;
 
 // Icon of an align (0-5) or distribute (6-13) button, in LayerAlign's order.
 QIcon alignIcon(int what);
+// Blending modes for a tool; `painting` adds Behind and Clear. `refreshers` gets a call that shows *value again.
+class QComboBox* paintModeCombo(QWidget* parent, int* value, bool painting, std::vector<std::function<void()>>& refreshers);
 
 // The bar across the top that shows settings for the selected tool.
 class OptionsBar : public QToolBar

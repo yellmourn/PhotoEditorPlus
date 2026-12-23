@@ -53,6 +53,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -179,7 +180,7 @@ void MainWindow::createLooks()
     connect(m_homeAction, &QAction::triggered, this, [this] { showHome(true, true); });
     m_lookTimer = new QTimer(this);
     m_lookTimer->setSingleShot(true);
-    m_lookTimer->setInterval(0);
+    m_lookTimer->setInterval(20);
     connect(m_lookTimer, &QTimer::timeout, this, [this] {
         for (const auto& f : m_lookRefresh)
             f();
@@ -292,7 +293,9 @@ void MainWindow::applyLook(int style)
         m_topBar->setParts(m_pdnCommands, m_pdnPictures, m_pdnSwitches);
     }
     m_topBar->setLook(style);
+    buildStyleBar(style);
     m_optionsBar->applyLook();
+    m_optionsBar->setVisible(style != UiStyle::Gimp && style != UiStyle::Krita);
     m_toolOptions->applyLook();
     if (style == UiStyle::Gimp || style == UiStyle::Krita)
         m_toolOptions->takePages();
@@ -349,7 +352,22 @@ QString MainWindow::lookTabText(CanvasView* v) const
     return d->displayName() + star;
 }
 
-QIcon MainWindow::lookTabIcon(CanvasView*) const { return Look::style() == UiStyle::Krita ? QApplication::windowIcon() : QIcon(); }
+void MainWindow::buildStyleBar(int style)
+{
+    if (!m_styleBar) {
+        m_styleBar = new QToolBar("Style Bar", this);
+        m_styleBar->setObjectName("StyleBar");
+        m_styleBar->setMovable(false);
+        insertToolBar(m_optionsBar, m_styleBar);
+        insertToolBarBreak(m_optionsBar);
+    }
+    m_styleBar->clear();
+    if (style == UiStyle::Krita)
+        buildKritaBar();
+    else if (style == UiStyle::Affinity)
+        buildAffinityBar();
+    m_styleBar->setVisible(style == UiStyle::Krita || style == UiStyle::Affinity);
+}
 
 // ------------------------------------------------------------------ Krita's row of tools
 
@@ -425,15 +443,10 @@ void MainWindow::buildKritaBar()
         preset->setIcon(pm);
     });
     add(preset, 5);
-    m_blendRefresh.clear();
-    QComboBox* mode = paintModeCombo(w, &m_settings.paintMode, true, m_blendRefresh);
+    QComboBox* mode = paintModeCombo(w, &m_settings.paintMode, true, m_lookRefresh);
     mode->setFixedWidth(213);
     mode->setToolTip("Blending mode of the brush");
     connect(mode, &QComboBox::activated, this, [this] { m_optionsBar->refresh(); });
-    m_lookRefresh.push_back([this] {
-        for (const auto& f : m_blendRefresh)
-            f();
-    });
     add(mode);
 
     auto* eraser = sized(plainButton(w, Icons::get(common("eraser-on")), "Eraser mode (E)", kIcon));
@@ -786,11 +799,12 @@ void MainWindow::buildStatusStrip(int style)
                        static_cast<QWidget*>(m_statusInfo)})
         w->setVisible(standard);
     statusBar()->setSizeGripEnabled(standard);
-    statusBar()->setFixedHeight(standard ? QWIDGETSIZE_MAX : style == UiStyle::Affinity ? 28 : 27);
     if (standard) {
         statusBar()->setMinimumHeight(0);
+        statusBar()->setMaximumHeight(QWIDGETSIZE_MAX);
         return;
     }
+    statusBar()->setFixedHeight(Theme::touch(style == UiStyle::Affinity ? 28 : 27));
     // Left: gives way to messages. Right: always there.
     m_statusLeft = new QWidget(this);
     auto* left = new QHBoxLayout(m_statusLeft);
@@ -864,7 +878,7 @@ void MainWindow::buildStatusStrip(int style)
             Document* d = c ? c->document() : nullptr;
             brush->setText(m_settings.tip.name.isEmpty() ? toolInfo(m_toolBox->currentTool()).name : m_settings.tip.name.toHtmlEscaped());
             profile->setText(!d ? QString() : QString("%1/Alpha (%2-bit %3/channel)&nbsp; %4").arg(Channels::modeName(Channels::setup(d).mode)).arg(Channels::setup(d).depth)
-                                                  .arg(Channels::setup(d).depth == 32 ? "float" : "integer", ColorProfiles::name(d->iccProfile()).toHtmlEscaped()));
+                                                  .arg(Channels::setup(d).depth == 32 ? "float" : "integer", ColorProfiles::describe(Channels::setup(d).icc).toHtmlEscaped()));
             size->setVisible(d);
             if (d)
                 size->setText(QString("%L1 x %L2 (%3)").arg(d->width()).arg(d->height()).arg(mebibytes(d)));

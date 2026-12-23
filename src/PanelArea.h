@@ -40,6 +40,8 @@ public:
     // Panels that only some workspace styles have.
     void setPanelAvailable(const QString& name, bool on);
     void setPanelIcon(const QString& name, const QIcon& icon) { m_panels[name].icon = icon; }
+    void setPanelTitle(const QString& name, const QString& shown); // empty = its own name
+    QString panelTitle(const QString& name) const;
     void applyLook();                                // after the workspace style changed
     void floatPanel(const QString& name);
 
@@ -115,6 +117,7 @@ private:
         QPointer<QWidget> widget;
         QSize floatSize;
         bool available = true;
+        QString title;
     };
     enum class DropKind { None, Into, NewGroup, NewColumn, Float };
     struct Drop {

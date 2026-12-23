@@ -1,3 +1,4 @@
+#include "looks/Look.h"
 #include "ContextTaskBar.h"
 #include "looks/Look.h"
 
@@ -25,7 +26,7 @@ constexpr int kGripW = 12;
 
 bool ContextTaskBar::enabled()
 {
-    return QSettings().value("ctb/visible", true).toBool();
+    return QSettings().value("ctb/visible", Look::standard()).toBool();
 }
 
 void ContextTaskBar::setEnabled(bool on)

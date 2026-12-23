@@ -430,7 +430,7 @@ protected:
             p.setPen(Look::text());
             // Several panels in one window have tabs with their names below.
             const QString name = g ? g->panels.value(g->current) : QString();
-            p.drawText(rect().adjusted(8, 0, -26, 0), Qt::AlignVCenter | Qt::AlignLeft, fontMetrics().elidedText(name == "Color" ? QString("Colors") : name, Qt::ElideRight, width() - 34));
+            p.drawText(rect().adjusted(8, 0, -26, 0), Qt::AlignVCenter | Qt::AlignLeft, fontMetrics().elidedText(m_area->panelTitle(name), Qt::ElideRight, width() - 34));
             return;
         }
         p.fillRect(rect(), Look::ui(QColor(37, 37, 37)));
@@ -674,7 +674,7 @@ PanelArea::~PanelArea()
 
 void PanelArea::addPanel(const QString& name, const QIcon& icon, QWidget* content, QSize floatSize)
 {
-    m_panels[name] = Panel{icon, content, floatSize, true};
+    m_panels[name] = Panel{icon, content, floatSize, true, QString()};
     m_order << name;
     content->setParent(m_holder);
 }
@@ -706,6 +706,18 @@ void PanelArea::setPanelAvailable(const QString& name, bool on)
     it->second.available = on;
     if (!on)
         closePanel(name);
+}
+
+void PanelArea::setPanelTitle(const QString& name, const QString& shown)
+{
+    if (auto it = m_panels.find(name); it != m_panels.end())
+        it->second.title = shown;
+}
+
+QString PanelArea::panelTitle(const QString& name) const
+{
+    auto it = m_panels.find(name);
+    return it == m_panels.end() || it->second.title.isEmpty() ? name : it->second.title;
 }
 
 void PanelArea::applyLook()
@@ -1000,8 +1012,8 @@ void PanelArea::rebuild()
                     b->setObjectName("PanelIconButton");
                     b->setIcon(m_panels[g.panels[t]].icon);
                     b->setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
-                    b->setText(g.panels[t]);
-                    b->setToolTip(g.panels[t]);
+                    b->setText(panelTitle(g.panels[t]));
+                    b->setToolTip(panelTitle(g.panels[t]));
                     b->setCheckable(true);
                     b->setFocusPolicy(Qt::NoFocus);
                     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -1197,7 +1209,7 @@ QWidget* PanelArea::buildGroup(const Addr& a, QWidget* parent, bool flyout)
             const int i = tabs->addTab(m_panels[n].icon, QString());
             tabs->setTabToolTip(i, n);
         } else {
-            tabs->addTab(n);
+            tabs->addTab(panelTitle(n));
         }
     }
     tabs->setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
@@ -1278,7 +1290,7 @@ void PanelArea::setCurrent(const Addr& a, int tab)
             scroll->setContent(want);
         }
         if (auto* name = gv.w->findChild<QLabel*>("PanelTitleName"))
-            name->setText(g->panels[tab]);
+            name->setText(panelTitle(g->panels[tab]));
         if (a.kind == 1 && gv.w->parentWidget())
             gv.w->parentWidget()->update(); // the floating window's title
         if (auto* tabs = gv.header ? gv.header->findChild<QTabBar*>() : nullptr) {

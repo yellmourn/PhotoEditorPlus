@@ -564,7 +564,7 @@ QWidget* OptionsBar::buildEyedropperPage()
 }
 
 // Blend mode list (layer modes without Pass Through; painting adds Behind and Clear).
-static QComboBox* paintModeCombo(QWidget* parent, int* value, bool painting, std::vector<std::function<void()>>& refreshers)
+QComboBox* paintModeCombo(QWidget* parent, int* value, bool painting, std::vector<std::function<void()>>& refreshers)
 {
     auto* c = new QComboBox(parent);
     c->setFocusPolicy(Qt::NoFocus);

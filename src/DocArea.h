@@ -33,6 +33,7 @@ public:
     void removeTab(int index);
     void setTabText(int index, const QString& text);
     QString tabText(int index) const;
+    void applyLook(); // tabs of the workspace style in use
     void setTabToolTip(int index, const QString& tip);
 
     // Arrange

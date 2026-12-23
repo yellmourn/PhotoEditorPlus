@@ -1,4 +1,6 @@
 #include "DocArea.h"
+#include "looks/Look.h"
+#include "UiStyle.h"
 
 #include <QAction>
 #include <QApplication>
@@ -108,6 +110,8 @@ QTabWidget* DocArea::newPane()
     pane->setTabsClosable(true);
     pane->setMovable(true);
     pane->setElideMode(Qt::ElideMiddle);
+    pane->tabBar()->setExpanding(Look::style() == UiStyle::Krita);
+    pane->tabBar()->setVisible(Look::style() != UiStyle::PaintNet);
     pane->tabBar()->installEventFilter(this);
     pane->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(pane, &QTabWidget::tabCloseRequested, this, [this, pane](int i) {
@@ -362,8 +366,19 @@ void DocArea::setTabText(int index, const QString& text)
     it.text = text;
     if (it.window)
         it.window->setWindowTitle(text);
-    else if (QTabWidget* p = paneOf(it.view))
+    else if (QTabWidget* p = paneOf(it.view)) {
         p->setTabText(p->indexOf(it.view), text);
+        p->setTabIcon(p->indexOf(it.view), Look::style() == UiStyle::Krita ? QApplication::windowIcon() : QIcon());
+    }
+}
+
+void DocArea::applyLook()
+{
+    for (QTabWidget* pane : m_panes) {
+        pane->tabBar()->setExpanding(Look::style() == UiStyle::Krita);
+        pane->tabBar()->setVisible(Look::style() != UiStyle::PaintNet); // (the strip of pictures is at the top there)
+        pane->setElideMode(Look::style() == UiStyle::Krita ? Qt::ElideRight : Qt::ElideMiddle);
+    }
 }
 
 QString DocArea::tabText(int index) const

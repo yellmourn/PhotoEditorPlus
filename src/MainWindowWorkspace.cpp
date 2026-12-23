@@ -18,6 +18,8 @@
 #include "DocArea.h"
 #include "Shortcuts.h"
 #include "UiStyle.h"
+#include "looks/Look.h"
+#include "looks/TopBar.h"
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -81,7 +83,7 @@ void MainWindow::createWorkspaceDocks(const std::function<QDockWidget*(const QSt
     m_leftDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
     m_leftDock->setTitleBarWidget(new QWidget(m_leftDock));
     connect(m_panelArea, &PanelArea::layoutChanged, this, [this] {
-        m_leftDock->setVisible(m_panelArea->hasLeft());
+        m_leftDock->setVisible(m_panelArea->hasLeft() && !m_homeHiding);
         if (!m_applyingLayout)
             QSettings().setValue("panels/layout", QJsonDocument(m_panelArea->layoutJson()).toJson(QJsonDocument::Compact));
     });
@@ -248,7 +250,7 @@ void MainWindow::applyWorkspace(int which)
     QSettings().setValue("workspace/current", names[std::clamp(which, 0, 3)]);
     resetWorkspace();
     if (which == 0 && m_appliedStyle > 0) {
-        m_panelArea->setLayoutJson(UiStyle::panelLayout(m_appliedStyle, geometry())); // the style's own layout
+        m_panelArea->setLayoutJson(UiStyle::panelLayout(m_appliedStyle)); // the style's own layout
     } else {
         m_panelArea->setLayoutJson(workspaceLayout(which));
     }

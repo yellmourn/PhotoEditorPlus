@@ -24,9 +24,8 @@ QString description(int style);
 QHash<QString, QStringList> menuKeys(int style);
 QHash<QString, QString> toolKeys(int style); // empty for Standard (uses the tools' own letters)
 
-// The panel layout (PanelArea JSON). `window` places floating panels (Paint.NET-like style).
-QJsonObject panelLayout(int style, const QRect& window);
-bool twoColumnTools(int style);
+// The panel layout (PanelArea JSON).
+QJsonObject panelLayout(int style);
 
 // How a style's tool box looks and what stands where. A cell is one of
 //   "Brush Tool|Eraser Tool"            a tool (with others behind it: hold, or right-click)

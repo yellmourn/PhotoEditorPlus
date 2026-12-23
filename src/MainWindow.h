@@ -76,7 +76,8 @@ private:
     class QSlider* m_exposureSlider = nullptr;
     class QToolButton* m_exposureValue = nullptr;
     QWidget* createWelcomePage();
-    void showHome(bool on);
+    void showHome(bool on, bool asked = false); // asked: not just because no picture is open
+    void leaveHome();
     bool startTransform(int mode, bool selectionOnly);
     void startPuppetWarp();
     void startCageWarp();
@@ -470,7 +471,6 @@ private:
     void setPersona(int persona);
     QString lookTitle(CanvasView* v) const;
     QString lookTabText(CanvasView* v) const;
-    QIcon lookTabIcon(CanvasView* v) const;
     bool toolsInPanel() const;
     class TopBar* m_topBar = nullptr;
     QDockWidget* m_leftDock = nullptr;  // panel columns on the left (GIMP style)
@@ -478,7 +478,10 @@ private:
     class ToolOptionsPanel* m_toolOptions = nullptr;
     class ImagesPanel* m_images = nullptr;
     class RecentFilesPanel* m_documentHistory = nullptr;
+    QWidget* m_statusLeft = nullptr;
     QWidget* m_statusStrip = nullptr;
+    QPointer<QLabel> m_cursorLabel;     // where the pointer is
+    QTimer* m_pictureTimer = nullptr;
     QWidget* m_pdnCommands = nullptr;
     class PictureStrip* m_pdnPictures = nullptr;
     QWidget* m_pdnSwitches = nullptr;

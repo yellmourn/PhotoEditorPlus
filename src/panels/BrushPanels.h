@@ -23,6 +23,7 @@ public:
     void setTarget(BrushParams* params); // the current tool's size/hardness
     void refresh();
     void apply(int index); // picks a preset from the library
+    void reapply();        // the chosen one again, as it was saved
 
 public slots:
     void fillPanelMenu(QMenu* menu);

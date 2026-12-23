@@ -201,48 +201,44 @@ QJsonObject column(bool iconic, const QJsonArray& groups, int width = 290)
     return o;
 }
 
-QJsonObject floater(const QStringList& panels, const QRect& r)
+// A small window that keeps its place in a corner: 1 top left, 2 top right, 3 bottom left, 4 bottom right.
+QJsonObject corner(int where, const QStringList& panels, const QSize& size, const QPoint& off)
 {
     QJsonObject o = group(panels, 0);
-    o["x"] = r.x();
-    o["y"] = r.y();
-    o["w"] = r.width();
-    o["h"] = r.height();
+    o["corner"] = where;
+    o["dx"] = off.x();
+    o["dy"] = off.y();
+    o["w"] = size.width();
+    o["h"] = size.height();
     return o;
 }
 } // namespace
 
-QJsonObject panelLayout(int style, const QRect& w)
+QJsonObject panelLayout(int style)
 {
     QJsonArray cols, floats;
     switch (style) {
-    case Gimp:
-        // GIMP keeps the layer stack and its brushes / patterns / gradients docks on the right.
-        cols = {column(true, {group({"Navigator", "Info"}, 0), group({"Brush Settings"}, 0), group({"Character", "Paragraph"}, 0),
-                              group({"Actions", "Properties", "Adjustments"}, 0)}),
-                column(false, {group({"Layers", "Channels", "Paths", "History"}, 430),
-                               group({"Brushes", "Patterns", "Gradients", "Swatches"}, 300)}, 300)};
-        break;
-    case Krita:
-        // Krita's dockers: colour selector, layers, brush presets.
-        cols = {column(true, {group({"Brush Settings"}, 0), group({"History", "Navigator", "Info"}, 0),
-                              group({"Character", "Paragraph"}, 0), group({"Properties", "Adjustments"}, 0)}),
-                column(false, {group({"Color", "Swatches"}, 270), group({"Layers", "Channels"}, 330),
-                               group({"Brushes", "Tool Presets"}, 260)}, 300)};
-        break;
-    case Affinity:
-        // The studio: colour / swatches / brushes above, layers / adjustments / styles / history below.
-        cols = {column(false, {group({"Color", "Swatches", "Brushes", "Navigator"}, 300),
-                               group({"Layers", "Adjustments", "Styles", "History", "Channels"}, 430)}, 300)};
-        break;
-    case PaintNet: {
-        // Floating windows: Layers and History on the right, Colors at the bottom left.
-        const int right = w.right() - 290;
-        floats = {floater({"History"}, QRect(right, w.top() + 140, 270, 260)),
-                  floater({"Layers"}, QRect(right, w.top() + 420, 270, 320)),
-                  floater({"Color", "Swatches"}, QRect(w.left() + 90, w.bottom() - 340, 300, 300))};
+    case Gimp: {
+        // Left: the tool box, and below it the options of the tool. Right: brushes above layers.
+        QJsonObject tools = group({"Tools"}, 0);
+        tools["bare"] = true;
+        QJsonObject left = column(false, {tools, group({"Tool Options", "Info", "History", "Images"}, 700)}, 190);
+        left["left"] = true;
+        cols = {left, column(false, {group({"Brushes", "Patterns", "Character", "Document History"}, 455), group({"Layers", "Channels", "Paths"}, 500)}, 255)};
         break;
     }
+    case Krita:
+        cols = {column(false, {group({"Color", "Tool Options"}, 225), group({"Layers"}, 330), group({"Brushes"}, 360)}, 262)};
+        break;
+    case Affinity:
+        // The studio.
+        cols = {column(false, {group({"Color", "Swatches", "Gradients", "Styles"}, 265), group({"Layers", "Brushes", "Adjustments", "Channels"}, 320),
+                               group({"Properties", "Navigator", "History"}, 330, 2)}, 264)};
+        break;
+    case PaintNet:
+        floats = {corner(1, {"Tools"}, QSize(51, 284), QPoint(5, 6)), corner(2, {"History"}, QSize(180, 210), QPoint(6, 6)),
+                  corner(4, {"Layers"}, QSize(180, 210), QPoint(6, 6)), corner(3, {"Color"}, QSize(209, 248), QPoint(5, 6))};
+        break;
     default:
         break; // the Essentials workspace
     }
@@ -251,8 +247,6 @@ QJsonObject panelLayout(int style, const QRect& w)
     o["floaters"] = floats;
     return o;
 }
-
-bool twoColumnTools(int style) { return style == Gimp || style == Krita || style == PaintNet; }
 
 const ToolCells& toolCells(int style, int persona)
 {

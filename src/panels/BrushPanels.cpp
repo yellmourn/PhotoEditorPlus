@@ -339,6 +339,8 @@ void BrushesPanel::apply(int index)
     emit brushChanged();
 }
 
+void BrushesPanel::reapply() { apply(chosenPreset()); }
+
 void BrushesPanel::setTarget(BrushParams* params)
 {
     m_params = params;
