@@ -55,6 +55,7 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
+    friend class MainWindowChecks; // tests/PolishChecks.cpp
     // setup
     void createMenus();
     void createDocks();
@@ -98,6 +99,12 @@ private:
 
     // documents
     void newDocument();
+    static QString openFilter(); // the file kinds for "Open" windows
+    void newFromTemplate();
+    void saveAsTemplate();
+    void chooseFramePicture(quint64 layerId);
+    QImage readPicture(const QString& path, QString* why); // any format the app opens, as a flat picture
+    bool fillFrameWith(quint64 layerId, const QString& path);
     void openDialog();
     // develop: Camera Raw settings to open the photo with (no window); null = show the window for RAW files.
     bool openFile(const QString& path, const QJsonObject* develop = nullptr);
@@ -156,6 +163,8 @@ private:
     class CloneSourcePanel* m_cloneSourcePanel = nullptr;   // 0 in place, 1 into selection, 2 outside selection
     // MainWindowBasics.cpp
     void revertDocument();
+    bool saveFile(Document* doc, const QString& path, int quality, QString* error); // with version history
+    void versionHistory(const QString& path = QString());
     void duplicateImage();
     void fadeLastStep();
     void scaleEffects();
@@ -209,6 +218,7 @@ private:
     void fillLanguageMenu(QMenu* menu);
     void defineCustomShape();
     void refreshShapeLists();
+    void importPresets(const QStringList& files = {}, int only = 0); // PsPresets::Kind
     QPointer<class FindReplaceDialog> m_findText;
     QPointer<class SpellDialog> m_spelling;
     void warpText();
@@ -416,6 +426,7 @@ private:
     void showPopupPalette(const QPoint& global);
     void createStyleActions(class ColorSwatches* sw);
     QList<QAction*> m_aiActions;
+    bool m_touchUi = false;
     int m_appliedStyle = -1;
     class QToolBar* m_styleBar = nullptr;
     QList<QPair<QMenu*, QString>> m_stdMenus;       // the top menus in their Standard order, with titles

@@ -488,10 +488,12 @@ QByteArray builtinCmyk()
 
 QByteArray builtinGray(double gamma)
 {
-    cmsToneCurve* c = cmsBuildGamma(nullptr, gamma);
+    // 0 = the curve of sRGB: grays look the same as in an RGB picture
+    const cmsFloat64Number srgb[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
+    cmsToneCurve* c = gamma > 0 ? cmsBuildGamma(nullptr, gamma) : cmsBuildParametricToneCurve(nullptr, 4, srgb);
     cmsHPROFILE h = cmsCreateGrayProfile(cmsD50_xyY(), c);
     cmsFreeToneCurve(c);
-    return finishProfile(h, gamma < 2 ? "Gray Gamma 1.8" : "Gray Gamma 2.2");
+    return finishProfile(h, gamma <= 0 ? "sGray" : gamma < 2 ? "Gray Gamma 1.8" : "Gray Gamma 2.2");
 }
 
 QByteArray lookupProfile(const std::vector<float>& table, int size, const QString& name)

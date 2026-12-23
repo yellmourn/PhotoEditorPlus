@@ -53,39 +53,6 @@ inline QRgb sample(const QImage& img, double x, double y)
                  std::min(std::clamp(int(b + 0.5), 0, 255), ai), ai);
 }
 
-// Solves A x = b (n x n, row-major) by Gaussian elimination with partial pivoting.
-bool solve(std::vector<double>& A, std::vector<double>& b, int n)
-{
-    for (int c = 0; c < n; ++c) {
-        int piv = c;
-        for (int r = c + 1; r < n; ++r)
-            if (std::abs(A[size_t(r * n + c)]) > std::abs(A[size_t(piv * n + c)]))
-                piv = r;
-        if (std::abs(A[size_t(piv * n + c)]) < 1e-12)
-            return false;
-        if (piv != c) {
-            for (int k = 0; k < n; ++k)
-                std::swap(A[size_t(c * n + k)], A[size_t(piv * n + k)]);
-            std::swap(b[size_t(c)], b[size_t(piv)]);
-        }
-        for (int r = c + 1; r < n; ++r) {
-            const double f = A[size_t(r * n + c)] / A[size_t(c * n + c)];
-            if (f == 0)
-                continue;
-            for (int k = c; k < n; ++k)
-                A[size_t(r * n + k)] -= f * A[size_t(c * n + k)];
-            b[size_t(r)] -= f * b[size_t(c)];
-        }
-    }
-    for (int r = n - 1; r >= 0; --r) {
-        double s = b[size_t(r)];
-        for (int k = r + 1; k < n; ++k)
-            s -= A[size_t(r * n + k)] * b[size_t(k)];
-        b[size_t(r)] = s / A[size_t(r * n + r)];
-    }
-    return true;
-}
-
 } // namespace
 
 void basis(double t, double out[4])
@@ -135,34 +102,10 @@ Grid fromPreset(const TextWarp& warp, const QPolygonF& quad)
     // Work in a box with the quad's proportions so arcs look round.
     const double W = std::max(1.0, (QLineF(quad[0], quad[1]).length() + QLineF(quad[3], quad[2]).length()) / 2);
     const double H = std::max(1.0, (QLineF(quad[0], quad[3]).length() + QLineF(quad[1], quad[2]).length()) / 2);
-    // Least squares fit of the 16 control points to samples of the warp.
-    constexpr int S = 13;
-    std::vector<double> A(16 * 16, 0.0), bx(16, 0.0), by(16, 0.0);
-    for (int sj = 0; sj < S; ++sj)
-        for (int si = 0; si < S; ++si) {
-            const double u = si / double(S - 1), v = sj / double(S - 1);
-            const QPointF w = TextEngine::warpPoint(warp, W, H, u * W, v * H);
-            const QPointF target = bilinear(quad, w.x() / W, w.y() / H);
-            double bu[4], bv[4];
-            basis(u, bu);
-            basis(v, bv);
-            double row[16];
-            for (int j = 0; j < 4; ++j)
-                for (int i = 0; i < 4; ++i)
-                    row[j * 4 + i] = bu[i] * bv[j];
-            for (int r = 0; r < 16; ++r) {
-                for (int c = 0; c < 16; ++c)
-                    A[size_t(r * 16 + c)] += row[r] * row[c];
-                bx[size_t(r)] += row[r] * target.x();
-                by[size_t(r)] += row[r] * target.y();
-            }
-        }
-    std::vector<double> A2 = A;
-    if (!solve(A, bx, 16) || !solve(A2, by, 16))
-        return fromQuad(quad);
+    const auto patch = TextEngine::warpGrid(warp, W, H);
     Grid g;
     for (size_t i = 0; i < 16; ++i)
-        g[i] = QPointF(bx[i], by[i]);
+        g[i] = bilinear(quad, patch[i].x() / W, patch[i].y() / H);
     return g;
 }
 

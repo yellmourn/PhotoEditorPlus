@@ -1,3 +1,4 @@
+#include "tools/Tool.h"
 #include "dialogs/AdjustmentDialogs.h"
 #include "HighBit.h"
 #include "dialogs/AdjustmentWidgets.h"
@@ -35,7 +36,8 @@
 AdjustmentDialog::AdjustmentDialog(Document* doc, const QString& title, QWidget* parent)
     : QDialog(parent)
     , m_doc(doc)
-    , m_layer(doc->activeLayer())
+    , m_grey(ToolUtil::greyTarget(doc))
+    , m_layer(m_grey ? m_grey.get() : doc->activeLayer())
     , m_base(m_layer->image)
     , m_title(title)
 {
@@ -52,6 +54,8 @@ AdjustmentDialog::AdjustmentDialog(Document* doc, const QString& title, QWidget*
 bool AdjustmentDialog::canAdjust(Document* doc, QWidget* parent)
 {
     Layer* l = doc ? doc->activeLayer() : nullptr;
+    if (ToolUtil::greyTarget(doc))
+        return true;
     if (!l || l->isGroup || l->image.isNull() || l->isSpecial()) {
         QMessageBox::information(parent, "Adjustments",
                                  "Select a pixel layer to adjust. To adjust several layers at once without changing "
@@ -89,19 +93,28 @@ void AdjustmentDialog::schedulePreview()
 
 void AdjustmentDialog::preview()
 {
-    m_layer->image = m_previewBox->isChecked() ? compute(m_base) : m_base;
+    put(m_previewBox->isChecked() ? compute(m_base) : m_base);
     m_doc->refresh(m_layer->bounds());
+}
+
+void AdjustmentDialog::put(const QImage& img)
+{
+    if (m_grey)
+        ToolUtil::setGreyTarget(m_doc, img);
+    else
+        m_layer->image = img;
 }
 
 void AdjustmentDialog::done(int result)
 {
     m_timer->stop();
     if (result == QDialog::Accepted) {
-        m_layer->image = compute(m_base);
-        HighBit::adopt(m_layer);
+        put(compute(m_base));
+        if (!m_grey)
+            HighBit::adopt(m_layer);
         m_doc->commit(m_title);
     } else {
-        m_layer->image = m_base;
+        put(m_base);
         m_doc->refresh(m_layer->bounds());
     }
     QDialog::done(result);

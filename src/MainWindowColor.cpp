@@ -1,6 +1,7 @@
 // Image > Mode, Edit > Color Settings / profiles, View > Proof Colors, Select > Save / Load Selection,
 // and the Channels panel.
 #include "MainWindow.h"
+#include "tools/Tool.h"
 #include "HighBit.h"
 
 #include "CanvasView.h"
@@ -58,7 +59,7 @@ bool askFlatten(QWidget* parent, Document* d)
 {
     if (!needsFlatten(d))
         return true;
-    if (QMessageBox::question(parent, "PhotoEditorPlus", "Flatten image? This colour mode keeps a single layer.",
+    if (QMessageBox::question(parent, "PhotoEditorPlus", "Flatten image? This color mode keeps a single layer.",
                               QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok)
         return false;
     d->flatten();
@@ -88,7 +89,7 @@ void MainWindow::createModeMenu(QMenu* mode)
         a->setCheckable(true);
         a->setChecked(bits == 8);
         a->setData(bits);
-        a->setToolTip(bits == 32 ? "High dynamic range: colours brighter than white are kept (OpenEXR, Radiance HDR, 32-bit TIFF/PSD)."
+        a->setToolTip(bits == 32 ? "High dynamic range: colors brighter than white are kept (OpenEXR, Radiance HDR, 32-bit TIFF/PSD)."
                       : bits == 16 ? "Smoother gradients and adjustments without banding; files save at 16 bits."
                                    : "Standard 8 bits per channel.");
         connect(a, &QAction::triggered, this, [this, bits] {
@@ -324,12 +325,12 @@ void MainWindow::profileCommand(bool convert)
         QDialog dlg(this);
         dlg.setWindowTitle(convert ? "Convert to Profile" : "Assign Profile");
         auto* lay = new QVBoxLayout(&dlg);
-        auto* info = new QLabel(convert ? "Keep how the image looks and save its greys for this gray profile."
-                                        : "Show the image's grey numbers the way this gray profile describes them.", &dlg);
+        auto* info = new QLabel(convert ? "Keep how the image looks and save its grays for this gray profile."
+                                        : "Show the image's gray numbers the way this gray profile describes them.", &dlg);
         info->setWordWrap(true);
         lay->addWidget(info);
         auto* box = new QComboBox(&dlg);
-        box->addItem("None (grey numbers used as they are)", QString());
+        box->addItem("None (gray numbers used as they are)", QString());
         int cur = 0;
         for (const ColorProfiles::Entry& e : ColorProfiles::list(ColorProfiles::Space::Gray)) {
             box->addItem(e.name, e.key);
@@ -663,7 +664,8 @@ void MainWindow::autoAdjust(int which)
     Document* d = v->document();
     if (!AdjustmentDialog::canAdjust(d, this))
         return;
-    Layer* l = d->activeLayer();
+    const LayerPtr grey = ToolUtil::greyTarget(d); // a mask or an alpha channel
+    Layer* l = grey ? grey.get() : d->activeLayer();
     // Histograms of the layer (red, green, blue, and all together).
     std::array<std::array<qint64, 256>, 4> hist{};
     qint64 n = 0;
@@ -722,7 +724,11 @@ void MainWindow::autoAdjust(int which)
             a.params[keys[k]] = QJsonArray({lo, hi, gamma, 0, 255});
         }
     }
-    l->image = Adjustments::apply(l->image, a, l, d);
-    HighBit::adopt(l);
+    if (grey) {
+        ToolUtil::setGreyTarget(d, Adjustments::apply(l->image, a, l, d));
+    } else {
+        l->image = Adjustments::apply(l->image, a, l, d);
+        HighBit::adopt(l);
+    }
     d->commit(which == 0 ? "Auto Tone" : which == 1 ? "Auto Contrast" : "Auto Color");
 }

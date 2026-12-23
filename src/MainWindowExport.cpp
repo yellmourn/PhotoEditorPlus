@@ -384,7 +384,7 @@ void MainWindow::exportAs()
     height->setSuffix(" px");
     height->setValue(full.height());
     auto* resample = new QComboBox(&dlg);
-    resample->addItems({"Bicubic (smooth)", "Nearest Neighbour (hard edges)"});
+    resample->addItems({"Bicubic (smooth)", "Nearest Neighbor (hard edges)"});
 
     auto* metadata = new QComboBox(&dlg);
     metadata->addItems({"None", "Author and Copyright", "All"});

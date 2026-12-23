@@ -104,7 +104,7 @@ void RedEyeTool::press(const ToolEvent& e)
         }
     }
     if (!changed) {
-        status("No red eye found here. Click on the centre of the eye.");
+        status("No red eye found here. Click on the center of the eye.");
         return;
     }
     layer->image = img;

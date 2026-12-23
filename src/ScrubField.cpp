@@ -1,4 +1,6 @@
 #include "ScrubField.h"
+
+#include "Theme.h"
 #include "MathExpr.h"
 #include <QWheelEvent>
 
@@ -43,7 +45,7 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     auto* box = new QFrame(this);
     box->setObjectName("scrubBox");
     box->setStyleSheet("#scrubBox { background: #1e1e1e; border: 1px solid #4a4a4a; border-radius: 2px; }"
-                       "#scrubBox QLineEdit { background: transparent; border: none; padding: 0 3px; }"
+                       "#scrubBox QLineEdit { background: transparent; border: none; padding: 0 3px; min-height: 0; }"
                        "#scrubBox QToolButton { border: none; border-left: 1px solid #3a3a3a; padding: 0; }"
                        "#scrubBox QToolButton:hover { background: #3a3a3a; }");
     auto* boxLay = new QHBoxLayout(box);
@@ -51,7 +53,7 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     boxLay->setSpacing(0);
     m_edit = new QLineEdit(box);
     m_edit->setFixedWidth(suffix.size() > 1 ? 50 : 42);
-    m_edit->setFixedHeight(20);
+    m_edit->setFixedHeight(Theme::touch(20));
     m_edit->installEventFilter(this);
     m_edit->setToolTip("Type a value or a sum (100+20, *2). Up/Down or the mouse wheel step it; Shift steps by 10.");
     boxLay->addWidget(m_edit);
@@ -60,7 +62,7 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     if (popupSlider) {
         m_arrow = new QToolButton(box);
         m_arrow->setArrowType(Qt::DownArrow);
-        m_arrow->setFixedSize(16, 20);
+        m_arrow->setFixedSize(Theme::touch(16), Theme::touch(20));
         m_arrow->setFocusPolicy(Qt::NoFocus);
         m_arrow->setToolTip("Show slider");
         boxLay->addWidget(m_arrow);
@@ -73,7 +75,7 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
         auto* pl = new QVBoxLayout(m_popup);
         pl->setContentsMargins(8, 5, 8, 5);
         m_slider = new QSlider(Qt::Horizontal, m_popup);
-        m_slider->setFixedSize(110, 16);
+        m_slider->setFixedSize(Theme::touch(110), Theme::touch(16));
         // Thin line with a small triangle marker, like the familiar editor's pop-up sliders.
         m_slider->setStyleSheet("QSlider::groove:horizontal { height: 1px; background: #8a8a8a; margin: 0 4px; }"
                                 "QSlider::handle:horizontal { image: url(:/icons/slider-handle.svg); width: 10px; height: 8px;"

@@ -1077,7 +1077,7 @@ void LayerStyleDialog::colorRow(QGridLayout* g, const QString& label, const Get<
     const int row = g->rowCount();
     auto* b = new QToolButton(this);
     b->setFixedSize(40, 22);
-    b->setToolTip("Click to choose the colour");
+    b->setToolTip("Click to choose the color");
     g->addWidget(new QLabel(label, this), row, 0, Qt::AlignRight);
     g->addWidget(b, row, 1, Qt::AlignLeft);
     auto paint = [b, color] {
@@ -1105,7 +1105,7 @@ void LayerStyleDialog::blendColorRow(QGridLayout* g, const QString& label, const
             c->addItem(m.name, int(m.mode));
     auto* b = new QToolButton(this);
     b->setFixedSize(40, 22);
-    b->setToolTip("Click to choose the colour");
+    b->setToolTip("Click to choose the color");
     g->addWidget(new QLabel(label, this), row, 0, Qt::AlignRight);
     g->addWidget(c, row, 1);
     g->addWidget(b, row, 2, 1, 2, Qt::AlignLeft);
@@ -1268,7 +1268,7 @@ void LayerStyleDialog::gradientRow(QGridLayout* g, const QString& label, const G
     bar->setPopupMode(QToolButton::InstantPopup);
     bar->setFixedSize(190, 24);
     bar->setIconSize(QSize(184, 18));
-    bar->setToolTip("Click to pick a gradient or change its end colours");
+    bar->setToolTip("Click to pick or edit the gradient");
     auto* menu = new QMenu(bar);
     auto paint = [bar, fill] { bar->setIcon(gradientPixmap(fill()->stops, fill()->reverse, QSize(184, 18))); };
     connect(menu, &QMenu::aboutToShow, this, [this, menu, fill, paint] {
@@ -1294,11 +1294,11 @@ void LayerStyleDialog::gradientRow(QGridLayout* g, const QString& label, const G
                 changed();
             }
         });
-        menu->addAction("Start Colour…", this, [this, fill, paint] {
+        menu->addAction("Start Color…", this, [this, fill, paint] {
             const QColor c = ColorPickerDialog::getColor(fill()->stops.first().second, this, "Gradient Start");
             if (c.isValid()) { fill()->setEndColor(false, c); paint(); changed(); }
         });
-        menu->addAction("End Colour…", this, [this, fill, paint] {
+        menu->addAction("End Color…", this, [this, fill, paint] {
             const QColor c = ColorPickerDialog::getColor(fill()->stops.last().second, this, "Gradient End");
             if (c.isValid()) { fill()->setEndColor(true, c); paint(); changed(); }
         });

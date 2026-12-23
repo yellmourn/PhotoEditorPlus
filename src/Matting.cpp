@@ -374,6 +374,7 @@ QImage detectEdges(const QImage& picture, const QImage& mask, double radius, boo
         const QImage thin = edgeBand(mask, std::min(2.0, radius));
         // A crisp outline is about one soft pixel across the window.
         const float limit = 1.8f / float(2 * std::max(2, int(radius)) + 1);
+        band.detach(); // (its own copy before several threads write into it)
         parallelRows(h, [&](int y) {
             uchar* u = band.scanLine(y);
             const uchar* t = thin.constScanLine(y);
@@ -472,6 +473,7 @@ QImage decontaminate(const QImage& picture, const QImage& mask, double amount)
             }
         });
     }
+    out.detach(); // (its own copy before several threads write into it)
     parallelRows(out.height(), [&](int y) {
         QRgb* s = reinterpret_cast<QRgb*>(out.scanLine(y));
         const uchar* m = mask.constScanLine(y);

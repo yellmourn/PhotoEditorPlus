@@ -128,7 +128,7 @@ NavigatorPanel::NavigatorPanel(QWidget* parent)
         if (m_updating || !m_view)
             return;
         const double lo = std::log(CanvasView::minZoom()), hi = std::log(CanvasView::maxZoom());
-        m_view->setZoomCentered(std::exp(lo + (hi - lo) * v / 1000.0));
+        m_view->setScreenZoom(std::exp(lo + (hi - lo) * v / 1000.0));
     });
     setView(nullptr);
 }
@@ -157,7 +157,7 @@ void NavigatorPanel::syncZoom()
     }
     m_updating = true;
     const double lo = std::log(CanvasView::minZoom()), hi = std::log(CanvasView::maxZoom());
-    m_slider->setValue(int(std::round((std::log(m_view->zoom()) - lo) / (hi - lo) * 1000.0)));
+    m_slider->setValue(int(std::round((std::log(m_view->screenZoom()) - lo) / (hi - lo) * 1000.0)));
     m_updating = false;
-    m_zoomLabel->setText(QString::number(m_view->zoom() * 100.0, 'f', m_view->zoom() < 0.1 ? 1 : 0) + "%");
+    m_zoomLabel->setText(QString::number(m_view->screenZoom() * 100.0, 'f', m_view->screenZoom() < 0.1 ? 1 : 0) + "%");
 }

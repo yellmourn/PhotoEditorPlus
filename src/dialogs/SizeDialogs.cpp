@@ -1,6 +1,8 @@
 #include "dialogs/SizeDialogs.h"
 
 #include "Resample.h"
+#include "Theme.h"
+#include "dialogs/ColorPickerDialog.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -8,8 +10,10 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QPainter>
 #include <QPixmap>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -320,53 +324,162 @@ int ImageSizeDialog::method() const { return m_method->currentIndex(); }
 int ImageSizeDialog::noiseReduction() const { return m_noise->value(); }
 bool ImageSizeDialog::scaleStyles() const { return m_styles->isChecked(); }
 
-CanvasSizeDialog::CanvasSizeDialog(const QSize& current, QWidget* parent)
-    : QDialog(parent)
+CanvasSizeDialog::CanvasSizeDialog(const QSize& current, double dpi, const QColor& fg, const QColor& bg, QWidget* parent)
+    : QDialog(parent), m_current(current), m_dpi(dpi > 0 ? dpi : 72), m_fg(fg), m_bg(bg), m_pw(current.width()), m_ph(current.height())
 {
     setWindowTitle("Canvas Size");
-    m_w = new QSpinBox(this);
-    m_h = new QSpinBox(this);
-    for (auto* s : {m_w, m_h}) {
-        s->setRange(1, kMax);
-        s->setSuffix(" px");
+    m_info = new QLabel(this);
+    m_w = new QDoubleSpinBox(this);
+    m_h = new QDoubleSpinBox(this);
+    for (auto* s : {m_w, m_h})
         s->setMinimumWidth(110);
-    }
-    m_w->setValue(current.width());
-    m_h->setValue(current.height());
+    m_unit = new QComboBox(this);
+    m_unit->addItems({"Pixels", "Percent", "Inches", "Centimeters", "Millimeters", "Points", "Picas"});
+    m_unit->setCurrentIndex(std::clamp(QSettings().value("canvasSize/unit", 0).toInt(), 0, m_unit->count() - 1));
+    m_relative = new QCheckBox("Relative", this);
+    m_relative->setToolTip("Type how much to add (or, with a minus sign, to take away) instead of the new size");
+    m_color = new QComboBox(this);
+    m_color->addItems({"Foreground", "Background", "White", "Black", "Gray", "Other…"});
+    m_color->setCurrentIndex(1);
 
-    // 3x3 anchor picker
-    auto* anchorGrid = new QGridLayout;
-    anchorGrid->setSpacing(2);
-    auto* group = new QButtonGroup(this);
+    // Where the picture sits on the new canvas; arrows show the sides that grow.
+    auto* anchorBox = new QWidget(this);
+    auto* grid = new QGridLayout(anchorBox);
+    grid->setSpacing(1);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setSizeConstraint(QLayout::SetFixedSize);
+    m_group = new QButtonGroup(this);
     for (int y = 0; y < 3; ++y) {
         for (int x = 0; x < 3; ++x) {
-            auto* b = new QToolButton(this);
+            auto* b = new QToolButton(anchorBox);
             b->setCheckable(true);
-            b->setFixedSize(26, 26);
+            b->setFixedSize(Theme::touch(28), Theme::touch(28));
+            b->setIconSize(QSize(18, 18));
             b->setStyleSheet("QToolButton { background: #3a3a3a; border: 1px solid #222; }"
-                             "QToolButton:checked { background: #2d7de0; }");
-            group->addButton(b, y * 3 + x);
-            anchorGrid->addWidget(b, y, x);
+                             "QToolButton:hover { background: #454545; } QToolButton:checked { background: #4f4f4f; border-color: #8a8a8a; }");
+            m_group->addButton(b, y * 3 + x);
+            grid->addWidget(b, y, x);
         }
     }
-    group->button(4)->setChecked(true);
-    connect(group, &QButtonGroup::idClicked, this, [this](int id) { m_anchor = QPoint(id % 3 - 1, id / 3 - 1); });
-
-    auto* info = new QLabel(QString("Current size: %1 x %2 px. New areas on the Background layer use the background colour.")
-                                .arg(current.width()).arg(current.height()), this);
-    info->setWordWrap(true);
-    info->setStyleSheet("color: #9a9a9a;");
+    m_group->button(4)->setChecked(true);
+    connect(m_group, &QButtonGroup::idClicked, this, [this](int id) {
+        m_anchor = QPoint(id % 3 - 1, id / 3 - 1);
+        drawAnchor();
+    });
 
     auto* form = new QFormLayout;
-    form->addRow("Width:", m_w);
+    form->addRow("Current Size:", new QLabel(QString("%1 × %2 px").arg(current.width()).arg(current.height()), this));
+    form->addRow("New Size:", m_info);
+    auto* wide = new QHBoxLayout;
+    wide->addWidget(m_w);
+    wide->addWidget(m_unit);
+    form->addRow("Width:", wide);
     form->addRow("Height:", m_h);
-    auto* anchorBox = new QWidget(this);
-    anchorBox->setLayout(anchorGrid);
+    form->addRow("", m_relative);
     form->addRow("Anchor:", anchorBox);
+    form->addRow("Canvas extension color:", m_color);
+    m_color->setToolTip("The color of new areas on the Background layer. Other layers get transparent areas.");
     auto* lay = new QVBoxLayout(this);
     lay->addLayout(form);
-    lay->addWidget(info);
     lay->addWidget(okCancel(this));
+
+    connect(m_unit, &QComboBox::currentIndexChanged, this, [this](int i) {
+        QSettings().setValue("canvasSize/unit", i);
+        refresh();
+    });
+    connect(m_relative, &QCheckBox::toggled, this, [this] { refresh(); });
+    auto typed = [this] {
+        if (m_updating)
+            return;
+        const double addW = m_relative->isChecked() ? m_current.width() : 0, addH = m_relative->isChecked() ? m_current.height() : 0;
+        m_pw = std::clamp(addW + m_w->value() * perUnit(false), 1.0, double(kMax));
+        m_ph = std::clamp(addH + m_h->value() * perUnit(true), 1.0, double(kMax));
+        m_info->setText(QString("%1 × %2 px").arg(newSize().width()).arg(newSize().height()));
+        drawAnchor();
+    };
+    connect(m_w, &QDoubleSpinBox::valueChanged, this, typed);
+    connect(m_h, &QDoubleSpinBox::valueChanged, this, typed);
+    connect(m_color, &QComboBox::activated, this, [this](int i) {
+        if (i != 5)
+            return;
+        const QColor c = ColorPickerDialog::getColor(m_custom, this, "Canvas Extension Color");
+        if (c.isValid())
+            m_custom = c;
+    });
+    refresh();
+    m_w->setFocus();
+    m_w->selectAll();
 }
 
-QSize CanvasSizeDialog::newSize() const { return QSize(m_w->value(), m_h->value()); }
+double CanvasSizeDialog::perUnit(bool vertical) const
+{
+    switch (m_unit->currentIndex()) {
+    case 1: return (vertical ? m_current.height() : m_current.width()) / 100.0;
+    case 2: return m_dpi;
+    case 3: return m_dpi / 2.54;
+    case 4: return m_dpi / 25.4;
+    case 5: return m_dpi / 72;
+    case 6: return m_dpi / 6;
+    default: return 1;
+    }
+}
+
+// Shows the size in the chosen unit, as a whole or as the difference.
+void CanvasSizeDialog::refresh()
+{
+    m_updating = true;
+    const bool rel = m_relative->isChecked();
+    const int digits = m_unit->currentIndex() == 0 ? 0 : m_unit->currentIndex() == 2 ? 3 : 2;
+    for (QDoubleSpinBox* s : {m_w, m_h}) {
+        const bool v = s == m_h;
+        const int cur = v ? m_current.height() : m_current.width();
+        s->setDecimals(digits);
+        s->setRange((rel ? 1 - cur : 1) / perUnit(v), (rel ? kMax - cur : kMax) / perUnit(v));
+        s->setValue(((v ? m_ph : m_pw) - (rel ? cur : 0)) / perUnit(v));
+    }
+    m_info->setText(QString("%1 × %2 px").arg(newSize().width()).arg(newSize().height()));
+    m_updating = false;
+    drawAnchor();
+}
+
+void CanvasSizeDialog::drawAnchor()
+{
+    const int gx = newSize().width() - m_current.width(), gy = newSize().height() - m_current.height();
+    for (int i = 0; i < 9; ++i) {
+        const int dx = i % 3 - 1 - m_anchor.x(), dy = i / 3 - 1 - m_anchor.y();
+        const qreal ratio = devicePixelRatioF();
+        QPixmap pm(QSize(18, 18) * ratio);
+        pm.setDevicePixelRatio(ratio);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (dx == 0 && dy == 0) {
+            p.setBrush(QColor(0xd0, 0xd0, 0xd0));
+            p.drawEllipse(QPointF(9, 9), 3, 3);
+        } else if (std::abs(dx) <= 1 && std::abs(dy) <= 1) {
+            // Outwards where the canvas grows, inwards where it gets smaller.
+            const bool in = (dx ? gx : 0) + (dy ? gy : 0) < 0;
+            p.translate(9, 9);
+            p.rotate(std::atan2(double(dy), double(dx)) * 180 / 3.14159265358979 + (in ? 180 : 0));
+            p.drawLine(QPointF(-5, 0), QPointF(5, 0));
+            p.drawPolyline(QPolygonF{QPointF(1.5, -3.5), QPointF(5, 0), QPointF(1.5, 3.5)});
+        }
+        p.end();
+        m_group->button(i)->setIcon(QIcon(pm));
+    }
+}
+
+QColor CanvasSizeDialog::extension() const
+{
+    switch (m_color->currentIndex()) {
+    case 0: return m_fg;
+    case 1: return m_bg;
+    case 2: return Qt::white;
+    case 3: return Qt::black;
+    case 4: return QColor(128, 128, 128);
+    default: return m_custom;
+    }
+}
+
+QSize CanvasSizeDialog::newSize() const { return QSize(int(std::lround(m_pw)), int(std::lround(m_ph))); }

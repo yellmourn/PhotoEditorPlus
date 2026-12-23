@@ -36,6 +36,7 @@ public:
     virtual void press(const ToolEvent&) {}
     virtual void move(const ToolEvent&) {}       // also called while hovering
     virtual void release(const ToolEvent&) {}
+    virtual void leave() {}                      // the pointer left the canvas: no brush circle there any more
     virtual bool key(QKeyEvent*) { return false; }
     virtual void paintOverlay(QPainter&) {}
     virtual QCursor cursor() const { return Qt::ArrowCursor; }
@@ -75,5 +76,9 @@ Layer* maskTarget(Document* doc);
 // The mask as a document-sized grey image (white shows), and back.
 QImage maskToGray(Layer* layer, const QSize& docSize);
 void grayToMask(Layer* layer, const QImage& gray, const QRect& rect);
+// What Image > Adjustments works on when a layer mask or an alpha channel is in front: a stand-in pixel layer
+// with it as a grey picture (nullptr: the layer itself), and the way back.
+std::shared_ptr<Layer> greyTarget(Document* doc);
+void setGreyTarget(Document* doc, const QImage& gray);
 
 } // namespace ToolUtil

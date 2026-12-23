@@ -8,10 +8,15 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QSettings>
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
+#include "Preferences.h"
+#include "Theme.h"
+
 #include <QGridLayout>
 #include <QFrame>
 #include <QWidget>
@@ -25,8 +30,8 @@ ToolSlotButton::ToolSlotButton(int group, QWidget* parent)
     setCheckable(true);
     setAutoRaise(true);
     setFocusPolicy(Qt::NoFocus);
-    setIconSize(QSize(18, 18));
-    setFixedSize(30, 28);
+    setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
+    setFixedSize(Theme::touch(30), Theme::touch(28));
     setContextMenuPolicy(Qt::PreventContextMenu);
     m_hold = new QTimer(this);
     m_hold->setSingleShot(true);
@@ -126,8 +131,8 @@ ToolBox::ToolBox(QWidget* parent)
     auto small = [holder](const QString& icon, const QString& tip) {
         auto* b = new QToolButton(holder);
         b->setIcon(QIcon(icon));
-        b->setIconSize(QSize(18, 18));
-        b->setFixedSize(28, 24);
+        b->setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
+        b->setFixedSize(Theme::touch(28), Theme::touch(24));
         b->setToolTip(tip);
         b->setAutoRaise(true);
         b->setFocusPolicy(Qt::NoFocus);
@@ -165,12 +170,15 @@ ToolBox::ToolBox(QWidget* parent)
     outer->addStretch(1);
     addWidget(body);
     connect(header, &QToolButton::clicked, this, [this] { setTwoColumns(!m_twoColumns); });
-    setTwoColumns(s.value("tools/twoColumns", false).toBool());
+    // Larger buttons don't fit in one column on a tablet's screen.
+    const QScreen* display = QGuiApplication::primaryScreen();
+    const bool tight = Preferences::get().touchUi && display && display->availableGeometry().height() < 1200;
+    setTwoColumns(tight || s.value("tools/twoColumns", false).toBool(), false);
 
-    // Start on the Hand tool.
+    // Start on the Move tool.
     const auto& groups = toolGroups();
     for (int g = 0; g < int(groups.size()); ++g)
-        if (groups[g].items[0].id == ToolId::Hand) {
+        if (groups[g].items[0].id == ToolId::Move) {
             m_currentGroup = g;
             m_chosen[g] = 0;
             updateSlot(g);
@@ -381,10 +389,11 @@ void ToolBox::rebuildShortcuts()
 }
 
 // One column (the tools in their groups with thin lines between groups) or two (paired up).
-void ToolBox::setTwoColumns(bool two)
+void ToolBox::setTwoColumns(bool two, bool remember)
 {
     m_twoColumns = two;
-    QSettings().setValue("tools/twoColumns", two);
+    if (remember)
+        QSettings().setValue("tools/twoColumns", two);
     while (QLayoutItem* it = m_grid->takeAt(0)) {
         if (it->widget() && it->widget()->objectName() == "ToolGroupLine")
             delete it->widget();

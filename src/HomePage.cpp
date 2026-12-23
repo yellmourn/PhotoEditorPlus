@@ -104,6 +104,11 @@ HomePage::HomePage(QWidget* parent)
     openBtn->setStyleSheet("QPushButton { background: transparent; color: #e8e8e8; border: none; text-align: left;"
                            " padding: 7px 18px; font-size: 13px; font-weight: 600; }"
                            "QPushButton:hover { color: white; text-decoration: underline; }");
+    auto* templatesBtn = new QPushButton("Templates", side);
+    templatesBtn->setCursor(Qt::PointingHandCursor);
+    templatesBtn->setToolTip("Start from a ready-made design: posts, posters, cards and more");
+    templatesBtn->setStyleSheet(openBtn->styleSheet());
+    connect(templatesBtn, &QPushButton::clicked, this, &HomePage::templatesRequested);
     auto* cloudBtn = new QPushButton("Open from cloud", side);
     cloudBtn->setCursor(Qt::PointingHandCursor);
     cloudBtn->setToolTip("Google Drive, Dropbox and OneDrive");
@@ -117,6 +122,7 @@ HomePage::HomePage(QWidget* parent)
     connect(openBtn, &QPushButton::clicked, this, &HomePage::openRequested);
     connect(m_back, &QPushButton::clicked, this, &HomePage::backRequested);
     sideLay->addWidget(newBtn, 0, Qt::AlignLeft);
+    sideLay->addWidget(templatesBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(openBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(cloudBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(m_back, 0, Qt::AlignLeft);
@@ -230,11 +236,14 @@ HomePage::HomePage(QWidget* parent)
         QMenu menu(this);
         QListWidgetItem* it = m_list->itemAt(pos);
         QAction* open = it ? menu.addAction("Open") : nullptr;
+        QAction* versions = it ? menu.addAction("Version History…") : nullptr;
         menu.addSeparator();
         QAction* clear = menu.addAction("Clear Recent File List");
         QAction* chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
         if (chosen && chosen == open)
             emit openFileRequested(it->data(Qt::UserRole).toString());
+        else if (chosen && chosen == versions)
+            emit versionsRequested(it->data(Qt::UserRole).toString());
         else if (chosen == clear)
             emit clearRecentRequested();
     });

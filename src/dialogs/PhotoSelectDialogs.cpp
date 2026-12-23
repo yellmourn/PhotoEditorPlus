@@ -403,7 +403,7 @@ SkyDialog::SkyDialog(Document* doc, const QImage& mask, QWidget* parent) : QDial
     m_light = new SliderRow("Light:", 0, 100, 50, "", this);
     m_light->setToolTip("How much the ground gets lighter or darker with the new sky");
     m_color = new SliderRow("Color:", 0, 100, 40, "", this);
-    m_color->setToolTip("How much of the sky's colour falls on the ground");
+    m_color->setToolTip("How much of the sky's color falls on the ground");
     right->addWidget(m_light);
     right->addWidget(m_color);
     auto* form = new QFormLayout;

@@ -349,18 +349,21 @@ bool GpuCanvasWindow::renderNow(const GpuFrame& f)
     std::vector<float> verts;
     verts.reserve(64 * 6 * kFloatsPerVertex);
     const bool yUp = rhi->isYUpInNDC();
+    const bool turned = !f.turn.isIdentity();
     auto quad = [&](const QRectF& r, const QRectF& uv, const QColor& c, float mode) {
-        const float x0 = float(2.0 * r.left() / vp.width() - 1.0), x1 = float(2.0 * r.right() / vp.width() - 1.0);
-        float y0 = float(2.0 * r.top() / vp.height() - 1.0), y1 = float(2.0 * r.bottom() / vp.height() - 1.0);
-        if (yUp) {
-            y0 = -y0;
-            y1 = -y1;
-        }
         const float u0 = float(uv.left()), u1 = float(uv.right()), v0 = float(uv.top()), v1 = float(uv.bottom());
         const float a = float(c.alphaF());
         const float cr = float(c.redF()) * a, cg = float(c.greenF()) * a, cb = float(c.blueF()) * a;
-        const float pts[6][4] = {{x0, y0, u0, v0}, {x0, y1, u0, v1}, {x1, y0, u1, v0},
-                                 {x1, y0, u1, v0}, {x0, y1, u0, v1}, {x1, y1, u1, v1}};
+        QPointF k[4] = {r.topLeft(), r.bottomLeft(), r.topRight(), r.bottomRight()};
+        float x[4], y[4];
+        for (int i = 0; i < 4; ++i) {
+            if (turned && mode != 2.0f) // (the overlay is painted turned already)
+                k[i] = f.turn.map(k[i]);
+            x[i] = float(2.0 * k[i].x() / vp.width() - 1.0);
+            y[i] = float(2.0 * k[i].y() / vp.height() - 1.0) * (yUp ? -1.0f : 1.0f);
+        }
+        const float pts[6][4] = {{x[0], y[0], u0, v0}, {x[1], y[1], u0, v1}, {x[2], y[2], u1, v0},
+                                 {x[2], y[2], u1, v0}, {x[1], y[1], u0, v1}, {x[3], y[3], u1, v1}};
         for (const auto& p : pts) {
             verts.insert(verts.end(), {p[0], p[1], p[2], p[3], cr, cg, cb, a, mode});
         }
@@ -387,10 +390,11 @@ bool GpuCanvasWindow::renderNow(const GpuFrame& f)
     }
     if (haveImage && f.drawImage && f.zoom > 0) {
         const double z = f.zoom;
-        const int level = std::clamp(int(std::floor(std::log2(1.0 / z) + 1e-9)), 0, 8);
+        const double onScreen = z * dpr; // screen pixels for one image pixel
+        const int level = std::clamp(int(std::floor(std::log2(1.0 / onScreen) + 1e-9)), 0, 8);
         const int s = 1 << level;
-        const double eff = z * s;
-        const bool smooth = eff < 0.999;
+        const double eff = onScreen * s;
+        const bool smooth = eff < 0.999 || (turned && onScreen < 4);
         const QRect docRect(QPoint(0, 0), img->size());
         // Changed parts of tiles already on the card.
         if (!d.pendingDirty.isEmpty()) {
@@ -410,7 +414,7 @@ bool GpuCanvasWindow::renderNow(const GpuFrame& f)
             d.pendingDirty = QRect();
         }
         // Visible part of the image.
-        const QRectF visView = QRectF(QPointF(0, 0), vp);
+        const QRectF visView = f.turn.inverted().mapRect(QRectF(QPointF(0, 0), vp));
         const QRectF visDoc = QRectF((visView.topLeft() - f.origin) / z, visView.size() / z).intersected(QRectF(docRect));
         const QRectF imgView(f.origin, QSizeF(img->width() * z, img->height() * z));
         // Shadow under the canvas edge.
@@ -586,6 +590,18 @@ bool GpuCanvasWindow::event(QEvent* e)
         copy.setAccepted(false);
         QCoreApplication::sendEvent(t, &copy);
         e->setAccepted(copy.isAccepted()); // not accepted: Qt sends the matching mouse event next
+        return true;
+    }
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd:
+    case QEvent::TouchCancel: {
+        auto* te = static_cast<QTouchEvent*>(e); // the window covers the canvas exactly: the positions stay the same
+        QTouchEvent copy(te->type(), te->pointingDevice(), te->modifiers(), te->points());
+        copy.setTimestamp(te->timestamp());
+        copy.setAccepted(false);
+        QCoreApplication::sendEvent(t, &copy);
+        e->setAccepted(copy.isAccepted()); // not accepted: Qt sends mouse events next
         return true;
     }
     case QEvent::Enter: {

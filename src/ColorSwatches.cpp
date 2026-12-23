@@ -10,7 +10,7 @@ ColorSwatches::ColorSwatches(QWidget* parent)
     : QWidget(parent)
 {
     setFixedSize(sizeHint());
-    setToolTip("Foreground / background colour\nClick a square to choose a colour\nX swaps them, D resets to black and white");
+    setToolTip("Foreground / background color\nClick a square to choose a color\nX swaps them, D resets to black and white");
 }
 
 QRect ColorSwatches::fgRect() const { return QRect(4, 6, 22, 22); }

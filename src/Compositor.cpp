@@ -308,10 +308,11 @@ void loadLayer(const Layer& layer, const QRect& tile, Buffer& out, float extraOp
         const float op = extraOpacity * (useOpacity ? (layer.opacity / 255.f * layer.timeOpacity) : 1.f) * (layer.fillOpacity / 255.f);
         const bool useMask = hasMask(layer);
         const FillData& f = *layer.fill;
+        const QRectF fillArea = layer.fillArea(s_docSize);
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
                 const int dx = tile.left() + x, dy = tile.top() + y;
-                const QRgb c = f.colorAt(dx + 0.5, dy + 0.5, s_docSize);
+                const QRgb c = f.colorAt(dx + 0.5, dy + 0.5, fillArea);
                 float a = qAlpha(c) / 255.f * op;
                 if (useMask)
                     a *= maskAt(layer, dx, dy);
@@ -439,6 +440,8 @@ void prepare(const Layer& layer)
         layer.adjProc = std::make_shared<const Adjustments::Processor>(*layer.adjustment);
         layer.adjProcFor = layer.adjustment.get();
     }
+    if (layer.fill)
+        layer.fillArea(s_docSize); // (measured once, before the threads start)
     if (layer.style && layer.visible)
         LayerStyles::prepare(layer, s_docSize);
     if (layer.mask.enabled && layer.mask.feather > 0)
@@ -577,47 +580,97 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
 {
     const size_t n = size_t(tile.width()) * tile.height();
     Buffer src(n);
-    Buffer clipBase; // alpha of the current clipping base layer
     bool baseVisible = false;
+    Buffer adjustBase; // clipped layers above an adjustment layer use its mask as their shape
+
+    // A layer with clipped layers above it: they are put together first (`mix`), cut out with the
+    // layer's own shape, get its effects and opacity, and only then meet what's below.
+    const Layer* base = nullptr;
+    Buffer mix;
+    std::vector<float> shape;
+    std::shared_ptr<const LayerStyles::Rendered> baseFx;
+
+    auto finish = [&](const Layer& layer, Buffer& buf) {
+        if (layer.timeFx.active())
+            applyTimeFx(layer, tile, buf);
+        if (layer.blendIfActive())
+            applyBlendIf(layer, dst, buf);
+        const BlendMode mode = layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend;
+        if (layer.linearBlend)
+            blendBufferLinear(dst, buf, mode, tile);
+        else
+            blendBuffer(dst, buf, mode, tile);
+    };
+    // Effects that sit on the layer, then its opacity.
+    auto dress = [&](const Layer& layer, const LayerStyles::Rendered* fx, Buffer& buf) {
+        if (fx) {
+            Buffer fxBuf(n);
+            for (const auto& e : fx->effects) {
+                if (e.behind)
+                    continue;
+                loadImage(e.image, e.offset, tile, fxBuf, 1.f);
+                blendBuffer(buf, fxBuf, e.blend, tile);
+            }
+        }
+        const float op = layer.opacity / 255.f * layer.timeOpacity;
+        if (op < 1.f)
+            for (Px& p : buf)
+                p.a *= op;
+    };
+    auto closeBase = [&] {
+        if (!base)
+            return;
+        for (size_t k = 0; k < n; ++k)
+            mix[k].a = shape[k];
+        dress(*base, baseFx.get(), mix);
+        finish(*base, mix);
+        base = nullptr;
+        baseFx.reset();
+    };
 
     for (size_t i = 0; i < group.children.size(); ++i) {
         const Layer& layer = *group.children[i];
         const bool isClipped = layer.clipped && i > 0;
+        if (!isClipped) {
+            closeBase();
+            baseVisible = layer.visible && layer.timeOpacity > 0.f;
+            adjustBase.clear();
+        }
         if (&layer == t_stopAt) {
+            closeBase();
             t_hit = true;
             return;
         }
-
-        if (!isClipped) {
-            baseVisible = layer.visible && layer.timeOpacity > 0.f;
-            clipBase.clear();
-        }
         if (!layer.visible || layer.timeOpacity <= 0.f || (isClipped && !baseVisible))
             continue;
+        if (isClipped && !base && adjustBase.empty())
+            continue; // the layer it is clipped to has nothing in this tile
+        Buffer& below = base ? mix : dst;
         if (layer.adjustment) {
-            applyAdjustmentLayer(layer, tile, dst, isClipped ? &clipBase : nullptr);
+            applyAdjustmentLayer(layer, tile, below, isClipped && !base ? &adjustBase : nullptr);
             if (!isClipped) {
-                // Clipped layers above an adjustment layer use its mask as their shape.
-                clipBase.assign(n, Px{0, 0, 0, 1.f});
+                adjustBase.assign(n, Px{0, 0, 0, 1.f});
                 if (hasMask(layer))
                     for (size_t k = 0; k < n; ++k)
-                        clipBase[k].a = maskAt(layer, tile.left() + int(k) % tile.width(),
+                        adjustBase[k].a = maskAt(layer, tile.left() + int(k) % tile.width(),
                                                            tile.top() + int(k) / tile.width());
             }
             continue;
         }
         if (!layer.isGroup && !layer.fill && layer.image.isNull())
             continue;
-        if (!layer.fill && !layer.style && !layer.isArtboard() && !layer.contentBounds().intersects(tile) && !isClipped
-            && !(layer.isGroup && unbounded(layer))) {
-            // Still need an empty base so clipped layers above are hidden.
+        if (!layer.fill && !layer.style && !layer.isArtboard() && !layer.contentBounds().intersects(tile)
+            && !(layer.isGroup && unbounded(layer)))
             continue;
-        }
+
+        bool carries = false; // visible clipped layers above this one
+        for (size_t k = i + 1; !isClipped && k < group.children.size() && group.children[k]->clipped; ++k)
+            carries |= group.children[k]->visible && group.children[k]->timeOpacity > 0.f;
 
         const bool passThrough = layer.isGroup && !layer.isArtboard() && layer.blend == BlendMode::PassThrough
                                  && layer.opacity == 255 && layer.timeOpacity >= 1.f && layer.fillOpacity == 255 && !hasMask(layer)
                                  && !layer.timeFx.active();
-        if (passThrough && !isClipped) {
+        if (passThrough && !isClipped && !carries) {
             // Children blend straight onto what's below.
             compositeChildren(layer, tile, dst);
             if (t_hit)
@@ -625,11 +678,10 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
             continue;
         }
 
-        const auto fx = layer.style ? LayerStyles::rendered(layer) : nullptr;
-        const bool styled = fx && !fx->effects.empty() && fx->bounds.intersects(tile);
-        if (isClipped && clipBase.empty())
-            continue; // base had no pixels in this tile
-        if (styled) {
+        auto fx = layer.style ? LayerStyles::rendered(layer) : nullptr;
+        if (fx && (fx->effects.empty() || !fx->bounds.intersects(tile)))
+            fx.reset();
+        if (fx) {
             // Effects behind the layer (drop shadow, outer glow) blend straight onto what's below.
             Buffer fxBuf(n);
             const float op = (layer.opacity / 255.f * layer.timeOpacity);
@@ -637,47 +689,49 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
                 if (!e.behind)
                     continue;
                 loadImage(e.image, e.offset, tile, fxBuf, op);
-                if (isClipped)
+                if (!adjustBase.empty())
                     for (size_t k = 0; k < n; ++k)
-                        fxBuf[k].a *= clipBase[k].a;
-                blendBuffer(dst, fxBuf, e.blend, tile);
-            }
-            // The layer with fill opacity only, then the effects that sit on it.
-            renderLayerSource(layer, tile, src, false);
-            if (!isClipped)
-                clipBase = src;
-            for (const auto& e : fx->effects) {
-                if (e.behind)
-                    continue;
-                loadImage(e.image, e.offset, tile, fxBuf, 1.f);
-                blendBuffer(src, fxBuf, e.blend, tile);
-            }
-            for (size_t k = 0; k < n; ++k)
-                src[k].a *= op;
-            if (isClipped)
-                for (size_t k = 0; k < n; ++k)
-                    src[k].a *= clipBase[k].a;
-        } else {
-            renderLayerSource(layer, tile, src);
-            if (isClipped) {
-                for (size_t k = 0; k < n; ++k)
-                    src[k].a *= clipBase[k].a;
-            } else {
-                clipBase = src; // remember base shape for clipped layers
+                        fxBuf[k].a *= adjustBase[k].a;
+                blendBuffer(below, fxBuf, e.blend, tile);
             }
         }
-
-        if (layer.timeFx.active())
-            applyTimeFx(layer, tile, src);
-        if (layer.blendIfActive())
-            applyBlendIf(layer, dst, src);
-        if (layer.linearBlend)
-            blendBufferLinear(dst, src, layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend, tile);
-        else
-            blendBuffer(dst, src, layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend, tile);
+        // The layer with fill opacity only, then the effects that sit on it.
+        renderLayerSource(layer, tile, src, false);
+        if (carries && !t_hit) {
+            base = &layer;
+            baseFx = fx;
+            shape.resize(n);
+            mix = src;
+            for (size_t k = 0; k < n; ++k) {
+                shape[k] = src[k].a;
+                mix[k].a = src[k].a > 0.f ? 1.f : 0.f;
+            }
+            continue;
+        }
+        dress(layer, fx.get(), src);
+        if (!adjustBase.empty())
+            for (size_t k = 0; k < n; ++k)
+                src[k].a *= adjustBase[k].a;
+        if (base) {
+            // Clipped: onto the layers it is clipped with.
+            if (layer.timeFx.active())
+                applyTimeFx(layer, tile, src);
+            if (layer.blendIfActive())
+                applyBlendIf(layer, mix, src);
+            const BlendMode mode = layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend;
+            if (layer.linearBlend)
+                blendBufferLinear(mix, src, mode, tile);
+            else
+                blendBuffer(mix, src, mode, tile);
+            if (t_hit)
+                closeBase();
+        } else {
+            finish(layer, src);
+        }
         if (t_hit)
             return; // the stop layer was inside this group: nothing above it is drawn
     }
+    closeBase();
 }
 
 void renderTile(const Layer& root, QImage& target, const QRect& tile, const Layer* stopAt = nullptr, QPoint off = QPoint(),
@@ -746,8 +800,8 @@ void renderTile(const Layer& root, QImage& target, const QRect& tile, const Laye
 
 // Graphics card ---------------------------------------------------------------------
 // The same compositing as compositeChildren, written as a list of steps for composite.comp.
-// Only trees of plain pixel layers, groups, layer masks and clipping masks: anything else
-// (adjustments, fills, styles, vector masks, Blend If, 16-bit, artboards...) stays on the processor.
+// Only trees of plain pixel layers, groups and layer masks: anything else
+// (clipped layers, adjustments, fills, styles, vector masks, Blend If, 16-bit, artboards...) stays on the processor.
 struct GpuSteps {
     GpuCompute::CompositeInput in;
     int depth = 0, clipDepth = 0;
@@ -797,6 +851,9 @@ void gpuChildren(GpuSteps& g, const Layer& group)
         if (!isClipped) {
             baseVisible = layer.visible && layer.timeOpacity > 0.f;
             gpuStep(g, 5, nullptr, false);
+        } else if (baseVisible && layer.visible) {
+            g.ok = false; // clipped layers are mixed with the layer below them first (see compositeChildren)
+            return;
         }
         if (!layer.visible || layer.timeOpacity <= 0.f || (isClipped && !baseVisible))
             continue;

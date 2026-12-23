@@ -39,6 +39,7 @@
 #include "Preferences.h"
 #include <QPixmapCache>
 #include "Theme.h"
+#include "Versions.h"
 
 #include "HomePage.h"
 #include "tools/TransformTool.h"
@@ -51,6 +52,7 @@
 #include "dialogs/SelectDialogs.h"
 #include "dialogs/EditDialogs.h"
 #include "BrushLibrary.h"
+#include "PsPresets.h"
 #include "Patterns.h"
 #include "panels/BrushPanels.h"
 #include "panels/SwatchesPanel.h"
@@ -131,7 +133,9 @@ QString zoomText(double z)
     return QString::number(z * 100.0, 'f', z < 0.1 ? 1 : (z < 1.0 ? 1 : 0)).remove(QRegularExpression("\\.0$")) + "%";
 }
 
-QString openFilter()
+} // namespace
+
+QString MainWindow::openFilter()
 {
     QStringList patterns;
     for (const QByteArray& f : QImageReader::supportedImageFormats())
@@ -152,7 +156,6 @@ QString openFilter()
                    "Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;%2All Files (*)")
         .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '));
 }
-} // namespace
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -199,6 +202,13 @@ MainWindow::MainWindow(QWidget* parent)
         // Toggle between the home screen and the open documents.
         showHome(m_central->currentWidget() == m_tabs);
     });
+    m_optionsBar->viewTurn = [this] {
+        CanvasView* v = currentView();
+        return v ? std::pair<double, bool>(v->rotation(), v->flipped()) : std::pair<double, bool>(0, false);
+    };
+    connect(m_optionsBar, &OptionsBar::rotationRequested, this, [this](double a) { if (auto* v = currentView()) v->setRotation(a); });
+    connect(m_optionsBar, &OptionsBar::flipViewRequested, this, [this](bool on) { if (auto* v = currentView()) v->setFlipped(on); });
+    connect(m_optionsBar, &OptionsBar::perspectiveToolRequested, this, [this] { m_toolBox->selectTool(ToolId::PerspectiveGuide); });
     connect(m_optionsBar, &OptionsBar::actualPixelsRequested, this, [this] { if (auto* v = currentView()) v->actualPixels(); });
     connect(m_optionsBar, &OptionsBar::fitScreenRequested, this, [this] { if (auto* v = currentView()) v->fitOnScreen(); });
     connect(m_optionsBar, &OptionsBar::fillScreenRequested, this, [this] { if (auto* v = currentView()) v->fillScreen(); });
@@ -333,6 +343,8 @@ MainWindow::MainWindow(QWidget* parent)
             v->viewport()->update();
     };
     connect(m_brushes, &BrushesPanel::brushChanged, this, brushChanged);
+    connect(m_brushes, &BrushesPanel::importRequested, this, [this] { importPresets({}, PsPresets::Brushes); });
+    connect(m_optionsBar, &OptionsBar::brushPicked, this, brushChanged);
     connect(m_brushSettings, &BrushSettingsPanel::brushChanged, this, [this] {
         m_optionsBar->refresh();
         m_brushes->refresh();
@@ -385,11 +397,16 @@ MainWindow::MainWindow(QWidget* parent)
         }
     }
     installActionRecorder();
+    m_touchUi = Preferences::get().touchUi;
     connect(Preferences::instance(), &Preferences::changed, this, [this] {
         updateAiActions();
         if (Preferences::get().uiStyle != m_appliedStyle)
             applyUiStyle(Preferences::get().uiStyle, true);
         Theme::apply(*qApp);
+        if (m_touchUi != Preferences::get().touchUi) {
+            m_touchUi = !m_touchUi;
+            m_toolBox->reloadGroups();
+        }
         QPixmapCache::clear();
         rebuildRecentMenus();
         for (int i = 0; i < m_tabs->count(); ++i)
@@ -407,10 +424,12 @@ QWidget* MainWindow::createWelcomePage()
 {
     m_home = new HomePage(this);
     connect(m_home, &HomePage::newFileRequested, this, &MainWindow::newDocument);
+    connect(m_home, &HomePage::templatesRequested, this, &MainWindow::newFromTemplate);
     connect(m_home, &HomePage::openRequested, this, &MainWindow::openDialog);
     connect(m_home, &HomePage::cloudRequested, this, [this] { openFromCloud(); });
     connect(m_home, &HomePage::openFileRequested, this, [this](const QString& path) { openFile(path); });
     connect(m_home, &HomePage::backRequested, this, [this] { showHome(false); });
+    connect(m_home, &HomePage::versionsRequested, this, [this](const QString& path) { versionHistory(path); });
     connect(m_home, &HomePage::clearRecentRequested, this, [this] {
         QSettings().remove("recentFiles");
         rebuildRecentMenus();
@@ -577,6 +596,7 @@ void MainWindow::createMenus()
     // File
     QMenu* file = mb->addMenu("&File");
     file->addAction("&New…", QKeySequence::New, this, &MainWindow::newDocument);
+    file->addAction("New from &Template…", this, &MainWindow::newFromTemplate)->setProperty("pepSelfRecord", true);
     file->addAction("&Open…", QKeySequence::Open, this, &MainWindow::openDialog);
     file->addAction("Open from Cloud…", this, [this] { openFromCloud(); })->setProperty("pepSelfRecord", true);
     file->addAction("Open in Camera Raw…", this, [this] {
@@ -592,6 +612,8 @@ void MainWindow::createMenus()
     QMenu* importMenu = file->addMenu("&Import");
     importMenu->addAction("Video Frames to Layers…", this, [this] { importVideo(); });
     importMenu->addAction("Audio…", this, [this] { addAudio(); });
+    importMenu->addSeparator();
+    importMenu->addAction("Presets from Photoshop…", this, [this] { importPresets(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
     docAction(file->addAction("&Close", QKeySequence("Ctrl+W"), this, [this] { closeTab(m_tabs->currentIndex()); }));
     docAction(file->addAction("Close A&ll", QKeySequence("Alt+Ctrl+W"), this, [this] { closeAll(); }));
@@ -600,7 +622,9 @@ void MainWindow::createMenus()
     docAction(file->addAction("Save &As…", QKeySequence("Shift+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), false); }));
     docAction(file->addAction("Save a Cop&y…", QKeySequence("Alt+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), true); }));
     docAction(file->addAction("Save to Cloud…", this, [this] { saveToCloud(currentView()); }))->setProperty("pepSelfRecord", true);
+    docAction(file->addAction("Save as Te&mplate…", this, &MainWindow::saveAsTemplate))->setProperty("pepSelfRecord", true);
     docAction(file->addAction("Re&vert", QKeySequence("F12"), this, [this] { revertDocument(); }));
+    file->addAction("Version Histor&y…", this, [this] { versionHistory(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
     createExportMenu(file);
     createGenerateMenu(file);
@@ -831,19 +855,23 @@ void MainWindow::createMenus()
         QSize size;
         QPoint anchor;
         QJsonObject rec;
+        QColor extension = m_settings.background;
         if (ActionManager::get().takePlayback(&rec)) {
+            if (rec.contains("color"))
+                extension = QColor(rec.value("color").toString());
             size = QSize(rec.value("w").toInt(), rec.value("h").toInt());
             anchor = QPoint(rec.value("ax").toInt(), rec.value("ay").toInt());
         } else {
-            CanvasSizeDialog dlg(v->document()->size(), this);
+            CanvasSizeDialog dlg(v->document()->size(), v->document()->dpi(), m_settings.foreground, m_settings.background, this);
             if (dlg.exec() != QDialog::Accepted)
                 return;
             size = dlg.newSize();
             anchor = dlg.anchor();
-            ActionManager::get().setPendingParams({{"w", size.width()}, {"h", size.height()}, {"ax", anchor.x()}, {"ay", anchor.y()}});
+            extension = dlg.extension();
+            ActionManager::get().setPendingParams({{"w", size.width()}, {"h", size.height()}, {"ax", anchor.x()}, {"ay", anchor.y()}, {"color", extension.name()}});
         }
         if (!size.isEmpty() && size != v->document()->size())
-            ImageOps::resizeCanvas(v->document(), size, anchor, m_settings.background);
+            ImageOps::resizeCanvas(v->document(), size, anchor, extension);
     }));
     docAction(image->addAction("Trim…", this, [this] {
         CanvasView* v = currentView();
@@ -1051,7 +1079,24 @@ void MainWindow::createMenus()
     docAction(view->addAction("Zoom &Out", QKeySequence("Ctrl+-"), this, [this] { if (auto* v = currentView()) v->zoomOut(); }));
     docAction(view->addAction("&Fit on Screen", QKeySequence("Ctrl+0"), this, [this] { if (auto* v = currentView()) v->fitOnScreen(); }));
     docAction(view->addAction("&100%", QKeySequence("Ctrl+1"), this, [this] { if (auto* v = currentView()) v->actualPixels(); }));
-    docAction(view->addAction("&200%", this, [this] { if (auto* v = currentView()) v->setZoomCentered(2.0); }));
+    docAction(view->addAction("&200%", this, [this] { if (auto* v = currentView()) v->setScreenZoom(2.0); }));
+    {
+        QMenu* turn = view->addMenu("Rotate View");
+        docAction(turn->addAction("15° Clockwise", this, [this] { if (auto* v = currentView()) v->setRotation(v->rotation() + 15); }));
+        docAction(turn->addAction("15° Counterclockwise", this, [this] { if (auto* v = currentView()) v->setRotation(v->rotation() - 15); }));
+        docAction(turn->addAction("90° Clockwise", this, [this] { if (auto* v = currentView()) v->setRotation(v->rotation() + 90); }));
+        turn->addSeparator();
+        docAction(turn->addAction("Reset View", this, [this] {
+            if (auto* v = currentView()) {
+                v->setFlipped(false);
+                v->resetRotation();
+            }
+        }));
+        QAction* flip = docAction(view->addAction("Flip View Horizontal", this, [this](bool on) { if (auto* v = currentView()) v->setFlipped(on); }));
+        flip->setCheckable(true);
+        flip->setToolTip("Mirror how the canvas is shown, to check a drawing with fresh eyes. The picture itself isn't changed.");
+        connect(view, &QMenu::aboutToShow, flip, [this, flip] { flip->setChecked(currentView() && currentView()->flipped()); });
+    }
     view->addSeparator();
     createProofActions(view);
     view->addSeparator();
@@ -1083,6 +1128,7 @@ void MainWindow::createMenus()
         toggle(show, "&Grid", QKeySequence("Ctrl+'"), &vo.grid, {});
         toggle(show, "G&uides", QKeySequence("Ctrl+;"), &vo.guides, {});
         vo.smartGuides = st.value("view/smartGuides", true).toBool();
+        toggle(show, "&Perspective Guides", {}, &vo.perspective, {});
         toggle(show, "&Slices", {}, &vo.slices, {});
         toggle(show, "S&mart Guides", {}, &vo.smartGuides, "view/smartGuides");
         toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");
@@ -1159,7 +1205,7 @@ void MainWindow::createMenus()
     });
     view->addSeparator();
     view->addAction("Reference Image…", this, [this] { openReferenceImage(); })
-        ->setToolTip("Open a picture in a small floating window to look at (and pick colours from) while you work");
+        ->setToolTip("Open a picture in a small floating window to look at (and pick colors from) while you work");
     view->addSeparator();
     QAction* full = view->addAction("Full &Screen", QKeySequence("F11"), this, [this] {
         isFullScreen() ? showNormal() : showFullScreen();
@@ -1223,7 +1269,7 @@ void MainWindow::createMenus()
             "Change any of these in Edit › Keyboard Shortcuts (Alt+Shift+Ctrl+K)<br><br>"
             "<b>Type</b><br>Ctrl+Enter or Esc commits · Ctrl+drag moves the text · Shift+Ctrl+&lt; / &gt; size<br>"
             "Alt+←/→ tracking · Alt+↑/↓ leading · Shift+Ctrl+B/I/U bold/italic/underline<br><br>"
-            "<b>Colours</b><br>X swap foreground/background · D reset to black/white<br><br>"
+            "<b>Colors</b><br>X swap foreground/background · D reset to black/white<br><br>"
             "<b>View</b><br>Ctrl + / Ctrl - zoom · Ctrl+0 fit on screen · Ctrl+1 100%<br>"
             "Ctrl+scroll or Alt+scroll zooms at the cursor · Shift+scroll scrolls sideways<br>"
             "Hold Space and drag, or drag with the middle mouse button, to pan<br>"
@@ -1270,7 +1316,10 @@ void MainWindow::createStatusBar()
 void MainWindow::newDocument()
 {
     NewDocumentDialog dlg(QString("Untitled-%1").arg(m_untitledCounter + 1), m_toolBox->swatches()->background(), this);
-    if (dlg.exec() != QDialog::Accepted)
+    const int answer = dlg.exec();
+    if (answer == NewDocumentDialog::BrowseTemplates)
+        return newFromTemplate();
+    if (answer != QDialog::Accepted)
         return;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     Document* doc = Document::createBlank(dlg.pixelWidth(), dlg.pixelHeight(), dlg.fillColor(), dlg.resolution(),
@@ -1303,15 +1352,21 @@ void MainWindow::openDialog()
 {
     QSettings s;
     const QString dir = s.value("lastDir", QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)).toString();
-    const QStringList files = QFileDialog::getOpenFileNames(this, "Open", dir, openFilter());
+    const QStringList files = QFileDialog::getOpenFileNames(this, "Open", dir, openFilter(), nullptr, QFileDialog::HideNameFilterDetails);
     if (files.isEmpty())
         return;
     s.setValue("lastDir", QFileInfo(files.first()).absolutePath());
     openFiles(files);
 }
 
-void MainWindow::openFiles(const QStringList& paths)
+void MainWindow::openFiles(const QStringList& all)
 {
+    // Preset files (brushes, patterns, actions...) go to the panels.
+    QStringList paths, presets;
+    for (const QString& p : all)
+        (PsPresets::kindOf(p) ? presets : paths) << p;
+    if (!presets.isEmpty() && m_unattended == 0)
+        importPresets(presets);
     // Two or more RAW photos share one Camera Raw window.
     QStringList raws, others;
     for (const QString& p : paths)
@@ -1440,6 +1495,16 @@ CanvasView* MainWindow::createView(Document* doc)
         m_optionsBar->setWarpState(view->transformTool()->warping(), view->transformTool()->warpPreset());
     });
     connect(view, &CanvasView::transformRequested, this, [this] { startTransform(0, false); });
+    connect(view, &CanvasView::undoRequested, this, [this, view](bool redo) {
+        view->finishTool();
+        if (redo)
+            view->document()->redo();
+        else
+            view->document()->undo();
+        statusBar()->showMessage(redo ? "Redo (three-finger tap)" : "Undo (two-finger tap)", 2000);
+    });
+    connect(view, &CanvasView::rotationChanged, m_optionsBar, &OptionsBar::refresh);
+    connect(view, &CanvasView::framePictureRequested, this, [this](quint64 id) { chooseFramePicture(id); });
     connect(view, &CanvasView::panelRequested, this, [this](const QString& name) { showPanelByName(name); });
     connect(view, &CanvasView::canvasMenuRequested, this, [this, view](const QPoint& g, const QPointF& p) {
         showCanvasMenu(view, g, p);
@@ -1539,7 +1604,7 @@ CanvasView* MainWindow::createView(Document* doc)
     connect(view, &CanvasView::zoomChanged, this, [this, view] {
         updateTabTitle(view);
         if (view == currentView()) {
-            m_statusZoom->setText(zoomText(view->zoom()));
+            m_statusZoom->setText(zoomText(view->screenZoom()));
             updateWindowTitle();
         }
     });
@@ -1625,7 +1690,7 @@ bool MainWindow::saveDocument(CanvasView* view)
         quality = QSettings().value("jpegQuality", 92).toInt();
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
-    const bool ok = doc->save(doc->filePath(), quality, &error);
+    const bool ok = saveFile(doc, doc->filePath(), quality, &error);
     QApplication::restoreOverrideCursor();
     if (!ok) {
         QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
@@ -1716,7 +1781,7 @@ bool MainWindow::writeDocumentAs(CanvasView* view, QString path, bool asCopy)
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
-    const bool ok = doc->save(path, quality, &error, asCopy);
+    const bool ok = asCopy ? doc->save(path, quality, &error, true) : saveFile(doc, path, quality, &error);
     QApplication::restoreOverrideCursor();
     if (!ok) {
         QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
@@ -1824,7 +1889,7 @@ bool MainWindow::pasteColors(QImage& img, Document* d)
         return true;
     if (ColorProfiles::settings().askMismatchPaste && m_quietOpen == 0 && !ActionManager::get().playing()) {
         QMessageBox box(QMessageBox::Question, "Paste Profile Mismatch",
-                        QString("The pasted picture's colour profile (%1) doesn't match this document's (%2).")
+                        QString("The pasted picture's color profile (%1) doesn't match this document's (%2).")
                             .arg(Channels::profileName(from), Channels::profileName(to)), QMessageBox::NoButton, this);
         QPushButton* conv = box.addButton("Convert (keep the look)", QMessageBox::AcceptRole);
         QPushButton* keep = box.addButton("Don't Convert (keep the numbers)", QMessageBox::ActionRole);
@@ -1887,11 +1952,16 @@ void MainWindow::editFill()
                 p.drawImage(h->offset, h->image);
         }
         p.end();
-        ImageOps::drawOverLayer(layer, src, opacity, d);
+        ImageOps::drawOverLayerMode(layer, src, opacity, dlg.mode(), d);
     } else {
         QImage all(d->size(), QImage::Format_Grayscale8);
         all.fill(255);
-        ImageOps::fillLayer(layer, all, dlg.color(), opacity, d);
+        if (dlg.mode() == int(BlendMode::Normal)) {
+            ImageOps::fillLayer(layer, all, dlg.color(), opacity, d);
+        } else {
+            const QRgb rgb = dlg.color().rgb();
+            ImageOps::fillLayerWith(layer, all, [rgb](int, int) { return rgb; }, opacity, dlg.mode(), d);
+        }
     }
     if (dlg.preserveTransparency()) {
         // Keep each pixel's original transparency.
@@ -1963,7 +2033,24 @@ void MainWindow::editStroke()
     }
     ToolUtil::ensureCoversCanvas(layer, d->size());
     layer->image = layer->image.copy();
-    ImageOps::fillLayerMasked(layer, band, dlg.color(), dlg.opacity() / 100.0, d->size());
+    const int locks = layer->locks;
+    if (dlg.preserveTransparency())
+        layer->locks |= Layer::LockTransparency;
+    {
+        const ImageOps::KeepTransparency keep(layer);
+        if (dlg.mode() == int(BlendMode::Normal)) {
+            ImageOps::fillLayerMasked(layer, band, dlg.color(), dlg.opacity() / 100.0, d->size());
+        } else { // the line may lie outside the selection
+            const QImage kept = d->selection();
+            if (!kept.isNull())
+                d->setSelection(QImage(), {}, false);
+            const QRgb rgb = dlg.color().rgb();
+            ImageOps::fillLayerWith(layer, band, [rgb](int, int) { return rgb; }, dlg.opacity() / 100.0, dlg.mode(), d);
+            if (!kept.isNull())
+                d->setSelection(kept, {}, false);
+        }
+    }
+    layer->locks = locks;
     d->commit("Stroke");
 }
 
@@ -2005,6 +2092,7 @@ void MainWindow::defineBrush()
     BrushLibrary::instance()->add(p);
     m_settings.tip.sampled = tip;
     m_settings.tip.name = name;
+    m_optionsBar->refresh();
     statusBar()->showMessage("Brush added to the Brushes panel.", 3000);
     m_brushes->refresh();
     m_brushSettings->refresh();
@@ -2021,8 +2109,8 @@ void MainWindow::definePattern()
         QMessageBox::information(this, "Define Pattern", "Patterns can be up to 1500 × 1500 pixels. Select a smaller area.");
         return;
     }
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, "Pattern Name", "Name:", QLineEdit::Normal, "Pattern", &ok);
+    bool ok = ActionManager::get().playing(); // (an action doesn't stop to ask for the name)
+    const QString name = ok ? QString("Pattern") : QInputDialog::getText(this, "Pattern Name", "Name:", QLineEdit::Normal, "Pattern", &ok);
     if (!ok)
         return;
     Patterns::add(name, d->image().copy(r));
@@ -2050,6 +2138,8 @@ CanvasView* MainWindow::currentView() const
 
 void MainWindow::currentTabChanged()
 {
+    if (m_optionsBar)
+        m_optionsBar->refresh();
     QTimer::singleShot(0, this, &MainWindow::annotationsUpdated);
     CanvasView* view = currentView();
     m_navigator->setView(view);
@@ -2058,7 +2148,7 @@ void MainWindow::currentTabChanged()
     if (view) {
         m_history->setDocument(view->document());
         m_info->setDocumentInfo(view->document()->size(), view->document()->dpi());
-        m_statusZoom->setText(zoomText(view->zoom()));
+        m_statusZoom->setText(zoomText(view->screenZoom()));
         m_statusSize->setText(QString("%1 x %2 px").arg(view->document()->width()).arg(view->document()->height()));
     } else {
         m_history->setDocument(nullptr);
@@ -2083,7 +2173,7 @@ void MainWindow::updateTabTitle(CanvasView* view)
     const QString mode = m == ColorMode::Grayscale ? "Gray" + bits : m == ColorMode::Indexed ? "Index"
                        : m == ColorMode::Bitmap ? "Bitmap" : m == ColorMode::Duotone ? "Duotone" + bits
                        : Channels::modeName(m) + bits;
-    m_tabs->setTabText(i, QString("%1 @ %2 (%3%4)%5").arg(d->displayName(), zoomText(view->zoom()), layerName, mode,
+    m_tabs->setTabText(i, QString("%1 @ %2 (%3%4)%5").arg(d->displayName(), zoomText(view->screenZoom()), layerName, mode,
                                                            d->isModified() ? "*" : ""));
 }
 
@@ -2095,7 +2185,7 @@ void MainWindow::updateWindowTitle()
     else
         setWindowTitle(QString("%1%2 @ %3 - PhotoEditorPlus")
                            .arg(v->document()->displayName(), v->document()->isModified() ? "*" : "",
-                                zoomText(v->zoom())));
+                                zoomText(v->screenZoom())));
 }
 
 void MainWindow::updateActions()
@@ -2414,6 +2504,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         }
     }
     finishUploads();
+    Versions::instance()->waitForCopies();
     // Don't remember the panels as hidden just because the Home screen is showing.
     for (QWidget* w : m_hiddenForHome)
         if (w)
@@ -2450,6 +2541,17 @@ void MainWindow::dropEvent(QDropEvent* event)
         for (const QUrl& url : md->urls())
             if (url.isLocalFile())
                 paths << url.toLocalFile();
+        // A picture dropped on a picture frame goes inside it.
+        CanvasView* v = currentView();
+        if (v && paths.size() == 1 && !PsPresets::kindOf(paths.first()) && (!m_home || !m_home->isVisible())) {
+            const QPoint at = v->viewport()->mapFrom(this, event->position().toPoint());
+            Layer* f = v->viewport()->rect().contains(at) ? FrameTool::frameAt(v->document(), v->viewToImage(v->toFlat(at)), false) : nullptr;
+            if (f) {
+                event->acceptProposedAction();
+                QTimer::singleShot(0, this, [this, id = f->id(), path = paths.first()] { fillFrameWith(id, path); });
+                return;
+            }
+        }
         openFiles(paths);
     } else if (md->hasImage()) {
         auto* doc = new Document(qvariant_cast<QImage>(md->imageData()), this);

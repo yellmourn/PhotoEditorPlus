@@ -11,6 +11,7 @@
 #include <QImage>
 #include <QPointer>
 #include <QRect>
+#include <QTransform>
 #include <QWindow>
 
 #include <map>
@@ -25,6 +26,7 @@ struct GpuFrame {
     bool drawImage = true;         // false: the overlay already holds everything (split view, proofing...)
     QPointF origin;                // view position of the image's top-left corner
     double zoom = 1.0;
+    QTransform turn;               // Rotate View: from flat view positions to the screen
     QRect dirty;                   // part of the image that changed since the last frame
     bool dirtyAll = false;         // the whole image may have changed
     const QImage* overlay = nullptr; // viewport-sized, device pixels

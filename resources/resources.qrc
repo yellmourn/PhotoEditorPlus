@@ -31,6 +31,19 @@
         <file>icons/quickmask.svg</file>
         <file>icons/screen-mode.svg</file>
         <file>icons/more.svg</file>
+        <file>icons/ui-down.svg</file>
+        <file>icons/ui-up.svg</file>
+        <file>icons/ui-down-off.svg</file>
+        <file>icons/ui-up-off.svg</file>
+        <file>icons/ui-check.svg</file>
+        <file>icons/ui-check-off.svg</file>
+        <file>icons/ui-check-part.svg</file>
+        <file>icons/ui-dot.svg</file>
+        <file>icons/ui-dot-off.svg</file>
+        <file>icons/msg-info.svg</file>
+        <file>icons/msg-question.svg</file>
+        <file>icons/msg-warning.svg</file>
+        <file>icons/msg-critical.svg</file>
         <file>icons/tab-close.svg</file>
         <file>icons/tab-close-hover.svg</file>
         <file>icons/adjustments.svg</file>
@@ -103,6 +116,7 @@
         <file>icons/props-flip-h.svg</file>
         <file>icons/props-flip-v.svg</file>
         <file>icons/props-angle.svg</file>
+        <file>icons/perspective.svg</file>
         <file>icons/pattern-stamp.svg</file>
         <file>icons/clone-stamp.svg</file>
         <file>icons/marquee-col.svg</file>

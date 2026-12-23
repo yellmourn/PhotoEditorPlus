@@ -44,7 +44,7 @@ FontBrowserDialog::FontBrowserDialog(const QString& current, QWidget* parent) : 
     m_search->setPlaceholderText("Search fonts");
     m_search->setClearButtonEnabled(true);
     m_filter = new QComboBox(this);
-    m_filter->addItems({"All Fonts", "Favourites", "Serif", "Sans Serif", "Monospaced", "Script & Display"});
+    m_filter->addItems({"All Fonts", "Favorites", "Serif", "Sans Serif", "Monospaced", "Script & Display"});
     m_sample = new QLineEdit(QSettings().value("type/fontSample", "The quick brown fox").toString(), this);
     m_sample->setToolTip("Sample text shown in each font");
     m_size = new QSlider(Qt::Horizontal, this);
@@ -64,7 +64,7 @@ FontBrowserDialog::FontBrowserDialog(const QString& current, QWidget* parent) : 
     sample->addWidget(m_sample, 1);
     sample->addWidget(m_size);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    auto* hint = new QLabel(QString::fromUtf8("Press F (or double-click \u2606) to add a font to Favourites."), this);
+    auto* hint = new QLabel(QString::fromUtf8("Press F (or double-click \u2606) to add a font to Favorites."), this);
     hint->setStyleSheet("color: #9a9a9a;");
     auto* lay = new QVBoxLayout(this);
     lay->addLayout(top);

@@ -26,7 +26,11 @@ struct Prefs {
     int penPressureCurve = 1;       // 0 soft, 1 normal, 2 firm
     bool penEraserSwitch = true;    // the pen's eraser end picks the Eraser tool
     bool penBarrelRightClick = true; // pen side button = right-click menu on the canvas
-    bool touchGestures = true;      // two-finger pan and pinch zoom
+    bool touchGestures = true;      // fingers: two move and zoom the canvas
+    bool touchRotate = true;        // ... and turn it
+    bool touchUndo = true;          // two-finger tap = undo, three = redo
+    bool fingerMoves = false;       // one finger moves the canvas instead of using the tool (drawing with a pen)
+    bool touchUi = false;           // larger buttons, menus and sliders
     int tabletDriver = 0;           // 0 Windows Ink, 1 Wintab (older tablet drivers); needs a restart
     // History & cache / performance
     int historyStates = 50;
@@ -53,6 +57,8 @@ struct Prefs {
     int recentFiles = 20;
     bool saveInBackground = true;
     int autoSaveMinutes = 10;       // 0 = off
+    bool keepVersions = true;       // File > Version History
+    int versionsMaxGB = 10;
     // Cursors
     int paintCursor = 3;            // 0 standard, 1 precise, 2 normal brush tip, 3 full size brush tip
     bool crosshairInBrush = false;

@@ -25,11 +25,13 @@ public:
 
 signals:
     void newFileRequested();
+    void templatesRequested();
     void openRequested();
     void cloudRequested();
     void openFileRequested(const QString& path);
     void backRequested();
     void clearRecentRequested();
+    void versionsRequested(const QString& path);
 
 private:
     struct Entry {

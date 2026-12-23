@@ -1,6 +1,7 @@
 // Self-checks for Photoshop files: what we write must be there for other programs too, and what a
 // file held that we don't handle must come back out.
 #include "Adjustments.h"
+#include "Compositor.h"
 #include "Document.h"
 #include "Layer.h"
 #include "LayerStyle.h"
@@ -80,6 +81,119 @@ LayerPtr add(Document& d, const QString& name)
     LayerPtr l = Layer::createPixelLayer(name, QImage());
     d.root()->addChild(l);
     return l;
+}
+
+
+// Things that were compared with Photoshop itself: the numbers are what it showed.
+void likePhotoshop(const QString& dir)
+{
+    auto rgbOf = [](AdjKind kind, const QJsonObject& p, int r, int g, int b) {
+        AdjustmentData a;
+        a.kind = kind;
+        a.params = Adjustments::defaults(kind);
+        for (auto it = p.begin(); it != p.end(); ++it)
+            a.params[it.key()] = it.value();
+        float f[3] = {r / 255.f, g / 255.f, b / 255.f};
+        Adjustments::Processor(a).apply(f[0], f[1], f[2]);
+        return QColor(qRound(f[0] * 255), qRound(f[1] * 255), qRound(f[2] * 255));
+    };
+    auto near = [](const QColor& c, int r, int g, int b, int d = 2) {
+        return std::abs(c.red() - r) <= d && std::abs(c.green() - g) <= d && std::abs(c.blue() - b) <= d;
+    };
+    using J = QJsonArray;
+    CHECK(near(rgbOf(AdjKind::BrightnessContrast, {{"brightness", 50}, {"contrast", 0}}, 60, 120, 180), 82, 162, 220));
+    CHECK(near(rgbOf(AdjKind::BrightnessContrast, {{"brightness", 0}, {"contrast", 50}, {"legacy", true}}, 75, 120, 180), 23, 113, 233));
+    CHECK(near(rgbOf(AdjKind::ColorBalance, {{"midtones", J{100, 0, 0}}, {"preserveLuminosity", true}}, 128, 128, 128), 156, 97, 97));
+    CHECK(near(rgbOf(AdjKind::ColorBalance, {{"shadows", J{-100, 0, 0}}, {"preserveLuminosity", false}}, 180, 120, 60), 101, 120, 60));
+    CHECK(near(rgbOf(AdjKind::Vibrance, {{"vibrance", 0}, {"saturation", -100}}, 255, 0, 0), 146, 146, 146));
+    CHECK(near(rgbOf(AdjKind::Vibrance, {{"vibrance", 0}, {"saturation", 50}}, 136, 68, 68), 152, 49, 49));
+    CHECK(near(rgbOf(AdjKind::Vibrance, {{"vibrance", -100}, {"saturation", 0}}, 255, 136, 0), 255, 176, 137, 4));
+    CHECK(near(rgbOf(AdjKind::Vibrance, {{"vibrance", 100}, {"saturation", 50}}, 90, 90, 90), 90, 90, 90, 0));
+    CHECK(near(rgbOf(AdjKind::PhotoFilter, {{"color", "#ec8a00"}, {"density", 50}, {"preserveLuminosity", false}}, 255, 255, 255), 246, 207, 188));
+    CHECK(near(rgbOf(AdjKind::Posterize, {{"levels", 5}}, 60, 130, 250), 63, 127, 255, 0));
+    CHECK(near(rgbOf(AdjKind::HueSaturation, {{"lightness", -30}}, 200, 100, 0), 140, 70, 0));
+
+    // Files hold nothing Photoshop doesn't know inside the layers, and few enough points in effect curves.
+    Document d(QSize(300, 200));
+    auto add = [&](const QString& name, const QRect& r, const QColor& c) {
+        QImage img(r.size(), QImage::Format_ARGB32_Premultiplied);
+        img.fill(c);
+        auto l = Layer::createPixelLayer(name, img, r.topLeft());
+        d.root()->addChild(l);
+        return l.get();
+    };
+    add("Backdrop", QRect(0, 0, 300, 200), QColor(100, 100, 100));
+    Layer* base = add("Base", QRect(10, 10, 80, 80), QColor(0, 200, 0));
+    base->opacity = 128;
+    auto adj = std::make_shared<Layer>();
+    adj->name = "Clipped light";
+    AdjustmentData light;
+    light.kind = AdjKind::Light;
+    light.params = Adjustments::defaults(AdjKind::Light);
+    light.params["exposure"] = 1;
+    adj->adjustment = std::make_shared<AdjustmentData>(light);
+    adj->clipped = true;
+    d.root()->addChild(adj);
+    Layer* fx = add("Effects", QRect(130, 40, 80, 80), QColor(0, 200, 0));
+    LayerStyle st;
+    st.dropShadow.on = true;
+    st.dropShadow.blend = BlendMode::Normal;
+    st.dropShadow.opacity = 100;
+    st.dropShadow.distance = 0;
+    st.dropShadow.size = 20;
+    st.dropShadow.contour = 0;
+    QImage tile(7, 5, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < 5; ++y)
+        for (int x = 0; x < 7; ++x)
+            tile.setPixel(x, y, qRgb(x * 30, y * 50, 90));
+    st.patternOverlay.on = true;
+    st.patternOverlay.fill.type = FillData::Pattern;
+    st.patternOverlay.fill.pattern = tile;
+    st.patternOverlay.fill.patternName = "Checks tile";
+    fx->style = std::make_shared<LayerStyle>(st);
+    const QImage look = Compositor::render(*d.root(), d.size());
+    // The clipped adjustment stays inside its base, also in tiles the base doesn't reach.
+    CHECK(look.pixel(280, 180) == qRgb(100, 100, 100) && look.pixel(95, 50) == qRgb(100, 100, 100));
+    CHECK(look.pixel(50, 50) != qRgb(50, 150, 50));
+    // Shadow next to a straight edge: 122, 109, 98 ... of 255 at 1, 2, 3 px (size 20).
+    for (const auto& [x, a] : {std::pair{129, 0.477}, {124, 0.263}, {119, 0.113}, {110, 0.0}})
+        CHECK(std::abs(qRed(look.pixel(x, 80)) - 100 * (1 - a)) <= 2);
+
+    const QString path = dir + "/like-photoshop.psd";
+    QString err;
+    CHECK(d.save(path, 90, &err));
+    QFile f(path);
+    CHECK(f.open(QIODevice::ReadOnly));
+    const QByteArray bytes = f.readAll();
+    CHECK(!bytes.contains("8BIMpepL") && !bytes.contains("8BIMpepT"));
+    CHECK(bytes.contains("clrL")); // Light has no block of its own there: a color table instead
+    CHECK(bytes.contains("lfx2") && !bytes.contains("lmfx"));
+    for (bool foreign : {false, true}) {
+        const DocPtr o = open(path, foreign);
+        CHECK(o && worstDifference(Compositor::render(*o->root(), o->size()), look) <= (foreign ? 6 : 0));
+        Layer* l = o ? named(o->root(), "Effects") : nullptr;
+        CHECK(l && l->style && l->style->patternOverlay.on && l->style->patternOverlay.fill.phase.isNull());
+        l = o ? named(o->root(), "Clipped light") : nullptr;
+        CHECK(l && l->adjustment && l->adjustment->kind == (foreign ? AdjKind::ColorLookup : AdjKind::Light));
+    }
+    for (int i = 0; i < LayerStyles::contourNames().size(); ++i) {
+        LayerStyle c;
+        c.dropShadow.on = true;
+        c.dropShadow.contour = i;
+        CHECK(LayerStyles::toPsd(c).count("CrPt") <= 16 + 16);
+        LayerStyle back;
+        CHECK(LayerStyles::fromPsd(LayerStyles::toPsd(c), back) && back.dropShadow.contour == i);
+    }
+
+    // Gradients: rounded between the stops, reach their ends at the edge of the area, and angles run clockwise.
+    FillData g;
+    g.type = FillData::Gradient;
+    g.angle = 0;
+    const QRectF area(0, 0, 80, 80);
+    CHECK(std::abs(qRed(g.colorAt(20.5, 40.5, area)) - 52) <= 1 && std::abs(qRed(g.colorAt(40.5, 40.5, area)) - 128) <= 1);
+    g.angle = 90;
+    g.gradientStyle = 2;
+    CHECK(std::abs(qRed(g.colorAt(70.5, 40.5, area)) - 52) <= 1 && std::abs(qRed(g.colorAt(10.5, 40.5, area)) - 203) <= 1);
 }
 
 } // namespace
@@ -253,6 +367,8 @@ int runPsdChecks(const QString& fixtures)
             CHECK(l && l->adjustment && l->adjustment->params.value("vibrance").toInt() == 77);
         }
     }
+
+    likePhotoshop(tmp.path());
 
     // ---- real files: saved again, nothing goes missing
     if (!fixtures.isEmpty()) {

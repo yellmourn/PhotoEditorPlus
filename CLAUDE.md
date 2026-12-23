@@ -268,5 +268,34 @@
   (anything that saves to `doc->filePath()` must call it); a changed or deleted original leads to `conflict`, unsent copies are retried.
   Use `ExportFiles::docDir(doc)` for default folders, never the working copy's own. UI hooks in `MainWindowCloud.cpp`.
   Checks: `PEP_ONLY_CLOUD=1 layerops` (stand-in server for all three; `PEP_CLOUD_SHOTS=<dir>`); never tried with real accounts.
+- Batch W (polish, templates, painting, touch, version history):
+  Presets: `PsPresets` reads .abr/.pat/.asl/.grd/.csh/.aco/.atn and Photoshop's own *.psp preset files (`PsPresets::read`/import;
+  `dialogs/ImportPresetsDialog`, `MainWindowPresets.cpp`, env `PEP_PS_SETTINGS=<folder>`), `BrushLibrary` has folders, `Patterns` = pattern store.
+  Never commit preset files from someone's PC: the repo is public. `PsEvents` plays recorded Photoshop steps we have no own step for (action step
+  type "event"). Brushes: real dual brush/texture/transfer engine, `dyn.media` 1 = oil (bristles, paint load), 2 = watercolor (wet edges, bleed).
+  `Versions` = a copy of the file at every save in AppLocalData/Versions/<hash>/ (index.json, thinned out over time, Prefs keepVersions, versionsMaxGB);
+  `dialogs/VersionsDialog`, `MainWindowVersions.cpp`. After going back the document must count as changed (`setModified(true)`).
+  `Templates`: designs written by `tools/templates/make_templates.py` into resources/templates/templates.json (previews: `PEP_TEMPLATE_PREVIEWS`),
+  open-licence fonts in resources/templates/fonts (`Templates::loadFonts`), own ones in AppData/Templates, `dialogs/TemplatesDialog`;
+  picture frames are filled by double-click with the Move tool or by dropping a file.
+  Turned/mirrored view: `CanvasView` works in "flat" coordinates (`toFlat`/`toScreen`/`viewTransform`); tools and overlays never see the turn.
+  `screenZoom()` = what the user sees as 100% (Windows scaling). Touch: `CanvasView::touch()` (one finger = tool after 8 px, two = pan/zoom/turn, taps =
+  undo/redo, palm ignored after the pen). `Theme::touch(px)` = sizes for "Larger buttons for touch screens".
+  `Perspective` (guide in `doc->meta()["perspective"]`, `Follower` bends strokes to the lines), `tools/PerspectiveTool`.
+  `Tool::leave()` = the pointer left the canvas (hide the brush circle). `Theme.cpp` draws combo/spin arrows, check boxes and message pictures (ui-*.svg,
+  msg-*.svg). User-visible words use American spelling (color, center).
+  Checks: `tests/PolishChecks.cpp` (`PEP_ONLY_POLISH=1`, `PEP_PS_FILES`/`PEP_PS_ACTIONS=<folder>` with real preset files;
+  `PEP_TOUR=<folder>` opens every window in the menus and keeps a picture of each, `PEP_TOUR_ONLY=<menu part>`).
+  Image > Adjustments also work on a layer mask or alpha channel in front (`ToolUtil::greyTarget`/`setGreyTarget`). Recorded Photoshop steps
+  leave out what is "as usual" (effects on, no "null" target, legacy contrast): `PEP_PS_ACTIONS=<folder> PEP_ACTION=<name>
+  PEP_ACTION_SHOTS=<dir>` plays one action and keeps a picture after every step.
+- Matches Photoshop 2023 (measured on real files, 2026-12): keep these formulas, don't "tidy" them. `LayerStyle.cpp` (shadow/glow blur =
+  two running averages, bevel as a height map, outside strokes go behind the layer), `Adjustments.cpp` (brightness, balance, vibrance, photo
+  filter...), `GradientDef::curve`, `TextEngine::warpGrid` (each warp style = one 4x4 Bezier patch), type (sub/superscript 58.3%/33.3%,
+  faux bold 0.027 em, line by line leading, justified word spaces shrink to 80%, upright vertical letters 1 em apart, box text starts at
+  the tall letters = `boxLift`). `TextFlow` lays out boxes that are justified, mix sizes, hyphenate or sit in a shape.
+  PSD: our own layer data sits in image resource 4098 (`kOwnLayersId`), never in unknown layer blocks (Photoshop warns about those); Light, Color,
+  Dehaze are saved as color tables (`clrL`); a clipped layer's effects stay inside its base; `FillData::phase` = where a pattern starts.
+  To check again: save test files, open them in Photoshop through a .jsx (File > Scripts > Browse) that saves PNGs, compare numbers.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

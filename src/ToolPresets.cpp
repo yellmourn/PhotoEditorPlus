@@ -7,6 +7,34 @@
 #include <QJsonDocument>
 #include <QSettings>
 
+QJsonObject dynToJson(const BrushDynamics& d)
+{
+    QJsonObject o;
+#define PEP_DYN(f) o[#f] = d.f;
+    PEP_DYN_FIELDS(PEP_DYN)
+#undef PEP_DYN
+    return o;
+}
+
+namespace {
+template <typename T> void readInto(const QJsonObject& o, const char* key, T& v)
+{
+    if (!o.contains(key))
+        return;
+    if constexpr (std::is_same_v<T, bool>)
+        v = o.value(key).toBool();
+    else
+        v = o.value(key).toInt();
+}
+} // namespace
+
+void dynFromJson(const QJsonObject& o, BrushDynamics& d)
+{
+#define PEP_DYN(f) readInto(o, #f, d.f);
+    PEP_DYN_FIELDS(PEP_DYN)
+#undef PEP_DYN
+}
+
 namespace ToolPresets {
 
 namespace {
@@ -75,45 +103,6 @@ void brushFrom(const QJsonObject& o, BrushParams& b)
     b.flow = o.value("flow").toInt(b.flow);
 }
 
-// Brush Settings dynamics, field by field (ints and bools of BrushDynamics).
-QJsonObject dynJson(const BrushDynamics& d)
-{
-    QJsonObject o;
-#define PEP_DYN(f) o[#f] = d.f;
-    PEP_DYN(shapeOn) PEP_DYN(sizeJitter) PEP_DYN(minDiameter) PEP_DYN(angleJitter) PEP_DYN(roundnessJitter)
-    PEP_DYN(minRoundness) PEP_DYN(sizeControl) PEP_DYN(angleControl) PEP_DYN(roundnessControl) PEP_DYN(opacityControl) PEP_DYN(flowControl) PEP_DYN(fadeSteps) PEP_DYN(scatterOn) PEP_DYN(scatter) PEP_DYN(count)
-    PEP_DYN(countJitter) PEP_DYN(bothAxes) PEP_DYN(textureOn) PEP_DYN(textureScale) PEP_DYN(textureDepth)
-    PEP_DYN(pattern) PEP_DYN(textureInvert) PEP_DYN(dualOn) PEP_DYN(dualSize) PEP_DYN(dualSpacing) PEP_DYN(dualScatter)
-    PEP_DYN(colorOn) PEP_DYN(fgBgJitter) PEP_DYN(hueJitter) PEP_DYN(satJitter) PEP_DYN(brightJitter) PEP_DYN(purity)
-    PEP_DYN(transferOn) PEP_DYN(opacityJitter) PEP_DYN(flowJitter) PEP_DYN(noise) PEP_DYN(wetEdges) PEP_DYN(buildup)
-    PEP_DYN(smoothingOn) PEP_DYN(smoothing)
-#undef PEP_DYN
-    return o;
-}
-
-template <typename T> void readInto(const QJsonObject& o, const char* key, T& v)
-{
-    if (!o.contains(key))
-        return;
-    if constexpr (std::is_same_v<T, bool>)
-        v = o.value(key).toBool();
-    else
-        v = o.value(key).toInt();
-}
-
-void dynFrom(const QJsonObject& o, BrushDynamics& d)
-{
-#define PEP_DYN(f) readInto(o, #f, d.f);
-    PEP_DYN(shapeOn) PEP_DYN(sizeJitter) PEP_DYN(minDiameter) PEP_DYN(angleJitter) PEP_DYN(roundnessJitter)
-    PEP_DYN(minRoundness) PEP_DYN(sizeControl) PEP_DYN(angleControl) PEP_DYN(roundnessControl) PEP_DYN(opacityControl) PEP_DYN(flowControl) PEP_DYN(fadeSteps) PEP_DYN(scatterOn) PEP_DYN(scatter) PEP_DYN(count)
-    PEP_DYN(countJitter) PEP_DYN(bothAxes) PEP_DYN(textureOn) PEP_DYN(textureScale) PEP_DYN(textureDepth)
-    PEP_DYN(pattern) PEP_DYN(textureInvert) PEP_DYN(dualOn) PEP_DYN(dualSize) PEP_DYN(dualSpacing) PEP_DYN(dualScatter)
-    PEP_DYN(colorOn) PEP_DYN(fgBgJitter) PEP_DYN(hueJitter) PEP_DYN(satJitter) PEP_DYN(brightJitter) PEP_DYN(purity)
-    PEP_DYN(transferOn) PEP_DYN(opacityJitter) PEP_DYN(flowJitter) PEP_DYN(noise) PEP_DYN(wetEdges) PEP_DYN(buildup)
-    PEP_DYN(smoothingOn) PEP_DYN(smoothing)
-#undef PEP_DYN
-}
-
 QJsonArray load()
 {
     return QJsonDocument::fromJson(QSettings().value("toolPresets/list").toByteArray()).array();
@@ -138,7 +127,7 @@ QJsonObject capture(ToolId tool, ToolSettings& s)
     o["selectionMode"] = int(s.selectionMode);
     o["marqueeShape"] = int(s.marqueeShape);
     o["brush"] = brushJson(PaintTool::paramsFor(&s, tool));
-    o["dyn"] = dynJson(s.dyn);
+    o["dyn"] = dynToJson(s.dyn);
     o["tip"] = QJsonObject{{"angle", s.tip.angle}, {"roundness", s.tip.roundness}, {"spacing", s.tip.spacing},
                            {"flipX", s.tip.flipX}, {"flipY", s.tip.flipY}, {"name", s.tip.name}};
     o["fg"] = s.foreground.name(QColor::HexArgb);
@@ -169,7 +158,7 @@ void apply(const Preset& p, ToolSettings& s)
     if (o.contains("marqueeShape"))
         s.marqueeShape = MarqueeShape(o.value("marqueeShape").toInt());
     brushFrom(o.value("brush").toObject(), PaintTool::paramsFor(&s, p.tool));
-    dynFrom(o.value("dyn").toObject(), s.dyn);
+    dynFromJson(o.value("dyn").toObject(), s.dyn);
     const QJsonObject tip = o.value("tip").toObject();
     if (!tip.isEmpty()) {
         s.tip.angle = tip.value("angle").toInt(s.tip.angle);

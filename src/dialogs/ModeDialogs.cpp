@@ -64,7 +64,7 @@ bool indexed(QWidget* parent, IndexedOptions& o)
     auto sync = [pal, colors] { colors->setEnabled(pal->currentIndex() == 2); };
     QObject::connect(pal, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, sync);
     sync();
-    form->addRow(new QLabel("The image is flattened: indexed colour images have a single layer.", &dlg));
+    form->addRow(new QLabel("The image is flattened: indexed color images have a single layer.", &dlg));
     form->addRow(buttons(&dlg));
     if (dlg.exec() != QDialog::Accepted)
         return false;
@@ -160,7 +160,7 @@ bool curveDialog(QWidget* parent, DuotoneInk& ink)
             b->setValue(-1);
     });
     right->addWidget(reset);
-    right->addWidget(new QLabel("Ink percentage for each grey level.\nLeave a box empty to skip that point.", &dlg));
+    right->addWidget(new QLabel("Ink percentage for each gray level.\nLeave a box empty to skip that point.", &dlg));
     right->addWidget(buttons(&dlg));
     lay->addLayout(right);
     if (dlg.exec() != QDialog::Accepted)
@@ -220,7 +220,7 @@ bool duotone(QWidget* parent, std::vector<DuotoneInk>& inks)
         label[i] = new QLabel(QString("Ink %1:").arg(i + 1), &dlg);
         curveBtn[i] = new QToolButton(&dlg);
         curveBtn[i]->setIconSize(QSize(22, 22));
-        curveBtn[i]->setToolTip("Edit how much of this ink each grey level gets");
+        curveBtn[i]->setToolTip("Edit how much of this ink each gray level gets");
         swatch[i] = new QPushButton(&dlg);
         swatch[i]->setFixedSize(40, 24);
         name[i] = new QLineEdit(work[size_t(i)].name, &dlg);
@@ -278,7 +278,7 @@ bool colorTable(QWidget* parent, std::vector<QRgb>& palette)
         grid->addWidget(b, i / 16, i % 16);
     }
     lay->addLayout(grid);
-    lay->addWidget(new QLabel("Click a colour to change it.", &dlg));
+    lay->addWidget(new QLabel("Click a color to change it.", &dlg));
     lay->addWidget(buttons(&dlg));
     if (dlg.exec() != QDialog::Accepted)
         return false;
@@ -342,7 +342,7 @@ bool hdrDown(QWidget* parent, int bits, double startExposure, double* exposure, 
     QDialog dlg(parent);
     dlg.setWindowTitle(QString("Convert to %1 Bits/Channel").arg(bits));
     auto* lay = new QVBoxLayout(&dlg);
-    auto* info = new QLabel("Colours brighter than white can't be kept at this bit depth. Choose how bright the "
+    auto* info = new QLabel("Colors brighter than white can't be kept at this bit depth. Choose how bright the "
                             "picture should be first; anything still brighter than white becomes white.", &dlg);
     info->setWordWrap(true);
     lay->addWidget(info);

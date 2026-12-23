@@ -278,7 +278,7 @@ bool Runtime::load(Engine wanted, const QStringList& searchDirs, QString* why)
     return false;
 }
 
-std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why)
+std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, bool onProcessor)
 {
     if (!m_api) {
         if (why)
@@ -292,7 +292,9 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why)
     if (threads > 0)
         drop(api, api->SetIntraOpNumThreads(opts, threads));
     QString epWhy;
-    if (m_engine == Engine::DirectML) {
+    if (onProcessor) {
+        // Every engine can also run a model on the processor.
+    } else if (m_engine == Engine::DirectML) {
         const void* dml = nullptr;
         OrtStatus* st = api->GetExecutionProviderApi("DML", ORT_API_VERSION, &dml);
         if (!st && dml) {

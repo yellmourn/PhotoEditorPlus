@@ -14,7 +14,7 @@ public:
     explicit ColorField(QWidget* parent)
         : QWidget(parent)
     {
-        setMinimumSize(160, 120);
+        setMinimumSize(160, 90);
         setMaximumHeight(190);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setCursor(Qt::CrossCursor);
@@ -109,8 +109,8 @@ ColorPanel::ColorPanel(QWidget* parent)
     : QWidget(parent)
 {
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(10, 10, 10, 10);
-    outer->setSpacing(10);
+    outer->setContentsMargins(10, 8, 10, 8);
+    outer->setSpacing(8);
     m_field = new ColorField(this);
     m_field->onPicked = [this](const QColor& c) {
         m_updating = true;
@@ -128,7 +128,7 @@ ColorPanel::ColorPanel(QWidget* parent)
     auto* grid = new QGridLayout;
     outer->addLayout(grid);
     grid->setContentsMargins(0, 0, 0, 0);
-    grid->setVerticalSpacing(8);
+    grid->setVerticalSpacing(5);
     const char* names[3] = {"R", "G", "B"};
     for (int i = 0; i < 3; ++i) {
         grid->addWidget(new QLabel(names[i], this), i, 0);

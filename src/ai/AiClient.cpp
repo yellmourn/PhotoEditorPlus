@@ -13,6 +13,7 @@
 #include <QLocalSocket>
 #include <QProgressDialog>
 #include <QRandomGenerator>
+#include <QSettings>
 #include <QTimer>
 
 AiClient* AiClient::instance()
@@ -80,8 +81,12 @@ bool AiClient::ensureWorker(QString* why)
         const bool unexpected = st == QProcess::CrashExit || !m_pending.empty();
         if (unexpected) {
             CrashLog::note(QString("AI helper stopped (exit %1, %2)").arg(code).arg(st == QProcess::CrashExit ? "crash" : "normal"));
-            failAll("The AI helper stopped unexpectedly (it may have run out of graphics memory). Your document is safe; "
+            QTimer::singleShot(0, this, [this] {
+                if (retryOnProcessor())
+                    return;
+                failAll("The AI helper stopped unexpectedly (it may have run out of graphics memory). Your document is safe; "
                     "try again, or pick a smaller tier or the Processor engine in Preferences > Local Models.");
+            });
         }
         m_ready = false;
         m_engine.clear();
@@ -104,6 +109,60 @@ bool AiClient::ensureWorker(QString* why)
     CrashLog::note("AI helper started");
     emit workerChanged();
     return true;
+}
+
+// Models that brought the helper down on this PC's graphics card: they run on the processor from then on (until the
+// engine is changed in Preferences, or the app is updated).
+static QString processorKey()
+{
+    const Prefs& p = Preferences::get();
+    return QString("%1/%2/%3").arg(QCoreApplication::applicationVersion()).arg(p.aiEngine).arg(p.aiDevice);
+}
+
+static QStringList processorModels()
+{
+    QSettings s;
+    return s.value("ai/processorFor").toString() == processorKey() ? s.value("ai/processorModels").toStringList() : QStringList();
+}
+
+void AiClient::send(int id)
+{
+    const auto it = m_pending.find(id);
+    if (it == m_pending.end() || !m_sock)
+        return;
+    m_sock->write(AiProtocol::encode(it->second.json, it->second.blobs));
+    it->second.sent = true;
+}
+
+bool AiClient::retryOnProcessor()
+{
+    // The oldest job sent was the one running.
+    auto running = m_pending.end();
+    for (auto it = m_pending.begin(); it != m_pending.end(); ++it)
+        if (it->second.sent) {
+            running = it;
+            break;
+        }
+    if (running == m_pending.end() || running->second.json.value("cpu").toBool())
+        return false;
+    const AiCatalog::Model* m = AiCatalog::findModel(running->second.model);
+    if (!m || m->spec.value("vramMB").toInt() > 2500) // the big ones would take many minutes there
+        return false;
+    QStringList list = processorModels();
+    list << running->second.model;
+    QSettings s;
+    s.setValue("ai/processorFor", processorKey());
+    s.setValue("ai/processorModels", list);
+    CrashLog::note(QString("AI model %1 runs on the processor from now on").arg(running->second.model));
+    m_queue.clear();
+    for (auto& [id, p] : m_pending) {
+        if (list.contains(p.model))
+            p.json["cpu"] = true;
+        p.sent = false;
+        m_queue << id;
+    }
+    QString why;
+    return ensureWorker(&why);
 }
 
 int AiClient::run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, Callback done,
@@ -143,16 +202,18 @@ int AiClient::run(const QString& task, const QImage& image, const QImage& mask, 
         msg["extraW"] = extra.width();
         msg["extraH"] = extra.height();
     }
+    if (processorModels().contains(model))
+        msg["cpu"] = true;
     Pending p;
     p.done = std::move(done);
-    p.message = AiProtocol::encode(msg, blobs);
-    if (m_ready && m_sock) {
-        m_sock->write(p.message);
-        p.message.clear();
-    } else {
-        m_queue << id;
-    }
+    p.json = msg;
+    p.blobs = blobs;
+    p.model = model;
     m_pending.emplace(id, std::move(p));
+    if (m_ready && m_sock)
+        send(id);
+    else
+        m_queue << id;
     CrashLog::note(QString("AI job %1 (%2)").arg(task, model));
     return id;
 }
@@ -210,13 +271,8 @@ void AiClient::onData()
             }
             m_engine = msg.json.value("engine").toString();
             m_ready = true;
-            for (int id : std::as_const(m_queue)) {
-                auto it = m_pending.find(id);
-                if (it != m_pending.end()) {
-                    m_sock->write(it->second.message);
-                    it->second.message.clear();
-                }
-            }
+            for (int id : std::as_const(m_queue))
+                send(id);
             m_queue.clear();
             emit workerChanged();
         } else if (type == "progress") {

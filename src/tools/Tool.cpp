@@ -1,6 +1,7 @@
 #include "tools/Tool.h"
 
 #include "CanvasView.h"
+#include "Channels.h"
 #include "Document.h"
 #include "Layer.h"
 
@@ -114,6 +115,41 @@ void grayToMask(Layer* layer, const QImage& gray, const QRect& rect)
         for (int x = r.left(); x <= r.right(); ++x)
             o[x - m.offset.x()] = uchar(qRed(s[x]));
     }
+}
+
+LayerPtr greyTarget(Document* doc)
+{
+    const int alpha = doc ? doc->editingAlpha() : -1;
+    if (alpha >= 0) {
+        const auto& all = Channels::list(doc).list;
+        if (alpha >= int(all.size()) || all[size_t(alpha)].image.isNull())
+            return nullptr;
+        return Layer::createPixelLayer(all[size_t(alpha)].name, all[size_t(alpha)].image.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+    }
+    Layer* l = maskTarget(doc);
+    return l && !l->mask.isNull() ? Layer::createPixelLayer("Mask", maskToGray(l, doc->size())) : nullptr;
+}
+
+void setGreyTarget(Document* doc, const QImage& gray)
+{
+    const int alpha = doc->editingAlpha();
+    if (alpha < 0) {
+        if (Layer* l = maskTarget(doc))
+            grayToMask(l, gray, gray.rect());
+        return;
+    }
+    ChannelList list = Channels::list(doc);
+    if (alpha >= int(list.list.size()))
+        return;
+    QImage img(gray.size(), QImage::Format_Grayscale8);
+    for (int y = 0; y < img.height(); ++y) {
+        const QRgb* s = reinterpret_cast<const QRgb*>(gray.constScanLine(y));
+        uchar* o = img.scanLine(y);
+        for (int x = 0; x < img.width(); ++x)
+            o[x] = uchar(qRed(s[x]));
+    }
+    list.list[size_t(alpha)].image = img;
+    Channels::setList(doc, list);
 }
 
 void ensureCoversCanvas(Layer* layer, const QSize& canvas)

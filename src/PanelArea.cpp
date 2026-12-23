@@ -1,6 +1,8 @@
 // Panel columns, tab groups, icon columns with flyouts, floating groups and tab drag and drop.
 #include "PanelArea.h"
 
+#include "Theme.h"
+
 #include <QApplication>
 #include <QBoxLayout>
 #include <QJsonArray>
@@ -24,8 +26,10 @@
 namespace {
 
 constexpr int kEdge = 4;       // column resize edge
-constexpr int kHeaderH = 14;   // column header strip
-constexpr int kTabRowH = 26;   // a group's tab row
+int headerH() { return Theme::touch(14); } // column header strip
+int tabRowH() { return Theme::touch(26); } // a group's tab row
+// Room for the wider scroll bars and tabs of "Larger buttons for touch screens" (the saved width stays the same).
+int shownWidth(int width) { return width + Theme::touch(50) - 50; }
 const char* kBlue = "#2d7de0";
 
 void drawDots(QPainter& p, const QRect& r, bool horizontal)
@@ -105,7 +109,7 @@ public:
         m_drag.onMove = [this](const QPoint& g) { m_area->dragMove(g); };
         m_drag.onEnd = [this](const QPoint& g) { m_area->dragEnd(g); };
     }
-    QSize minimumSizeHint() const override { return QSize(40, kTabRowH); }
+    QSize minimumSizeHint() const override { return QSize(40, tabRowH()); }
 
 protected:
     void mousePressEvent(QMouseEvent* e) override
@@ -421,7 +425,7 @@ QToolButton* smallButton(const QString& text, const QString& tip, QWidget* paren
     b->setToolTip(tip);
     b->setAutoRaise(true);
     b->setFocusPolicy(Qt::NoFocus);
-    b->setFixedSize(20, kTabRowH - 4);
+    b->setFixedSize(Theme::touch(20), tabRowH() - 4);
     return b;
 }
 
@@ -620,7 +624,7 @@ void PanelArea::setLayoutJson(const QJsonObject& o)
         Column col;
         col.iconic = c["iconic"].toBool();
         col.width = std::clamp(c["width"].toInt(290), 180, 900);
-        col.iconWidth = std::clamp(c["iconWidth"].toInt(40), 36, 240);
+        col.iconWidth = std::clamp(c["iconWidth"].toInt(40), Theme::touch(36), 240);
         for (const QJsonValue& gv : c["groups"].toArray())
             col.groups.push_back(readGroup(gv.toObject()));
         m_cols.push_back(col);
@@ -693,13 +697,13 @@ void PanelArea::rebuild()
 
         auto* cw = new QWidget(m_body);
         cw->setObjectName(c.iconic ? "PanelIconColumn" : "PanelColumn");
-        cw->setFixedWidth(c.iconic ? c.iconWidth : c.width);
+        cw->setFixedWidth(c.iconic ? c.iconWidth : shownWidth(c.width));
         auto* v = new QVBoxLayout(cw);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(0);
         auto* header = new QWidget(cw);
         header->setObjectName("PanelStripHeader");
-        header->setFixedHeight(kHeaderH);
+        header->setFixedHeight(headerH());
         auto* hl = new QHBoxLayout(header);
         hl->setContentsMargins(0, 0, 0, 0);
         hl->addStretch();
@@ -707,7 +711,7 @@ void PanelArea::rebuild()
         arrow->setObjectName("PanelStripArrow");
         arrow->setAutoRaise(true);
         arrow->setFocusPolicy(Qt::NoFocus);
-        arrow->setFixedSize(18, kHeaderH);
+        arrow->setFixedSize(18, headerH());
         arrow->setText(c.iconic ? QString::fromUtf8("«") : QString::fromUtf8("»"));
         arrow->setToolTip(c.iconic ? "Expand Panels" : "Collapse to Icons");
         connect(arrow, &QToolButton::clicked, this, [this, col] { toggleColumn(col); });
@@ -733,13 +737,13 @@ void PanelArea::rebuild()
                     auto* b = new IconButton(this, a, t, block);
                     b->setObjectName("PanelIconButton");
                     b->setIcon(m_panels[g.panels[t]].icon);
-                    b->setIconSize(QSize(18, 18));
+                    b->setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
                     b->setText(g.panels[t]);
                     b->setToolTip(g.panels[t]);
                     b->setCheckable(true);
                     b->setFocusPolicy(Qt::NoFocus);
                     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-                    b->setFixedHeight(28);
+                    b->setFixedHeight(Theme::touch(28));
                     b->setToolButtonStyle(names ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
                     b->setProperty("pepFly", QString("%1:%2:%3").arg(col).arg(gi).arg(t));
                     connect(b, &QToolButton::clicked, this, [this, col, gi, t, b] { toggleFlyout(col, int(gi), t, b); });
@@ -804,7 +808,7 @@ void PanelArea::updateWidth()
 {
     int total = 0;
     for (const Column& c : m_cols)
-        total += kEdge + (c.iconic ? c.iconWidth : c.width);
+        total += kEdge + (c.iconic ? c.iconWidth : shownWidth(c.width));
     setFixedWidth(std::max(1, total));
     updateGeometry();
 }
@@ -822,7 +826,7 @@ QWidget* PanelArea::buildGroup(const Addr& a, QWidget* parent, bool flyout)
     v->setSpacing(0);
     auto* header = new QWidget(w);
     header->setObjectName("PanelGroupHeader");
-    header->setFixedHeight(kTabRowH);
+    header->setFixedHeight(tabRowH());
     auto* h = new QHBoxLayout(header);
     h->setContentsMargins(0, 0, 2, 0);
     h->setSpacing(0);
@@ -941,7 +945,7 @@ void PanelArea::resizeColumn(int col, int dx)
     Column& c = m_cols[size_t(col)];
     // The edge is on the column's left: dragging left makes it wider.
     if (c.iconic) {
-        c.iconWidth = std::clamp(c.iconWidth - dx, 36, 240);
+        c.iconWidth = std::clamp(c.iconWidth - dx, Theme::touch(36), 240);
         const bool names = c.iconWidth >= 80;
         if (QWidget* w = m_colViews[size_t(col)].w) {
             w->setFixedWidth(c.iconWidth);
@@ -952,7 +956,7 @@ void PanelArea::resizeColumn(int col, int dx)
     } else {
         c.width = std::clamp(c.width - dx, 180, 900);
         if (QWidget* w = m_colViews[size_t(col)].w)
-            w->setFixedWidth(c.width);
+            w->setFixedWidth(shownWidth(c.width));
     }
     updateWidth();
     positionFlyout();
@@ -1026,7 +1030,9 @@ void PanelArea::openFlyout(int col, int group)
 
     QSize size = g->flySize;
     if (!size.isValid()) {
-        const QSize hint = m_panels[g->panels.value(g->current)].floatSize;
+        QSize hint(0, 0); // roomy enough for every tab of the group
+        for (const QString& p : g->panels)
+            hint = hint.expandedTo(m_panels[p].floatSize);
         size = QSize(std::max(260, hint.width()), std::max(200, hint.height()));
     }
     if (QWidget* c = m_panels[g->panels.value(g->current)].widget)
@@ -1363,8 +1369,8 @@ PanelArea::Drop PanelArea::dropAt(const QPoint& p) const
                 continue;
             const bool self = gv.addr == m_drag.from;
             const bool selfOnly = self && (wholeGroup || col.groups[size_t(gv.addr.group)].panels.size() == 1);
-            const int topZone = std::max(kTabRowH + 16, r.height() / 4);
-            if (p.y() < r.top() + kTabRowH) {
+            const int topZone = std::max(tabRowH() + 16, r.height() / 4);
+            if (p.y() < r.top() + tabRowH()) {
                 if (selfOnly || self)
                     return d;
                 d.kind = DropKind::Into;

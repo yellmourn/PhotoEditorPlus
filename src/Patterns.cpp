@@ -139,7 +139,8 @@ std::vector<Pattern>& library()
         for (const QString& f : dir.entryList({"*.png"}, QDir::Files, QDir::Name)) {
             QImage img(dir.filePath(f));
             if (!img.isNull())
-                v.push_back({QFileInfo(f).completeBaseName(), img.convertToFormat(QImage::Format_ARGB32_Premultiplied), false});
+                v.push_back({img.text("Name").isEmpty() ? QFileInfo(f).completeBaseName() : img.text("Name"),
+                             img.convertToFormat(QImage::Format_ARGB32_Premultiplied), false, img.text("PatternId"), f});
         }
         return v;
     }();
@@ -158,17 +159,48 @@ const Pattern& at(int index)
     return lib[size_t(std::clamp(index, 0, int(lib.size()) - 1))];
 }
 
-int add(const QString& name, const QImage& image)
+int latest()
 {
+    for (int i = int(library().size()) - 1; i >= 0; --i)
+        if (!library()[size_t(i)].builtIn && library()[size_t(i)].id.isEmpty())
+            return i;
+    return -1;
+}
+
+int add(const QString& name, const QImage& image, const QString& id)
+{
+    const int have = id.isEmpty() ? -1 : find(id, {});
+    if (have >= 0)
+        return have;
     QDir().mkpath(userDir());
-    QString base = name.isEmpty() ? QStringLiteral("Pattern") : name;
-    base.replace(QRegularExpression(R"([\\/:*?"<>|])"), "_");
-    QString file = userDir() + "/" + base + ".png";
-    for (int i = 2; QFile::exists(file); ++i)
-        file = userDir() + "/" + base + QString(" %1.png").arg(i);
-    image.save(file);
-    library().push_back({QFileInfo(file).completeBaseName(), image.convertToFormat(QImage::Format_ARGB32_Premultiplied), false});
+    QString base = name.isEmpty() ? QStringLiteral("Pattern") : name.left(80);
+    base.replace(QRegularExpression(R"([\\/:*?"<>|\x00-\x1f])"), "_");
+    QString file = base + ".png";
+    for (int i = 2; QFile::exists(userDir() + "/" + file); ++i)
+        file = base + QString(" %1.png").arg(i);
+    const QString shown = QFileInfo(file).completeBaseName();
+    QImage out = image;
+    if (!id.isEmpty()) {
+        out.setText("PatternId", id);
+        out.setText("Name", name);
+    }
+    out.save(userDir() + "/" + file);
+    library().push_back({id.isEmpty() ? shown : name, image.convertToFormat(QImage::Format_ARGB32_Premultiplied), false, id, file});
     return int(library().size()) - 1;
+}
+
+int find(const QString& id, const QString& name)
+{
+    const auto& lib = library();
+    if (!id.isEmpty())
+        for (size_t i = 0; i < lib.size(); ++i)
+            if (lib[i].id == id)
+                return int(i);
+    if (!name.isEmpty())
+        for (size_t i = 0; i < lib.size(); ++i)
+            if (lib[i].name == name)
+                return int(i);
+    return -1;
 }
 
 void remove(int index)
@@ -176,7 +208,7 @@ void remove(int index)
     auto& lib = library();
     if (index < 0 || index >= int(lib.size()) || lib[size_t(index)].builtIn)
         return;
-    QFile::remove(userDir() + "/" + lib[size_t(index)].name + ".png");
+    QFile::remove(userDir() + "/" + lib[size_t(index)].file);
     lib.erase(lib.begin() + index);
 }
 

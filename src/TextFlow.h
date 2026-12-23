@@ -7,6 +7,7 @@
 #include <QPainterPath>
 #include <QVector>
 
+#include <functional>
 #include <vector>
 
 // Lays out paragraph text inside any closed shape, and handles what Qt's own document layout can't:
@@ -21,6 +22,8 @@ public:
         bool hyphenate = false;
         QString marker;       // bullet or number in front of the first line
         double markerWidth = 0;
+        Qt::Alignment last = Qt::AlignLeft; // the last line of a justified paragraph
+        std::function<double(int from, int to)> lineLeading; // leading of a line, by document positions (optional)
     };
     // An empty shape means the plain box.
     TextFlow(QTextDocument* doc, std::vector<Para> paras, const QSizeF& box, const QPainterPath& shape, const QString& language);

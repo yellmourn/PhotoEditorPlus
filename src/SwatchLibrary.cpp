@@ -140,7 +140,7 @@ bool SwatchLibrary::load(const QString& path, bool append, QString* error)
     quint16 version = 0;
     in >> version;
     if (version != 1 && version != 2) {
-        if (error) *error = "This isn't a colour swatch (.aco) file.";
+        if (error) *error = "This isn't a color swatch (.aco) file.";
         return false;
     }
     if (!readSection(version)) {

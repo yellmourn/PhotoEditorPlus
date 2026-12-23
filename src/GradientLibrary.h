@@ -8,6 +8,7 @@
 #include <QString>
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 // Gradient presets for the Gradient tool, Gradients panel and gradient fills.
@@ -27,6 +28,7 @@ QImage swatch(const QGradientStops& stops, const QSize& size);
 QImage swatch(int index, const QSize& size, const QColor& fg, const QColor& bg);
 int add(const QString& name, const QGradientStops& stops);
 int add(const QString& name, const GradientDef& def);
+int add(const std::vector<std::pair<QString, GradientDef>>& list); // returns how many weren't there yet
 // Index -1 is the gradient last made in the Gradient Editor without saving it as a preset.
 constexpr int Custom = -1;
 void setCustom(const GradientDef& def);

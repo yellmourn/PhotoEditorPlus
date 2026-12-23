@@ -6,14 +6,15 @@ class QFrame;
 class ScrubField;
 class QSlider;
 struct BrushParams;
+struct ToolSettings;
 
 // Options-bar button showing the current brush tip and size. Clicking it opens a
-// panel with Size and Hardness sliders and a grid of ready-made round brushes.
+// panel with Size and Hardness sliders and every brush preset.
 class BrushPicker : public QToolButton
 {
     Q_OBJECT
 public:
-    BrushPicker(BrushParams* params, QWidget* parent = nullptr);
+    BrushPicker(BrushParams* params, ToolSettings* settings, QWidget* parent = nullptr);
     void refresh(); // re-read size/hardness
     void openPanelAt(const QPoint& global); // e.g. right-click on the canvas
     bool panelVisible() const;
@@ -24,9 +25,12 @@ signals:
 private:
     void openPanel();
     void updateIcon();
-    static QPixmap tipPixmap(int size, int hardness, int box, qreal dpr);
+    QPixmap tipPixmap(int box, qreal dpr) const;
 
     BrushParams* m_params;
+    ToolSettings* m_settings;
+    qint64 m_iconTip = -1; // the tip, size and hardness the icon shows
+    int m_iconSize = -1, m_iconHardness = -1;
     QFrame* m_panel = nullptr;
     QPoint m_openAt;
     ScrubField* m_size = nullptr;

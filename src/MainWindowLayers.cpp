@@ -187,9 +187,14 @@ void MainWindow::runAdjustmentDialog(int k)
     if (!AdjustmentDialog::canAdjust(d, this))
         return;
     if (!Adjustments::hasDialog(kind)) {
-        Layer* l = d->activeLayer();
-        l->image = Adjustments::apply(l->image, AdjustmentData{kind, Adjustments::defaults(kind)}, l, d);
-        HighBit::adopt(l);
+        const AdjustmentData a{kind, Adjustments::defaults(kind)};
+        if (const LayerPtr grey = ToolUtil::greyTarget(d)) { // a mask or an alpha channel
+            ToolUtil::setGreyTarget(d, Adjustments::apply(grey->image, a, grey.get(), d));
+        } else {
+            Layer* l = d->activeLayer();
+            l->image = Adjustments::apply(l->image, a, l, d);
+            HighBit::adopt(l);
+        }
         d->commit(Adjustments::name(kind));
         ActionManager::get().record({"adjust", QString::number(k), Adjustments::name(kind), Adjustments::defaults(kind), true, false});
         return;
@@ -321,10 +326,11 @@ void MainWindow::rasterizeLayer(int what)
         return;
     if ((what == 0 || what == 3) && l->fill) {
         QImage img(d->size(), QImage::Format_ARGB32_Premultiplied);
+        const QRectF area = l->fillArea(d->size());
         for (int y = 0; y < img.height(); ++y) {
             QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
             for (int x = 0; x < img.width(); ++x)
-                line[x] = qPremultiply(l->fill->colorAt(x + 0.5, y + 0.5, d->size()));
+                line[x] = qPremultiply(l->fill->colorAt(x + 0.5, y + 0.5, area));
         }
         l->image = img;
         l->offset = QPoint();
@@ -612,12 +618,8 @@ void MainWindow::placeEmbedded(bool linked)
     v->finishTool();
     if (Layer* f = v->document()->activeLayer(); !linked && f && f->frameShape) {
         // Placing into a selected frame fills it.
-        QImage img(path);
-        if (!img.isNull()) {
-            FrameTool::fillFrame(f, img);
-            v->document()->commit("Place into Frame");
-            return;
-        }
+        fillFrameWith(f->id(), path);
+        return;
     }
     QString why;
     if (!SmartObjects::placeFile(v->document(), path, &why, linked)) {
@@ -992,6 +994,9 @@ void MainWindow::newArtboard(bool fromLayers)
         form->addRow("Preset:", preset);
         form->addRow("Width:", w);
         form->addRow("Height:", h);
+    } else {
+        for (QWidget* unused : {static_cast<QWidget*>(preset), static_cast<QWidget*>(w), static_cast<QWidget*>(h)})
+            unused->hide();
     }
     form->addRow("Background:", bg);
     auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);

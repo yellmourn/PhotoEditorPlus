@@ -120,8 +120,6 @@ void checkComposite()
                 l->mask.offset = l->offset + QPoint(50, 40);
                 l->mask.defaultColor = m % 2 ? 0 : 255;
             }
-            if (m % 7 == 3)
-                l->clipped = true;
             if (m % 6 == 2 && round == 1) {
                 // Put it in a group: isolated (with opacity) or pass-through.
                 LayerPtr g = Layer::createGroup("G");

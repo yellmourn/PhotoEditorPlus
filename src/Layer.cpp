@@ -1,4 +1,5 @@
 #include "Layer.h"
+#include "VectorPath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -176,7 +177,11 @@ void FillData::setGradient(const GradientDef& def)
 
 GradientDef FillData::gradientDef() const
 {
-    return gradient ? *gradient : GradientDef::fromStops(stops);
+    if (gradient)
+        return *gradient;
+    GradientDef d = GradientDef::fromStops(stops);
+    d.smoothness = 1; // (as colorAt draws them)
+    return d;
 }
 
 void FillData::setEndColor(bool last, const QColor& c)
@@ -188,7 +193,7 @@ void FillData::setEndColor(bool last, const QColor& c)
     setGradient(d);
 }
 
-QRgb FillData::colorAt(double x, double y, const QSize& docSize) const
+QRgb FillData::colorAt(double x, double y, const QRectF& area) const
 {
     if (type == Solid)
         return color.rgb();
@@ -206,21 +211,22 @@ QRgb FillData::colorAt(double x, double y, const QSize& docSize) const
             return qRgba(0, 0, 0, 0);
         return qRgba(qRed(p) * 255 / a, qGreen(p) * 255 / a, qBlue(p) * 255 / a, a);
     }
-    // Gradient across the canvas, centred, at `angle`, sized by `scale`.
-    const double cx = docSize.width() / 2.0, cy = docSize.height() / 2.0;
+    // Gradient across the area, centred, at `angle`, sized by `scale`. It reaches its last colour where a line
+    // from the centre at that angle meets the edge of the area.
+    const double cx = area.center().x() + 0.5, cy = area.center().y() + 0.5; // (measured from pixel corners)
     const double rad = angle * 3.14159265358979323846 / 180.0;
     const double dx = std::cos(rad), dy = -std::sin(rad);
-    const double half = (std::fabs(dx) * docSize.width() + std::fabs(dy) * docSize.height()) / 2.0 * std::max(1.0, scale) / 100.0;
+    const double half = std::min(area.width() / 2.0 / std::max(1e-6, std::fabs(dx)), area.height() / 2.0 / std::max(1e-6, std::fabs(dy))) *
+                        std::max(1.0, scale) / 100.0;
     const double rx = x - cx, ry = y - cy;
     double t = 0;
     switch (gradientStyle) {
     case 1: // radial
         t = std::sqrt(rx * rx + ry * ry) / std::max(1.0, half);
         break;
-    case 2: { // angle
-        double a = std::atan2(-ry, rx) - rad;
-        a = std::fmod(a + 4 * 3.14159265358979323846, 2 * 3.14159265358979323846);
-        t = a / (2 * 3.14159265358979323846);
+    case 2: { // angle, clockwise
+        const double turn = 2 * 3.14159265358979323846;
+        t = std::fmod(rad - std::atan2(-ry, rx) + 4 * turn, turn) / turn;
         break;
     }
     case 3: // reflected
@@ -243,13 +249,48 @@ QRgb FillData::colorAt(double x, double y, const QSize& docSize) const
         if (t <= stops[i].first) {
             const double span = std::max(1e-6, stops[i].first - stops[i - 1].first);
             const double k = (t - stops[i - 1].first) / span;
-            const QColor& a = stops[i - 1].second;
-            const QColor& b = stops[i].second;
-            return qRgba(int(a.red() + (b.red() - a.red()) * k), int(a.green() + (b.green() - a.green()) * k),
-                         int(a.blue() + (b.blue() - a.blue()) * k), int(a.alpha() + (b.alpha() - a.alpha()) * k));
+            const QRgb c1 = stops[i - 1].second.rgba(), c2 = stops[i].second.rgba();
+            if (gradient) { // the curves are in the stops already
+                auto mix = [k](int a, int b) { return int(std::lround(a + (b - a) * k)); };
+                return qRgba(mix(qRed(c1), qRed(c2)), mix(qGreen(c1), qGreen(c2)), mix(qBlue(c1), qBlue(c2)), mix(qAlpha(c1), qAlpha(c2)));
+            }
+            const QRgb c0 = stops[std::max(0, i - 2)].second.rgba(), c3 = stops[std::min(int(stops.size()) - 1, i + 1)].second.rgba();
+            auto mix = [k](int a, int b, int c, int d) {
+                return std::clamp(int(std::lround(GradientDef::curve(a, b, c, d, k))), 0, 255);
+            };
+            return qRgba(mix(qRed(c0), qRed(c1), qRed(c2), qRed(c3)), mix(qGreen(c0), qGreen(c1), qGreen(c2), qGreen(c3)),
+                         mix(qBlue(c0), qBlue(c1), qBlue(c2), qBlue(c3)), mix(qAlpha(c0), qAlpha(c1), qAlpha(c2), qAlpha(c3)));
         }
     }
     return stops.last().second.rgba();
+}
+
+QRectF Layer::fillArea(const QSize& docSize) const
+{
+    QRectF area(QPointF(0, 0), QSizeF(docSize));
+    if (!fill || fill->type != FillData::Gradient || !fill->alignLayer)
+        return area;
+    if (mask.enabled && !mask.image.isNull() && mask.defaultColor == 0) {
+        if (m_fillAreaKey != mask.image.cacheKey()) {
+            QRect r;
+            for (int y = 0; y < mask.image.height(); ++y) {
+                const uchar* line = mask.image.constScanLine(y);
+                int a = 0, b = mask.image.width() - 1;
+                while (a <= b && !line[a])
+                    ++a;
+                while (b > a && !line[b])
+                    --b;
+                if (a <= b)
+                    r |= QRect(a, y, b - a + 1, 1);
+            }
+            m_fillArea = r;
+            m_fillAreaKey = mask.image.cacheKey();
+        }
+        area &= QRectF(m_fillArea.translated(mask.offset));
+    }
+    if (vmask && vmask->enabled && !vmask->invert && !vmask->path.isEmpty())
+        area &= vmask->path.bounds();
+    return area.isEmpty() ? QRectF(QPointF(0, 0), QSizeF(docSize)) : area;
 }
 
 bool Layer::isLocked(int flag) const

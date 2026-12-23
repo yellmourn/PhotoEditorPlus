@@ -17,6 +17,7 @@
 #include "Document.h"
 #include "ImageOps.h"
 #include "Layer.h"
+#include "Parallel.h"
 #include "Patterns.h"
 #include "RetouchOps.h"
 
@@ -25,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 namespace {
 
@@ -152,6 +154,79 @@ inline float hashNoise(int x, int y)
     h = (h ^ (h >> 13)) * 1274126177u;
     return float(h & 0xffff) / 65535.f;
 }
+
+inline float smoothStep(float a, float b, float x)
+{
+    const float t = std::clamp((x - a) / std::max(1e-6f, b - a), 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+}
+
+// Smooth noise 0..1 whose blobs are about one unit wide.
+inline float valueNoise(float x, float y)
+{
+    const float fx = std::floor(x), fy = std::floor(y);
+    const int xi = int(fx), yi = int(fy);
+    float tx = x - fx, ty = y - fy;
+    tx = tx * tx * (3.f - 2.f * tx);
+    ty = ty * ty * (3.f - 2.f * ty);
+    const float a = hashNoise(xi, yi), b = hashNoise(xi + 1, yi), c = hashNoise(xi, yi + 1), d = hashNoise(xi + 1, yi + 1);
+    return (a + (b - a) * tx) * (1.f - ty) + (c + (d - c) * tx) * ty;
+}
+
+// How a texture or the second tip `t` (1 = lets paint through) changes the coverage `a`; `d` = depth 0..1.
+inline float mixTip(int mode, float a, float t, float d)
+{
+    const float lt = 1.f - d * (1.f - t); // the texture at this depth
+    switch (TipMix(mode)) {
+    case TipMix::Subtract: return std::max(0.f, a - d * (1.f - t));
+    case TipMix::Darken: return std::min(a, lt);
+    case TipMix::Overlay: {
+        const float o = a < 0.5f ? 2.f * a * t : 1.f - 2.f * (1.f - a) * (1.f - t);
+        return a + (o - a) * d;
+    }
+    case TipMix::ColorDodge: return a <= 0.f ? 0.f : std::min(1.f, a / std::max(1e-3f, 1.f - d * t));
+    case TipMix::ColorBurn: return a >= 1.f ? 1.f : std::max(0.f, 1.f - (1.f - a) / std::max(1e-3f, lt));
+    case TipMix::LinearBurn: return std::max(0.f, a + lt - 1.f);
+    case TipMix::HardMix: return std::clamp(3.f * a - 2.f * (1.f - lt) - (1.f - a), 0.f, 1.f);
+    case TipMix::LinearHeight: return std::max(a * lt * 0.5f, std::clamp((a - (1.f - t) * d) * (1.f + 4.f * d), 0.f, 1.f));
+    case TipMix::Height: return std::clamp((a - (1.f - t) * d) * (1.f + 4.f * d), 0.f, 1.f);
+    default: return a * lt;
+    }
+}
+
+// The brush texture at a document position, with its brightness, contrast and invert settings.
+struct Texture {
+    const QImage* img = nullptr;
+    float scale = 1, gain = 1, shift = 0;
+    bool invert = false;
+    explicit Texture(const BrushDynamics& d)
+        : img(&Patterns::at(d.pattern).image), scale(std::max(0.01f, d.textureScale / 100.f)), invert(d.textureInvert)
+    {
+        gain = d.textureContrast >= 0 ? 1.f + d.textureContrast / 25.f : 1.f + d.textureContrast / 60.f;
+        shift = d.textureBrightness / 150.f;
+    }
+    float at(int x, int y) const
+    {
+        const int w = img->width(), h = img->height();
+        // Enlarged or shrunk textures are smoothed between their points.
+        const float fx = (x + 0.5f) / scale - 0.5f, fy = (y + 0.5f) / scale - 0.5f;
+        const float bx = std::floor(fx), by = std::floor(fy);
+        auto wrap = [](int v, int n) { v %= n; return v < 0 ? v + n : v; };
+        const int x0 = wrap(int(bx), w), y0 = wrap(int(by), h);
+        const QRgb* r0 = reinterpret_cast<const QRgb*>(img->constScanLine(y0));
+        float g;
+        if (scale == 1.f) {
+            g = float(qGray(r0[x0]));
+        } else {
+            const int x1 = x0 + 1 < w ? x0 + 1 : 0, y1 = y0 + 1 < h ? y0 + 1 : 0;
+            const QRgb* r1 = reinterpret_cast<const QRgb*>(img->constScanLine(y1));
+            const float tx = fx - bx, ty = fy - by;
+            g = (qGray(r0[x0]) * (1.f - tx) + qGray(r0[x1]) * tx) * (1.f - ty) + (qGray(r1[x0]) * (1.f - tx) + qGray(r1[x1]) * tx) * ty;
+        }
+        g = std::clamp((g / 255.f - 0.5f) * gain + 0.5f + shift, 0.f, 1.f);
+        return invert ? 1.f - g : g;
+    }
+};
 
 QImage boxBlurImage(const QImage& img, int radius)
 {
@@ -346,9 +421,17 @@ void PaintTool::beginStroke(const ToolEvent& e)
     m_maskWidth = m_base.width();
     m_maskUsed = QRect();
     m_colorBuf = QImage();
-    if (m_settings->dyn.colorOn && (m_kind == ToolId::Brush || m_kind == ToolId::Pencil)) {
+    const bool dual = m_settings->dyn.dualOn && !smudgeLike();
+    if (dual && m_dualMask.size() != maskSize)
+        m_dualMask.assign(maskSize, 0.f);
+    m_dualCarry = 0;
+    m_travelled = 0;
+    m_bristles.clear();
+    if (media() == 1 && m_paint.size() != maskSize)
+        m_paint.assign(maskSize, 0.f);
+    if ((m_settings->dyn.colorOn && (m_kind == ToolId::Brush || m_kind == ToolId::Pencil)) || media()) {
         m_colorBuf = QImage(m_base.size(), QImage::Format_RGB32);
-        m_colorBuf.fill(m_settings->foreground);
+        m_colorBuf.fill(m_quickMaskLayer ? QColor(qGray(m_settings->foreground.rgb()), qGray(m_settings->foreground.rgb()), qGray(m_settings->foreground.rgb())) : m_settings->foreground);
     }
     m_painting = true;
     if (m_settings->dyn.buildup && (m_kind == ToolId::Brush || m_kind == ToolId::Eraser)) {
@@ -396,10 +479,16 @@ void PaintTool::beginStroke(const ToolEvent& e)
     const QPointF start = ((e.modifiers & Qt::ShiftModifier) && m_lastStrokeEnd.x() > -1e8) ? m_lastStrokeEnd : e.pos;
     m_last = start;
     m_smoothPos = start;
+    m_follow.begin(d, start, smoothingKind() && start == e.pos && CanvasView::viewOptions().perspective && CanvasView::viewOptions().extras);
     m_lastPressure = e.pressure;
     m_pen = e;
     m_haveInitialAngle = false;
-    dab(start, e.pressure);
+    // A tip that turns with the stroke waits until there is a direction.
+    m_awaitingDirection = turnsWithStroke();
+    if (!m_awaitingDirection)
+        dab(start, e.pressure);
+    if (dual)
+        strokeDual(start, start, e.pressure);
     if (start != e.pos)
         strokeTo(e.pos, e.pressure);
     if (!smudgeLike())
@@ -546,13 +635,17 @@ void PaintTool::move(const ToolEvent& e)
     if (!m_painting) {
         const double r = std::max(params().size / 2.0 * m_view->zoom(), 8.0) + 4;
         const QPointF a = m_view->imageToView(oldHover), b = m_view->imageToView(m_hover);
-        m_view->viewport()->update(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r).toAlignedRect());
-        m_view->viewport()->update(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r).toAlignedRect());
+        m_view->updateFlat(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r));
+        m_view->updateFlat(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r));
         if (m_settings->cloneSlots[m_settings->cloneSlot].set)
             updateView();
         return;
     }
-    QPointF target = e.pos;
+    const std::optional<QPointF> along = m_follow.at(e.pos, m_view->zoom()); // Perspective Guide lines
+    if (!along)
+        return;
+    const QPointF aim = *along;
+    QPointF target = aim;
     const BrushDynamics& dyn = m_settings->dyn;
     const bool smoothable = m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser
         || m_kind == ToolId::MixerBrush;
@@ -560,14 +653,14 @@ void PaintTool::move(const ToolEvent& e)
         if (dyn.pulledString) {
             // Pulled string: the brush stays put until the pointer pulls the string tight.
             const double len = stringLength();
-            const QPointF d = e.pos - m_smoothPos;
+            const QPointF d = aim - m_smoothPos;
             const double dist = std::hypot(d.x(), d.y());
             if (dist > len)
                 m_smoothPos += d * ((dist - len) / dist);
         } else {
             // Lazy mouse: the brush trails behind the pointer for smoother lines.
             const double k = 1.0 - std::min(0.95, dyn.smoothing / 100.0 * 0.92);
-            m_smoothPos += (e.pos - m_smoothPos) * k;
+            m_smoothPos += (aim - m_smoothPos) * k;
         }
         target = m_smoothPos;
     }
@@ -584,8 +677,8 @@ void PaintTool::move(const ToolEvent& e)
         // The canvas only redraws the painted part: also move the brush outline.
         const double r = std::max(params().size / 2.0 * m_view->zoom(), 8.0) + 4;
         const QPointF a = m_view->imageToView(oldHover), b = m_view->imageToView(m_hover);
-        m_view->viewport()->update(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r).toAlignedRect());
-        m_view->viewport()->update(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r).toAlignedRect());
+        m_view->updateFlat(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r));
+        m_view->updateFlat(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r));
     }
 }
 
@@ -597,7 +690,7 @@ void PaintTool::release(const ToolEvent& e)
     const bool smoothed = (m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser
                            || m_kind == ToolId::MixerBrush) && dyn.smoothingOn && dyn.smoothing > 0;
     // Catch-up: finish at the pointer; otherwise the stroke ends where the brush got to.
-    const QPointF end = smoothed && !dyn.catchUp ? m_smoothPos : e.pos;
+    const QPointF end = smoothed && !dyn.catchUp ? m_smoothPos : m_follow.at(e.pos, m_view->zoom()).value_or(m_smoothPos);
     strokeTo(end, e.pressure);
     if (!smudgeLike())
         composite(m_dirty);
@@ -626,8 +719,15 @@ void PaintTool::strokeLines(const std::vector<QPolygonF>& lines, bool simulatePr
             m_carry = 0;
             m_haveInitialAngle = false;
             m_smudgeBuf.clear();
+            m_bristles.clear();
+            m_travelled = 0;
+            m_dualCarry = 0;
             m_lastPressure = pressureAt(0);
-            dab(m_last, m_lastPressure);
+            m_awaitingDirection = turnsWithStroke();
+            if (!m_awaitingDirection)
+                dab(m_last, m_lastPressure);
+            if (m_settings->dyn.dualOn && !smudgeLike())
+                strokeDual(m_last, m_last, m_lastPressure);
         }
         double total = 0, done = 0;
         for (int i = 1; i < line.size(); ++i)
@@ -652,8 +752,18 @@ void PaintTool::strokeTo(const QPointF& p, qreal pressure)
     double spacingPct = m_settings->tip.spacing / 100.0;
     if (smudgeLike() || m_kind == ToolId::Blur || m_kind == ToolId::Sharpen)
         spacingPct = std::min(spacingPct, 0.1);
+    if (media() == 1)
+        spacingPct = std::min(spacingPct, 0.04); // bristles leave unbroken streaks
     const double sizeScale = m_settings->pressureSize ? std::max<qreal>(0.2, pressure) : 1.0;
     const double spacing = std::max(1.0, bp.size * spacingPct * sizeScale);
+    if (m_awaitingDirection) {
+        if (len < 1.5)
+            return;
+        m_awaitingDirection = false;
+        m_initialAngle = -line.angle(); // clockwise, like the dabs
+        m_haveInitialAngle = true;
+        m_carry = spacing; // the first dab goes where the stroke started
+    }
     double t = spacing - m_carry;
     while (t <= len) {
         const double f = t / len;
@@ -661,6 +771,8 @@ void PaintTool::strokeTo(const QPointF& p, qreal pressure)
         t += spacing;
     }
     m_carry = len - (t - spacing);
+    if (m_settings->dyn.dualOn && !smudgeLike())
+        strokeDual(m_last, p, pressure);
     m_last = p;
     m_lastPressure = pressure;
 }
@@ -674,8 +786,9 @@ void PaintTool::dab(const QPointF& center, qreal pressure)
     ++m_dabIndex;
 
     double scale = m_settings->pressureSize ? std::max<qreal>(0.05, pressure) : 1.0;
-    double angle = tip.angle;
+    double angle = -tip.angle; // the tip angle counts anticlockwise, dabs turn clockwise
     double roundness = tip.roundness;
+    bool flipX = tip.flipX, flipY = tip.flipY;
     // Pen inputs as 0..1 for the Brush Settings "Control" menus.
     const double tiltAmount = std::min(1.0, std::hypot(m_pen.tiltX, m_pen.tiltY) / 60.0);
     const double upright = 1.0 - tiltAmount; // 1 = pen held straight up
@@ -702,6 +815,10 @@ void PaintTool::dab(const QPointF& center, qreal pressure)
             m_initialAngle = dirAngle;
             m_haveInitialAngle = true;
         }
+        if (dyn.flipXJitter && rnd() < 0.5)
+            flipX = !flipX;
+        if (dyn.flipYJitter && rnd() < 0.5)
+            flipY = !flipY;
         switch (dyn.angleControl) {
         case 1: angle += pressure * 360.0; break;
         case 2: angle += (1.0 - fade) * 360.0; break;
@@ -722,30 +839,53 @@ void PaintTool::dab(const QPointF& center, qreal pressure)
         roundness = std::max(roundness, double(dyn.minRoundness));
     }
     const double radius = std::max(0.5, bp.size / 2.0 * scale);
-    float flow = bp.flow / 100.f * (m_settings->pressureOpacity ? float(pressure) : 1.f);
+    // Flow is how much paint each dab adds; opacity is how strong the stroke can get at this point.
+    float flow = bp.flow / 100.f;
+    float cap = m_settings->pressureOpacity ? float(pressure) : 1.f;
     if (dyn.transferOn) {
-        flow *= 1.f - dyn.flowJitter / 100.f * float(rnd());
-        flow *= 1.f - dyn.opacityJitter / 100.f * float(rnd());
+        auto controlled = [&](int c, int minimum) { return float(minimum / 100.0 + (1.0 - minimum / 100.0) * control(c)); };
         if (dyn.flowControl > 0)
-            flow *= float(control(dyn.flowControl));
+            flow *= controlled(dyn.flowControl, dyn.minFlow);
         if (dyn.opacityControl > 0 && !(dyn.opacityControl == 1 && m_settings->pressureOpacity))
-            flow *= float(control(dyn.opacityControl));
+            cap *= controlled(dyn.opacityControl, dyn.minOpacity);
+        flow *= 1.f - dyn.flowJitter / 100.f * float(rnd());
+        cap *= 1.f - dyn.opacityJitter / 100.f * float(rnd());
+    }
+    float textureDepth = dyn.textureDepth / 100.f;
+    if (dyn.textureOn && dyn.textureEachTip) {
+        const float low = std::min(textureDepth, dyn.textureMinDepth / 100.f);
+        if (dyn.textureDepthControl > 0)
+            textureDepth = low + (textureDepth - low) * float(control(dyn.textureDepthControl));
+        textureDepth = std::max(low, textureDepth * (1.f - dyn.textureDepthJitter / 100.f * float(rnd())));
     }
     QColor color = m_color;
     if (dyn.colorOn && m_kind != ToolId::Eraser) {
-        const double fb = dyn.fgBgJitter / 100.0 * rnd();
-        const QColor fg = m_settings->foreground, bg = m_settings->background;
-        color = QColor::fromRgbF(float(fg.redF() + (bg.redF() - fg.redF()) * fb),
-                                 float(fg.greenF() + (bg.greenF() - fg.greenF()) * fb),
-                                 float(fg.blueF() + (bg.blueF() - fg.blueF()) * fb));
-        float h, s, v;
-        color.getHsvF(&h, &s, &v);
-        if (h < 0)
-            h = 0;
-        h = float(std::fmod(h + (rnd() * 2 - 1) * dyn.hueJitter / 200.0 + 1.0, 1.0));
-        s = float(std::clamp(s * (1.0 - dyn.satJitter / 100.0 * rnd()) + dyn.purity / 100.0, 0.0, 1.0));
-        v = float(std::clamp(v * (1.0 - dyn.brightJitter / 100.0 * rnd()), 0.0, 1.0));
-        color = QColor::fromHsvF(h, s, v);
+        if (dyn.colorPerTip || m_dabIndex == 1) {
+            const double fb = std::clamp((dyn.fgBgControl > 0 ? 1.0 - control(dyn.fgBgControl) : 0.0) + dyn.fgBgJitter / 100.0 * rnd(), 0.0, 1.0);
+            const QColor fg = m_settings->foreground, bg = m_settings->background;
+            color = QColor::fromRgbF(float(fg.redF() + (bg.redF() - fg.redF()) * fb),
+                                     float(fg.greenF() + (bg.greenF() - fg.greenF()) * fb),
+                                     float(fg.blueF() + (bg.blueF() - fg.blueF()) * fb));
+            float h, s, v;
+            color.getHsvF(&h, &s, &v);
+            if (h < 0)
+                h = 0;
+            h = float(std::fmod(h + (rnd() * 2 - 1) * dyn.hueJitter / 200.0 + 1.0, 1.0));
+            s = float(std::clamp(s * (1.0 - dyn.satJitter / 100.0 * rnd()) + dyn.purity / 100.0, 0.0, 1.0));
+            v = float(std::clamp(v * (1.0 - dyn.brightJitter / 100.0 * rnd()), 0.0, 1.0));
+            color = QColor::fromHsvF(h, s, v);
+            if (!dyn.colorPerTip)
+                m_color = color; // one colour for the whole stroke
+        }
+    }
+    if (media() == 2) {
+        // Watercolor picks up a little of the paint it runs over.
+        double amount = 0;
+        const QColor under = canvasColorUnder(center, radius, &amount);
+        const float k = float(amount) * dyn.waterWetness / 100.f * 0.45f;
+        if (k > 0.f)
+            color = QColor::fromRgbF(color.redF() + (under.redF() - color.redF()) * k, color.greenF() + (under.greenF() - color.greenF()) * k,
+                                     color.blueF() + (under.blueF() - color.blueF()) * k);
     }
 
     // Sampling for the background eraser and colour replacement.
@@ -764,13 +904,14 @@ void PaintTool::dab(const QPointF& center, qreal pressure)
 
     int count = 1;
     if (dyn.scatterOn)
-        count = std::max(1, dyn.count + int(std::round(dyn.countJitter / 100.0 * rnd() * dyn.count)));
+        count = std::clamp(int(std::round(dyn.count * (dyn.countControl > 0 ? control(dyn.countControl) : 1.0)
+                                          * (1.0 - dyn.countJitter / 100.0 * rnd()))), 1, 64);
     const QPointF dir = QLineF(m_last, center).length() > 0.01 ? QLineF(m_last, center).unitVector().p2() - m_last
                                                                : QPointF(1, 0);
     for (int i = 0; i < count; ++i) {
         QPointF c = center;
         if (dyn.scatterOn && dyn.scatter > 0) {
-            const double amount = dyn.scatter / 100.0 * radius * 2;
+            const double amount = dyn.scatter / 100.0 * radius * 2 * (dyn.scatterControl > 0 ? control(dyn.scatterControl) : 1.0);
             const QPointF perp(-dir.y(), dir.x());
             c += perp * ((rnd() * 2 - 1) * amount);
             if (dyn.bothAxes)
@@ -780,63 +921,101 @@ void PaintTool::dab(const QPointF& center, qreal pressure)
             smudgeDab(c, radius, bp.opacity / 100.f);
             continue;
         }
-        // Paint Symmetry: the same dab mirrored / rotated around the canvas centre.
-        const QSizeF ds = doc()->size();
-        const QPointF mid(ds.width() / 2.0, ds.height() / 2.0);
-        const int sym = m_settings->symmetry;
-        std::vector<std::pair<QPointF, double>> dabs{{c, angle}};
-        const QPointF v = c - mid;
-        switch (sym) {
-        case 1: case 5: dabs.push_back({QPointF(mid.x() - v.x(), c.y()), 180 - angle}); break;
-        case 2: dabs.push_back({QPointF(c.x(), mid.y() - v.y()), -angle}); break;
-        case 3:
-            dabs.push_back({QPointF(mid.x() - v.x(), c.y()), 180 - angle});
-            dabs.push_back({QPointF(c.x(), mid.y() - v.y()), -angle});
-            dabs.push_back({mid - v, angle + 180});
-            break;
-        case 4: dabs.push_back({mid + QPointF(v.y(), v.x()), 90 - angle}); break;
-        case 6: case 9: case 10: {
-            const int n = std::clamp(m_settings->symmetrySegments, 2, 12);
-            for (int k = 1; k < n; ++k) {
-                const double t = 2 * kPi * k / n;
-                const QPointF r(v.x() * std::cos(t) - v.y() * std::sin(t), v.x() * std::sin(t) + v.y() * std::cos(t));
-                dabs.push_back({mid + r, angle + t * 180 / kPi});
-                if (sym == 10) // mandala: each segment mirrored too
-                    dabs.push_back({mid + QPointF(r.x(), -r.y()), -(angle + t * 180 / kPi)});
-            }
-            if (sym == 10)
-                dabs.push_back({mid + QPointF(v.x(), -v.y()), -angle});
-            break;
+        Dab d;
+        d.center = c;
+        d.radius = radius;
+        d.angle = angle;
+        d.roundness = roundness;
+        d.flipX = flipX;
+        d.flipY = flipY;
+        d.flow = flow;
+        d.cap = cap;
+        d.texture = textureDepth;
+        if (media() == 1) {
+            bristleDab(d, dir);
+            continue;
         }
-        case 7: { // spiral: rotated copies that also shrink towards the centre
-            for (int k = 1; k < 6; ++k) {
-                const double t = 2 * kPi * k / 6, f = 1.0 - k * 0.12;
-                dabs.push_back({mid + QPointF((v.x() * std::cos(t) - v.y() * std::sin(t)) * f,
-                                              (v.x() * std::sin(t) + v.y() * std::cos(t)) * f), angle + t * 180 / kPi});
-            }
-            break;
-        }
-        case 8: dabs.push_back({c + QPointF(ds.width() / 4.0 * (v.x() < 0 ? 1 : -1), 0), angle}); break;
-        default: break;
-        }
-        if (CanvasView::viewOptions().patternPreview) {
-            // Pattern Preview: dabs over an edge come back in on the other side (seamless tiles).
-            const double reach = radius + 2;
-            const size_t n = dabs.size();
-            for (size_t k = 0; k < n; ++k)
-                for (int sx = -1; sx <= 1; ++sx)
-                    for (int sy = -1; sy <= 1; ++sy) {
-                        if (!sx && !sy)
-                            continue;
-                        const QPointF wc = dabs[k].first + QPointF(sx * ds.width(), sy * ds.height());
-                        if (wc.x() + reach >= 0 && wc.y() + reach >= 0 && wc.x() - reach <= ds.width()
-                            && wc.y() - reach <= ds.height())
-                            dabs.push_back({wc, dabs[k].second});
-                    }
-        }
-        for (const auto& dd : dabs)
-            stamp(dd.first, radius, dd.second, roundness, flow, color);
+        for (const Dab& one : symmetric(d))
+            stamp(one, color);
     }
+}
+
+std::vector<PaintTool::Dab> PaintTool::symmetric(const Dab& d) const
+{
+    // Paint Symmetry: the same dab mirrored / rotated around the canvas centre.
+    const QSizeF ds = doc()->size();
+    const QPointF mid(ds.width() / 2.0, ds.height() / 2.0);
+    const QPointF c = d.center, v = c - mid;
+    std::vector<Dab> dabs{d};
+    auto add = [&](const QPointF& at, double angle, bool mirrored) {
+        Dab o = d;
+        o.center = at;
+        o.angle = angle;
+        if (mirrored)
+            o.flipY = !o.flipY;
+        dabs.push_back(o);
+    };
+    switch (m_settings->symmetry) {
+    case 1: case 5: add(QPointF(mid.x() - v.x(), c.y()), 180 - d.angle, true); break;
+    case 2: add(QPointF(c.x(), mid.y() - v.y()), -d.angle, true); break;
+    case 3:
+        add(QPointF(mid.x() - v.x(), c.y()), 180 - d.angle, true);
+        add(QPointF(c.x(), mid.y() - v.y()), -d.angle, true);
+        add(mid - v, d.angle + 180, false);
+        break;
+    case 4: add(mid + QPointF(v.y(), v.x()), 90 - d.angle, true); break;
+    case 6: case 9: case 10: {
+        const int n = std::clamp(m_settings->symmetrySegments, 2, 12);
+        for (int k = 1; k < n; ++k) {
+            const double t = 2 * kPi * k / n;
+            const QPointF r(v.x() * std::cos(t) - v.y() * std::sin(t), v.x() * std::sin(t) + v.y() * std::cos(t));
+            add(mid + r, d.angle + t * 180 / kPi, false);
+            if (m_settings->symmetry == 10) // mandala: each segment mirrored too
+                add(mid + QPointF(r.x(), -r.y()), -(d.angle + t * 180 / kPi), true);
+        }
+        if (m_settings->symmetry == 10)
+            add(mid + QPointF(v.x(), -v.y()), -d.angle, true);
+        break;
+    }
+    case 7: // spiral: rotated copies that also move towards the centre
+        for (int k = 1; k < 6; ++k) {
+            const double t = 2 * kPi * k / 6, f = 1.0 - k * 0.12;
+            add(mid + QPointF((v.x() * std::cos(t) - v.y() * std::sin(t)) * f, (v.x() * std::sin(t) + v.y() * std::cos(t)) * f),
+                d.angle + t * 180 / kPi, false);
+        }
+        break;
+    case 8: add(c + QPointF(ds.width() / 4.0 * (v.x() < 0 ? 1 : -1), 0), d.angle, false); break;
+    default: break;
+    }
+    if (CanvasView::viewOptions().patternPreview) {
+        // Pattern Preview: dabs over an edge come back in on the other side (seamless tiles).
+        const double reach = d.radius * 1.5 + 2;
+        const size_t n = dabs.size();
+        for (size_t k = 0; k < n; ++k)
+            for (int sx = -1; sx <= 1; ++sx)
+                for (int sy = -1; sy <= 1; ++sy) {
+                    if (!sx && !sy)
+                        continue;
+                    const QPointF wc = dabs[k].center + QPointF(sx * ds.width(), sy * ds.height());
+                    if (wc.x() + reach >= 0 && wc.y() + reach >= 0 && wc.x() - reach <= ds.width() && wc.y() - reach <= ds.height()) {
+                        Dab o = dabs[k];
+                        o.center = wc;
+                        dabs.push_back(o);
+                    }
+                }
+    }
+    return dabs;
+}
+
+bool PaintTool::turnsWithStroke() const
+{
+    const BrushDynamics& d = m_settings->dyn;
+    return !smudgeLike() && (media() == 1 || (d.shapeOn && (d.angleControl == 5 || d.angleControl == 6)));
+}
+
+int PaintTool::media() const
+{
+    return m_kind == ToolId::Brush && !m_quickMaskLayer ? m_settings->dyn.media : 0;
 }
 
 double PaintTool::stringLength() const
@@ -847,139 +1026,427 @@ double PaintTool::stringLength() const
     return dyn.smoothZoom ? len / std::max(0.01, m_view->zoom()) : len;
 }
 
-const QImage& PaintTool::sampledTip(int diameter) const
+const QImage& PaintTool::sampledTip(const QImage& tip, int diameter) const
 {
-    const BrushTip& tip = m_settings->tip;
-    const void* key = tip.sampled.constBits();
-    if (key != m_tipCacheKey) {
-        m_tipCache.clear();
-        m_tipCacheKey = key;
+    // Small tips are scaled to exactly the size in use. Big ones come from a short ladder of sizes and are
+    // scaled while painting: resampling a huge tip for every dab of a pressure stroke would take far too long.
+    const int full = std::max(tip.width(), tip.height());
+    int want = std::max(1, diameter);
+    if (want > 160) {
+        want = full;
+        while (want / 2 >= diameter)
+            want /= 2;
     }
-    auto it = m_tipCache.find(diameter);
+    const std::pair<qint64, int> key{tip.cacheKey(), want};
+    const auto it = m_tipCache.find(key);
     if (it != m_tipCache.end())
         return it->second;
-    if (m_tipCache.size() > 64)
+    qint64 bytes = 0;
+    for (const auto& [k, img] : m_tipCache)
+        bytes += img.sizeInBytes();
+    if (bytes > 64 * 1024 * 1024 || m_tipCache.size() > 400)
         m_tipCache.clear();
-    const QSize s = tip.sampled.size().scaled(std::max(1, diameter), std::max(1, diameter), Qt::KeepAspectRatio);
-    QImage scaled = tip.sampled.scaled(s.expandedTo(QSize(1, 1)), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    return m_tipCache.emplace(diameter, scaled.convertToFormat(QImage::Format_Grayscale8)).first->second;
+    if (want == full)
+        return m_tipCache.emplace(key, tip).first->second;
+    const QSize s = tip.size().scaled(want, want, Qt::KeepAspectRatio).expandedTo(QSize(1, 1));
+    // Halving first keeps thin bristles that a direct jump to a small size would lose.
+    QImage from = tip;
+    while (from.width() >= s.width() * 4 && from.height() >= s.height() * 4 && from.width() > 8 && from.height() > 8)
+        from = from.scaled(from.size() / 2, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    return m_tipCache.emplace(key, from.scaled(s, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                                       .convertToFormat(QImage::Format_Grayscale8)).first->second;
 }
 
-float PaintTool::tipValue(double u, double v, double radius) const
+PaintTool::TipSampler PaintTool::sampler(const QImage& tip, int hardness, double radius) const
 {
-    const BrushTip& tip = m_settings->tip;
-    if (!tip.sampled.isNull() && m_kind != ToolId::Pencil) {
-        const QImage& t = sampledTip(int(std::round(radius * 2)));
-        const double tx = u + t.width() / 2.0 - 0.5, ty = v + t.height() / 2.0 - 0.5;
-        const int x0 = int(std::floor(tx)), y0 = int(std::floor(ty));
-        const double fx = tx - x0, fy = ty - y0;
-        auto px = [&](int x, int y) -> double {
-            if (x < 0 || y < 0 || x >= t.width() || y >= t.height())
-                return 0;
-            return t.constScanLine(y)[x] / 255.0;
-        };
-        return float((px(x0, y0) * (1 - fx) + px(x0 + 1, y0) * fx) * (1 - fy)
-                     + (px(x0, y0 + 1) * (1 - fx) + px(x0 + 1, y0 + 1) * fx) * fy);
+    TipSampler t;
+    t.radius = float(radius);
+    if (!tip.isNull() && m_kind != ToolId::Pencil) {
+        const QImage& img = sampledTip(tip, int(std::lround(radius * 2)));
+        t.bits = img.constBits();
+        t.w = img.width();
+        t.h = img.height();
+        t.stride = int(img.bytesPerLine());
+        t.scale = float(std::max(t.w, t.h) / std::max(1.0, radius * 2));
+        t.cx = t.w / 2.f - 0.5f;
+        t.cy = t.h / 2.f - 0.5f;
+        return t;
     }
-    const double dist = std::sqrt(u * u + v * v);
-    if (m_kind == ToolId::Pencil)
-        return dist <= std::max(0.5, radius) ? 1.f : 0.f;
-    const double hard = params().hardness / 100.0;
-    const double inner = radius * hard;
+    if (m_kind == ToolId::Pencil) {
+        t.hardEdge = true;
+        t.radius = std::max(0.5f, t.radius);
+    }
+    t.hard = hardness / 100.f;
+    t.inner = t.radius * t.hard;
+    return t;
+}
+
+float PaintTool::TipSampler::at(float u, float v) const
+{
+    if (bits) {
+        const float tx = u * scale + cx, ty = v * scale + cy;
+        if (tx <= -1.f || ty <= -1.f || tx >= float(w) || ty >= float(h))
+            return 0.f;
+        const int x0 = int(tx + 1.f) - 1, y0 = int(ty + 1.f) - 1;
+        const float fx = tx - x0, fy = ty - y0;
+        const uchar* r0 = y0 >= 0 ? bits + qsizetype(y0) * stride : nullptr;
+        const uchar* r1 = y0 + 1 < h ? bits + qsizetype(y0 + 1) * stride : nullptr;
+        const bool left = x0 >= 0, right = x0 + 1 < w;
+        const float a = r0 ? (left ? r0[x0] : 0) * (1.f - fx) + (right ? r0[x0 + 1] : 0) * fx : 0.f;
+        const float b = r1 ? (left ? r1[x0] : 0) * (1.f - fx) + (right ? r1[x0 + 1] : 0) * fx : 0.f;
+        return (a * (1.f - fy) + b * fy) * (1.f / 255.f);
+    }
+    const float d2 = u * u + v * v;
+    if (hardEdge)
+        return d2 <= radius * radius ? 1.f : 0.f;
+    if (d2 >= (radius + 0.5f) * (radius + 0.5f))
+        return 0.f;
+    if (hard >= 0.999f)
+        return d2 <= (radius - 0.5f) * std::fabs(radius - 0.5f) ? 1.f : std::clamp(radius + 0.5f - std::sqrt(d2), 0.f, 1.f);
+    const float dist = std::sqrt(d2);
     if (dist <= inner)
         return 1.f;
-    if (dist >= radius + 0.5)
-        return 0.f;
-    if (hard >= 0.999)
-        return float(std::clamp(radius + 0.5 - dist, 0.0, 1.0));
-    const double t = (dist - inner) / (radius - inner + 1e-6);
-    double a = 1.0 - t * t * (3 - 2 * t);
-    if (dist > radius)
-        a *= std::clamp(radius + 0.5 - dist, 0.0, 1.0);
-    return float(a);
+    const float t = (dist - inner) / (radius - inner + 1e-6f);
+    const float a = 1.f - t * t * (3.f - 2.f * t);
+    return dist > radius ? a * std::clamp(radius + 0.5f - dist, 0.f, 1.f) : a;
 }
 
-void PaintTool::stamp(const QPointF& center, double radius, double angle, double roundness, float flow, const QColor& color)
+void PaintTool::stamp(const Dab& dab, const QColor& color)
 {
-    const BrushTip& tip = m_settings->tip;
     const BrushDynamics& dyn = m_settings->dyn;
-    QPointF c = center - QPointF(m_layer->offset);
-    if (m_kind == ToolId::Pencil) {
+    QPointF c = dab.center - QPointF(m_layer->offset);
+    const double radius = dab.radius;
+    const bool pencil = m_kind == ToolId::Pencil;
+    if (pencil) {
         // Pencil dabs sit on the pixel grid so a 1 px pencil paints exactly one pixel.
         if (int(std::round(radius * 2)) % 2)
             c = QPointF(std::floor(c.x()) + 0.5, std::floor(c.y()) + 0.5);
         else
             c = QPointF(std::round(c.x()), std::round(c.y()));
     }
-    const double reach = radius + 1.5;
-    const int x0 = std::max(0, int(std::floor(c.x() - reach)));
-    const int y0 = std::max(0, int(std::floor(c.y() - reach)));
-    const int x1 = std::min(m_base.width() - 1, int(std::ceil(c.x() + reach)));
-    const int y1 = std::min(m_base.height() - 1, int(std::ceil(c.y() + reach)));
-    if (x0 > x1 || y0 > y1)
+    const TipSampler tip = sampler(m_settings->tip.sampled, params().hardness, radius);
+    const double reach = (tip.bits ? radius * 1.42 : radius) + 1.5; // a turned picture tip sticks out at its corners
+    const QRect box = QRect(QPoint(int(std::floor(c.x() - reach)), int(std::floor(c.y() - reach))),
+                            QPoint(int(std::ceil(c.x() + reach)), int(std::ceil(c.y() + reach)))) & m_base.rect();
+    if (box.isEmpty() || dab.flow <= 0.f || dab.cap <= 0.f)
         return;
-    const double rad = angle * kPi / 180.0;
-    const double ca = std::cos(rad), sa = std::sin(rad);
-    const double rr = std::max(0.01, roundness / 100.0);
-    const bool pencil = m_kind == ToolId::Pencil;
+    const double rad = dab.angle * kPi / 180.0;
+    const float ca = float(std::cos(rad)), sa = float(std::sin(rad));
+    const float rr = 1.f / float(std::max(0.01, dab.roundness / 100.0));
+    const float fx = dab.flipX ? -1.f : 1.f, fy = dab.flipY ? -1.f : 1.f;
     const int w = m_base.width();
     const QPoint off = m_layer->offset;
-    // Dual brush: a second, scattered round tip that the main tip is cut by.
-    QPointF dualC;
-    double dualR = 0;
-    if (dyn.dualOn) {
-        dualR = std::max(1.0, radius * dyn.dualSize / 100.0);
-        const double sc = dyn.dualScatter / 100.0 * radius * 2;
-        dualC = c + QPointF((m_rng.generateDouble() * 2 - 1) * sc, (m_rng.generateDouble() * 2 - 1) * sc);
-    }
     const QRgb dabRgb = color.rgb();
-    for (int y = y0; y <= y1; ++y) {
-        float* m = &m_mask[size_t(y) * w];
-        QRgb* cb = m_colorBuf.isNull() ? nullptr : reinterpret_cast<QRgb*>(m_colorBuf.scanLine(y));
-        const double dy = y + 0.5 - c.y();
-        for (int x = x0; x <= x1; ++x) {
-            const double dx = x + 0.5 - c.x();
-            double u = dx * ca + dy * sa;
-            double v = (-dx * sa + dy * ca) / rr;
-            if (tip.flipX) u = -u;
-            if (tip.flipY) v = -v;
-            float a = tipValue(u, v, radius);
-            if (a <= 0.f)
-                continue;
-            if (pencil)
-                a = a >= 0.5f ? 1.f : 0.f;
-            if (dyn.textureOn) {
-                float g = Patterns::grayAt(dyn.pattern, x + off.x(), y + off.y(), dyn.textureScale / 100.0);
-                if (dyn.textureInvert)
-                    g = 1.f - g;
-                a *= 1.f - dyn.textureDepth / 100.f * (1.f - g);
-            }
-            if (dyn.dualOn) {
-                const double ddx = x + 0.5 - dualC.x(), ddy = y + 0.5 - dualC.y();
-                if (ddx * ddx + ddy * ddy > dualR * dualR)
-                    a *= 0.15f;
-            }
-            if (dyn.noise && a < 0.999f)
-                a = std::clamp(a + (hashNoise(x + off.x(), y + off.y()) - 0.5f) * 1.2f * a * (1.f - a) * 2.f, 0.f, 1.f);
-            if (dyn.wetEdges)
-                a = a * 0.5f + a * (1.f - a) * 1.2f;
-            const float add = a * flow;
-            if (add <= 0.f)
-                continue;
-            const float before = m[x];
-            m[x] = pencil ? std::max(m[x], add) : before + add * (1.f - before);
-            if (cb) {
-                // Colour dynamics: mix the dab colour into what is already in the stroke.
-                const float t = m[x] > 0.f ? add / m[x] : 1.f;
-                const QRgb o = cb[x];
-                cb[x] = qRgb(int(qRed(o) + (qRed(dabRgb) - qRed(o)) * t + 0.5f),
-                             int(qGreen(o) + (qGreen(dabRgb) - qGreen(o)) * t + 0.5f),
-                             int(qBlue(o) + (qBlue(dabRgb) - qBlue(o)) * t + 0.5f));
+    const bool textured = dyn.textureOn && dyn.textureEachTip;
+    const Texture texture(dyn);
+    float* const mask = m_mask.data();
+    uchar* const colors = m_colorBuf.isNull() ? nullptr : m_colorBuf.bits();
+    const qsizetype colorBpl = m_colorBuf.bytesPerLine();
+    const float flow = dab.flow, cap = dab.cap;
+    parallelBands(box.top(), box.bottom(), box.width(), [&](int first, int last) {
+        for (int y = first; y <= last; ++y) {
+            float* m = mask + size_t(y) * w;
+            QRgb* cb = colors ? reinterpret_cast<QRgb*>(colors + colorBpl * y) : nullptr;
+            const float dy = float(y + 0.5 - c.y());
+            for (int x = box.left(); x <= box.right(); ++x) {
+                const float dx = float(x + 0.5 - c.x());
+                float a = tip.at((dx * ca + dy * sa) * fx, (dy * ca - dx * sa) * rr * fy);
+                if (a <= 0.f)
+                    continue;
+                if (textured)
+                    a = mixTip(dyn.textureMode, a, texture.at(x + off.x(), y + off.y()), dab.texture);
+                if (dyn.noise && a < 0.999f)
+                    a = std::clamp(a + (hashNoise(x + off.x(), y + off.y()) - 0.5f) * 2.4f * a * (1.f - a), 0.f, 1.f);
+                const float add = a * flow;
+                if (add <= 0.f)
+                    continue;
+                const float before = m[x];
+                const float now = pencil ? std::max(before, add * cap) : before < cap ? before + add * (cap - before) : before;
+                m[x] = now;
+                if (cb) {
+                    // Colour dynamics: mix the dab colour into what is already in the stroke.
+                    const float t = now > 0.f ? std::min(1.f, add * cap / now) : 1.f;
+                    const QRgb o = cb[x];
+                    cb[x] = qRgb(int(qRed(o) + (qRed(dabRgb) - qRed(o)) * t + 0.5f), int(qGreen(o) + (qGreen(dabRgb) - qGreen(o)) * t + 0.5f),
+                                 int(qBlue(o) + (qBlue(dabRgb) - qBlue(o)) * t + 0.5f));
+                }
             }
         }
+    });
+    m_dirty |= box;
+    m_maskUsed |= box;
+}
+
+// The second tip of a dual brush paints a stroke of its own along the same line.
+void PaintTool::strokeDual(const QPointF& from, const QPointF& to, qreal pressure)
+{
+    const BrushDynamics& dyn = m_settings->dyn;
+    const double size = std::max(1.0, params().size * dyn.dualSize / 100.0);
+    const double spacing = std::max(1.0, size * dyn.dualSpacing / 100.0);
+    const QLineF line(from, to);
+    const double len = line.length();
+    const bool first = len < 1e-6;
+    const QPointF along = first ? QPointF(1, 0) : (to - from) / len;
+    const QPointF across(-along.y(), along.x());
+    auto rnd = [this] { return m_rng.generateDouble(); };
+    auto put = [&](const QPointF& at) {
+        for (int i = 0; i < std::clamp(dyn.dualCount, 1, 16); ++i) {
+            const double amount = dyn.dualScatter / 100.0 * size;
+            Dab d;
+            d.center = at + across * ((rnd() * 2 - 1) * amount);
+            if (dyn.dualBothAxes)
+                d.center += along * ((rnd() * 2 - 1) * amount);
+            d.radius = size / 2 * (m_settings->pressureSize ? std::max<qreal>(0.05, pressure) : 1.0);
+            // Turned at random, so the two tips don't repeat side by side.
+            d.angle = dyn.dualTip.isNull() ? -dyn.dualAngle : rnd() * 360.0;
+            d.roundness = dyn.dualRoundness;
+            for (const Dab& one : symmetric(d))
+                stampDual(one);
+        }
+    };
+    if (first) {
+        put(from);
+        return;
     }
-    m_dirty |= QRect(QPoint(x0, y0), QPoint(x1, y1));
-    m_maskUsed |= QRect(QPoint(x0, y0), QPoint(x1, y1));
+    double t = spacing - m_dualCarry;
+    for (; t <= len; t += spacing)
+        put(line.pointAt(t / len));
+    m_dualCarry = len - (t - spacing);
+}
+
+void PaintTool::stampDual(const Dab& dab)
+{
+    const BrushDynamics& dyn = m_settings->dyn;
+    const QPointF c = dab.center - QPointF(m_layer->offset);
+    const TipSampler tip = sampler(dyn.dualTip, dyn.dualHardness, dab.radius);
+    const double reach = (tip.bits ? dab.radius * 1.42 : dab.radius) + 1.5;
+    const QRect box = QRect(QPoint(int(std::floor(c.x() - reach)), int(std::floor(c.y() - reach))),
+                            QPoint(int(std::ceil(c.x() + reach)), int(std::ceil(c.y() + reach)))) & m_base.rect();
+    if (box.isEmpty())
+        return;
+    const double rad = dab.angle * kPi / 180.0;
+    const float ca = float(std::cos(rad)), sa = float(std::sin(rad)), rr = 1.f / float(std::max(0.01, dab.roundness / 100.0));
+    const int w = m_base.width();
+    parallelBands(box.top(), box.bottom(), box.width(), [&](int first, int last) {
+        for (int y = first; y <= last; ++y) {
+            float* m = m_dualMask.data() + size_t(y) * w;
+            const float dy = float(y + 0.5 - c.y());
+            for (int x = box.left(); x <= box.right(); ++x) {
+                const float dx = float(x + 0.5 - c.x());
+                m[x] = std::max(m[x], tip.at(dx * ca + dy * sa, (dy * ca - dx * sa) * rr));
+            }
+        }
+    });
+    m_maskUsed |= box;
+    m_dirty |= box & m_maskUsed;
+}
+
+// How much colour lies under the brush: the average of a few points of the layer, white left out (it reads as bare paper).
+QColor PaintTool::canvasColorUnder(const QPointF& center, double radius, double* amount) const
+{
+    const QPointF c = center - QPointF(m_layer->offset);
+    float r = 0, g = 0, b = 0, sum = 0;
+    for (int j = -2; j <= 2; ++j)
+        for (int i = -2; i <= 2; ++i) {
+            const QPoint p(int(c.x() + i * radius * 0.35), int(c.y() + j * radius * 0.35));
+            if (!m_base.rect().contains(p))
+                continue;
+            const QRgb px = reinterpret_cast<const QRgb*>(m_base.constScanLine(p.y()))[p.x()];
+            const int a = qAlpha(px);
+            const int lowest = std::min({qRed(px), qGreen(px), qBlue(px)});
+            const float wgt = float(a - lowest) / 255.f; // coloured or dark = paint
+            if (wgt <= 0.f)
+                continue;
+            const float k = wgt / a;
+            r += qRed(px) * k;
+            g += qGreen(px) * k;
+            b += qBlue(px) * k;
+            sum += wgt;
+        }
+    *amount = sum / 25.0;
+    return sum > 0.f ? QColor::fromRgbF(std::min(1.f, r / sum), std::min(1.f, g / sum), std::min(1.f, b / sum)) : QColor(Qt::white);
+}
+
+// Oil: the tip is a row of bristles. Each carries its own paint, picks up what it runs over and runs dry on its own.
+void PaintTool::bristleDab(const Dab& dab, const QPointF& dirIn)
+{
+    const BrushDynamics& dyn = m_settings->dyn;
+    const double radius = dab.radius;
+    if (m_bristles.empty()) {
+        const int n = std::clamp(int(params().size / 2.2), 6, 220);
+        const QColor fg = m_color;
+        for (int i = 0; i < n; ++i) {
+            Bristle b;
+            b.strength = 0.35f + 0.65f * float(m_rng.generateDouble());
+            b.load = 0.55f + 0.45f * float(m_rng.generateDouble());
+            const float tone = 1.f + (float(m_rng.generateDouble()) - 0.5f) * 0.10f;
+            b.r = std::min(255.f, fg.red() * tone);
+            b.g = std::min(255.f, fg.green() * tone);
+            b.b = std::min(255.f, fg.blue() * tone);
+            m_bristles.push_back(b);
+        }
+        m_travelled = 0;
+        const double a = qDegreesToRadians(m_initialAngle);
+        m_bristleDir = m_haveInitialAngle ? QPointF(std::cos(a), std::sin(a)) : dirIn;
+    }
+    // The brush turns with the stroke, but not in jerks.
+    const QPointF moved = dab.center - m_last;
+    const double step = std::hypot(moved.x(), moved.y());
+    if (step > 0.5) {
+        const double k = std::min(1.0, step / std::max(2.0, radius * 0.35));
+        m_bristleDir = m_bristleDir * (1 - k) + moved / step * k;
+        const double l = std::hypot(m_bristleDir.x(), m_bristleDir.y());
+        m_bristleDir = l > 1e-3 ? m_bristleDir / l : moved / step;
+        m_travelled += std::max(1.0, params().size * 0.04);
+    }
+    const QPointF dir = m_bristleDir, across(-dir.y(), dir.x());
+    const int n = int(m_bristles.size());
+    const float mix = dyn.oilMix / 100.f;
+    // Paint left: a full brush covers a long way, a nearly empty one starts scratching at once.
+    const double range = std::max(1.0, params().size * (1.0 + dyn.oilLoad / 100.0 * dyn.oilLoad / 100.0 * 40.0));
+    const float used = dyn.oilLoad >= 100 ? 0.f : float(m_travelled / range);
+    const QPointF lc = dab.center - QPointF(m_layer->offset);
+    const QColor fg = m_color;
+    for (int i = 0; i < n; ++i) {
+        Bristle& b = m_bristles[size_t(i)];
+        const double at = (2.0 * (i + 0.5) / n - 1.0) * radius;
+        const QPoint p((lc + across * at).toPoint());
+        if (mix > 0.f && m_base.rect().contains(p)) {
+            const QRgb px = reinterpret_cast<const QRgb*>(m_layer->image.constScanLine(p.y()))[p.x()];
+            const int a = qAlpha(px);
+            if (a > 0) {
+                const bool bare = qRed(px) == 255 && qGreen(px) == 255 && qBlue(px) == 255; // untouched white
+                const float k = mix * mix * (bare ? 0.02f : 0.16f) * a / 255.f;
+                b.r += (qRed(px) * 255.f / a - b.r) * k;
+                b.g += (qGreen(px) * 255.f / a - b.g) * k;
+                b.b += (qBlue(px) * 255.f / a - b.b) * k;
+            }
+            const float back = 0.03f * (1.f - mix * 0.8f);
+            b.r += (fg.red() - b.r) * back;
+            b.g += (fg.green() - b.g) * back;
+            b.b += (fg.blue() - b.b) * back;
+        }
+    }
+    const float streaks = dyn.oilBristles / 100.f;
+    const int w = m_base.width();
+    const QPoint off = m_layer->offset;
+    const float grainScale = 1.f / 2.2f;
+    for (const Dab& one : symmetric(dab)) {
+        // Where this copy's bristles run: the same turn or mirror as the copy itself.
+        QPointF d1 = dir;
+        if (one.angle != dab.angle || one.flipY != dab.flipY) {
+            const double turn = (one.angle - (one.flipY != dab.flipY ? -dab.angle : dab.angle)) * kPi / 180.0;
+            const QPointF m = one.flipY != dab.flipY ? QPointF(dir.x(), -dir.y()) : dir;
+            d1 = QPointF(m.x() * std::cos(turn) - m.y() * std::sin(turn), m.x() * std::sin(turn) + m.y() * std::cos(turn));
+        }
+        const QPointF a1 = one.flipY != dab.flipY ? QPointF(d1.y(), -d1.x()) : QPointF(-d1.y(), d1.x());
+        const QPointF c = one.center - QPointF(off);
+        const TipSampler tip = sampler(m_settings->tip.sampled, params().hardness, radius);
+        const double reach = (tip.bits ? radius * 1.42 : radius) + 1.5;
+        const QRect box = QRect(QPoint(int(std::floor(c.x() - reach)), int(std::floor(c.y() - reach))),
+                                QPoint(int(std::ceil(c.x() + reach)), int(std::ceil(c.y() + reach)))) & m_base.rect();
+        if (box.isEmpty())
+            continue;
+        const double rad = one.angle * kPi / 180.0;
+        const float ca = float(std::cos(rad)), sa = float(std::sin(rad)), rr = 1.f / float(std::max(0.01, one.roundness / 100.0));
+        const float fx = one.flipX ? -1.f : 1.f, fy = one.flipY ? -1.f : 1.f;
+        const float ax = float(a1.x()), ay = float(a1.y());
+        uchar* const colors = m_colorBuf.bits();
+        const qsizetype colorBpl = m_colorBuf.bytesPerLine();
+        parallelBands(box.top(), box.bottom(), box.width() * 2, [&](int first, int last) {
+            for (int y = first; y <= last; ++y) {
+                float* m = m_mask.data() + size_t(y) * w;
+                float* paint = m_paint.data() + size_t(y) * w;
+                QRgb* cb = reinterpret_cast<QRgb*>(colors + colorBpl * y);
+                const float dy = float(y + 0.5 - c.y());
+                for (int x = box.left(); x <= box.right(); ++x) {
+                    const float dx = float(x + 0.5 - c.x());
+                    const float a = tip.at((dx * ca + dy * sa) * fx, (dy * ca - dx * sa) * rr * fy);
+                    if (a <= 0.f)
+                        continue;
+                    const float pos = std::clamp(((dx * ax + dy * ay) / float(radius) + 1.f) * 0.5f * n - 0.5f, 0.f, n - 1.f);
+                    const int i0 = int(pos), i1 = std::min(n - 1, i0 + 1);
+                    const float f = pos - i0;
+                    const Bristle &p0 = m_bristles[size_t(i0)], &p1 = m_bristles[size_t(i1)];
+                    const float strength = p0.strength + (p1.strength - p0.strength) * f;
+                    const float load = p0.load + (p1.load - p0.load) * f;
+                    // Dry bristles only catch the raised grain of the canvas.
+                    const float left = std::clamp(load + 0.25f - used * (1.6f - strength), 0.f, 1.f);
+                    const float grain = valueNoise((x + off.x()) * grainScale, (y + off.y()) * grainScale) * 0.6f
+                                      + hashNoise(x + off.x(), y + off.y()) * 0.4f;
+                    const float wetEnough = smoothStep(0.f, 0.35f, left - grain * 0.55f);
+                    const float add = a * (1.f - streaks * 0.55f * (1.f - strength)) * wetEnough * one.flow;
+                    if (add <= 0.003f)
+                        continue;
+                    const float before = m[x];
+                    const float now = before < one.cap ? before + add * (one.cap - before) : before;
+                    m[x] = now;
+                    const float t = now > 0.f ? std::clamp(add / now, 0.f, 1.f) * 0.85f : 1.f;
+                    const QRgb o = cb[x];
+                    const float r = p0.r + (p1.r - p0.r) * f, g = p0.g + (p1.g - p0.g) * f, bl = p0.b + (p1.b - p0.b) * f;
+                    cb[x] = before <= 0.f ? qRgb(int(r + 0.5f), int(g + 0.5f), int(bl + 0.5f))
+                                          : qRgb(int(qRed(o) + (r - qRed(o)) * t + 0.5f), int(qGreen(o) + (g - qGreen(o)) * t + 0.5f),
+                                                 int(qBlue(o) + (bl - qBlue(o)) * t + 0.5f));
+                    // Thickness: ridges between the bristles, less where the paint runs out.
+                    paint[x] += (strength * strength * left * (0.4f + 0.6f * streaks) - paint[x]) * std::min(1.f, add * 0.6f);
+                }
+            }
+        });
+        m_dirty |= box;
+        m_maskUsed |= box;
+    }
+}
+
+void PaintTool::coverageRow(int y, int x0, int x1, float* out) const
+{
+    const BrushDynamics& dyn = m_settings->dyn;
+    const size_t row = size_t(y) * m_base.width();
+    const float* m = m_mask.data() + row;
+    std::copy(m + x0, m + x1 + 1, out);
+    if (smudgeLike())
+        return;
+    const QPoint off = m_layer->offset;
+    if (dyn.dualOn && m_dualMask.size() == m_mask.size()) {
+        const float* d = m_dualMask.data() + row;
+        for (int x = x0; x <= x1; ++x)
+            if (out[x - x0] > 0.f)
+                out[x - x0] = mixTip(dyn.dualMode, out[x - x0], d[x], 1.f);
+    }
+    if (dyn.textureOn && !dyn.textureEachTip) {
+        const Texture texture(dyn);
+        for (int x = x0; x <= x1; ++x)
+            if (out[x - x0] > 0.f)
+                out[x - x0] = mixTip(dyn.textureMode, out[x - x0], texture.at(x + off.x(), y + off.y()), dyn.textureDepth / 100.f);
+    }
+    if (media() == 2) {
+        // Watercolor: the wet shape gets a ragged outline, pigment gathers along it and settles in the paper's grain.
+        const float wetness = dyn.waterWetness / 100.f, pigment = dyn.waterPigment / 100.f;
+        const float rimAmount = dyn.waterEdges / 100.f, grain = dyn.waterGrain / 100.f;
+        const float big = 1.f / std::clamp(params().size / 7.f, 3.f, 90.f), small = 1.f / std::clamp(params().size / 28.f, 1.5f, 14.f);
+        const int dy = y + off.y();
+        for (int x = x0; x <= x1; ++x) {
+            const float a = out[x - x0];
+            if (a <= 0.f)
+                continue;
+            const int dx = x + off.x();
+            const float n1 = valueNoise(dx * big, dy * big), n2 = valueNoise(dx * small + 31.f, dy * small + 17.f);
+            const float ragged = ((n1 - 0.5f) * 0.5f + (n2 - 0.5f) * 0.2f) * (0.25f + wetness);
+            const float start = std::clamp(0.24f + ragged, 0.03f, 0.75f);
+            const float inside = smoothStep(start, start + 0.2f, a);
+            const float rim = inside * (1.f - smoothStep(start + 0.12f, start + 0.45f, a));
+            const float blotch = 0.78f + 0.44f * valueNoise(dx * big * 0.55f + 7.f, dy * big * 0.55f + 3.f);
+            const float paper = valueNoise(dx * 0.45f, dy * 0.45f) * 0.55f + hashNoise(dx, dy) * 0.45f;
+            float d = inside * (0.12f + 0.62f * pigment) * blotch + rim * rimAmount * (0.15f + 0.45f * pigment);
+            d *= 1.f - grain * (paper - 0.35f) * 1.1f;
+            out[x - x0] = std::clamp(d, 0.f, 1.f);
+        }
+        return;
+    }
+    if (dyn.wetEdges)
+        for (int x = x0; x <= x1; ++x) {
+            float& a = out[x - x0];
+            a = a * 0.5f + a * (1.f - a) * 1.6f;
+        }
 }
 
 void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
@@ -1028,19 +1495,28 @@ void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
     const bool deep = !m_hi16.isNull();
     const bool fl = deep && HighBit::isFloatImage(m_hi16);
     QRect touched;
-    for (int j = 0; j < n; ++j) {
+    const TipSampler tip = sampler(m_settings->tip.sampled, params().hardness, radius);
+    uchar* const bits8 = m_layer->image.bits();
+    uchar* const bits16 = deep ? m_hi16.bits() : nullptr;
+    const qsizetype bpl8 = m_layer->image.bytesPerLine(), bpl16 = deep ? m_hi16.bytesPerLine() : 0;
+    const float pxMax = t_pxMax;
+    std::mutex joining;
+    parallelBands(0, n - 1, n, [&](int first, int last) {
+    t_pxMax = pxMax;
+    int minX = m_base.width(), maxX = -1, minY = m_base.height(), maxY = -1;
+    for (int j = first; j <= last; ++j) {
         const int ly = cy - R + j;
         if (ly < 0 || ly >= m_base.height())
             continue;
-        QRgb* row = reinterpret_cast<QRgb*>(m_layer->image.scanLine(ly));
-        uchar* row16 = deep ? m_hi16.scanLine(ly) : nullptr;
+        QRgb* row = reinterpret_cast<QRgb*>(bits8 + bpl8 * ly);
+        uchar* row16 = deep ? bits16 + bpl16 * ly : nullptr;
         const int dyDoc = ly + off.y();
         const uchar* s = (hasSel && dyDoc >= 0 && dyDoc < sel.height()) ? sel.constScanLine(dyDoc) : nullptr;
         for (int i = 0; i < n; ++i) {
             const int lx = cx - R + i;
             if (lx < 0 || lx >= m_base.width())
                 continue;
-            float t = tipValue(i - R + 0.5 - (c.x() - cx + 0.5), j - R + 0.5 - (c.y() - cy + 0.5), radius);
+            float t = tip.at(float(i - R - (c.x() - cx)), float(j - R - (c.y() - cy)));
             if (hasSel) {
                 const int dxDoc = lx + off.x();
                 t *= (s && dxDoc >= 0 && dxDoc < sel.width()) ? s[dxDoc] / 255.f : 0.f;
@@ -1072,15 +1548,24 @@ void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
             }
             if (t > 0.f && deep) {
                 row[lx] = pxToDeep(PxF{out[0], out[1], out[2], out[3]}, row16, lx, fl);
-                touched |= QRect(lx, ly, 1, 1);
             } else if (t > 0.f) {
                 const int a = std::clamp(int(out[3] + 0.5f), 0, 255);
                 row[lx] = qRgba(std::clamp(int(out[0] + 0.5f), 0, a), std::clamp(int(out[1] + 0.5f), 0, a),
                                 std::clamp(int(out[2] + 0.5f), 0, a), a);
-                touched |= QRect(lx, ly, 1, 1);
+            }
+            if (t > 0.f) {
+                minX = std::min(minX, lx);
+                maxX = std::max(maxX, lx);
+                minY = std::min(minY, ly);
+                maxY = std::max(maxY, ly);
             }
         }
     }
+    if (maxX >= minX) {
+        std::lock_guard lock(joining);
+        touched |= QRect(QPoint(minX, minY), QPoint(maxX, maxY));
+    }
+    });
     if (mixer)
         m_reservoir *= 1.f - (100 - m_settings->mixerLoad) / 100.f * 0.03f;
     if (touched.isEmpty())
@@ -1094,6 +1579,8 @@ void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
 
 void PaintTool::composite(QRect layerRect)
 {
+    if (media() == 1)
+        layerRect = layerRect.adjusted(-1, -1, 1, 1) & m_base.rect(); // the light on the paint looks at its neighbours
     if (layerRect.isEmpty())
         return;
     Document* d = doc();
@@ -1114,13 +1601,29 @@ void PaintTool::composite(QRect layerRect)
     // 16/32-bit documents: work from the deep pixels and keep the deep result (m_hi16).
     const bool deep = !m_base16.isNull();
     const bool fl = deep && HighBit::isFloatImage(m_base16);
+    uchar* const bits8 = m_layer->image.bits();
+    uchar* const bits16 = deep ? m_hi16.bits() : nullptr;
+    const qsizetype bpl8 = m_layer->image.bytesPerLine(), bpl16 = deep ? m_hi16.bytesPerLine() : 0;
+    const float pxMax = t_pxMax;
+    const int wet = media();
+    const float relief = wet == 1 ? m_settings->dyn.oilThickness / 100.f : 0.f;
+    // Watercolor is see-through: it tints what is below it instead of covering it.
+    const int brushMode = wet == 2 && m_settings->paintMode == int(BlendMode::Normal) ? int(BlendMode::Multiply) : m_settings->paintMode;
 
-    for (int y = layerRect.top(); y <= layerRect.bottom(); ++y) {
+    parallelBands(layerRect.top(), layerRect.bottom(), layerRect.width() * 3, [&](int firstRow, int lastRow) {
+    t_pxMax = pxMax;
+    std::vector<float> coverage(size_t(layerRect.width()));
+    for (int y = firstRow; y <= lastRow; ++y) {
         const QRgb* b = reinterpret_cast<const QRgb*>(m_base.constScanLine(y));
-        QRgb* o = reinterpret_cast<QRgb*>(m_layer->image.scanLine(y));
+        QRgb* o = reinterpret_cast<QRgb*>(bits8 + bpl8 * y);
         const uchar* b16 = deep ? m_base16.constScanLine(y) : nullptr;
-        uchar* o16 = deep ? m_hi16.scanLine(y) : nullptr;
-        const float* m = &m_mask[size_t(y) * w];
+        uchar* o16 = deep ? bits16 + bpl16 * y : nullptr;
+        coverageRow(y, layerRect.left(), layerRect.right(), coverage.data());
+        const float* m = coverage.data() - layerRect.left();
+        // Oil: the paint's thickness here and in the rows around, for light and shade.
+        const float* paint = relief > 0.f ? &m_paint[size_t(y) * w] : nullptr;
+        const float* paintUp = paint ? &m_paint[size_t(std::max(0, y - 1)) * w] : nullptr;
+        const float* paintDown = paint ? &m_paint[size_t(std::min(m_base.height() - 1, y + 1)) * w] : nullptr;
         const QRgb* colorRow = m_colorBuf.isNull() ? nullptr : reinterpret_cast<const QRgb*>(m_colorBuf.constScanLine(y));
         const int dy = y + off.y();
         const uchar* s = (hasSel && dy >= 0 && dy < sel.height()) ? sel.constScanLine(dy) : nullptr;
@@ -1155,7 +1658,22 @@ void PaintTool::composite(QRect layerRect)
                     g = qGreen(colorRow[x]);
                     bl = qBlue(colorRow[x]);
                 }
-                const int mode = m_kind == ToolId::Eraser ? int(BlendMode::Normal) : m_settings->paintMode;
+                if (paint) {
+                    // Lit from the top left: slopes facing the light get brighter, the others darker.
+                    const float dx = paint[std::min(w - 1, x + 1)] - paint[std::max(0, x - 1)];
+                    const float dy2 = paintDown[x] - paintUp[x];
+                    const float light = std::clamp((dx + dy2) * relief * 1.6f, -0.45f, 0.5f);
+                    if (light >= 0.f) {
+                        r += (255.f - r) * light;
+                        g += (255.f - g) * light;
+                        bl += (255.f - bl) * light;
+                    } else {
+                        r *= 1.f + light;
+                        g *= 1.f + light;
+                        bl *= 1.f + light;
+                    }
+                }
+                const int mode = m_kind == ToolId::Eraser ? int(BlendMode::Normal) : brushMode;
                 if (mode == PaintModes::Clear) {
                     out = pxScale(p, 1.f - a);
                     break;
@@ -1320,6 +1838,7 @@ void PaintTool::composite(QRect layerRect)
             }
         }
     }
+    });
     // Only one colour channel selected in the Channels panel: keep the others as they were.
     const int single = d->activeChannel();
     if (!qm && single >= 0 && single < 3 && Channels::setup(d).mode == ColorMode::RGB) {
@@ -1386,6 +1905,11 @@ void PaintTool::endStroke()
 {
     if (!m_painting)
         return;
+    if (m_awaitingDirection) { // just a click
+        m_awaitingDirection = false;
+        dab(m_last, m_lastPressure);
+        composite(m_dirty);
+    }
     m_painting = false;
     if (m_airbrush)
         m_airbrush->stop();
@@ -1462,9 +1986,7 @@ void PaintTool::endStroke()
         else
             d->refresh(region.translated(m_layer->offset));
     }
-    for (int y = m_maskUsed.top(); y <= m_maskUsed.bottom(); ++y)
-        std::fill_n(m_mask.begin() + qint64(y) * m_maskWidth + m_maskUsed.left(), m_maskUsed.width(), 0.f);
-    m_maskUsed = QRect();
+    clearStrokeBuffers();
     m_source = QImage();
     m_colorBuf = QImage();
     m_smudgeBuf.clear();
@@ -1501,9 +2023,24 @@ void PaintTool::endStroke()
         d->commitRegion((m_strokeName.isEmpty() ? historyName(m_kind) : m_strokeName), m_strokeBounds.adjusted(-2, -2, 2, 2), true);
 }
 
+void PaintTool::clearStrokeBuffers()
+{
+    for (std::vector<float>* buf : {&m_mask, &m_dualMask, &m_paint}) {
+        if (buf->size() < size_t(m_maskWidth) * (m_maskUsed.bottom() + 1))
+            continue;
+        for (int y = m_maskUsed.top(); y <= m_maskUsed.bottom(); ++y)
+            std::fill_n(buf->begin() + qint64(y) * m_maskWidth + m_maskUsed.left(), m_maskUsed.width(), 0.f);
+    }
+    m_maskUsed = QRect();
+}
+
 void PaintTool::deactivate()
 {
     endStroke();
+    for (std::vector<float>* buf : {&m_dualMask, &m_paint}) {
+        buf->clear();
+        buf->shrink_to_fit();
+    }
     m_mask.clear();
     m_mask.shrink_to_fit();
 }
@@ -1619,20 +2156,27 @@ void PaintTool::paintOverlay(QPainter& p)
     p.rotate(-tip.angle);
     const double ry = r * tip.roundness / 100.0;
     if (!tip.sampled.isNull()) {
-        // Outline of a sampled tip: draw its shape faintly.
-        const QImage& t = sampledTip(int(std::round(params().size)));
-        const double sc = m_view->zoom();
-        QImage a(t.size(), QImage::Format_ARGB32_Premultiplied);
-        for (int y = 0; y < t.height(); ++y) {
-            const uchar* s = t.constScanLine(y);
-            QRgb* o = reinterpret_cast<QRgb*>(a.scanLine(y));
-            for (int x = 0; x < t.width(); ++x) {
-                const int v = s[x] > 40 ? 110 : 0;
-                o[x] = qRgba(v, v, v, v);
+        // The edges of a sampled tip, drawn once for each size on screen.
+        const int px = std::clamp(int(std::lround(r * 2)), 4, 1024);
+        const std::pair<qint64, int> key{tip.sampled.cacheKey(), px};
+        if (m_ghost.isNull() || m_ghostKey != key) {
+            const QImage t = sampledTip(tip.sampled, px);
+            m_ghost = QImage(t.size(), QImage::Format_ARGB32_Premultiplied);
+            m_ghost.fill(Qt::transparent);
+            auto solid = [&t](int x, int y) {
+                return x >= 0 && y >= 0 && x < t.width() && y < t.height() && t.constScanLine(y)[x] > 70;
+            };
+            for (int y = 0; y < t.height(); ++y) {
+                QRgb* o = reinterpret_cast<QRgb*>(m_ghost.scanLine(y));
+                for (int x = 0; x < t.width(); ++x)
+                    if (solid(x, y) && !(solid(x - 1, y) && solid(x + 1, y) && solid(x, y - 1) && solid(x, y + 1)))
+                        o[x] = (x + y) % 2 ? qRgba(210, 210, 210, 210) : qRgba(0, 0, 0, 170);
             }
+            m_ghostKey = key;
         }
-        p.scale(sc, sc * tip.roundness / 100.0);
-        p.drawImage(QPointF(-t.width() / 2.0, -t.height() / 2.0), a);
+        p.scale(tip.flipX ? -1 : 1, (tip.flipY ? -1 : 1) * tip.roundness / 100.0);
+        const QSizeF size = QSizeF(m_ghost.size()) * (r * 2 / px);
+        p.drawImage(QRectF(QPointF(-size.width() / 2, -size.height() / 2), size), m_ghost);
         p.restore();
         return;
     }

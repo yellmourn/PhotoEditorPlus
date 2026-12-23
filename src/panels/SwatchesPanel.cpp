@@ -110,7 +110,7 @@ public:
     {
         setMouseTracking(true);
         setFixedHeight(SwatchGrid::kCell + 2 * SwatchGrid::kGap);
-        setToolTip("Recently used colours");
+        setToolTip("Recently used colors");
         for (const QString& n : QSettings().value("swatches/recent").toStringList()) {
             const QColor c(n);
             if (c.isValid())
@@ -163,7 +163,7 @@ protected:
         }
         if (m_colors.isEmpty()) {
             p.setPen(QColor(120, 120, 120));
-            p.drawText(rect().adjusted(4, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, "Recent colours appear here");
+            p.drawText(rect().adjusted(4, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, "Recent colors appear here");
         }
     }
     void mouseMoveEvent(QMouseEvent* e) override
@@ -186,7 +186,7 @@ protected:
         if (e->button() == Qt::RightButton) {
             QMenu menu(this);
             menu.addAction("Add to Swatches", [c] { SwatchLibrary::instance()->add(c); });
-            menu.addAction("Clear Recent Colours", [this] { clear(); });
+            menu.addAction("Clear Recent Colors", [this] { clear(); });
             menu.exec(e->globalPosition().toPoint());
             return;
         }
@@ -228,7 +228,7 @@ SwatchesPanel::SwatchesPanel(QWidget* parent) : QWidget(parent)
         b->setAutoRaise(true);
         return b;
     };
-    auto* add = button(":/icons/layer-new.svg", "", "Add the foreground colour as a swatch");
+    auto* add = button(":/icons/layer-new.svg", "", "Add the foreground color as a swatch");
     auto* menuBtn = button("", "☰", "Swatch options");
     menuBtn->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(menuBtn);
@@ -251,7 +251,7 @@ SwatchesPanel::SwatchesPanel(QWidget* parent) : QWidget(parent)
             QMessageBox::warning(this, "Save Swatches", err);
     });
     menu->addSeparator();
-    menu->addAction("Clear Recent Colours", this, [this] { m_recent->clear(); });
+    menu->addAction("Clear Recent Colors", this, [this] { m_recent->clear(); });
     menu->addAction("Reset Swatches", this, [] { SwatchLibrary::instance()->resetToDefaults(); });
     menuBtn->setMenu(menu);
     connect(add, &QToolButton::clicked, this, [this] { SwatchLibrary::instance()->add(m_fg); });

@@ -30,6 +30,7 @@ public:
     using Tool::Tool;
     void press(const ToolEvent& e) override;
     void move(const ToolEvent& e) override;
+    void leave() override { m_hover = QPointF(-1e9, -1e9); }
     void release(const ToolEvent& e) override;
     void paintOverlay(QPainter& p) override;
     bool key(QKeyEvent* e) override;

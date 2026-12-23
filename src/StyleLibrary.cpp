@@ -3,16 +3,41 @@
 
 #include "Compositor.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPainter>
+#include <QSaveFile>
 #include <QSettings>
+#include <QStandardPaths>
 
+#include <algorithm>
 #include <functional>
 
 namespace StyleLibrary {
 
-// ---- Styles: built-in looks plus the user's own (QSettings "styles/user").
+// ---- Styles: built-in looks plus the user's own (styles.json; older versions kept them in QSettings "styles/user").
+
+namespace {
+
+QString userFile() { return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/styles.json"; }
+
+std::vector<StylePreset>& userStyles()
+{
+    static std::vector<StylePreset> list = [] {
+        std::vector<StylePreset> v;
+        QFile f(userFile());
+        const QByteArray json = f.open(QIODevice::ReadOnly) ? f.readAll() : QSettings().value("styles/user").toByteArray();
+        for (const auto& x : QJsonDocument::fromJson(json).array())
+            v.push_back({x.toObject().value("name").toString(), LayerStyle::fromJson(x.toObject().value("style").toObject())});
+        return v;
+    }();
+    return list;
+}
+
+} // namespace
 
 std::vector<StylePreset> builtIn()
 {
@@ -59,9 +84,8 @@ std::vector<StylePreset> builtIn()
 std::vector<StylePreset> all()
 {
     std::vector<StylePreset> v = builtIn();
-    const QJsonArray arr = QJsonDocument::fromJson(QSettings().value("styles/user").toByteArray()).array();
-    for (const auto& x : arr)
-        v.push_back({x.toObject().value("name").toString(), LayerStyle::fromJson(x.toObject().value("style").toObject())});
+    const auto& user = userStyles();
+    v.insert(v.end(), user.begin(), user.end());
     return v;
 }
 
@@ -70,7 +94,14 @@ void saveUser(const std::vector<StylePreset>& user)
     QJsonArray arr;
     for (const auto& p : user)
         arr.append(QJsonObject{{"name", p.name}, {"style", p.style.toJson()}});
-    QSettings().setValue("styles/user", QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    userStyles() = user;
+    QDir().mkpath(QFileInfo(userFile()).path());
+    QSaveFile f(userFile());
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
+        if (f.commit())
+            QSettings().remove("styles/user");
+    }
 }
 
 QImage thumb(const LayerStyle& style, int px)
@@ -100,10 +131,23 @@ QImage thumb(const LayerStyle& style, int px)
 
 void addUser(const QString& name, const LayerStyle& style)
 {
-    auto list = all();
-    std::vector<StylePreset> user(list.begin() + long(builtIn().size()), list.end());
+    std::vector<StylePreset> user = userStyles();
     user.push_back({name, style});
     saveUser(user);
+}
+
+int addUser(const std::vector<StylePreset>& list)
+{
+    std::vector<StylePreset> user = userStyles();
+    const size_t before = user.size();
+    for (const StylePreset& p : list)
+        if (std::none_of(user.begin(), user.end(), [&p](const StylePreset& o) {
+                return o.name == p.name && o.style.toJson() == p.style.toJson();
+            }))
+            user.push_back(p);
+    if (user.size() > before)
+        saveUser(user);
+    return int(user.size() - before);
 }
 
 } // namespace StyleLibrary

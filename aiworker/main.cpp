@@ -102,6 +102,7 @@ private:
         const int id = j.value("id").toInt();
         job->task = j.value("task").toString();
         job->modelId = j.value("model").toString();
+        job->onProcessor = j.value("cpu").toBool();
         job->params = j.value("params").toObject();
         const int w = j.value("w").toInt(), h = j.value("h").toInt();
         if (!msg.blobs.isEmpty())

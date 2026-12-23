@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Perspective.h"
 #include "tools/Tool.h"
 
 #include <QImage>
@@ -21,6 +22,7 @@ public:
     ~PaintTool() override;
     void press(const ToolEvent& e) override;
     void move(const ToolEvent& e) override;
+    void leave() override { m_hover = QPointF(-1e9, -1e9); }
     void release(const ToolEvent& e) override;
     bool key(QKeyEvent* e) override;
     void paintOverlay(QPainter& p) override;
@@ -44,15 +46,40 @@ private:
     void strokeTo(const QPointF& p, qreal pressure);
     double stringLength() const; // pulled-string smoothing radius in image pixels
     void dab(const QPointF& center, qreal pressure);
-    void stamp(const QPointF& c, double radius, double angle, double roundness, float flow, const QColor& color);
+    // One print of the tip. `flow` is how much paint it adds, `cap` how strong the paint may get.
+    struct Dab {
+        QPointF center;
+        double radius = 1, angle = 0, roundness = 100;
+        bool flipX = false, flipY = false;
+        float flow = 1, cap = 1, texture = 1; // texture = depth of the texture for this print (0..1)
+    };
+    // Looks up how strongly a tip paints at a point; made once per dab.
+    struct TipSampler {
+        const uchar* bits = nullptr; // sampled tip, null for round ones
+        int w = 0, h = 0, stride = 0;
+        float scale = 1, cx = 0, cy = 0;
+        bool hardEdge = false;       // pencil
+        float radius = 1, inner = 1, hard = 1;
+        float at(float u, float v) const;
+    };
+    TipSampler sampler(const QImage& tip, int hardness, double radius) const;
+    std::vector<Dab> symmetric(const Dab& d) const; // the dab and its Paint Symmetry / Pattern Preview copies
+    void stamp(const Dab& d, const QColor& color);
+    void stampDual(const Dab& d);
+    void strokeDual(const QPointF& from, const QPointF& to, qreal pressure);
+    void bristleDab(const Dab& d, const QPointF& dir);  // oil
+    QColor canvasColorUnder(const QPointF& c, double radius, double* amount) const;
+    void coverageRow(int y, int x0, int x1, float* out) const; // finished stroke coverage (dual brush, texture, wet edges...)
     void smudgeDab(const QPointF& c, double radius, float strength);
-    float tipValue(double u, double v, double radius) const;
     void composite(QRect layerRect);
     void endStroke();
     void prepareSource();
     QRgb sourceAt(int lx, int ly) const;
     void updateQuickMask(const QRect& layerRect);
-    const QImage& sampledTip(int diameter) const;
+    const QImage& sampledTip(const QImage& tip, int diameter) const;
+    void clearStrokeBuffers();
+    bool turnsWithStroke() const;
+    int media() const; // 0 plain, 1 oil, 2 watercolor: only the Brush paints with these
 
     ToolId m_kind;
     QString m_strokeName; // history name for strokeLines()
@@ -70,16 +97,30 @@ private:
     std::vector<float> m_mask;      // stroke coverage per layer pixel (all zero between strokes)
     int m_maskWidth = 0;
     QRect m_maskUsed;               // part of m_mask this stroke wrote
+    std::vector<float> m_dualMask;  // the second tip's own stroke (Dual Brush), same layout as m_mask
+    double m_dualCarry = 0;
+    std::vector<float> m_paint;     // oil: how thick the paint lies, same layout as m_mask
+    struct Bristle { float strength, load, r, g, b; };
+    std::vector<Bristle> m_bristles;
+    double m_travelled = 0;         // distance painted so far, for paint running out
+    QPointF m_bristleDir{1, 0};
     QImage m_colorBuf;              // per-pixel colour when colour dynamics are on
     QImage m_source;                // clone / history / blur / sharpen source, layer coordinates
     QPoint m_sourceOffset;          // clone: source = pixel + offset (layer coordinates)
     QPointF m_cloneAnchor{-1e9, -1e9}; // first stroke start after setting the source
     QPointF m_last;
     QPointF m_smoothPos;
+    Perspective::Follower m_follow;
+    // Tools that draw lines: smoothing and perspective guides are for them.
+    bool smoothingKind() const
+    {
+        return m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser || m_kind == ToolId::MixerBrush;
+    }
     qreal m_lastPressure = 1;
     ToolEvent m_pen;          // latest pen tilt / rotation / wheel
     double m_initialAngle = 0; // stroke direction at the start (degrees)
     bool m_haveInitialAngle = false;
+    bool m_awaitingDirection = false; // the first dab waits for the stroke to go somewhere
     double m_carry = 0;
     int m_dabIndex = 0;
     QRect m_dirty;
@@ -93,6 +134,8 @@ private:
     int m_smudgeR = 0;
     float m_reservoir = 1.f;        // mixer: paint left in the brush
     QRandomGenerator m_rng{1234};
-    mutable std::map<int, QImage> m_tipCache;
-    mutable const void* m_tipCacheKey = nullptr;
+    // Tips scaled to the sizes in use: by the tip's own id and the size.
+    mutable std::map<std::pair<qint64, int>, QImage> m_tipCache;
+    mutable QImage m_ghost;          // outline of a sampled tip under the pointer
+    mutable std::pair<qint64, int> m_ghostKey{0, 0};
 };

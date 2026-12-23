@@ -102,6 +102,7 @@ int runRawChecks();                        // RawChecks.cpp
 int runWebChecks();                        // WebChecks.cpp
 int runAutomationChecks();                 // AutomationChecks.cpp
 int runAiChecks();                         // AiChecks.cpp
+int runPolishChecks();                     // PolishChecks.cpp
 int runCloudChecks();
 int runTypeChecks();                       // TypeChecks.cpp
 
@@ -115,6 +116,12 @@ int main(int argc, char* argv[])
         return runPickerChecks() ? 1 : 0;
     Filters::installSmartFilterRunner();
     CanvasView::viewOptions().smartGuides = false; // exact positions in these checks
+    if (qEnvironmentVariableIsSet("PEP_ONLY_PSD")) // just the Photoshop file checks
+#ifdef PEP_FIXTURES
+        return runPsdChecks(PEP_FIXTURES);
+#else
+        return runPsdChecks(QString());
+#endif
     if (qEnvironmentVariableIsSet("PEP_ONLY_PHOTO")) // just the photo and selection checks
         return runPhotoChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes
@@ -129,6 +136,8 @@ int main(int argc, char* argv[])
         return fileChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_RAW")) // just the Camera Raw checks
         return runRawChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_POLISH")) // just presets, brushes, versions, templates and guides
+        return runPolishChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_AI")) // just the newer offline AI tools
         return runAiChecks() ? 1 : 0;
     QTemporaryDir tmp;
@@ -525,7 +534,7 @@ int main(int argc, char* argv[])
 
         // History is capped
         for (int i = 0; i < Document::historyLimit() + 10; ++i)
-            d->setLayerOpacity(bg, 100 + (i % 2));
+            d->setLayerOpacity(d->root()->children.front().get(), 100 + (i % 2)); // (undo made new layers)
         CHECK(int(d->history().size()) == Document::historyLimit() + 1);
         CHECK(d->history().front().name == "New");
     }
@@ -3903,6 +3912,7 @@ int main(int argc, char* argv[])
     failures += runTypeChecks();
     failures += runWebChecks();
     failures += runAiChecks();
+    failures += runPolishChecks();
     failures += runAutomationChecks();
     failures += runCloudChecks();
 

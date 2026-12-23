@@ -21,6 +21,7 @@ public:
     QColor color() const;   // for the colour choices
     int pattern() const;
     int opacity() const;
+    int mode() const;       // BlendMode
     bool preserveTransparency() const;
     bool colorAdaptation() const;
     // For actions: the chosen settings, and setting them without showing the window.
@@ -31,6 +32,7 @@ private:
     QComboBox* m_contents;
     QComboBox* m_pattern;
     QSpinBox* m_opacity;
+    QComboBox* m_mode;
     QCheckBox* m_preserve;
     QCheckBox* m_adapt;
     QColor m_fg, m_bg, m_custom = Qt::red;
@@ -47,11 +49,15 @@ public:
     QColor color() const { return m_color; }
     Location location() const;
     int opacity() const;
+    int mode() const; // BlendMode
+    bool preserveTransparency() const;
 
 private:
     QSpinBox* m_width;
     QToolButton* m_swatch;
     QButtonGroup* m_location;
     QSpinBox* m_opacity;
+    QComboBox* m_mode;
+    QCheckBox* m_preserve;
     QColor m_color;
 };

@@ -1,5 +1,7 @@
 // Actions panel: recording and playing commands, and File > Automate > Batch.
 #include "MainWindow.h"
+#include "tools/Tool.h"
+#include "PsEvents.h"
 #include "DocArea.h"
 #include "ExportFiles.h"
 #include "CrashLog.h"
@@ -8,7 +10,9 @@
 #include "Actions.h"
 #include "Adjustments.h"
 #include "CanvasView.h"
+#include "ColorSwatches.h"
 #include "Document.h"
+#include "ToolBox.h"
 #include "Filters.h"
 #include "Layer.h"
 #include "Shortcuts.h"
@@ -139,9 +143,14 @@ void MainWindow::applyAdjustmentStep(int k, const QJsonObject& params, bool dial
     Document* d = v->document();
     if (!AdjustmentDialog::canAdjust(d, this))
         return;
-    Layer* l = d->activeLayer();
-    l->image = Adjustments::apply(l->image, AdjustmentData{kind, params.isEmpty() ? Adjustments::defaults(kind) : params}, l, d);
-    HighBit::adopt(l);
+    const AdjustmentData a{kind, params.isEmpty() ? Adjustments::defaults(kind) : params};
+    if (const LayerPtr grey = ToolUtil::greyTarget(d)) { // a mask or an alpha channel
+        ToolUtil::setGreyTarget(d, Adjustments::apply(grey->image, a, grey.get(), d));
+    } else {
+        Layer* l = d->activeLayer();
+        l->image = Adjustments::apply(l->image, a, l, d);
+        HighBit::adopt(l);
+    }
     d->commit(Adjustments::name(kind));
 }
 
@@ -183,6 +192,8 @@ QString MainWindow::playStep(const ActionStep& st, const ActionSet* set, int dep
                 a = c.action;
         if (!a || !a->isEnabled())
             return QString("The command \"%1\" isn't available now.").arg(st.id.isEmpty() ? st.name : st.id);
+        if (st.id == "File/Close" && st.params.value("save").toString() == "no" && currentView())
+            currentView()->document()->setModified(false); // the action was recorded with "don't save"
         const NormalCursor c;
         m.setPlayback(st.params, st.dialog);
         a->trigger();
@@ -203,6 +214,35 @@ QString MainWindow::playStep(const ActionStep& st, const ActionSet* set, int dep
     } else if (st.type == "tool") {
         if (!v->replayToolStep(ToolId(st.id.toInt()), st.params))
             return QString("The step \"%1\" couldn't be played.").arg(st.name);
+    } else if (st.type == "event") {
+        v->finishTool();
+        PsEvents::Host host;
+        host.doc = v->document();
+        host.color = [this](bool fg) { return fg ? m_settings.foreground : m_settings.background; };
+        host.setColor = [this](bool fg, const QColor& c) {
+            if (fg)
+                m_toolBox->swatches()->setForeground(c);
+            else
+                m_toolBox->swatches()->setBackground(c);
+        };
+        host.play = [this](const ActionStep& s) { return playStep(s, nullptr); };
+        host.add = [this](Document* d) { addDocument(d, true); };
+        host.playAction = [this, set, depth](const QString& setName, const QString& action) {
+            if (depth > 20)
+                return QString("The actions keep calling each other in a circle.");
+            std::vector<const ActionSet*> look;
+            if (set && (setName.isEmpty() || set->name == setName))
+                look.push_back(set);
+            for (const ActionSet& s : ActionManager::get().sets)
+                if (setName.isEmpty() || s.name == setName)
+                    look.push_back(&s);
+            for (const ActionSet* s : look)
+                for (size_t a = 0; a < s->actions.size(); ++a)
+                    if (s->actions[a].name == action)
+                        return playSteps(*s, int(a), 0, depth + 1);
+            return QString("The action \"%1\" isn't here.").arg(action);
+        };
+        return PsEvents::play(st.id, st.params.toVariantMap(), host);
     } else if (st.type == "if" && set) {
         const QString next = st.params.value(ActionConditions::holds(st.params.value("cond").toString(), v->document()) ? "then" : "else").toString();
         if (next.isEmpty())

@@ -159,7 +159,7 @@ CharacterPanel::CharacterPanel(QWidget* parent) : QWidget(parent)
         row->addWidget(m_family, 1);
         m_browse = new QToolButton(this);
         m_browse->setText(QString::fromUtf8("\u2026"));
-        m_browse->setToolTip("Font Browser: see every font, search, and keep favourites");
+        m_browse->setToolTip("Font Browser: see every font, search, and keep favorites");
         connect(m_browse, &QToolButton::clicked, this, [this] {
             const QString f = FontBrowserDialog::pick(m_family->currentFont().family(), this);
             if (!f.isEmpty())

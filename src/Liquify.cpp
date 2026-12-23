@@ -223,6 +223,7 @@ void render(const QImage& src, const QPoint& offset, const LiquifyField& f, QIma
         cachedKey = src.cacheKey();
     }
     const FImg& s = fsrc;
+    out.detach(); // (its own copy before several threads write into it)
     parallelRows(r.height(), [&](int row) {
         const int y = r.top() + row;
         QRgb* o = reinterpret_cast<QRgb*>(out.scanLine(y));

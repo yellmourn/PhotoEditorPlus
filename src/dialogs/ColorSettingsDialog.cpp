@@ -149,7 +149,7 @@ bool colorSettings(QWidget* parent)
 
     auto* disp = new QGroupBox("Display", &dlg);
     auto* dl = new QVBoxLayout(disp);
-    auto* monitor = new QCheckBox("Show colours through my monitor's profile", disp);
+    auto* monitor = new QCheckBox("Show colors through my monitor's profile", disp);
     monitor->setChecked(s.monitor);
     dl->addWidget(monitor);
     QString monName = "Your monitor is treated as sRGB (Windows reports no other profile).";
@@ -197,7 +197,7 @@ bool colorSettings(QWidget* parent)
         refill(rgb->currentData().toString(), cmyk->currentData().toString(), gray->currentData().toString());
         QString msg = QString("%1 profile(s) added. They are now in the lists (and in Assign / Convert to Profile).").arg(n);
         if (!errors.isEmpty())
-            msg += "\n\nThese files are not colour profiles:\n" + errors.join("\n");
+            msg += "\n\nThese files are not color profiles:\n" + errors.join("\n");
         QMessageBox::information(&dlg, "Load Color Profiles", msg);
     });
     QObject::connect(folder, &QPushButton::clicked, &dlg, [] {
@@ -226,17 +226,17 @@ bool colorSettings(QWidget* parent)
     // Descriptions.
     struct Help { QWidget* w; const char* text; };
     const Help help[] = {
-        {rgb, "The colour space for new RGB documents and for files without a profile."},
+        {rgb, "The color space for new RGB documents and for files without a profile."},
         {cmyk, "The printing press to simulate when converting to CMYK and for Proof Colors. Load your printer's profile with Load Profiles…"},
-        {gray, "The colour space for Grayscale documents."},
+        {gray, "The color space for Grayscale documents."},
         {rgbPol, "Preserve keeps a file's own profile; Convert changes its pixels to the working RGB; Off ignores profiles."},
         {cmykPol, "What to do with the profile inside CMYK files."},
         {askOpen, "Ask what to do when an opened file's profile differs from the working space."},
-        {askPaste, "Ask before pasting colours from a document with a different profile."},
+        {askPaste, "Ask before pasting colors from a document with a different profile."},
         {askMissing, "Ask what to do when an opened file has no profile."},
-        {intent, "Relative Colorimetric keeps colours that fit and clips the rest; Perceptual squeezes all colours to fit (photos)."},
+        {intent, "Relative Colorimetric keeps colors that fit and clips the rest; Perceptual squeezes all colors to fit (photos)."},
         {bpc, "Keeps the darkest shadows dark when converting between profiles."},
-        {monitor, "Uses the profile Windows has for your monitor, so colours look right on wide-gamut screens."},
+        {monitor, "Uses the profile Windows has for your monitor, so colors look right on wide-gamut screens."},
         {load, "Adds .icc / .icm profiles (for example from your printer's maker) to the lists."},
     };
     for (const Help& h : help)
@@ -296,7 +296,7 @@ bool assignProfile(QWidget* parent, const QByteArray& current, QByteArray& chose
     row->addWidget(list, 1);
     gl->addLayout(row);
     lay->addWidget(group);
-    lay->addWidget(note("Assigning changes how the colours look, not the pixel values. To keep the look and change the "
+    lay->addWidget(note("Assigning changes how the colors look, not the pixel values. To keep the look and change the "
                         "numbers, use Convert to Profile.", &dlg));
     QObject::connect(list, qOverload<int>(&QComboBox::activated), other, [other] { other->setChecked(true); });
     lay->addWidget(okCancel(&dlg));
@@ -367,7 +367,7 @@ int mismatch(QWidget* parent, const QString& fileName, const QByteArray& embedde
     QDialog dlg(parent);
     dlg.setWindowTitle("Embedded Profile Mismatch");
     auto* lay = new QVBoxLayout(&dlg);
-    lay->addWidget(new QLabel(QString("The document \"%1\" has an embedded colour profile that does not match the "
+    lay->addWidget(new QLabel(QString("The document \"%1\" has an embedded color profile that does not match the "
                                       "current RGB working space.").arg(fileName), &dlg));
     auto* form = new QFormLayout;
     form->addRow("Embedded:", new QLabel(CP::describe(embedded), &dlg));
@@ -375,7 +375,7 @@ int mismatch(QWidget* parent, const QString& fileName, const QByteArray& embedde
     lay->addLayout(form);
     lay->addWidget(new QLabel("What would you like to do?", &dlg));
     auto* use = new QRadioButton("Use the embedded profile (instead of the working space)", &dlg);
-    auto* conv = new QRadioButton("Convert document's colours to the working space", &dlg);
+    auto* conv = new QRadioButton("Convert document's colors to the working space", &dlg);
     auto* discard = new QRadioButton("Discard the embedded profile (don't color manage)", &dlg);
     use->setChecked(true);
     lay->addWidget(use);
@@ -392,7 +392,7 @@ int missing(QWidget* parent, const QString& fileName)
     QDialog dlg(parent);
     dlg.setWindowTitle("Missing Profile");
     auto* lay = new QVBoxLayout(&dlg);
-    lay->addWidget(new QLabel(QString("The document \"%1\" does not have an embedded colour profile.").arg(fileName), &dlg));
+    lay->addWidget(new QLabel(QString("The document \"%1\" does not have an embedded color profile.").arg(fileName), &dlg));
     auto* leave = new QRadioButton("Leave as is (shown as sRGB)", &dlg);
     auto* assign = new QRadioButton(QString("Assign working RGB: %1").arg(CP::describe(CP::workingRgb())), &dlg);
     auto* conv = new QRadioButton("Assign sRGB, then convert the document to the working RGB", &dlg);

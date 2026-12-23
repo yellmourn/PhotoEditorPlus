@@ -175,7 +175,8 @@ void PropertiesPanel::clearBody()
         if (QWidget* w = it->widget())
             drop(w);
         if (QLayout* l = it->layout()) {
-            while (QLayoutItem* c = l->takeAt(0)) {
+            while (l->count() > 0) { // (a form layout complains about takeAt(0) when it is empty)
+                QLayoutItem* c = l->takeAt(0);
                 if (c->widget())
                     drop(c->widget());
                 delete c;
@@ -438,6 +439,11 @@ void PropertiesPanel::buildFill(Layer* l)
         rev->setChecked(f.reverse);
         form->addRow(rev);
         connect(rev, &QCheckBox::toggled, this, [apply](bool on) { apply([on](FillData& d) { d.reverse = on; }); });
+        auto* align = new QCheckBox("Align with layer", m_body);
+        align->setToolTip("On: the gradient stretches across the shape or the part the mask shows.\nOff: it stretches across the whole canvas.");
+        align->setChecked(f.alignLayer);
+        form->addRow(align);
+        connect(align, &QCheckBox::toggled, this, [apply](bool on) { apply([on](FillData& d) { d.alignLayer = on; }); });
     } else {
         auto* pat = new QComboBox(m_body);
         pat->setIconSize(QSize(24, 24));
@@ -644,8 +650,8 @@ void PropertiesPanel::buildDocument()
     h->setValue(d->height());
     x->setEnabled(false);
     y->setEnabled(false);
-    w->setToolTip("Canvas width: new canvas around the picture (from the centre)");
-    h->setToolTip("Canvas height: new canvas around the picture (from the centre)");
+    w->setToolTip("Canvas width: new canvas around the picture (from the center)");
+    h->setToolTip("Canvas height: new canvas around the picture (from the center)");
     sizeRow->addWidget(link, 0, 0, 2, 1, Qt::AlignVCenter);
     sizeRow->addWidget(w, 0, 1);
     sizeRow->addWidget(x, 0, 2);
@@ -737,7 +743,7 @@ void PropertiesPanel::buildDocument()
     fill->addItems({"White", "Black", "Transparent", "Custom…"});
     fill->setCurrentIndex(m_canvasFill == QColor(Qt::white) ? 0 : m_canvasFill == QColor(Qt::black) ? 1
                           : m_canvasFill.alpha() == 0 ? 2 : 3);
-    fill->setToolTip("Colour of new canvas when the width or height above grows");
+    fill->setToolTip("Color of new canvas when the width or height above grows");
     auto pickCustom = [this, paintSwatch] {
         const QColor col = QColorDialog::getColor(m_canvasFill, this, "Canvas Fill");
         if (col.isValid()) {
@@ -803,7 +809,7 @@ void PropertiesPanel::buildDocument()
     }
     style->setIconSize(QSize(56, 12));
     style->setCurrentIndex(std::clamp(Preferences::get().guideStyle, 0, 1));
-    style->setToolTip("Guide style (the colour is in Preferences > Guides, Grid & Slices)");
+    style->setToolTip("Guide style (the color is in Preferences > Guides, Grid & Slices)");
     connect(style, qOverload<int>(&QComboBox::activated), this, [](int i) {
         Prefs p = Preferences::get();
         p.guideStyle = i;

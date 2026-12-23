@@ -61,6 +61,7 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     f = addPage("Interface");
     addCombo(f, "Color Theme:", {"Darkest", "Dark", "Medium Gray", "Light Gray"}, &Prefs::theme);
     addCombo(f, "UI Font Size:", {"Small", "Medium", "Large"}, &Prefs::uiScale);
+    addCheck(f, "Larger buttons for touch screens (complete after a restart)", &Prefs::touchUi);
     addCombo(f, "Workspace style:", {"Standard", "GIMP style", "Krita style", "Affinity style", "Paint.NET style"}, &Prefs::uiStyle);
     f->addRow(new QLabel("<i>The workspace style lays out the menus, panels and keyboard shortcuts like another editor. "
                          "Each style keeps its own shortcut changes.</i>", this));
@@ -77,7 +78,10 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
              &Prefs::penPressureCurve);
     addCheck(f, "Use the pen's eraser end to switch to the Eraser tool", &Prefs::penEraserSwitch);
     addCheck(f, "Pen side button opens the canvas menu (like a right-click)", &Prefs::penBarrelRightClick);
-    addCheck(f, "Touch gestures (two-finger pan and pinch zoom)", &Prefs::touchGestures);
+    addCheck(f, "Touch gestures (two fingers move and zoom the canvas)", &Prefs::touchGestures);
+    addCheck(f, "Two fingers also turn the canvas", &Prefs::touchRotate);
+    addCheck(f, "Two-finger tap = undo, three-finger tap = redo", &Prefs::touchUndo);
+    addCheck(f, "One finger only moves the canvas (I draw with a pen)", &Prefs::fingerMoves);
 
     f = addPage("File Handling");
     addCheck(f, "Use lower case file extensions", &Prefs::lowerCaseExtension);
@@ -85,6 +89,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     addSpin(f, "Recent file list contains:", &Prefs::recentFiles, 0, 100, " files");
     addCheck(f, "Save in background", &Prefs::saveInBackground);
     addSpin(f, "Automatically save recovery information every:", &Prefs::autoSaveMinutes, 0, 60, " minutes");
+    addCheck(f, "Keep earlier versions of files when saving (File > Version History)", &Prefs::keepVersions);
+    addSpin(f, "Space for earlier versions, at most:", &Prefs::versionsMaxGB, 1, 500, " GB");
 
     f = addPage("Performance");
     buildPerformance(f);

@@ -264,6 +264,7 @@ struct ChannelInfo {
     qint64 length;
 };
 
+thread_local bool t_savedElsewhere = false; // another program saved the file last
 bool s_ignoreOwn = false; // see Psd::setIgnoreOwnData
 
 struct LayerRecord {
@@ -726,7 +727,11 @@ void parseLinkedBlock(const QByteArray& blockKey, const QByteArray& block)
 }
 
 constexpr int kOwnResourceId = 4097; // PhotoEditorPlus document data (JSON)
+// Our own settings of every layer, by layer number: records of number, kind ('L' or 'T'), length, JSON. (They used to
+// be blocks inside the layers, "pepL" and "pepT"; Photoshop asks about blocks it doesn't know each time it opens a file.)
+constexpr int kOwnLayersId = 4098;
 thread_local QHash<qint64, Layer*> t_pidMap; // saved layer id -> loaded layer
+thread_local std::vector<Layer*> t_canvasPatterns; // effects with patterns counted from the canvas' corner so far
 thread_local QSize t_docSize;                  // for Photoshop path coordinates (fractions of the canvas)
 thread_local QHash<QString, QImage> t_patterns; // patterns of the file being read, by id and by name
 thread_local int t_lightAngle = 120, t_lightAltitude = 30; // the light shared by all layer effects of the file
@@ -734,13 +739,14 @@ thread_local std::shared_ptr<PsdKeep> t_fileKeep; // what belongs to the whole f
 thread_local QHash<QString, QByteArray> t_patternRaw; // their entries as stored, by id
 
 // Global pattern blocks (Patt / Pat2 / Pat3): pattern fills and pattern overlays use them.
-void parsePatterns(const QByteArray& block)
+// Every readable entry goes to `found` with its bytes as stored.
+void eachPattern(const QByteArray& block, bool lengths, const std::function<void(const Psd::PatternTile&, const QByteArray&)>& found)
 {
     PsdDescReader r{block, 0};
     while (r.pos + 4 <= block.size()) {
-        const int len = int(r.u32());
+        const int len = lengths ? int(r.u32()) : 0;
         const int start = r.pos;
-        if (len <= 0 || start + len > block.size())
+        if (lengths && (len <= 0 || start + len > block.size()))
             break;
         const int version = int(r.u32());
         const int mode = int(r.u32());
@@ -748,7 +754,6 @@ void parsePatterns(const QByteArray& block)
         const QString name = r.unicode();
         const int idLen = [&r] { const QByteArray b1 = r.bytes(1); return b1.isEmpty() ? 0 : int(uchar(b1[0])); }();
         const QString id = QString::fromLatin1(r.bytes(idLen));
-        t_patternRaw.insert(id, block.mid(start, len));
         std::vector<QRgb> palette;
         if (mode == 2) {
             for (int i = 0; i < 256; ++i) {
@@ -762,6 +767,8 @@ void parsePatterns(const QByteArray& block)
         r.u32(); // version 3
         const int vlen = int(r.u32());
         const int vend = r.pos + vlen;
+        if (!r.ok || vlen < 0 || vend > block.size())
+            break;
         r.bytes(16); // rectangle
         const int nch = int(r.u32());
         std::vector<std::vector<uchar>> planes;
@@ -783,10 +790,11 @@ void parsePatterns(const QByteArray& block)
             const int comp = [&r] { const QByteArray b1 = r.bytes(1); return b1.isEmpty() ? 0 : int(uchar(b1[0])); }();
             const int cw = right - left, chh = bottom - top;
             std::vector<uchar> plane;
-            if (depth == 8 && cw > 0 && chh > 0 && cw * qint64(chh) < 64 * 1024 * 1024) {
-                plane.assign(size_t(cw) * chh, 0);
+            if ((depth == 8 || depth == 16) && cw > 0 && chh > 0 && cw * qint64(chh) < 64 * 1024 * 1024) {
+                const int bytes = depth / 8;
+                plane.assign(size_t(cw) * chh * size_t(bytes), 0);
                 if (comp == 0) {
-                    const QByteArray raw = r.bytes(std::min(cw * chh, cend - r.pos));
+                    const QByteArray raw = r.bytes(int(std::min<qint64>(qint64(plane.size()), cend - r.pos)));
                     std::memcpy(plane.data(), raw.constData(), size_t(raw.size()));
                 } else {
                     std::vector<int> counts;
@@ -794,9 +802,14 @@ void parsePatterns(const QByteArray& block)
                         counts.push_back(r.u16());
                     for (int y = 0; y < chh && r.ok; ++y) {
                         const QByteArray row = r.bytes(counts[size_t(y)]);
-                        unpackBits(reinterpret_cast<const uchar*>(row.constData()), row.size(), plane.data() + size_t(y) * cw, cw);
+                        unpackBits(reinterpret_cast<const uchar*>(row.constData()), row.size(), plane.data() + size_t(y) * cw * bytes, qint64(cw) * bytes);
                     }
                 }
+            }
+            if (depth == 16) { // the high bytes are enough for a pattern
+                for (size_t i = 0; i < plane.size() / 2; ++i)
+                    plane[i] = plane[i * 2];
+                plane.resize(plane.size() / 2);
             }
             planes.push_back(std::move(plane));
             r.pos = cend;
@@ -825,15 +838,25 @@ void parsePatterns(const QByteArray& block)
                 }
             }
         }
-        if (!img.isNull()) {
-            t_patterns.insert("id:" + id, img);
-            t_patterns.insert("name:" + name, img);
-        }
+        found({id, name, img}, lengths ? block.mid(start, len) : QByteArray());
         r.ok = true;
-        r.pos = start + len;
+        r.pos = lengths ? start + len : vend;
+        if (!lengths)
+            continue;
         while (r.pos % 4)
             ++r.pos;
     }
+}
+
+void parsePatterns(const QByteArray& block)
+{
+    eachPattern(block, true, [](const Psd::PatternTile& t, const QByteArray& raw) {
+        t_patternRaw.insert(t.id, raw);
+        if (!t.image.isNull()) {
+            t_patterns.insert("id:" + t.id, t.image);
+            t_patterns.insert("name:" + t.name, t.image);
+        }
+    });
 }
 
 QImage findPattern(const QString& id, const QString& name)
@@ -1164,6 +1187,11 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
             if (it.value().toString() != sectionSum(L.blocks, it.key()))
                 own.remove(it.key());
     }
+    if (t_savedElsewhere) {
+        // Things with nothing to compare against: what the other program shows is what counts.
+        own.remove("label");
+        own.remove("cloneOf"); // (a clone would lose what was painted there)
+    }
     layer->locks = int(L.locks & 7) | ((L.locks & 0x80000000u) ? int(Layer::LockAll) : 0);
     if (L.colorLabel > 0 && L.colorLabel < 8)
         layer->colorLabel = L.colorLabel;
@@ -1314,6 +1342,9 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
             findPatterns(st);
             layer->style = std::make_shared<LayerStyle>(st);
             left.removeAll("layer effects");
+            const LayerStyle& now = *layer->style;
+            if (now.patternOverlay.on || now.stroke.fill.type == FillData::Pattern)
+                t_canvasPatterns.push_back(layer);
         }
     }
     return left;
@@ -2010,10 +2041,11 @@ void nativeBlocks(const Layer& l, OutLayer& o, QJsonObject& own)
     if (l.style) {
         const QJsonObject now = l.style->toJson();
         own["style"] = now;
-        if (k && k->styleAs && !k->style.empty() && k->styleAs->toJson() == now) {
+        if (k && k->styleAs && !k->style.empty() && k->styleAs->toJson() == now
+            && (k->styleAt == LayerStyles::shapeOrigin(l) || !(l.style->patternOverlay.on || l.style->stroke.fill.type == FillData::Pattern))) {
             addAll(k->style);
         } else {
-            const LayerStyle& st = *l.style;
+            const LayerStyle st = LayerStyles::withPatternsAt(*l.style, LayerStyles::shapeOrigin(l));
             useFill(st.patternOverlay.fill);
             useFill(st.stroke.fill);
             for (const StrokeFx& s : st.moreStrokes)
@@ -2022,8 +2054,9 @@ void nativeBlocks(const Layer& l, OutLayer& o, QJsonObject& own)
                 usePattern(st.bevel.texture, st.bevel.textureName);
             if (!st.moreDropShadows.empty() || !st.moreInnerShadows.empty() || !st.moreColorOverlays.empty()
                 || !st.moreGradientOverlays.empty() || !st.moreStrokes.empty())
-                add("lmfx", LayerStyles::toPsd(st, true));
-            add("lfx2", LayerStyles::toPsd(st));
+                add("lmfx", LayerStyles::toPsd(st, true)); // (with both blocks there, Photoshop only looks at the older one)
+            else
+                add("lfx2", LayerStyles::toPsd(st));
         }
     } else if (k && !k->style.empty() && !k->styleAs) {
         addAll(k->style);
@@ -2662,7 +2695,7 @@ void importPsdFrames(Document* doc, const QList<QByteArray>& plugins,
 bool keepResource(int id)
 {
     static const QSet<int> ours{1005, 1006, 1007, 1024, 1025, 1026, 1032, 1033, 1036, 1039, 1045, 1046, 1047, 1053, 1057,
-                                1069, 1072, 1077, 1092, 3000, kOwnResourceId};
+                                1069, 1072, 1077, 1092, 3000, kOwnResourceId, kOwnLayersId};
     return !ours.contains(id) && !(id >= 2000 && id <= 2998);
 }
 
@@ -2726,6 +2759,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         QHash<QString, QByteArray> savedPatternRaw;
         std::shared_ptr<PsdKeep> savedKeep;
         QSize savedSize;
+        std::vector<Layer*> savedCanvasPatterns = t_canvasPatterns;
+        bool savedElsewhere = t_savedElsewhere;
         LinkedScope(const QString& folder)
             : saved(t_linked), savedFolder(t_psdFolder), savedPids(t_pidMap), savedPatterns(t_patterns),
               savedPatternRaw(t_patternRaw), savedKeep(t_fileKeep), savedSize(t_docSize)
@@ -2745,6 +2780,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             t_patternRaw = savedPatternRaw;
             t_fileKeep = savedKeep;
             t_docSize = savedSize;
+            t_canvasPatterns = savedCanvasPatterns;
+            t_savedElsewhere = savedElsewhere;
         }
     } linkedScope(QFileInfo(path).absolutePath());
     QFile file(path);
@@ -2781,9 +2818,9 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         if (h.depth != 1 && h.depth != 8 && h.depth != 16 && h.depth != 32)
             throw ParseError(QString("%1-bit images are not supported.").arg(h.depth).toStdString());
         if (h.depth == 32 && h.mode != RGB && h.mode != Grayscale)
-            ctx.warnings << "This file is 32 bits per channel. In this colour mode it was converted to 8 bits for editing.";
+            ctx.warnings << "This file is 32 bits per channel. In this color mode it was converted to 8 bits for editing.";
         else if (h.depth == 16 && h.mode != RGB && h.mode != Grayscale && h.mode != Duotone)
-            ctx.warnings << "This file is 16 bits per channel. In this colour mode it was converted to 8 bits for editing.";
+            ctx.warnings << "This file is 16 bits per channel. In this color mode it was converted to 8 bits for editing.";
         if (h.mode == Duotone)
             ctx.warnings << "This duotone image opens as Grayscale (its ink settings aren't kept).";
         if (h.mode == Duotone)
@@ -2791,9 +2828,9 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         if (h.mode == Multichannel)
             ctx.warnings << "This multichannel image opens as Grayscale.";
         if (h.mode == Multichannel)
-            t_fileKeep->lost << "The separate colour channels of this multichannel image: it would be saved as Grayscale";
+            t_fileKeep->lost << "The separate color channels of this multichannel image: it would be saved as Grayscale";
         if (h.depth > 8 && h.mode != RGB && h.mode != Grayscale && h.mode != Duotone)
-            t_fileKeep->lost << QString("The %1-bit colour depth: in this colour mode it would be saved with 8 bits per channel").arg(h.depth);
+            t_fileKeep->lost << QString("The %1-bit color depth: in this color mode it would be saved with 8 bits per channel").arg(h.depth);
 
         // Colour mode data (palette for indexed images)
         const quint32 cmLen = r.u32();
@@ -2808,6 +2845,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         // Image resources (the resolution, and our own document data)
         double dpi = 72.0;
         QJsonObject ownMeta;
+        QHash<std::pair<int, int>, QByteArray> ownLayers; // layer number and kind -> JSON
+        t_savedElsewhere = false;
         std::vector<Guide> guides;
         t_lightAngle = 120;
         t_lightAltitude = 30;
@@ -2852,6 +2891,24 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 psdPaths.push_back({id, {resName, r.bytes(size)}});
             } else if (id == kOwnResourceId && size > 4 && !s_ignoreOwn) {
                 ownMeta = QJsonDocument::fromJson(r.bytes(size)).object();
+            } else if (id == kOwnLayersId && !s_ignoreOwn) {
+                const qint64 end = r.pos() + size;
+                while (r.pos() + 12 <= end) {
+                    const int layerId = int(r.u32());
+                    const quint32 kind = r.u32();
+                    const qint64 n = r.u32();
+                    if (r.pos() + n > end)
+                        break;
+                    ownLayers.insert({layerId, int(kind)}, r.bytes(int(n)));
+                }
+            } else if (id == 1057 && size >= 9) {
+                // The program that saved the file last.
+                r.skip(5);
+                const quint32 n = std::min<quint32>(r.u32(), quint32(size - 9) / 2);
+                QString writer;
+                for (quint32 k = 0; k < n; ++k)
+                    writer += QChar(ushort(r.u16()));
+                t_savedElsewhere = !writer.startsWith("PhotoEditorPlus");
             } else if (id >= 4000 && id < 5000 && size > 8 && size < (64u << 20)) {
                 pluginRes << r.bytes(int(size));
             } else if (id == 1039 && size > 0) {
@@ -2962,10 +3019,21 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             }
         }
         r.seek(lmEnd);
+        if (!ownLayers.isEmpty())
+            for (LayerRecord& L : records)
+                for (const PsdKeep::Block& b : L.blocks)
+                    if (b.key == "lyid" && b.data.size() >= 4) {
+                        const int layerId = int(qFromBigEndian<quint32>(b.data.constData()));
+                        if (ownLayers.contains({layerId, 'L'}))
+                            L.ownLayerJson = ownLayers.value({layerId, 'L'});
+                        if (ownLayers.contains({layerId, 'T'}))
+                            L.ownTypeData = ownLayers.value({layerId, 'T'});
+                    }
 
         auto* doc = new Document(QSize(h.width, h.height), parent);
         doc->setDpi(dpi);
         t_pidMap.clear();
+        t_canvasPatterns.clear();
         t_docSize = QSize(h.width, h.height);
         doc->setGuides(guides);
         for (auto it = t_linked.cbegin(); it != t_linked.cend(); ++it)
@@ -3099,6 +3167,15 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 Channels::applyOpenPolicy(doc, iccProfile);
             else if (cs.mode == ColorMode::CMYK)
                 Channels::applyOpenPolicyCmyk(doc, iccProfile);
+        }
+        for (Layer* l : t_canvasPatterns) { // from the canvas' corner to the layer's (groups are complete now)
+            LayerStyles::movePatterns(*l, false);
+            if (l->psdKeep) {
+                auto k = std::make_shared<PsdKeep>(*l->psdKeep);
+                k->styleAs = l->style;
+                k->styleAt = LayerStyles::shapeOrigin(*l);
+                l->psdKeep = k;
+            }
         }
         {
             // Clone layers: saved source ids -> loaded layers.
@@ -3313,6 +3390,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     const bool sameAnim = kept && anim && kept->animAs && *kept->animAs == *anim;
 
     // Image resources: resolution
+    int resourcesAt = 0;
     {
         Writer res;
         res.raw("8BIM", 4);
@@ -3336,13 +3414,11 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             resource(4000, psdAnimResource(*doc.root()->anim)); // so Photoshop sees the frame animation
         if (mode == RGB && !cs.icc.isEmpty())
             resource(1039, cs.icc);
-        if (mode == Grayscale && t_grayLut)
-            resource(1039, cs.grayIcc);
-        else if (mode == CMYK) {
-            const QByteArray ci = cs.cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : cs.cmykIcc;
-            if (ci != ColorProfiles::builtinCmyk()) // the built-in press needs no profile in the file
-                resource(1039, ci);
-        }
+        // Always with a profile: without one Photoshop reads the numbers with its own.
+        if (mode == Grayscale && t_writeBits < 32)
+            resource(1039, t_grayLut ? cs.grayIcc : ColorProfiles::builtinGray(0));
+        else if (mode == CMYK)
+            resource(1039, cs.cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : cs.cmykIcc);
         if (!alphaChannels.empty()) {
             Writer names, uni, info;
             info.u32(1);
@@ -3471,6 +3547,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
                     res.u8(0);
             }
         }
+        resourcesAt = w.pos();
         w.u32(quint32(res.data.size()));
         w.raw(res.data);
     }
@@ -3511,6 +3588,29 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
                 o.shmd = k->states.front().data;
             else if (ownFrames)
                 o.shmd = psdLayerStatesBlock(*doc.root()->anim, *o.src, o.psdId, k && !k->states.empty() ? k->states.front().data : QByteArray());
+        }
+    }
+
+    {
+        // Our own settings of the layers: one more image resource, now that every layer has its number.
+        Writer mine;
+        for (const OutLayer& o : layers)
+            for (const auto& [kind, json] : {std::pair<int, const QByteArray*>{'L', &o.ownJson}, {'T', &o.typeJson}})
+                if (o.psdId > 0 && !json->isEmpty()) {
+                    mine.u32(quint32(o.psdId));
+                    mine.u32(quint32(kind));
+                    mine.u32(quint32(json->size()));
+                    mine.raw(*json);
+                }
+        if (!mine.data.isEmpty()) {
+            w.raw("8BIM", 4);
+            w.u16(kOwnLayersId);
+            w.u16(0);
+            w.u32(quint32(mine.data.size()));
+            w.raw(mine.data);
+            if (mine.data.size() % 2)
+                w.u8(0);
+            w.patch32(resourcesAt, quint32(w.pos() - resourcesAt - 4));
         }
     }
 
@@ -3605,12 +3705,6 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             f.u8(L.fillOpacity);
             writeTaggedBlock(extra, "iOpa", f.data);
         }
-        if (!L.typeJson.isEmpty()) {
-            QByteArray payload = L.typeJson;
-            while (payload.size() % 4)
-                payload.append(' ');
-            writeTaggedBlock(extra, "pepT", payload);
-        }
         for (const PsdKeep::Block& b : L.blocks)
             writeTaggedBlock(extra, b.key.constData(), b.data);
         if (L.locks) {
@@ -3625,12 +3719,6 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             f.u16(0);
             f.u16(0);
             writeTaggedBlock(extra, "lclr", f.data);
-        }
-        if (!L.ownJson.isEmpty()) {
-            QByteArray payload = L.ownJson;
-            while (payload.size() % 4)
-                payload.append(' ');
-            writeTaggedBlock(extra, "pepL", payload);
         }
         w.u32(quint32(extra.data.size()));
         w.raw(extra.data);
@@ -3823,6 +3911,16 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         return false;
     }
     return true;
+}
+
+std::vector<PatternTile> readPatternTiles(const QByteArray& block, bool lengths)
+{
+    std::vector<PatternTile> v;
+    eachPattern(block, lengths, [&v](const PatternTile& t, const QByteArray&) {
+        if (!t.image.isNull())
+            v.push_back(t);
+    });
+    return v;
 }
 
 } // namespace Psd

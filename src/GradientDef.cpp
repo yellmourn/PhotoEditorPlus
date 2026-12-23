@@ -18,24 +18,9 @@ double bend(double f, double mid)
     return f < mid ? 0.5 * f / mid : 0.5 + 0.5 * (f - mid) / (1 - mid);
 }
 
-// Values at the stops joined by straight lines or, with smoothness, by a curve that never overshoots.
+// Values at the stops joined by straight lines or, with smoothness, by a curve.
 struct Track {
-    std::vector<double> x, y, mid, slope;
-
-    void finish()
-    {
-        const size_t n = x.size();
-        slope.assign(n, 0);
-        if (n < 3)
-            return;
-        std::vector<double> d(n - 1);
-        for (size_t i = 0; i + 1 < n; ++i)
-            d[i] = (y[i + 1] - y[i]) / std::max(1e-6, x[i + 1] - x[i]);
-        slope.front() = d.front();
-        slope.back() = d.back();
-        for (size_t i = 1; i + 1 < n; ++i)
-            slope[i] = d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]);
-    }
+    std::vector<double> x, y, mid;
 
     double at(double t, double smooth) const
     {
@@ -49,12 +34,10 @@ struct Track {
         const double w = std::max(1e-6, x[i + 1] - x[i]);
         const double f = bend(clamp01((t - x[i]) / w), mid[i]);
         const double line = y[i] + (y[i + 1] - y[i]) * f;
-        if (smooth <= 0 || x.size() < 3)
+        if (smooth <= 0)
             return line;
-        const double f2 = f * f, f3 = f2 * f;
-        const double curve = (2 * f3 - 3 * f2 + 1) * y[i] + (f3 - 2 * f2 + f) * w * slope[i] + (3 * f2 - 2 * f3) * y[i + 1] +
-                             (f3 - f2) * w * slope[i + 1];
-        return line + (std::clamp(curve, std::min(y[i], y[i + 1]), std::max(y[i], y[i + 1])) - line) * smooth;
+        const double curve = GradientDef::curve(y[i > 0 ? i - 1 : i], y[i], y[i + 1], y[std::min(i + 2, y.size() - 1)], f);
+        return clamp01(line + (curve - line) * smooth);
     }
 };
 
@@ -99,6 +82,12 @@ QColor fromLab(double L, double a, double b) // 0..1 each (a and b: 0.5 = none)
 }
 
 } // namespace
+
+double GradientDef::curve(double before, double a, double b, double after, double f)
+{
+    const double m1 = (b - before) / 2, m2 = (after - a) / 2, f2 = f * f, f3 = f2 * f;
+    return (2 * f3 - 3 * f2 + 1) * a + (f3 - 2 * f2 + f) * m1 + (3 * f2 - 2 * f3) * b + (f3 - f2) * m2;
+}
 
 void GradientDef::sort()
 {
@@ -167,8 +156,6 @@ QGradientStops GradientDef::stops(const QColor& fg, const QColor& bg) const
         t[3].y.push_back(clamp01(a.alpha));
         t[3].mid.push_back(a.mid);
     }
-    for (Track& k : t)
-        k.finish();
     // Two stops at one place are a hard edge: both sides are written out.
     std::vector<double> at{0, 1};
     std::vector<double> edges;
@@ -182,7 +169,7 @@ QGradientStops GradientDef::stops(const QColor& fg, const QColor& bg) const
                     continue;
                 }
                 at.push_back(k.x[i] + w * std::clamp(k.mid[i], 0.01, 0.99));
-                if (smoothness > 0 && k.x.size() > 2)
+                if (smoothness > 0)
                     for (int s = 1; s < 16; ++s)
                         at.push_back(k.x[i] + w * s / 16);
             }

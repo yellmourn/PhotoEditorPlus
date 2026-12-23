@@ -229,7 +229,7 @@ ColorPickerDialog::ColorPickerDialog(const QColor& initial, const QString& title
     m_newSwatch->setFixedSize(64, 34);
     m_oldSwatch->setFixedSize(64, 34);
     m_oldSwatch->setCursor(Qt::PointingHandCursor);
-    m_oldSwatch->setToolTip("Click to go back to the current colour");
+    m_oldSwatch->setToolTip("Click to go back to the current color");
     m_oldSwatch->installEventFilter(this);
 
     auto spin = [this](int min, int max, const QString& suffix = {}) {
@@ -264,7 +264,7 @@ ColorPickerDialog::ColorPickerDialog(const QColor& initial, const QString& title
     QSpinBox* boxes[6] = {m_h, m_s, m_b, m_r, m_g, m_bl};
     for (int i = 0; i < 6; ++i) {
         m_radios[i] = new QRadioButton(names[i], this);
-        m_radios[i]->setToolTip("Build the colour field around this value");
+        m_radios[i]->setToolTip("Build the color field around this value");
         values->addWidget(m_radios[i], i + (i >= 3 ? 1 : 0), 0);
         values->addWidget(boxes[i], i + (i >= 3 ? 1 : 0), 1);
         connect(m_radios[i], &QRadioButton::toggled, this, [this, i](bool on) {

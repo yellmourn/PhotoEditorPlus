@@ -468,7 +468,7 @@ void addRemoveFilters(std::vector<Def>& v)
                  P("sensitivity", "Sensitivity", 0, 100, 60, " %"), C("color", "Wires Are", {"Darker", "Lighter", "Both"}, 0),
                  B("smooth", "Only Start Where the Background Is Smooth (Sky)", true),
                  B("follow", "Follow Wires Across Busy Areas", true),
-                 C("fill", "Fill With", {"Automatic", "Smooth Colour (Sky)", "Copied Texture (Content-Aware)"}, 0),
+                 C("fill", "Fill With", {"Automatic", "Smooth Color (Sky)", "Copied Texture (Content-Aware)"}, 0),
                  C("show", "Result", {"Remove the Wires", "Show What Was Found"}, 0)};
     wr.run = [](QImage& img, const QJsonObject& p, const Context&) {
         if (img.width() < 3 || img.height() < 3)

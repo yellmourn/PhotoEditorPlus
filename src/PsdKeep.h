@@ -41,6 +41,7 @@ struct PsdKeep {
     std::shared_ptr<const SmartObjectData> smartAs;
     std::vector<Block> style;
     std::shared_ptr<const LayerStyle> styleAs;
+    QPoint styleAt; // where the layer was (patterns in effects are placed on the canvas)
     std::vector<Block> artboard;
     QRect artboardAs;
     QColor artboardColorAs;

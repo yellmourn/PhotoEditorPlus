@@ -1,6 +1,8 @@
 #pragma once
 
 #include "tools/Tool.h"
+
+#include <QElapsedTimer>
 #include "SmartGuides.h"
 
 #include <QPoint>
@@ -32,6 +34,8 @@ private:
     SmartGuides m_guides;
     QRectF m_startRect;          // what is being moved, for the smart guides
     QPointF m_start;
+    QElapsedTimer m_lastPress;   // double-clicks on picture frames
+    QPointF m_lastPressAt;
     QPoint m_applied;            // delta currently applied
     Layer* m_layer = nullptr;
     std::vector<Layer*> m_others; // other selected layers moving along

@@ -197,7 +197,7 @@ void CropTool::paintOverlay(QPainter& p)
     const QRectF r(m_view->imageToView(n.topLeft()), m_view->imageToView(n.bottomRight()));
     // Darken everything outside the crop box.
     QPainterPath outside;
-    outside.addRect(QRectF(p.viewport()));
+    outside.addRect(m_view->flatRect());
     QPainterPath inside;
     inside.addRect(r);
     p.fillPath(outside.subtracted(inside), QColor(0, 0, 0, 140));

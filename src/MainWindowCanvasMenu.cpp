@@ -105,9 +105,9 @@ void MainWindow::showCanvasMenu(CanvasView* view, const QPoint& global, const QP
     if (isBrushTool(tool)) {
         // The brush picker (size, hardness, tips) at the pointer.
         BrushParams& bp = PaintTool::paramsFor(&m_settings, tool);
-        auto* picker = new BrushPicker(&bp, this);
+        auto* picker = new BrushPicker(&bp, &m_settings, this);
         picker->hide();
-        connect(picker, &BrushPicker::changed, this, [this] { m_optionsBar->refresh(); });
+        connect(picker, &BrushPicker::changed, m_optionsBar, &OptionsBar::brushPicked);
         picker->openPanelAt(global);
         // The picker lives as long as its popup.
         QTimer* reaper = new QTimer(picker);

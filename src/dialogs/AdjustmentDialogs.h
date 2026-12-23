@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QPointer>
 
+#include <memory>
 #include <vector>
 
 class Document;
@@ -35,8 +36,10 @@ protected:
 
 private:
     void preview();
+    void put(const QImage& img);
 
     Document* m_doc;
+    std::shared_ptr<Layer> m_grey; // a layer mask or an alpha channel is adjusted instead of the layer
     Layer* m_layer;
     QImage m_base;
     QTimer* m_timer;

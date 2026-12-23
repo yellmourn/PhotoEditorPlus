@@ -93,7 +93,7 @@ ColorRangeDialog::ColorRangeDialog(Document* doc, const QColor& start, QWidget* 
     m_preview->setStyleSheet("background: #1b1b1b;");
     m_preview->installEventFilter(this);
     m_preview->setCursor(Qt::CrossCursor);
-    m_preview->setToolTip("Click to sample a colour");
+    m_preview->setToolTip("Click to sample a color");
     m_swatch = new QLabel(this);
     m_swatch->setFixedSize(40, 20);
 
@@ -105,9 +105,9 @@ ColorRangeDialog::ColorRangeDialog(Document* doc, const QColor& start, QWidget* 
     form->addRow("Select:", m_select);
     auto* swRow = new QHBoxLayout;
     swRow->addWidget(m_swatch);
-    swRow->addWidget(new QLabel("Click the preview to pick a colour", this));
+    swRow->addWidget(new QLabel("Click the preview to pick a color", this));
     swRow->addStretch();
-    form->addRow("Colour:", swRow);
+    form->addRow("Color:", swRow);
     form->addRow(m_fuzz);
     form->addRow("Preview:", viewSel);
     form->addRow(m_invert);

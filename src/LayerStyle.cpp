@@ -4,6 +4,7 @@
 #include "Patterns.h"
 #include "PsdDescriptor.h"
 #include "PsdNative.h"
+#include "VectorPath.h"
 
 #include <QJsonArray>
 #include <QPainter>
@@ -54,7 +55,10 @@ QJsonObject fillToJson(const FillData& f)
     o["angle"] = f.angle;
     o["scale"] = f.scale;
     o["reverse"] = f.reverse;
+    o["align"] = f.alignLayer;
     o["patternName"] = f.patternName;
+    if (f.type == FillData::Pattern && !f.phase.isNull())
+        o["phase"] = QJsonArray{f.phase.x(), f.phase.y()};
     if (!f.patternId.isEmpty())
         o["patternId"] = f.patternId;
     return o;
@@ -80,7 +84,9 @@ FillData fillFromJson(const QJsonObject& o, const FillData& def)
     f.angle = o.value("angle").toDouble(def.angle);
     f.scale = o.value("scale").toDouble(def.scale);
     f.reverse = o.value("reverse").toBool(def.reverse);
+    f.alignLayer = o.value("align").toBool(false); // (files from before this setting: across the canvas)
     f.patternName = o.value("patternName").toString();
+    f.phase = QPointF(o.value("phase").toArray().at(0).toDouble(), o.value("phase").toArray().at(1).toDouble());
     f.patternId = o.value("patternId").toString();
     if (f.pattern.isNull() && !f.patternName.isEmpty())
         for (const Pattern& p : Patterns::all())
@@ -155,36 +161,40 @@ struct Plane {
     }
 };
 
-void boxBlur(Plane& p, double size)
+// Soft edges: two running averages as wide as `size`, so an edge fades out over exactly `size` pixels on either
+// side (the profile Photoshop's effects have). `outside` = what lies beyond the plane.
+void boxBlur(Plane& p, double size, float outside = 0.f)
 {
-    const int r = int(std::round(size / 3.0));
-    if (r < 1 || p.w == 0)
+    const int n = int(std::lround(size));
+    if (n < 2 || p.w == 0)
         return;
-    std::vector<float> tmp(p.v.size());
     const int w = p.w, h = p.h;
-    for (int pass = 0; pass < 3; ++pass) {
-        for (int y = 0; y < h; ++y) {
-            const float* s = &p.v[size_t(y) * w];
-            float* o = &tmp[size_t(y) * w];
-            double acc = 0;
-            for (int x = -r; x <= r; ++x)
-                acc += (x >= 0 && x < w) ? s[x] : 0.f;
-            for (int x = 0; x < w; ++x) {
-                o[x] = float(acc / (2 * r + 1));
-                const int add = x + r + 1, sub = x - r;
-                acc += (add < w ? s[add] : 0.f) - (sub >= 0 ? s[sub] : 0.f);
+    std::vector<float> line;
+    std::vector<double> sum;
+    // Averages of n values, once from the left and once from the right, along one row or column.
+    auto run = [&](float* first, int count, size_t step) {
+        for (int pass = 0; pass < 2; ++pass) {
+            const int before = pass == 0 ? n / 2 : (n - 1) / 2;
+            sum.assign(size_t(count) + 1, 0.0);
+            for (int i = 0; i < count; ++i)
+                sum[size_t(i) + 1] = sum[size_t(i)] + first[size_t(i) * step];
+            for (int i = 0; i < count; ++i) {
+                const int a = i - before, b = a + n;
+                const int ca = std::max(0, a), cb = std::min(count, b);
+                first[size_t(i) * step] =
+                    float((sum[size_t(cb)] - sum[size_t(ca)] + double(outside) * (n - (cb - ca))) / n);
             }
         }
-        for (int x = 0; x < w; ++x) {
-            double acc = 0;
-            for (int y = -r; y <= r; ++y)
-                acc += (y >= 0 && y < h) ? tmp[size_t(y) * w + x] : 0.f;
-            for (int y = 0; y < h; ++y) {
-                p.v[size_t(y) * w + x] = float(acc / (2 * r + 1));
-                const int add = y + r + 1, sub = y - r;
-                acc += (add < h ? tmp[size_t(add) * w + x] : 0.f) - (sub >= 0 ? tmp[size_t(sub) * w + x] : 0.f);
-            }
-        }
+    };
+    for (int y = 0; y < h; ++y)
+        run(&p.v[size_t(y) * w], w, 1);
+    line.resize(size_t(h));
+    for (int x = 0; x < w; ++x) {
+        for (int y = 0; y < h; ++y)
+            line[size_t(y)] = p.v[size_t(y) * w + x];
+        run(line.data(), h, 1);
+        for (int y = 0; y < h; ++y)
+            p.v[size_t(y) * w + x] = line[size_t(y)];
     }
 }
 
@@ -289,8 +299,9 @@ QImage fillImage(const Plane& alpha, const FillData& f, double opacity, const QR
                 line[x] = 0;
                 continue;
             }
-            const QRgb c = f.colorAt(area.left() + x - shapeRect.left() + 0.5, area.top() + y - shapeRect.top() + 0.5,
-                                     shapeRect.size());
+            const QRgb c = f.colorAt(area.left() + x - shapeRect.left() - f.phase.x() + 0.5,
+                                     area.top() + y - shapeRect.top() - f.phase.y() + 0.5,
+                                     QRectF(-f.phase, QSizeF(shapeRect.size())));
             a *= qAlpha(c) / 255.f;
             const int ai = int(a * 255.f + 0.5f);
             line[x] = qRgba(qRed(c) * ai / 255, qGreen(c) * ai / 255, qBlue(c) * ai / 255, ai);
@@ -313,6 +324,7 @@ struct Key {
     bool maskOn = true;
     const void* style = nullptr;
     const void* fill = nullptr;
+    const void* vmask = nullptr;
     QSize doc;
     quint64 groupSig = 0;
     qint64 maskSoft = 0; // mask density and feather
@@ -320,7 +332,7 @@ struct Key {
     {
         return image == o.image && mask == o.mask && offset == o.offset && maskOffset == o.maskOffset &&
                maskOn == o.maskOn && style == o.style && fill == o.fill && doc == o.doc && groupSig == o.groupSig &&
-               maskSoft == o.maskSoft;
+               maskSoft == o.maskSoft && vmask == o.vmask;
     }
 };
 
@@ -350,6 +362,7 @@ quint64 groupSignature(const Layer& g)
         mix(reinterpret_cast<quintptr>(c->style.get()));
         mix(reinterpret_cast<quintptr>(c->adjustment.get()));
         mix(reinterpret_cast<quintptr>(c->fill.get()));
+        mix(reinterpret_cast<quintptr>(c->vmask.get()));
         if (c->isGroup)
             mix(groupSignature(*c));
     }
@@ -647,7 +660,8 @@ void shapeCoverage(Plane& P, int contourIndex, int noise, int range = 100)
             double t = v;
             if (range != 100)
                 t = std::clamp(t * 100.0 / std::max(1, range), 0.0, 1.0);
-            v = float(contour(contourIndex, t));
+            // (Curves that don't start at nothing still fade out where the effect ends.)
+            v = std::min(float(contour(contourIndex, t)), 8.4f * v);
         }
     if (noise > 0) {
         quint32 seed = 0x9e3779b9u;
@@ -678,8 +692,34 @@ int extent(const LayerStyle& s)
     if (s.stroke.on && s.stroke.position != 1)
         e = std::max(e, s.stroke.size + 2);
     if (s.bevel.on && (s.bevel.style == 0 || s.bevel.style == 2 || s.bevel.style == 3))
-        e = std::max(e, s.bevel.size + 2);
+        e = std::max(e, s.bevel.size + 3);
     return e;
+}
+
+// How far from a place its look can depend on the shape (for shapes that go on beyond the canvas).
+static int reach(const LayerStyle& s)
+{
+    int r = 0;
+    for (const ShadowFx* f : {&s.dropShadow, &s.innerShadow})
+        if (f->on)
+            r = std::max(r, f->size + f->distance);
+    for (const auto* more : {&s.moreDropShadows, &s.moreInnerShadows})
+        for (const ShadowFx& f : *more)
+            if (f.on)
+                r = std::max(r, f.size + f.distance);
+    for (const GlowFx* g : {&s.outerGlow, &s.innerGlow})
+        if (g->on)
+            r = std::max(r, g->size);
+    if (s.bevel.on)
+        r = std::max(r, s.bevel.size + s.bevel.soften);
+    if (s.satin.on)
+        r = std::max(r, s.satin.size + s.satin.distance);
+    if (s.stroke.on)
+        r = std::max(r, s.stroke.size);
+    for (const StrokeFx& f : s.moreStrokes)
+        if (f.on)
+            r = std::max(r, f.size);
+    return r;
 }
 
 void prepare(const Layer& layer, const QSize& docSize)
@@ -701,6 +741,7 @@ void prepare(const Layer& layer, const QSize& docSize)
         layer.mask.prepareSoft();
     key.style = layer.style.get();
     key.fill = layer.fill.get();
+    key.vmask = layer.vmask.get();
     key.doc = docSize;
     if (layer.isGroup)
         key.groupSig = groupSignature(layer);
@@ -720,39 +761,46 @@ void prepare(const Layer& layer, const QSize& docSize)
         content = Compositor::render(layer, docSize);
         contentOffset = QPoint();
     } else if (layer.fill) {
-        content = QImage(docSize, QImage::Format_ARGB32_Premultiplied);
-        content.fill(Qt::white);
+        content = QImage(1, 1, QImage::Format_ARGB32_Premultiplied); // (stands for "everywhere", see below)
     } else {
         content = layer.image;
         contentOffset = layer.offset;
     }
     auto out = std::make_shared<Rendered>();
     const QRect docRect(QPoint(0, 0), docSize);
-    const QRect contentRect = QRect(contentOffset, content.size()).intersected(docRect);
+    // (room for the blurs of inner effects as well, which look at what is around the shape)
+    const int pad = std::max(extent(st), reach(st)) + 2;
+    // (Parts beyond the canvas count as well: the edge of the canvas is not an edge of the shape.)
+    const int beyond = pad;
+    const QRect nearby = docRect.adjusted(-beyond, -beyond, beyond, beyond);
+    const QRect contentRect = layer.fill && !layer.isGroup ? nearby : QRect(contentOffset, content.size()).intersected(nearby);
     if (content.isNull() || contentRect.isEmpty()) {
         std::lock_guard<std::mutex> lock(s_mutex);
         s_cache[layer.id()] = Entry{key, out, ++s_tick};
         return;
     }
-    const int pad = extent(st) + 2;
-    const QRect area = contentRect.adjusted(-pad, -pad, pad, pad).intersected(docRect);
+    const QRect area = contentRect.adjusted(-pad, -pad, pad, pad).intersected(nearby);
     Plane A(area.width(), area.height());
     const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+    const VectorMask* vmask = layer.vmask && layer.vmask->enabled ? layer.vmask.get() : nullptr;
     QRect shape;
+    const bool everywhere = layer.fill && !layer.isGroup; // fill layers have no edges of their own
     for (int y = 0; y < A.h; ++y) {
         const int dy = area.top() + y;
         const int sy = dy - contentOffset.y();
-        if (sy < 0 || sy >= content.height())
+        if (!everywhere && (sy < 0 || sy >= content.height()))
             continue;
-        const QRgb* line = reinterpret_cast<const QRgb*>(content.constScanLine(sy));
+        const QRgb* line = everywhere ? nullptr : reinterpret_cast<const QRgb*>(content.constScanLine(sy));
         for (int x = 0; x < A.w; ++x) {
             const int dx = area.left() + x;
             const int sx = dx - contentOffset.x();
-            if (sx < 0 || sx >= content.width())
+            if (!everywhere && (sx < 0 || sx >= content.width()))
                 continue;
-            float a = qAlpha(line[sx]) / 255.f;
+            float a = everywhere ? 1.f : qAlpha(line[sx]) / 255.f;
             if (useMask)
                 a *= layer.mask.shownAt(dx, dy);
+            if (vmask)
+                a *= vmask->at(dx, dy);
             A.at(x, y) = a;
             if (a > 0.f)
                 shape |= QRect(dx, dy, 1, 1);
@@ -760,10 +808,28 @@ void prepare(const Layer& layer, const QSize& docSize)
     }
     if (shape.isEmpty())
         shape = contentRect;
+    if (everywhere)
+        shape = shape.intersected(docRect); // gradients stretch across what the canvas shows
 
     Plane dOut, dIn;
     auto needOut = [&] { if (dOut.w == 0) dOut = distanceTo(A, true); };
     auto needIn = [&] { if (dIn.w == 0) dIn = distanceTo(A, false); };
+
+    // The shape (or everything around it) grown by the solid part of the size, then faded over the rest.
+    auto soft = [&](double size, double percent, bool around) {
+        percent = std::clamp(percent, 0.0, 100.0) / 100.0;
+        const double solid = std::floor(size * percent + 0.5);
+        Plane S(A.w, A.h);
+        if (solid > 0)
+            around ? needIn() : needOut();
+        for (size_t i = 0; i < S.v.size(); ++i) {
+            S.v[i] = around ? 1.f - A.v[i] : A.v[i];
+            if (solid > 0)
+                S.v[i] = std::max(S.v[i], std::clamp(float(solid + 1.0) - (around ? dIn : dOut).v[i], 0.f, 1.f));
+        }
+        boxBlur(S, size - solid, around ? 1.f : 0.f);
+        return S;
+    };
 
     auto add = [&](QImage img, BlendMode blend, bool behind) {
         EffectImage e;
@@ -779,12 +845,7 @@ void prepare(const Layer& layer, const QSize& docSize)
         if (!s.on)
             return;
         const QPointF off = shadowOffset(s.globalLight ? st.globalAngle : s.angle, s.distance);
-        Plane S = shifted(A, off.x(), off.y(), 0.f);
-        const double spread = std::clamp(s.spread, 0, 99) / 100.0;
-        boxBlur(S, s.size * (1.0 - spread));
-        if (spread > 0)
-            for (float& v : S.v)
-                v = std::min(1.f, v / float(1.0 - spread));
+        Plane S = shifted(soft(s.size, s.spread, false), off.x(), off.y(), 0.f);
         shapeCoverage(S, s.contour, s.noise);
         if (s.knockout)
             for (size_t i = 0; i < S.v.size(); ++i)
@@ -797,17 +858,8 @@ void prepare(const Layer& layer, const QSize& docSize)
     dropShadow(st.dropShadow);
     if (st.outerGlow.on) {
         const GlowFx& g = st.outerGlow;
-        needOut();
-        Plane G(A.w, A.h);
-        const double spread = std::clamp(g.spread, 0, 100) / 100.0;
-        const double solid = g.size * spread, fade = std::max(0.5, g.size * (1.0 - spread));
-        for (size_t i = 0; i < G.v.size(); ++i) {
-            const double d = dOut.v[i];
-            double t = d <= solid ? 1.0 : std::clamp(1.0 - (d - solid) / fade, 0.0, 1.0);
-            t = t * t * (3 - 2 * t);
-            G.v[i] = float(std::max(t, double(A.v[i])));
-        }
-        shapeCoverage(G, g.contour, g.noise, g.range * 2);
+        Plane G = soft(g.size, g.spread, false);
+        shapeCoverage(G, g.contour, g.noise, g.range); // (the usual 50% makes the edge itself solid)
         add(colorImage(G, g.color, g.opacity / 100.0), g.blend, true);
     }
 
@@ -832,7 +884,7 @@ void prepare(const Layer& layer, const QSize& docSize)
         const SatinFx& s = st.satin;
         Plane B = A;
         boxBlur(B, s.size);
-        const QPointF off = shadowOffset(s.angle, s.distance);
+        const QPointF off = shadowOffset(s.angle, std::max(1, s.distance));
         const Plane s1 = shifted(B, off.x(), off.y(), 0.f), s2 = shifted(B, -off.x(), -off.y(), 0.f);
         Plane S(A.w, A.h);
         for (size_t i = 0; i < S.v.size(); ++i) {
@@ -845,37 +897,20 @@ void prepare(const Layer& layer, const QSize& docSize)
     }
     if (st.innerGlow.on) {
         const GlowFx& g = st.innerGlow;
-        needIn();
-        Plane G(A.w, A.h);
-        const double choke = std::clamp(g.spread, 0, 100) / 100.0;
-        const double solid = g.size * choke, fade = std::max(0.5, g.size * (1.0 - choke));
-        for (size_t i = 0; i < G.v.size(); ++i) {
-            const double d = dIn.v[i];
-            double t = d <= solid ? 1.0 : std::clamp(1.0 - (d - solid) / fade, 0.0, 1.0);
-            t = t * t * (3 - 2 * t);
-            if (g.fromCenter)
-                t = 1.0 - t;
-            G.v[i] = float(t) * A.v[i];
-        }
-        shapeCoverage(G, g.contour, g.noise, g.range * 2);
+        Plane G = soft(g.size, g.spread, true);
+        if (g.fromCenter)
+            for (float& v : G.v)
+                v = 1.f - std::min(1.f, v * 100.f / std::max(1, g.range));
+        shapeCoverage(G, g.contour, g.noise, g.fromCenter ? 100 : g.range);
+        for (size_t i = 0; i < G.v.size(); ++i)
+            G.v[i] *= A.v[i];
         add(colorImage(G, g.color, g.opacity / 100.0), g.blend, false);
     }
     auto innerShadow = [&](const ShadowFx& s) {
         if (!s.on)
             return;
         const QPointF off = shadowOffset(s.globalLight ? st.globalAngle : s.angle, s.distance);
-        Plane inv(A.w, A.h);
-        for (size_t i = 0; i < inv.v.size(); ++i)
-            inv.v[i] = 1.f - A.v[i];
-        Plane S = shifted(inv, off.x(), off.y(), 1.f);
-        const double choke = std::clamp(s.spread, 0, 99) / 100.0;
-        boxBlur(S, s.size * (1.0 - choke));
-        for (size_t i = 0; i < S.v.size(); ++i) {
-            float v = S.v[i];
-            if (choke > 0)
-                v = std::min(1.f, v / float(1.0 - choke));
-            S.v[i] = v;
-        }
+        Plane S = shifted(soft(s.size, s.spread, true), off.x(), off.y(), 1.f);
         shapeCoverage(S, s.contour, s.noise);
         for (size_t i = 0; i < S.v.size(); ++i)
             S.v[i] *= A.v[i];
@@ -892,19 +927,28 @@ void prepare(const Layer& layer, const QSize& docSize)
         Plane S(A.w, A.h);
         const double outW = s.position == 0 ? s.size : s.position == 2 ? s.size / 2.0 : 0.0;
         const double inW = s.position == 1 ? s.size : s.position == 2 ? s.size / 2.0 : 0.0;
+        // An outside stroke goes behind the layer, so half-covered pixels at the edge mix the two colors smoothly.
+        const bool behind = inW <= 0;
+        const float filled = layer.fillOpacity / 255.f;
         for (size_t i = 0; i < S.v.size(); ++i) {
             const float a = A.v[i];
             float v = 0.f;
-            if (outW > 0)
-                v = std::max(v, std::clamp(float(outW + 0.5 - dOut.v[i]), 0.f, 1.f) * (1.f - a) + (a > 0.f && a < 1.f ? a : 0.f));
+            if (outW > 0) {
+                v = std::clamp(float(outW + 1.0 - dOut.v[i]), 0.f, 1.f) * (1.f - a) + (a > 0.f && a < 1.f ? a : 0.f);
+                if (behind) // full where the layer covers the rest of the pixel, only the free part where its fill is hidden
+                    v *= (1.f - a) / std::max(1e-4f, 1.f - a * filled);
+            }
             if (inW > 0)
-                v = std::max(v, std::clamp(float(inW + 0.5 - dIn.v[i]), 0.f, 1.f) * a);
+                v = std::max(v, std::clamp(float(inW + 1.0 - dIn.v[i]), 0.f, 1.f) * a);
             S.v[i] = std::min(1.f, v);
         }
         if (s.fill.type == FillData::Solid)
-            add(colorImage(S, s.fill.color, s.opacity / 100.0), s.blend, false);
-        else
-            add(fillImage(S, s.fill, s.opacity / 100.0, area, shape), s.blend, false);
+            add(colorImage(S, s.fill.color, s.opacity / 100.0), s.blend, behind);
+        else {
+            // Gradients run across the frame including its width; patterns start where the shape does.
+            const int out = s.fill.type == FillData::Gradient ? int(std::ceil(outW)) : 0;
+            add(fillImage(S, s.fill, s.opacity / 100.0, area, shape.adjusted(-out, -out, out, out)), s.blend, behind);
+        }
     };
     for (auto it = st.moreStrokes.rbegin(); it != st.moreStrokes.rend(); ++it)
         stroke(*it);
@@ -913,25 +957,38 @@ void prepare(const Layer& layer, const QSize& docSize)
         const BevelFx& b = st.bevel;
         needOut();
         needIn();
-        const double size = std::max(1, b.size);
-        Plane H(A.w, A.h);
-        for (size_t i = 0; i < H.v.size(); ++i) {
-            const double in = std::clamp(dIn.v[i] / size, 0.0, 1.0);
-            const double outv = std::clamp(dOut.v[i] / size, 0.0, 1.0);
-            double h;
-            switch (b.style) {
-            case 0: h = A.v[i] >= 0.5f ? 1.0 : 1.0 - outv; break;       // outer bevel
-            case 2: h = A.v[i] >= 0.5f ? 0.5 + in / 2 : 0.5 - outv / 2; break; // emboss
-            case 3: h = A.v[i] >= 0.5f ? in : outv; break;              // pillow emboss
-            default: h = in;                                             // inner / stroke emboss
+        const int size = std::max(1, b.size);
+        // The surface as a height in pixels. It always rises by half the size: over the size on one side of the
+        // edge (outer and inner bevel) or over half of it on both sides (emboss).
+        const bool both = b.style == 2 || b.style == 3;
+        const double inside = both ? size / 2.0 : size, outside = inside;
+        const double rise = size / 2.0;
+        Plane H;
+        if (b.technique == 0) {
+            H = A;
+            boxBlur(H, inside, everywhere ? 1.f : 0.f);
+            for (float& v : H.v)
+                v = float(v * inside);
+        } else {
+            H = Plane(A.w, A.h);
+            const double top = both || b.style != 0 ? inside + 0.5 : 0.5;
+            const double low = both || b.style == 0 ? outside + 1.5 : 0.5;
+            const double slope = rise / (both ? size + 2.0 : size + 1.0);
+            for (size_t i = 0; i < H.v.size(); ++i) {
+                const bool in = A.v[i] >= 0.5f;
+                double d = in ? dIn.v[i] - 0.5 : 0.5 - dOut.v[i];
+                // (The side that isn't shown goes on rising or falling, so its light doesn't bend at the edge.)
+                d = std::clamp(d, b.style == 0 || both ? -low : -4.0 * size - 8, b.style == 0 ? 4.0 * size + 8 : top);
+                H.v[i] = float(d * slope + (b.technique == 2 ? (in ? 0.5 : -0.5) * slope : 0.0));
             }
-            if (b.technique == 0)
-                h = std::sin(h * kPi / 2); // rounder profile for "smooth"
-            if (b.contourOn) {
-                const double range = std::max(1, b.contourRange) / 50.0;
-                h = contour(b.contour, std::clamp(h * range, 0.0, 1.0));
+        }
+        if (b.contourOn) {
+            const double range = std::max(1, b.contourRange) / 50.0;
+            const double base = b.style == 0 || (both && b.technique == 0) ? 0.0 : rise;
+            for (float& v : H.v) {
+                double t = b.technique == 0 ? (v - base) / rise : both ? v / rise + 0.5 : b.style == 0 ? v / rise + 1.0 : v / rise;
+                v = float(rise * contour(b.contour, std::clamp(t * range, 0.0, 1.0)));
             }
-            H.v[i] = float(h);
         }
         if (b.textureOn && !b.texture.isNull()) {
             // The pattern pressed into the surface (light = raised, unless inverted).
@@ -950,36 +1007,43 @@ void prepare(const Layer& layer, const QSize& docSize)
                     double g = qGray(tex.pixel(tx, ty)) / 255.0;
                     if (b.textureInvert)
                         g = 1.0 - g;
-                    H.at(x, y) += float((g - 0.5) * depth);
+                    H.at(x, y) += float((g - 0.5) * depth * size);
                 }
         }
-        if (b.technique != 1)
-            boxBlur(H, std::max(2.0, size / 3.0) + b.soften);
-        else if (b.soften > 0)
-            boxBlur(H, b.soften);
         const double ang = (b.globalLight ? st.globalAngle : b.angle) * kPi / 180.0;
         const double alt = (b.globalLight ? st.globalAltitude : b.altitude) * kPi / 180.0;
-        const double lx = std::cos(alt) * std::cos(ang), ly = -std::cos(alt) * std::sin(ang), lz = std::sin(alt);
-        const double k = b.depth / 100.0 * size * (b.up ? 1.0 : -1.0);
+        const double lx = std::cos(alt) * std::cos(ang), ly = -std::cos(alt) * std::sin(ang), lz = std::max(0.02, std::sin(alt));
+        const double k = b.depth / 100.0 * (b.up ? 1.0 : -1.0);
+        // How much light each place gets: 0 none, 0.5 as much as a flat surface, 1 all of it.
+        Plane light(A.w, A.h, 0.5f);
+        for (int y = 0; y < A.h; ++y)
+            for (int x = 0; x < A.w; ++x) {
+                double gx = (H.at(std::min(x + 1, A.w - 1), y) - H.at(std::max(x - 1, 0), y)) / 2.0 * k;
+                double gy = (H.at(x, std::min(y + 1, A.h - 1)) - H.at(x, std::max(y - 1, 0))) / 2.0 * k;
+                if (gx == 0 && gy == 0)
+                    continue;
+                if (b.style == 3 && A.at(x, y) < 0.5f) { // pillow emboss: the outside goes down again
+                    gx = -gx;
+                    gy = -gy;
+                }
+                const double v = std::clamp((-gx * lx - gy * ly + lz) / std::sqrt(gx * gx + gy * gy + 1.0), 0.0, 1.0);
+                light.at(x, y) = float(v > lz ? 0.5 + 0.5 * (v - lz) / std::max(0.02, 1.0 - lz) : 0.5 * v / lz);
+            }
+        boxBlur(light, b.soften, 0.5f);
         Plane hi(A.w, A.h), sh(A.w, A.h);
         for (int y = 0; y < A.h; ++y)
             for (int x = 0; x < A.w; ++x) {
-                const double gx = (H.get(std::min(x + 1, A.w - 1), y) - H.get(std::max(x - 1, 0), y)) / 2.0 * k;
-                const double gy = (H.get(x, std::min(y + 1, A.h - 1)) - H.get(x, std::max(y - 1, 0))) / 2.0 * k;
-                const double nl = std::sqrt(gx * gx + gy * gy + 1.0);
-                const double shade = (-gx * lx - gy * ly + lz) / nl - lz;
-                double region;
-                switch (b.style) {
-                case 0: region = 1.0 - A.at(x, y); break;
-                case 1: case 4: region = A.at(x, y); break;
-                default: region = 1.0;
-                }
+                double region = 1.0;
+                if (b.style == 0)
+                    region = 1.0 - A.at(x, y);
+                else if (!both)
+                    region = A.at(x, y);
+                if ((b.style == 0 || both) && A.at(x, y) < 0.5f)
+                    region *= std::clamp(outside + b.soften + 2.0 - dOut.at(x, y), 0.0, 1.0);
                 if (region <= 0)
                     continue;
-                if (shade > 0)
-                    hi.at(x, y) = float(contour(b.glossContour, std::min(1.0, shade / std::max(0.05, 1.0 - lz))) * region);
-                else
-                    sh.at(x, y) = float(contour(b.glossContour, std::min(1.0, -shade / std::max(0.05, lz))) * region);
+                const double c = contour(b.glossContour, light.at(x, y)) * 2.0 - 1.0;
+                (c > 0 ? hi : sh).at(x, y) = float(std::min(1.0, std::fabs(c)) * region);
             }
         add(colorImage(sh, b.shadowColor, b.shadowOpacity / 100.0), b.shadowBlend, b.style == 0);
         add(colorImage(hi, b.highlightColor, b.highlightOpacity / 100.0), b.highlightBlend, b.style == 0);
@@ -1059,11 +1123,12 @@ int num(const QVariantMap& m, const char* k, int def) { return m.contains(k) ? i
 
 void readShadow(const QVariantMap& m, ShadowFx& s)
 {
-    s.on = m.value("enab").toBool();
+    // (short recorded steps leave out what is as usual: switched on, light from the shared angle)
+    s.on = m.value("enab", true).toBool();
     s.blend = psdBlend(m.value("Md  "), s.blend);
     s.color = psdColor(m.value("Clr "), s.color);
     s.opacity = num(m, "Opct", s.opacity);
-    s.globalLight = m.value("uglg").toBool();
+    s.globalLight = m.value("uglg", !m.contains("lagl")).toBool();
     s.angle = m.value("lagl", s.angle).toDouble();
     s.distance = num(m, "Dstn", s.distance);
     s.spread = num(m, "Ckmt", s.spread);
@@ -1077,7 +1142,7 @@ void readShadow(const QVariantMap& m, ShadowFx& s)
 
 void readGlow(const QVariantMap& m, GlowFx& g)
 {
-    g.on = m.value("enab").toBool();
+    g.on = m.value("enab", true).toBool();
     g.blend = psdBlend(m.value("Md  "), g.blend);
     g.color = psdColor(m.value("Clr "), g.color);
     g.opacity = num(m, "Opct", g.opacity);
@@ -1092,6 +1157,8 @@ void readGlow(const QVariantMap& m, GlowFx& g)
 
 void readPattern(const QVariantMap& m, FillData& f)
 {
+    const QVariantMap at = m.value("phase").toMap();
+    f.phase = QPointF(at.value("Hrzn").toDouble(), at.value("Vrtc").toDouble());
     f.type = FillData::Pattern;
     f.scale = m.value("Scl ", 100).toDouble();
     f.patternName = m.value("Ptrn").toMap().value("Nm  ").toString();
@@ -1144,10 +1211,19 @@ void readGradient(const QVariantMap& m, FillData& f)
     const QString type = m.value("Type").toString();
     f.gradientStyle = type == "Rdl " ? 1 : type == "Angl" ? 2 : type == "Rflc" ? 3 : type == "Dmnd" ? 4 : 0;
     f.reverse = m.value("Rvrs").toBool();
+    f.alignLayer = m.value("Algn", true).toBool();
     f.scale = m.value("Scl ", 100).toDouble();
 }
 
 } // namespace
+
+BlendMode blendFromDescriptor(const QString& id, bool* known)
+{
+    const BlendMode a = psdBlend(id, BlendMode::Normal), b = psdBlend(id, BlendMode::Multiply);
+    if (known)
+        *known = a == b;
+    return a;
+}
 
 bool gradientFromPsd(const QVariantMap& m, FillData& f)
 {
@@ -1160,7 +1236,11 @@ bool gradientFromPsd(const QVariantMap& m, FillData& f)
 bool fromPsd(const QByteArray& data, LayerStyle& s)
 {
     PsdDescReader r{data, 8}; // version (4) + descriptor version (4)
-    const QVariantMap m = r.descriptor();
+    return fromDescriptor(r.descriptor(), s);
+}
+
+bool fromDescriptor(const QVariantMap& m, LayerStyle& s)
+{
     if (m.isEmpty())
         return false;
     s = LayerStyle();
@@ -1177,7 +1257,7 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
     if (m.contains("ebbl")) {
         const QVariantMap b = m.value("ebbl").toMap();
         BevelFx& e = s.bevel;
-        e.on = b.value("enab").toBool();
+        e.on = b.value("enab", true).toBool();
         e.highlightBlend = psdBlend(b.value("hglM"), e.highlightBlend);
         e.highlightColor = psdColor(b.value("hglC"), e.highlightColor);
         e.highlightOpacity = num(b, "hglO", e.highlightOpacity);
@@ -1188,7 +1268,7 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
         e.technique = tech == "PrBL" ? 1 : tech == "Slmt" ? 2 : 0;
         const QString style = b.value("bvlS").toString();
         e.style = style == "OtrB" ? 0 : style == "Embs" ? 2 : style == "PlEb" ? 3 : style == "strokeEmboss" ? 4 : 1;
-        e.globalLight = b.value("uglg").toBool();
+        e.globalLight = b.value("uglg", !b.contains("lagl")).toBool();
         e.angle = b.value("lagl", e.angle).toDouble();
         e.altitude = b.value("Lald", e.altitude).toDouble();
         e.depth = num(b, "srgR", e.depth);
@@ -1216,7 +1296,7 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
     }
     if (m.contains("ChFX")) {
         const QVariantMap c = m.value("ChFX").toMap();
-        s.satin.on = c.value("enab").toBool();
+        s.satin.on = c.value("enab", true).toBool();
         s.satin.blend = psdBlend(c.value("Md  "), s.satin.blend);
         s.satin.color = psdColor(c.value("Clr "), s.satin.color);
         s.satin.invert = c.value("Invr").toBool();
@@ -1228,19 +1308,19 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
         s.satin.contour = psdContour(c.value("MpgS"));
     }
     auto readSolid = [](const QVariantMap& c, OverlayFx& f) {
-        f.on = c.value("enab").toBool();
+        f.on = c.value("enab", true).toBool();
         f.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
         f.opacity = num(c, "Opct", 100);
         f.fill.color = psdColor(c.value("Clr "), Qt::red);
     };
     auto readGrad = [](const QVariantMap& c, OverlayFx& f) {
-        f.on = c.value("enab").toBool();
+        f.on = c.value("enab", true).toBool();
         f.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
         f.opacity = num(c, "Opct", 100);
         readGradient(c, f.fill);
     };
     auto readFrame = [](const QVariantMap& c, StrokeFx& f) {
-        f.on = c.value("enab").toBool();
+        f.on = c.value("enab", true).toBool();
         const QString pos = c.value("Styl").toString();
         f.position = pos == "InsF" ? 1 : pos == "CtrF" ? 2 : 0;
         f.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
@@ -1258,7 +1338,7 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
         readGrad(m.value("GrFl").toMap(), s.gradientOverlay);
     if (m.contains("patternFill")) {
         const QVariantMap c = m.value("patternFill").toMap();
-        s.patternOverlay.on = c.value("enab").toBool();
+        s.patternOverlay.on = c.value("enab", true).toBool();
         s.patternOverlay.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
         s.patternOverlay.opacity = num(c, "Opct", 100);
         readPattern(c, s.patternOverlay.fill);
@@ -1287,6 +1367,58 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
     return true;
 }
 
+QPoint shapeOrigin(const Layer& layer)
+{
+    int left = INT_MAX, top = INT_MAX;
+    if (layer.isGroup) {
+        for (const auto& c : layer.children)
+            if (c->visible) {
+                const QPoint p = shapeOrigin(*c);
+                left = std::min(left, p.x());
+                top = std::min(top, p.y());
+            }
+    } else if (!layer.fill) {
+        for (int y = 0; y < layer.image.height(); ++y) {
+            const QRgb* line = reinterpret_cast<const QRgb*>(layer.image.constScanLine(y));
+            for (int x = 0; x < layer.image.width(); ++x) {
+                const int dx = x + layer.offset.x();
+                if (dx >= left && top != INT_MAX)
+                    break; // nothing more to learn from this row
+                if (qAlpha(line[x])) {
+                    left = std::min(left, dx);
+                    top = std::min(top, y + layer.offset.y());
+                    break;
+                }
+            }
+        }
+    }
+    if (left == INT_MAX || top == INT_MAX)
+        return {};
+    if (layer.mask.enabled && !layer.mask.isNull() && layer.mask.defaultColor == 0) {
+        left = std::max(left, layer.mask.offset.x());
+        top = std::max(top, layer.mask.offset.y());
+    }
+    return QPoint(left, top);
+}
+
+LayerStyle withPatternsAt(const LayerStyle& s, const QPointF& move)
+{
+    LayerStyle o = s;
+    o.patternOverlay.fill.phase += move;
+    o.stroke.fill.phase += move;
+    for (StrokeFx& f : o.moreStrokes)
+        f.fill.phase += move;
+    return o;
+}
+
+void movePatterns(Layer& layer, bool toCanvas)
+{
+    if (!layer.style)
+        return;
+    const QPointF at = shapeOrigin(layer);
+    layer.style = std::make_shared<LayerStyle>(withPatternsAt(*layer.style, toCanvas ? at : -at));
+}
+
 QByteArray toPsd(const LayerStyle& s, bool all)
 {
     auto start = [](const char* cls, bool on, BlendMode blend) {
@@ -1296,10 +1428,18 @@ QByteArray toPsd(const LayerStyle& s, bool all)
     auto rgb = [](PsdObj& o, const char* key, const QColor& c) { o.rgb(key, c.red(), c.green(), c.blue()); };
     auto curve = [](int index) {
         std::vector<PsdObj> pts;
-        const int n = index == 0 ? 1 : index == 1 || index == 2 ? 2 : 16;
-        for (int i = 0; i <= n; ++i)
-            pts.push_back(PsdObj("CrPt").doub("Hrzn", std::round(255.0 * i / n)).doub("Vrtc", std::round(255.0 * contour(index, double(i) / n)))
-                              .boolean("Cnty", n == 16));
+        auto point = [&](double x, double y, bool smooth) {
+            pts.push_back(PsdObj("CrPt").doub("Hrzn", std::round(x)).doub("Vrtc", std::round(y)).boolean("Cnty", smooth));
+        };
+        if (index == 11) { // three straight teeth
+            for (const auto& [x, y] : {std::pair{0, 0}, {84, 252}, {85, 0}, {169, 252}, {170, 0}, {254, 252}, {255, 0}})
+                point(x, y, false);
+        } else {
+            // (Photoshop refuses curves of more than 16 points.)
+            const int n = index == 0 ? 1 : index == 1 || index == 2 ? 2 : index == 8 ? 14 : 12;
+            for (int i = 0; i <= n; ++i)
+                point(255.0 * i / n, 255.0 * contour(index, double(i) / n), n > 2 && !(index == 8 && i == n / 2));
+        }
         return PsdObj("ShpC").text("Nm  ", contourNames().value(index, "Linear")).list("Crv ", pts);
     };
     auto patternRef = [](const QImage& tile, const QString& name) {
@@ -1370,7 +1510,8 @@ QByteArray toPsd(const LayerStyle& s, bool all)
         if (c.fill.type == FillData::Gradient)
             gradientItems(o, c.fill);
         else if (pattern)
-            o.obj("Ptrn", patternRef(c.fill.pattern, c.fill.patternName)).unit("Scl ", "#Prc", c.fill.scale).boolean("Lnkd", true);
+            o.obj("Ptrn", patternRef(c.fill.pattern, c.fill.patternName)).unit("Scl ", "#Prc", c.fill.scale).boolean("Lnkd", true)
+                .obj("phase", PsdObj("Pnt ").doub("Hrzn", c.fill.phase.x()).doub("Vrtc", c.fill.phase.y()));
         return o;
     };
     PsdObj w;
@@ -1445,7 +1586,7 @@ QByteArray toPsd(const LayerStyle& s, bool all)
                                  .obj("Ptrn", patternRef(c.fill.pattern, c.fill.patternName))
                                  .unit("Scl ", "#Prc", c.fill.scale)
                                  .boolean("Algn", true)
-                                 .obj("phase", PsdObj("Pnt ").doub("Hrzn", 0).doub("Vrtc", 0)));
+                                 .obj("phase", PsdObj("Pnt ").doub("Hrzn", c.fill.phase.x()).doub("Vrtc", c.fill.phase.y())));
     }
     put("FrFX", "frameFXMulti", frame, s.stroke, s.moreStrokes);
     PsdDescWriter head;

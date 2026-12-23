@@ -70,7 +70,7 @@ private:
     std::vector<ToolSlotButton*> m_slots;
     std::vector<int> m_chosen; // chosen index per group
     int m_currentGroup = 0;
-    ToolId m_current = ToolId::Hand;
+    ToolId m_current = ToolId::Move;
     ColorSwatches* m_swatches = nullptr;
     std::vector<QShortcut*> m_shortcuts;
     QToolButton* m_quickMask = nullptr;
@@ -84,6 +84,6 @@ private:
     bool m_twoColumns = false;
 
 public:
-    void setTwoColumns(bool two);
+    void setTwoColumns(bool two, bool remember = true);
     bool twoColumns() const { return m_twoColumns; }
 };

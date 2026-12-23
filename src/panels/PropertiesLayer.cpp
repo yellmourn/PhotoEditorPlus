@@ -483,7 +483,7 @@ void PropertiesPanel::buildArtboard(Layer* l)
     auto* color = new QToolButton(m_body);
     color->setFixedSize(56, 22);
     color->setIconSize(QSize(46, 14));
-    color->setToolTip("Background colour of the artboard");
+    color->setToolTip("Background color of the artboard");
     form->addRow("Background", color);
     const quint64 id = l->id();
     auto load = [color](const Layer* layer) { color->setIcon(TypeUi::colorIcon(layer->artboardColor, QSize(46, 14))); };

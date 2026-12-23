@@ -19,7 +19,7 @@ QString description(int style)
 {
     switch (style) {
     case Gimp: return "Menus, panels and shortcuts arranged like GIMP: a Colors and a Tools menu, R/E/F/U selection keys.";
-    case Krita: return "Laid out like Krita: colour, layers and brush presets on the right, a pop-up palette on right-click.";
+    case Krita: return "Laid out like Krita: color, layers and brush presets on the right, a pop-up palette on right-click.";
     case Affinity: return "Laid out like Affinity Photo: studio panels on the right and a persona bar along the top.";
     case PaintNet: return "Laid out like Paint.NET: a toolbar of common commands, floating Layers, History and Colors windows.";
     default: return "Today's PhotoEditorPlus layout and shortcuts.";

@@ -582,7 +582,7 @@ void applyOpenPolicy(Document* doc, const QByteArray& embeddedIn)
     case 2: { // convert to the working space
         convertPixels(doc, embedded, working);
         s.icc = working;
-        doc->loadWarnings() << QString("The image's colour profile (%1) was converted to the working space (%2).")
+        doc->loadWarnings() << QString("The image's color profile (%1) was converted to the working space (%2).")
                                    .arg(profileName(embedded), profileName(working));
         break;
     }
@@ -663,7 +663,8 @@ void mapGray(Document* doc, const QByteArray& grayIcc, bool toDisplay)
 void applyGrayOpen(Document* doc, const QByteArray& grayIcc)
 {
     ColorSetup s = setup(doc);
-    if (s.mode != ColorMode::Grayscale || ColorProfiles::spaceOf(grayIcc) != ColorProfiles::Space::Gray)
+    if (s.mode != ColorMode::Grayscale || ColorProfiles::spaceOf(grayIcc) != ColorProfiles::Space::Gray
+        || ColorProfiles::sameColors(grayIcc, ColorProfiles::builtinGray(0))) // (our own: the numbers as they are)
         return;
     mapGray(doc, grayIcc, true);
     s.grayIcc = grayIcc;

@@ -63,7 +63,7 @@ QString MainWindow::runJsx(const QString& path)
     app.close = [this, viewOf](Document* d, int how) {
         if (how == 0 && d->isModified() && !d->isUntitled()) {
             QString why;
-            if (d->save(d->filePath(), 92, &why)) {
+            if (saveFile(d, d->filePath(), 92, &why)) {
                 d->setModified(false);
                 CloudSync::instance()->saved(d->filePath());
             }

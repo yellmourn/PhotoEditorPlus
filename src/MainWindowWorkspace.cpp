@@ -101,7 +101,9 @@ void MainWindow::registerPanels()
             return;
         QSize size(280, 340);
         if (d == m_brushSettingsDock)
-            size = QSize(460, 420);
+            size = QSize(430, 520);
+        else if (d == m_brushesDock)
+            size = QSize(300, 520);
         else if (d->objectName() == "MeasurementLogDock")
             size = QSize(620, 240);
         else if (d == m_paragraphDock)

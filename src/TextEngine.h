@@ -6,6 +6,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QFontMetricsF>
 #include <QImage>
 #include <QJsonObject>
 #include <QLineF>
@@ -16,6 +17,7 @@
 #include <QTransform>
 #include <QVariant>
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -171,6 +173,8 @@ public:
     ~TextLayout();
 
     QRectF frame() const;          // point text: the lines' box; box text: the box (text space)
+    // Paragraph type: how far the lines sit above the usual place, so the first tall letters touch the box.
+    double boxLift() const { return m_data.boxText && !m_data.vertical ? -m_docOffset.y() : 0; }
     QRectF paintBounds() const;    // area the drawing can touch (text space)
     QLineF caret(int pos) const;   // from top to bottom of the line (text space)
     int hitTest(const QPointF& p) const;
@@ -184,6 +188,14 @@ public:
     double pointsToPixels(double pt) const { return pt * m_dpi / 72.0; }
 
     QFont fontFor(const CharStyle& s) const;
+    // Superscript and subscript: size and shift as a share of the type size (Photoshop's usual values).
+    static constexpr double kScriptSize = 0.583, kScriptShift = 0.333;
+    static constexpr double kFauxBold = 0.027; // how much wider faux bold makes each stem and letter
+    QFont verticalFont(CharStyle s, bool lying) const;
+    QRectF warpBounds() const; // the box Warp Text bends (text space)
+    double trackingOf(const CharStyle& s) const;
+    double raiseOf(const CharStyle& s) const;
+    double lyingAdvance(int i, const QFontMetricsF& fm, QChar ch) const;
 
 private:
     struct VChar {
@@ -265,10 +277,11 @@ QImage rasterizeMask(const TextData& data, double dpi, const QSize& docSize);
 constexpr double kDeviceDpi = 96.0;
 QImage makeDevice(const QSize& size);
 // Distorts an image with a warp style; returns the result and where its top-left lands
-// relative to the original image's top-left.
-QImage warpImage(const QImage& src, const TextWarp& warp, QPointF* offset);
-// Where the point (x, y) of a W x H box lands under the warp style.
-QPointF warpPoint(const TextWarp& warp, double W, double H, double x, double y);
+// (relative to the source image); `box` is the part of it the style is made for.
+QImage warpImage(const QImage& src, const TextWarp& warp, const QRectF& box, QPointF* offset);
+// A warp style as a Bezier patch over a W x H box (4 x 4 points, row by row), and where a point of the box (0..1) lands.
+std::array<QPointF, 16> warpGrid(const TextWarp& warp, double W, double H);
+QPointF warpPoint(const std::array<QPointF, 16>& grid, double u, double v);
 // Parses Photoshop's type layer block (TySh): text, transform and the main style.
 // Index of a Photoshop warp style name ("warpArc") in WarpStyle, 0 when unknown.
 int warpStyleFromPsd(const QString& name);

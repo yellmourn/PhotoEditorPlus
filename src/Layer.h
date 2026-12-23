@@ -110,11 +110,15 @@ struct FillData {
     double angle = 90;          // degrees
     double scale = 100;         // percent
     bool reverse = false;
+    bool alignLayer = true;     // gradients stretch across the shape or mask instead of the whole canvas
     QImage pattern;             // tile (ARGB32 premultiplied)
     QString patternName;
     QString patternId;          // the pattern's id inside a PSD file
+    QPointF phase;              // pattern overlays: where the tiles start, seen from the layer's top left corner
     // Colour at a document position (not premultiplied).
-    QRgb colorAt(double x, double y, const QSize& docSize) const;
+    QRgb colorAt(double x, double y, const QSize& docSize) const { return colorAt(x, y, QRectF(QPointF(0, 0), QSizeF(docSize))); }
+    // `area` = what a gradient stretches across (patterns always start at the document's corner).
+    QRgb colorAt(double x, double y, const QRectF& area) const;
 };
 using LayerPtr = std::shared_ptr<Layer>;
 
@@ -228,6 +232,8 @@ public:
     std::vector<LayerPtr> children; // index 0 is the bottom-most
 
     QRect bounds() const { return QRect(offset, image.size()); }
+    // What a fill layer's gradient stretches across: the area its mask shows, or the canvas.
+    QRectF fillArea(const QSize& docSize) const;
     QRect contentBounds() const; // union with children for groups
 
     LayerPtr clone() const;     // deep copy (new ids)
@@ -238,5 +244,7 @@ public:
     bool isAncestorOf(const Layer* other) const;
 
 private:
+    mutable qint64 m_fillAreaKey = 0; // the mask `m_fillArea` was measured from
+    mutable QRect m_fillArea;
     quint64 m_id;
 };

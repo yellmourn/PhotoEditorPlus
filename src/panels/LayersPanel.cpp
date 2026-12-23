@@ -641,7 +641,7 @@ void LayersPanel::buildLockRow(QHBoxLayout* row)
         }),
         smallIcon([c](QPainter& p) { drawPadlock(&p, QPointF(8, 9), c, true); }),
     };
-    const char* tips[4] = {"Lock transparent pixels: painting only recolours what is already there",
+    const char* tips[4] = {"Lock transparent pixels: painting only recolors what is already there",
                            "Lock image pixels: painting, filters and adjustments leave the layer alone",
                            "Lock position: the layer can't be moved or transformed", "Lock all: the layer can't be changed or deleted"};
     static const int flags[4] = {Layer::LockTransparency, Layer::LockPixels, Layer::LockPosition, Layer::LockAll};

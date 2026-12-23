@@ -110,13 +110,8 @@ QGradientStops resolve(int index, const QColor& fg, const QColor& bg)
         return custom().stops(fg, bg);
     const auto& l = lib();
     const GradientPreset& p = l[size_t(std::clamp(index, 0, int(l.size()) - 1))];
-    if (p.kind == 0)
-        return {{0.0, fg}, {1.0, bg}};
-    if (p.kind == 1) {
-        QColor t = fg;
-        t.setAlpha(0);
-        return {{0.0, fg}, {1.0, t}};
-    }
+    if (p.kind == 0 || p.kind == 1)
+        return definition(index).stops(fg, bg);
     return p.def ? p.def->stops(fg, bg) : p.stops;
 }
 
@@ -155,6 +150,29 @@ int add(const QString& name, const GradientDef& def)
     lib().push_back(p);
     save();
     return int(lib().size()) - 1;
+}
+
+int add(const std::vector<std::pair<QString, GradientDef>>& list)
+{
+    int added = 0;
+    for (const auto& [name, def] : list) {
+        const QJsonObject json = def.toJson();
+        const bool have = std::any_of(lib().begin(), lib().end(), [&name = name, &json](const GradientPreset& p) {
+            return p.name == name && p.def && p.def->toJson() == json;
+        });
+        if (have)
+            continue;
+        GradientPreset p;
+        p.name = name;
+        p.def = std::make_shared<GradientDef>(def);
+        p.stops = def.stops();
+        p.builtIn = false;
+        lib().push_back(p);
+        ++added;
+    }
+    if (added)
+        save();
+    return added;
 }
 
 QImage swatch(int index, const QSize& size, const QColor& fg, const QColor& bg)
