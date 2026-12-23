@@ -1,10 +1,12 @@
 // Self-checks for Describe a Change, Harmonize, Neural Filters, Rotate Object and Clean Up Layers, with stand-ins
 // for the AI helper. Run alone with PEP_ONLY_AI=1 layerops; PEP_AI_REAL=<folder with man.png, coffee.png, cat.png,
 // toy.png> also runs the real models and leaves pictures of the windows there.
+#include "CanvasView.h"
 #include "Compositor.h"
 #include "Document.h"
 #include "Layer.h"
 #include "LayerCleanup.h"
+#include "MainWindow.h"
 #include "SystemCheck.h"
 #include "TextEngine.h"
 #include "ai/AiCatalog.h"
@@ -12,10 +14,19 @@
 #include "dialogs/NeuralDialog.h"
 #include "dialogs/RotateObjectDialog.h"
 
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QElapsedTimer>
 #include <QJsonArray>
+#include <QMessageBox>
 #include <QPainter>
+#include <QPlainTextEdit>
+#include <QProgressDialog>
+#include <QTemporaryDir>
 #include <QTextStream>
+#include <QTimer>
 
 #include <cmath>
 #include <memory>
@@ -422,6 +433,141 @@ void real(const QString& dir)
     }
 }
 
+// The commands themselves in the app's window, with whatever models are installed (the tiny ones of
+// tests/ai/make_test_models.py do). `answer` fills in each window that opens.
+void inApp(const QString& shots)
+{
+    QTemporaryDir tmp;
+    const QString file = tmp.path() + "/scene.png";
+    const QImage coffee(shots.isEmpty() ? QString() : shots + "/coffee.png");
+    (coffee.isNull() ? scene({320, 240}) : coffee).save(file);
+    MainWindow w;
+    w.resize(1500, 900);
+    w.show();
+    w.openFiles({file});
+    CanvasView* v = w.findChild<CanvasView*>();
+    CHECK(v);
+    if (!v)
+        return;
+    Document* d = v->document();
+    QStringList windows;
+    std::function<void(QDialog*)> answer;
+    QTimer watch;
+    QObject::connect(&watch, &QTimer::timeout, &w, [&] {
+        auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dlg || qobject_cast<QProgressDialog*>(dlg) || dlg->property("seen").toBool())
+            return;
+        dlg->setProperty("seen", true);
+        windows << dlg->windowTitle();
+        if (auto* box = qobject_cast<QMessageBox*>(dlg)) {
+            QTextStream(stdout) << "message: " << box->text() << "\n";
+            dlg->reject();
+            return;
+        }
+        if (answer)
+            answer(dlg);
+        if (!shots.isEmpty())
+            dlg->grab().save(shots + "/app_" + dlg->windowTitle().toLower().replace(' ', '_') + ".png");
+        dlg->accept();
+    });
+    watch.start(30);
+    auto run = [&w](const QString& name) {
+        for (QAction* a : w.findChildren<QAction*>())
+            if (a->text() == name) {
+                CHECK(a->isEnabled() && a->isVisible());
+                a->trigger();
+                return;
+            }
+        QTextStream(stdout) << "no command " << name << "\n";
+        ++failures;
+    };
+    const QStringList only = qEnvironmentVariable("PEP_AI_REAL_ONLY").split(',', Qt::SkipEmptyParts);
+    auto wanted = [&only](const char* n) { return only.isEmpty() || only.contains(n); };
+    QElapsedTimer t;
+    t.start();
+    auto lap = [&t](const char* n) { QTextStream(stdout) << "app: " << n << " " << t.restart() << " ms\n"; };
+
+    if (wanted("app-change") && AiClient::hasTask(AiCatalog::kEdit)) {
+        const int step = d->historyIndex(), n = d->layerCount();
+        answer = [](QDialog* dlg) {
+            if (auto* e = dlg->findChild<QPlainTextEdit*>())
+                e->setPlainText("Make the cup and saucer deep blue");
+            for (QComboBox* q : dlg->findChildren<QComboBox*>())
+                q->setCurrentIndex(0);
+        };
+        run("Describe a Change…");
+        // The tiny model makes a blur of the picture: a change, so a layer.
+        CHECK(windows.contains("Describe a Change") && d->historyIndex() == step + 1 && d->layerCount() == n + 1);
+        CHECK(d->activeLayer()->name.startsWith("Change: "));
+        if (!shots.isEmpty())
+            d->composite8().save(shots + "/app_change.png");
+        d->undo();
+        CHECK(d->layerCount() == n);
+        lap("change");
+    }
+    if (wanted("app-harmonize") && AiClient::hasTask(AiCatalog::kHarmonize)) {
+        d->insertLayer(Layer::createPixelLayer("Layer 1", plain({90, 70}, QColor(60, 90, 220)), {40, 50}));
+        d->commit("Paste");
+        const int n = d->layerCount();
+        run("Harmonize");
+        CHECK(d->layerCount() == n + 1 && d->activeLayer()->clipped && d->activeLayer()->name == "Harmonize: Layer 1");
+        CHECK(d->composite8().pixel(80, 80) != qRgb(60, 90, 220) && qAlpha(d->composite8().pixel(80, 80)) == 255);
+        run("Harmonize"); // again: replaces the earlier one
+        CHECK(d->layerCount() == n + 1 && d->activeLayer()->clipped);
+        d->undo();
+        d->undo();
+        CHECK(d->layerCount() == n);
+        lap("harmonize");
+    }
+    if (wanted("app-neural") && AiClient::hasTask(AiCatalog::kStyle)) {
+        d->setActiveLayer(d->root()->children.front().get());
+        const int n = d->layerCount();
+        answer = [](QDialog* dlg) {
+            if (auto* nd = qobject_cast<NeuralDialog*>(dlg)) {
+                AiMake::Neural s;
+                nd->chooseForTest(3, s);
+                CHECK(nd->waitForTest());
+            }
+        };
+        run("Neural Filters…");
+        CHECK(d->layerCount() == n + 1 && d->activeLayer()->name == "Style Transfer" && d->activeLayer()->bounds() == QRect(QPoint(), d->size()));
+        d->undo();
+        lap("neural");
+    }
+    if (wanted("app-cleanup")) {
+        const int step = d->historyIndex();
+        d->addLayer();
+        answer = {};
+        run("Clean Up Layers…");
+        CHECK(windows.contains("Clean Up Layers") && d->historyIndex() == step + 2);
+        lap("cleanup");
+    }
+    if (wanted("app-rotate") && AiClient::hasTask(AiCatalog::kObject3d) && !shots.isEmpty()) {
+        d->insertLayer(Layer::createPixelLayer("Locomotive", cut(QImage(shots + "/toy.png"), {}).scaledToWidth(300, Qt::SmoothTransformation), {20, 80}));
+        d->commit("Paste");
+        const int n = d->layerCount();
+        const bool redraw = qEnvironmentVariableIsSet("PEP_AI_REDRAW");
+        answer = [redraw](QDialog* dlg) {
+            if (auto* r = qobject_cast<RotateObjectDialog*>(dlg)) {
+                for (QCheckBox* c : r->findChildren<QCheckBox*>())
+                    c->setChecked(redraw);
+                r->setTurnForTest({40, 5, 0});
+                CHECK(r->waitForTest());
+            }
+        };
+        run("Rotate Object…");
+        CHECK(d->layerCount() == n + 1 && d->activeLayer()->name == "Locomotive turned");
+        d->composite8().save(shots + "/app_rotated.png");
+        lap("rotate");
+    }
+    if (!shots.isEmpty()) {
+        QCoreApplication::processEvents();
+        w.grab().save(shots + "/app.png");
+    }
+    d->setModified(false);
+    watch.stop();
+}
+
 } // namespace
 
 int runAiChecks()
@@ -435,6 +581,8 @@ int runAiChecks()
     packs();
     if (qEnvironmentVariableIsSet("PEP_AI_REAL"))
         real(qEnvironmentVariable("PEP_AI_REAL"));
+    if (AiCatalog::runtimeInstalled())
+        inApp(qEnvironmentVariable("PEP_AI_REAL"));
     QTextStream(stdout) << (failures ? "AI TOOL CHECKS FAILED\n" : "ai tools: ok\n");
     return failures;
 }
