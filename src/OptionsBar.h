@@ -31,6 +31,8 @@ public:
 public:
     std::function<class Document*()> docProvider; // the current document, for readouts (ruler, count)
 
+    void editToolGradient(); // opens the Gradient Editor on the Gradient tool's gradient
+
 signals:
     void homeRequested();
     void searchRequested();
@@ -51,6 +53,7 @@ signals:
     void blurGalleryRequested(int what); // same numbers, for the on-canvas Blur Gallery
     void warpToggled(bool on);
     void warpPresetEdited(const TextWarp& w);
+    void gradientEdited();        // the Gradient Editor changed the tool's gradient
     void selectAndMaskRequested();
     void brushSettingsRequested();
     void typeCharEdited(int field, const QVariant& value);

@@ -6,6 +6,7 @@
 #include "Layer.h"
 
 #include <QPainter>
+#include <QJsonDocument>
 #include <QKeyEvent>
 
 #include <cmath>
@@ -122,7 +123,10 @@ QString GradientTool::signature() const
 {
     return QString("%1|%2|%3|%4|%5|%6|%7|%8").arg(m_settings->gradientStyle).arg(m_settings->gradientReverse)
         .arg(m_settings->gradientIndex).arg(m_settings->gradientOpacity).arg(m_settings->gradientMode)
-        .arg(m_settings->gradientDither).arg(m_settings->foreground.rgba()).arg(m_settings->background.rgba());
+        .arg(m_settings->gradientDither).arg(m_settings->foreground.rgba()).arg(m_settings->background.rgba())
+        + (m_settings->gradientIndex == GradientLibrary::Custom
+               ? QString::fromUtf8(QJsonDocument(GradientLibrary::definition(GradientLibrary::Custom).toJson()).toJson(QJsonDocument::Compact))
+               : QString());
 }
 
 bool GradientTool::isLive() const

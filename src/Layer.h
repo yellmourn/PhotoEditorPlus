@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QColor>
+#include "GradientDef.h"
+
 #include <QGradientStops>
 #include <QImage>
 #include <QJsonObject>
@@ -99,6 +101,10 @@ struct FillData {
     enum Type { Solid, Gradient, Pattern } type = Solid;
     QColor color = Qt::black;
     QGradientStops stops = {{0.0, Qt::black}, {1.0, Qt::white}};
+    std::shared_ptr<const GradientDef> gradient; // how `stops` were made (Gradient Editor); null = just the stops
+    void setGradient(const GradientDef& def);    // colours must be fixed ones
+    GradientDef gradientDef() const;             // for editing
+    void setEndColor(bool last, const QColor& c);
     int gradientStyle = 0;      // 0 linear, 1 radial, 2 angle, 3 reflected, 4 diamond
     double angle = 90;          // degrees
     double scale = 100;         // percent

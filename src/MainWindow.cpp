@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "tools/FillTools.h"
 
 #include "BoxFormats.h"
 #include "PsdFormat.h"
@@ -231,6 +232,13 @@ MainWindow::MainWindow(QWidget* parent)
                 v->transformTool()->setWarpPreset(w);
     });
     connect(m_optionsBar, &OptionsBar::transformCommitRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->commit(); });
+    connect(m_optionsBar, &OptionsBar::gradientEdited, this, [this] {
+        if (CanvasView* v = currentView())
+            if (auto* g = dynamic_cast<GradientTool*>(v->currentTool()))
+                g->settingsChanged();
+        if (m_gradientsPanel)
+            m_gradientsPanel->reload();
+    });
     connect(m_optionsBar, &OptionsBar::selectAndMaskRequested, this, [this] { selectAndMask(); });
     connect(m_optionsBar, &OptionsBar::puppetRequested, this, [this](int what) {
         CanvasView* v = currentView();

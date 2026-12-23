@@ -3,6 +3,7 @@
 
 #include "Document.h"
 #include "GradientLibrary.h"
+#include "dialogs/GradientDialog.h"
 #include "Layer.h"
 #include "Patterns.h"
 #include "StyleLibrary.h"
@@ -1276,18 +1277,30 @@ void LayerStyleDialog::gradientRow(QGridLayout* g, const QString& label, const G
         for (int i = 0; i < int(all.size()); ++i)
             menu->addAction(QIcon(QPixmap::fromImage(GradientLibrary::swatch(i, QSize(60, 14), Qt::black, Qt::white))),
                             all[size_t(i)].name, this, [this, i, fill, paint] {
-                                fill()->stops = GradientLibrary::resolve(i, Qt::black, Qt::white);
+                                fill()->setGradient(GradientLibrary::definition(i).fixedTo(Qt::black, Qt::white));
                                 paint();
                                 changed();
                             });
         menu->addSeparator();
+        menu->addAction("Edit Gradient…", this, [this, fill, paint] {
+            const FillData before = *fill();
+            auto put = [this, fill, paint](const GradientDef& d) { fill()->setGradient(d); paint(); changed(); };
+            GradientDef d = before.gradientDef();
+            if (GradientDialog::edit(d, this, Qt::black, Qt::white, put)) {
+                put(d);
+            } else {
+                *fill() = before;
+                paint();
+                changed();
+            }
+        });
         menu->addAction("Start Colour…", this, [this, fill, paint] {
             const QColor c = ColorPickerDialog::getColor(fill()->stops.first().second, this, "Gradient Start");
-            if (c.isValid()) { fill()->stops.first().second = c; paint(); changed(); }
+            if (c.isValid()) { fill()->setEndColor(false, c); paint(); changed(); }
         });
         menu->addAction("End Colour…", this, [this, fill, paint] {
             const QColor c = ColorPickerDialog::getColor(fill()->stops.last().second, this, "Gradient End");
-            if (c.isValid()) { fill()->stops.last().second = c; paint(); changed(); }
+            if (c.isValid()) { fill()->setEndColor(true, c); paint(); changed(); }
         });
     });
     bar->setMenu(menu);

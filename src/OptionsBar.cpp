@@ -10,6 +10,7 @@
 #include "Document.h"
 #include "Annotations.h"
 #include "GradientLibrary.h"
+#include "dialogs/GradientDialog.h"
 
 #include "BrushPicker.h"
 #include "ScrubField.h"
@@ -1144,6 +1145,17 @@ QWidget* OptionsBar::buildBucketPage()
     return w;
 }
 
+void OptionsBar::editToolGradient()
+{
+    GradientDef d = GradientLibrary::definition(m_settings->gradientIndex);
+    if (GradientDialog::edit(d, this, m_settings->foreground, m_settings->background)) {
+        GradientLibrary::setCustom(d);
+        m_settings->gradientIndex = GradientLibrary::Custom;
+        refresh();
+        emit gradientEdited();
+    }
+}
+
 QWidget* OptionsBar::buildGradientPage()
 {
     auto* w = new QWidget(this);
@@ -1173,6 +1185,8 @@ QWidget* OptionsBar::buildGradientPage()
                                                                                m_settings->background))));
             });
         }
+        menu->addSeparator();
+        menu->addAction("Edit Gradient…", this, [this] { editToolGradient(); });
         menu->setStyleSheet("QMenu { icon-size: 64px; }");
     };
     connect(menu, &QMenu::aboutToShow, this, refresh);

@@ -91,8 +91,8 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
         const QString name = QInputDialog::getText(this, "New Gradient", "Name:", QLineEdit::Normal, "Custom Gradient", &ok);
         if (!ok || name.isEmpty())
             return;
-        m_settings.gradientIndex = GradientLibrary::add(name, GradientLibrary::resolve(m_settings.gradientIndex, m_settings.foreground,
-                                                                                         m_settings.background));
+        m_settings.gradientIndex = GradientLibrary::add(
+            name, GradientLibrary::definition(m_settings.gradientIndex).fixedTo(m_settings.foreground, m_settings.background));
         grads->reload();
     });
     connect(grads, &PresetGridPanel::deleteRequested, this, [grads](int i) { GradientLibrary::remove(i); grads->reload(); });
@@ -102,6 +102,10 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
             GradientLibrary::rename(i, n);
             grads->reload();
         }
+    });
+    connect(grads, &PresetGridPanel::activated, this, [this](int i) {
+        m_settings.gradientIndex = i;
+        m_optionsBar->editToolGradient();
     });
     m_gradientsPanel = grads;
 

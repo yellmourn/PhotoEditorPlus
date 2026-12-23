@@ -412,6 +412,11 @@ QJsonObject ShapeData::toJson() const
     o["fill"] = QJsonObject{{"type", int(fill.type)}, {"color", fill.color.name(QColor::HexArgb)}, {"stops", stops},
                             {"style", fill.gradientStyle}, {"angle", fill.angle}, {"scale", fill.scale},
                             {"reverse", fill.reverse}, {"pattern", fill.patternName}, {"patternId", fill.patternId}};
+    if (fill.gradient) {
+        QJsonObject f = o["fill"].toObject();
+        f["gradient"] = fill.gradient->toJson();
+        o["fill"] = f;
+    }
     o["stroke"] = stroke.toJson();
     o["kind"] = kind;
     o["box"] = QJsonArray{box.x(), box.y(), box.width(), box.height()};
@@ -438,6 +443,8 @@ ShapeData ShapeData::fromJson(const QJsonObject& o)
         for (const QJsonValue& v : stops)
             d.fill.stops.append({v.toArray().at(0).toDouble(), QColor::fromString(v.toArray().at(1).toString())});
     }
+    if (f.contains("gradient"))
+        d.fill.setGradient(GradientDef::fromJson(f.value("gradient").toObject()));
     d.fill.gradientStyle = f.value("style").toInt();
     d.fill.angle = f.value("angle").toDouble(90);
     d.fill.scale = f.value("scale").toDouble(100);

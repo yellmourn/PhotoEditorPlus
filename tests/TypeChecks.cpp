@@ -2,7 +2,9 @@
 // Asian type, find and replace, matching fonts and the user's own shapes.
 // PEP_TYPE_SHOTS=<folder> writes pictures of the results to look at.
 #include "Document.h"
+#include "GradientDef.h"
 #include "Layer.h"
+#include "PsdFormat.h"
 #include "MatchFont.h"
 #include "Spell.h"
 #include "TextEngine.h"
@@ -16,6 +18,7 @@
 #include <QFontDatabase>
 #include <QImage>
 #include <QPainter>
+#include <QTemporaryDir>
 #include <QTextStream>
 
 #include <cmath>
@@ -336,6 +339,91 @@ void shapes()
     const QPainterPath round = vp.toPainterPath();
     CHECK(round.contains(QPointF(83, 17)) && !round.contains(QPointF(92, 8)));
 }
+
+QColor colorAt(const QGradientStops& s, double t)
+{
+    for (int i = 0; i + 1 < s.size(); ++i)
+        if (t <= s[i + 1].first) {
+            const double f = std::clamp((t - s[i].first) / std::max(1e-9, s[i + 1].first - s[i].first), 0.0, 1.0);
+            const QColor a = s[i].second, b = s[i + 1].second;
+            return QColor(qRound(a.red() + (b.red() - a.red()) * f), qRound(a.green() + (b.green() - a.green()) * f),
+                          qRound(a.blue() + (b.blue() - a.blue()) * f), qRound(a.alpha() + (b.alpha() - a.alpha()) * f));
+        }
+    return s.last().second;
+}
+
+void gradients()
+{
+    // A plain gradient is just its two colours; the midpoint moves the half-way colour.
+    GradientDef d;
+    CHECK(std::abs(colorAt(d.stops(), 0.5).red() - 128) <= 2);
+    CHECK(d.stops(Qt::red, Qt::blue).first().second == QColor(Qt::red) && d.stops(Qt::red, Qt::blue).last().second == QColor(Qt::blue));
+    d.colors[0].mid = 0.25;
+    CHECK(std::abs(colorAt(d.stops(), 0.25).red() - 128) <= 2);
+    // Smoothness: passes through every stop, never overshoots, and differs from straight blends.
+    GradientDef m = GradientDef::fromStops({{0, Qt::black}, {0.3, QColor(200, 200, 200)}, {1, Qt::white}});
+    const QGradientStops straight = m.stops();
+    CHECK(straight.size() <= 7);
+    m.smoothness = 1;
+    int far = 0, last = -1;
+    for (int i = 0; i <= 100; ++i) {
+        const int v = colorAt(m.stops(), i / 100.0).red();
+        CHECK(v >= last);
+        last = v;
+        far = std::max(far, std::abs(v - colorAt(straight, i / 100.0).red()));
+    }
+    CHECK(far > 5 && std::abs(colorAt(m.stops(), 0.3).red() - 200) <= 2);
+    // Opacity stops are separate from the colours, and two stops in one place are a hard edge.
+    d.alphas = {{0, 1, 0.5}, {0.5, 0, 0.5}, {0.5, 1, 0.5}, {1, 1, 0.5}};
+    CHECK(colorAt(d.stops(), 0.49).alpha() < 30 && colorAt(d.stops(), 0.51).alpha() > 225);
+    // Noise: the same seed gives the same colours, inside the limits.
+    GradientDef n;
+    n.noise = true;
+    n.restrictColors = false;
+    n.low[0] = 0.5;
+    n.high[1] = 0.25;
+    CHECK(n.stops() == n.stops());
+    for (const auto& s : n.stops())
+        CHECK(s.second.red() >= 127 && s.second.green() <= 64);
+    GradientDef other = n;
+    other.seed = 2;
+    CHECK(other.stops() != n.stops());
+    CHECK(GradientDef::fromJson(n.toJson()).stops() == n.stops());
+    CHECK(GradientDef::fromJson(m.toJson()).stops() == m.stops());
+
+    // Through a PSD file: ours, and what other programs would read.
+    for (bool own : {true, false}) {
+        std::unique_ptr<Document> doc(Document::createBlank(100, 20, Qt::white, 72, "t"));
+        auto l = std::make_shared<Layer>();
+        l->name = "Gradient";
+        FillData f;
+        f.type = FillData::Gradient;
+        f.angle = 0;
+        GradientDef g = GradientDef::fromStops({{0, Qt::red}, {0.4, Qt::green}, {1, Qt::blue}});
+        g.smoothness = 0.5;
+        g.colors[0].mid = 0.3;
+        f.setGradient(g);
+        l->fill = std::make_shared<FillData>(f);
+        doc->insertLayer(l);
+        doc->commit("fill");
+        QTemporaryDir tmp;
+        QString why;
+        CHECK(Psd::write(*doc, tmp.filePath("g.psd"), &why));
+        Psd::setIgnoreOwnData(!own);
+        std::unique_ptr<Document> back(Psd::read(tmp.filePath("g.psd"), &why));
+        Psd::setIgnoreOwnData(false);
+        CHECK(back != nullptr);
+        if (!back)
+            continue;
+        Layer* b = back->root()->children.back().get();
+        CHECK(b->fill && b->fill->gradient);
+        if (!b->fill || !b->fill->gradient)
+            continue;
+        CHECK(std::abs(b->fill->gradient->colors[0].mid - 0.3) < 0.01 && std::abs(b->fill->gradient->smoothness - 0.5) < 0.01);
+        for (int x = 0; x < 100; x += 7)
+            CHECK(std::abs(qRed(back->image().pixel(x, 10)) - qRed(doc->image().pixel(x, 10))) <= 3);
+    }
+}
 } // namespace
 
 int runTypeChecks()
@@ -350,6 +438,7 @@ int runTypeChecks()
     asian();
     fonts();
     shapes();
+    gradients();
     QTextStream(stdout) << "TypeChecks: " << (failures ? "FAILED" : "passed") << "\n";
     return failures;
 }
