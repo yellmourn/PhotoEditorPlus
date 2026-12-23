@@ -26,6 +26,15 @@ void renderView(const Layer& root, QImage& target, const QRect& rect);
 void setViewExposure(float stops);
 float viewExposure();
 
+// Live filters and live masks: how far a changed pixel can show (-1 = anywhere; hidden layers don't count).
+int liveReach(const Layer& root);
+// While painting, filters that look at the whole picture keep their last result; quickLeftWork() tells
+// whether one of them did since setQuick(true), so that the caller draws everything again afterwards.
+void setQuick(bool on);
+bool quickLeftWork();
+// Everything drawn before `layer`'s turn comes (what an adjustment layer in its place would change).
+QImage pictureBelow(const Layer& root, const Layer& layer, const QSize& size);
+
 // One channel of a separable blend mode (values 0..1); non-separable modes return s.
 float blendSeparable(BlendMode m, float base, float src);
 

@@ -1,5 +1,7 @@
 #include "PsdFormat.h"
 #include "HighBit.h"
+#include "LiveFilter.h"
+#include <QBuffer>
 #include "Channels.h"
 #include "ColorProfiles.h"
 #include "Slices.h"
@@ -674,6 +676,26 @@ void readMask(const LayerRecord& L, Layer& layer)
     }
 }
 
+// The live mask and the painted mask under it (the file's own mask shows both together).
+void readLiveMask(const LayerRecord& L, Layer& layer)
+{
+    const QJsonObject own = QJsonDocument::fromJson(L.ownLayerJson).object();
+    if (!own.contains("liveMask") || t_savedElsewhere)
+        return;
+    layer.liveMask = std::make_shared<LiveMask>(LiveMask::fromJson(own.value("liveMask").toObject()));
+    const QJsonObject p = own.value("liveMaskPaint").toObject();
+    layer.mask = LayerMask();
+    QImage m;
+    if (!p.isEmpty() && m.loadFromData(QByteArray::fromBase64(p.value("png").toString().toLatin1()), "PNG")) {
+        layer.mask.image = m.convertToFormat(QImage::Format_Grayscale8);
+        layer.mask.offset = QPoint(p.value("x").toInt(), p.value("y").toInt());
+        layer.mask.defaultColor = uchar(p.value("def").toInt(255));
+        layer.mask.enabled = p.value("on").toBool(true);
+        layer.mask.density = uchar(p.value("density").toInt(255));
+        layer.mask.feather = p.value("feather").toDouble();
+    }
+}
+
 // Embedded smart object files of the file being read (global lnk2/lnkD/lnk3 blocks), by unique id.
 struct LinkedFile {
     QByteArray data;
@@ -1190,6 +1212,8 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
     if (t_savedElsewhere) {
         // Things with nothing to compare against: what the other program shows is what counts.
         own.remove("label");
+        if (own.value("adjustment").toObject().value("kind").toInt() == int(AdjKind::LiveFilter))
+            own.remove("adjustment"); // (it is the filtered picture there)
         own.remove("cloneOf"); // (a clone would lose what was painted there)
     }
     layer->locks = int(L.locks & 7) | ((L.locks & 0x80000000u) ? int(Layer::LockAll) : 0);
@@ -1449,6 +1473,7 @@ LayerPtr buildPixelLayer(const Context& ctx, const LayerRecord& L)
 
     // Describe what we can't do with this layer yet, in plain words.
     const QStringList left = applySpecialBlocks(layer.get(), L);
+    readLiveMask(L, *layer);
     const bool hasPixels = !layer->image.isNull();
     QStringList notes;
     if (left.contains("adjustment"))
@@ -2154,7 +2179,25 @@ QByteArray maskParams(const Layer& l)
 void collectLayers(const Layer& group, std::vector<OutLayer>& out)
 {
     for (const auto& child : group.children) {
-        const Layer& l = *child;
+        // Live filters and live masks are written the way they look now (our own data brings them back).
+        LayerPtr stand;
+        const bool liveFilter = child->adjustment && child->adjustment->kind == AdjKind::LiveFilter && !child->live.isNull();
+        if (liveFilter) {
+            stand = std::make_shared<Layer>(*child);
+            stand->children.clear();
+            stand->image = child->live.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            stand->offset = QPoint();
+            if (HighBit::isFloatImage(child->live))
+                HighBit::setHi(stand.get(), child->live, t_writeBits == 32 ? 32 : 16);
+        }
+        if (child->liveMask && child->liveMask->enabled && !child->liveMaskImage.isNull()) {
+            if (!stand) {
+                stand = std::make_shared<Layer>(*child);
+                stand->children = child->children;
+            }
+            stand->mask = LiveMasks::baked(*child, child->liveMaskImage.size());
+        }
+        const Layer& l = stand ? *stand : *child;
         if (l.isGroup) {
             OutLayer end;
             end.name = "</Layer group>";
@@ -2167,7 +2210,7 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
         }
 
         OutLayer o;
-        o.src = &l;
+        o.src = child.get();
         o.name = l.name;
         o.opacity = l.opacity;
         o.fillOpacity = l.fillOpacity;
@@ -2190,6 +2233,19 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 own["link"] = QString::number(l.linkId);
             if (l.linearBlend)
                 own["linear"] = true;
+            if (l.liveMask) {
+                // Other programs get the mask as it looks now; the painted one is kept for here.
+                own["liveMask"] = l.liveMask->toJson();
+                if (const LayerMask& m = child->mask; !m.image.isNull()) {
+                    QByteArray png;
+                    QBuffer buf(&png);
+                    buf.open(QIODevice::WriteOnly);
+                    m.image.save(&buf, "PNG");
+                    own["liveMaskPaint"] = QJsonObject{{"x", m.offset.x()}, {"y", m.offset.y()}, {"def", m.defaultColor},
+                                                       {"on", m.enabled}, {"density", m.density}, {"feather", m.feather},
+                                                       {"png", QString::fromLatin1(png.toBase64())}};
+                }
+            }
             if (l.cloneOf) {
                 own["cloneOf"] = QString::number(l.cloneOf);
                 own["cloneDelta"] = QJsonArray{l.cloneDelta.x(), l.cloneDelta.y()};
@@ -2199,14 +2255,15 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
             if (!own.isEmpty())
                 o.ownJson = QJsonDocument(own).toJson(QJsonDocument::Compact);
         }
-        if (l.isGroup || l.isSpecial()) {
+        const bool special = l.isSpecial() && !liveFilter;
+        if (l.isGroup || special) {
             if (!l.isGroup) {
                 o.rect = QRect();
                 for (int id = -1; id < colorChannelCount(t_writeMode); ++id)
                     o.channels.push_back({id, encodeLayerChannel({}, 0, 0)});
             }
         }
-        if (l.isSpecial()) {
+        if (special) {
             // adjustment / fill layers have no pixels of their own
         } else if (l.isGroup) {
             o.sectionType = l.expanded ? 1 : 2;
@@ -3085,6 +3142,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                         g->blend = BlendMode::PassThrough;
                     readMask(L, *g);
                     applySpecialBlocks(g, L);
+                    readLiveMask(L, *g);
                     readBlendRanges(L.blendRanges, *g);
                     keepBlocks(g, L, dpi);
                     animLinks.push_back({&L, g});

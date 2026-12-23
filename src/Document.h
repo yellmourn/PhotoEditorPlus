@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QJsonObject>
 #include <QString>
+#include <QTimer>
 
 #include <map>
 #include <vector>
@@ -289,6 +290,7 @@ private:
         QRect rect;
     };
     StrokeRegion m_stroke;
+    QTimer m_liveTimer; // draws slow live filters again after a pause in painting
     void packHistory(size_t prev, const StrokeRegion& stroke);
     void joinHistory();
     mutable HistoryEntry m_unpacked;                 // last packed step asked for with stateAt()

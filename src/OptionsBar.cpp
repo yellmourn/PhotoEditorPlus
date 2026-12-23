@@ -1913,7 +1913,8 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::SliceSelect: w = buildSlicePage(true); break;
     case ToolId::Artboard: w = buildArtboardPage(); break;
     case ToolId::ArtHistoryBrush: w = buildArtHistoryPage(); break;
-    case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: case ToolId::RemoveTool: w = buildMaskBrushPage(id); break;
+    case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: case ToolId::RemoveTool:
+    case ToolId::ToneBrush: w = buildMaskBrushPage(id); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
     }
     if (auto* box = qobject_cast<QBoxLayout*>(w->layout()))
@@ -2376,6 +2377,19 @@ QWidget* OptionsBar::buildMaskBrushPage(ToolId id)
         lay->addWidget(hintLabel(ai ? "Paint over what you want gone; it is removed when you let go (offline AI, into a \"Remove\" layer)."
                                     : "Paint over what you want gone; it is filled from its surroundings (Content-Aware) into a \"Remove\" layer.",
                                  w));
+        lay->addStretch();
+        return w;
+    }
+    if (id == ToolId::ToneBrush) {
+        auto* area = new ScrubField("Area:", 4, 500, " px", false, w);
+        area->setToolTip("How far around each point the brush looks. Small: follows every shadow underneath. Large: only the overall light.");
+        connect(area, &ScrubField::valueChanged, this, [this, area] { m_settings->toneArea = area->value(); });
+        m_refreshers.push_back([this, area] { area->setValue(int(m_settings->toneArea)); });
+        area->setValue(int(m_settings->toneArea));
+        lay->addWidget(area);
+        lay->addWidget(comboControl(w, "Match:", {"Light", "Light and Color"}, &m_settings->toneMatch, m_refreshers));
+        lay->addWidget(boolControl(w, "Into Layer Pixels", &m_settings->tonePixels, m_refreshers));
+        lay->addWidget(hintLabel("Paint over a pasted object to give it the light of what lies underneath. Alt takes it away again.", w));
         lay->addStretch();
         return w;
     }

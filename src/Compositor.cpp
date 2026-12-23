@@ -11,11 +11,13 @@
 #include "Adjustments.h"
 #include "LayerStyle.h"
 #include "RawMath.h"
+#include "LiveFilter.h"
 
 #include <QtConcurrent/QtConcurrentMap>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 // Layer compositing. Works tile by tile in floating point (non-premultiplied
@@ -31,6 +33,17 @@ thread_local const Layer* t_stopAt = nullptr;
 std::atomic<float> s_viewExposureA{0.f}; // 32-bit preview exposure (stops), see setViewExposure
 thread_local bool t_hit = false;
 QRect s_renderArea;  // the part of the document being drawn (guides patch just that when they can)
+bool s_quick = false; // while painting: slow live filters keep their last result (see setQuick)
+bool s_stale = false; // ... and one of them did
+// Catches the picture a live filter or live mask works on: what is drawn when its layer's turn comes
+// (or the layer's own pixels). thread_local, so tiles run in parallel.
+struct Capture {
+    const Layer* layer = nullptr;
+    bool own = false;
+    QImage* out = nullptr; // ARGB32 or RGBA32FPx4, premultiplied; its corner sits at `at`
+    QPoint at;
+};
+thread_local Capture t_capture;
 int s_guideDepth = 0; // > 0 while drawing a guide (nested guides are not rebuilt then)
 
 
@@ -284,16 +297,27 @@ bool unbounded(const Layer& l)
     return false;
 }
 
-// Layer mask and vector mask together.
+// The live mask counts unless the picture it is made from is being caught right now.
+inline bool hasLiveMask(const Layer& l)
+{
+    return l.liveMask && l.liveMask->enabled && !l.liveMaskImage.isNull() && t_capture.layer != &l;
+}
+
+// Layer mask, vector mask and live mask together.
 inline bool hasMask(const Layer& l)
 {
-    return (l.mask.enabled && !l.mask.isNull()) || (l.vmask && l.vmask->enabled);
+    return (l.mask.enabled && !l.mask.isNull()) || (l.vmask && l.vmask->enabled) || hasLiveMask(l);
 }
 inline float maskAt(const Layer& l, int x, int y)
 {
     float v = l.mask.enabled ? l.mask.shownAt(x, y) : 1.f;
     if (l.vmask && l.vmask->enabled)
         v *= l.vmask->at(x, y);
+    if (hasLiveMask(l)) {
+        const QImage& m = l.liveMaskImage;
+        v *= x < 0 || y < 0 || x >= m.width() || y >= m.height()
+                 ? 0.f : reinterpret_cast<const quint16*>(m.constScanLine(y))[x] / 65535.f;
+    }
     return v;
 }
 
@@ -376,6 +400,73 @@ void applyMaskAndOpacity(const Layer& layer, const QRect& tile, Buffer& buf, boo
 }
 
 void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst);
+void storeCapture(const Buffer& buf, const QRect& tile);
+
+// Live filter layer: the filtered picture (Layer::live) takes the place of what's below, as far as the
+// mask and opacity say. It may also spread into transparent areas.
+void applyLiveFilter(const Layer& layer, const QRect& tile, Buffer& dst, const Buffer* clip)
+{
+    const QImage& img = layer.live;
+    if (img.isNull())
+        return;
+    const bool fl = HighBit::isFloatImage(img);
+    const float op = (layer.opacity / 255.f * layer.timeOpacity) * (layer.fillOpacity / 255.f);
+    const bool useMask = hasMask(layer);
+    const BlendMode mode = layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend;
+    const int w = tile.width();
+    for (int y = tile.top(); y <= tile.bottom(); ++y) {
+        if (y < 0 || y >= img.height())
+            continue;
+        const QRgb* l8 = fl ? nullptr : reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        const float* lf = fl ? reinterpret_cast<const float*>(img.constScanLine(y)) : nullptr;
+        for (int x = std::max(0, tile.left()); x <= std::min(tile.right(), img.width() - 1); ++x) {
+            const size_t i = size_t(y - tile.top()) * w + size_t(x - tile.left());
+            Px& d = dst[i];
+            float k = op;
+            if (useMask)
+                k *= maskAt(layer, x, y);
+            if (clip)
+                k *= (*clip)[i].a;
+            if (k <= 0.f)
+                continue;
+            Px f{0, 0, 0, 0};
+            if (fl) {
+                const float* p = lf + size_t(x) * 4;
+                f.a = std::min(1.f, p[3]);
+                const float inv = p[3] > 0.f ? 1.f / p[3] : 0.f;
+                f.r = p[0] * inv;
+                f.g = p[1] * inv;
+                f.b = p[2] * inv;
+            } else {
+                const QRgb p = l8[x];
+                const int a = qAlpha(p);
+                f.a = a / 255.f;
+                const float inv = a ? 1.f / a : 0.f;
+                f.r = std::min(1.f, qRed(p) * inv);
+                f.g = std::min(1.f, qGreen(p) * inv);
+                f.b = std::min(1.f, qBlue(p) * inv);
+            }
+            if (mode != BlendMode::Normal && d.a > 0.f && f.a > 0.f) {
+                float r, g, b;
+                blendPixel(mode, d, f, r, g, b);
+                f.r = clamp01(r);
+                f.g = clamp01(g);
+                f.b = clamp01(b);
+            }
+            // Mixed premultiplied, so transparent pixels bring no color along.
+            const float a = d.a + (f.a - d.a) * k;
+            if (a <= 0.f) {
+                d = Px{0, 0, 0, 0};
+                continue;
+            }
+            const float kd = d.a * (1.f - k) / a, kf = f.a * k / a;
+            d.r = d.r * kd + f.r * kf;
+            d.g = d.g * kd + f.g * kf;
+            d.b = d.b * kd + f.b * kf;
+            d.a = a;
+        }
+    }
+}
 
 // Adjustment layer: changes the colours of everything below it (inside its group).
 void applyAdjustmentLayer(const Layer& layer, const QRect& tile, Buffer& dst, const Buffer* clip)
@@ -383,6 +474,10 @@ void applyAdjustmentLayer(const Layer& layer, const QRect& tile, Buffer& dst, co
     const Adjustments::Processor* proc = layer.adjProc.get();
     if (!proc)
         return;
+    if (proc->kind() == AdjKind::LiveFilter) {
+        applyLiveFilter(layer, tile, dst, clip);
+        return;
+    }
     const float op = ((layer.opacity / 255.f * layer.timeOpacity)) * (layer.fillOpacity / 255.f);
     const bool useMask = hasMask(layer);
     const BlendMode mode = layer.blend == BlendMode::PassThrough ? BlendMode::Normal : layer.blend;
@@ -436,9 +531,9 @@ void applyAdjustmentLayer(const Layer& layer, const QRect& tile, Buffer& dst, co
 // done once up front).
 void prepare(const Layer& layer)
 {
-    if (layer.adjustment && layer.adjProcFor != layer.adjustment.get()) {
+    if (layer.adjustment && layer.adjProcFor != layer.adjustment->serial.n) {
         layer.adjProc = std::make_shared<const Adjustments::Processor>(*layer.adjustment);
-        layer.adjProcFor = layer.adjustment.get();
+        layer.adjProcFor = layer.adjustment->serial.n;
     }
     if (layer.fill)
         layer.fillArea(s_docSize); // (measured once, before the threads start)
@@ -576,6 +671,37 @@ void applyTimeFx(const Layer& layer, const QRect& tile, Buffer& src)
     }
 }
 
+// Writes a tile into the picture being caught.
+void storeCapture(const Buffer& buf, const QRect& tile)
+{
+    QImage& img = *t_capture.out;
+    const QRect area = tile & QRect(t_capture.at, img.size());
+    const bool fl = HighBit::isFloatImage(img);
+    for (int y = area.top(); y <= area.bottom(); ++y) {
+        const Px* p = &buf[size_t(y - tile.top()) * tile.width() + size_t(area.left() - tile.left())];
+        // (several threads write different tiles: `out` is detached beforehand)
+        uchar* line = img.bits() + qsizetype(y - t_capture.at.y()) * img.bytesPerLine();
+        const int x0 = area.left() - t_capture.at.x();
+        if (fl) {
+            float* o = reinterpret_cast<float*>(line) + size_t(x0) * 4;
+            for (int x = 0; x < area.width(); ++x, o += 4) {
+                const float a = clamp01(p[x].a);
+                o[0] = std::max(0.f, p[x].r) * a;
+                o[1] = std::max(0.f, p[x].g) * a;
+                o[2] = std::max(0.f, p[x].b) * a;
+                o[3] = a;
+            }
+        } else {
+            QRgb* o = reinterpret_cast<QRgb*>(line) + x0;
+            for (int x = 0; x < area.width(); ++x) {
+                const float a = clamp01(p[x].a);
+                o[x] = qRgba(int(clamp01(p[x].r) * a * 255.f + 0.5f), int(clamp01(p[x].g) * a * 255.f + 0.5f),
+                             int(clamp01(p[x].b) * a * 255.f + 0.5f), int(a * 255.f + 0.5f));
+            }
+        }
+    }
+}
+
 void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
 {
     const size_t n = size_t(tile.width()) * tile.height();
@@ -646,6 +772,14 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         if (isClipped && !base && adjustBase.empty())
             continue; // the layer it is clipped to has nothing in this tile
         Buffer& below = base ? mix : dst;
+        if (t_capture.layer == &layer) {
+            if (t_capture.own)
+                renderLayerSource(layer, tile, src, false);
+            storeCapture(t_capture.own ? src : below, tile);
+            base = nullptr; // (nothing drawn from here on is used)
+            t_hit = true;
+            return;
+        }
         if (layer.adjustment) {
             applyAdjustmentLayer(layer, tile, below, isClipped && !base ? &adjustBase : nullptr);
             if (!isClipped) {
@@ -858,7 +992,7 @@ void gpuChildren(GpuSteps& g, const Layer& group)
         if (!layer.visible || layer.timeOpacity <= 0.f || (isClipped && !baseVisible))
             continue;
         if (layer.adjustment || layer.fill || layer.style || layer.isArtboard() || (layer.vmask && layer.vmask->enabled) ||
-            layer.blendIfActive() || layer.linearBlend || HighBit::has(layer) || layer.timeFx.active() || (layer.mask.enabled && layer.mask.isSoft())) {
+            layer.blendIfActive() || layer.linearBlend || HighBit::has(layer) || layer.timeFx.active() || (layer.mask.enabled && layer.mask.isSoft()) || (layer.liveMask && layer.liveMask->enabled)) {
             g.ok = false;
             return;
         }
@@ -934,10 +1068,18 @@ void hashLayer(quint64& h, const Layer& l, bool pixels = true)
     hashMix(h, quint64(quint32(l.mask.offset.x())) << 32 | quint32(l.mask.offset.y()) | quint64(l.mask.defaultColor) << 24);
     if (l.mask.isSoft())
         hashMix(h, quint64(l.mask.density) << 40 ^ quint64(l.mask.feather * 16.0));
-    hashMix(h, quint64(quintptr(l.adjustment.get())));
-    hashMix(h, quint64(quintptr(l.fill.get())));
-    hashMix(h, quint64(quintptr(l.style.get())));
-    hashMix(h, quint64(quintptr(l.vmask.get())));
+    hashMix(h, l.adjustment ? l.adjustment->serial.n : 0);
+    hashMix(h, l.fill ? l.fill->serial.n : 0);
+    hashMix(h, l.style ? l.style->serial.n : 0);
+    hashMix(h, l.vmask ? l.vmask->serial.n : 0);
+    if (pixels)
+        hashMix(h, quint64(l.hi.cacheKey()));
+    if (l.liveMask)
+        hashMix(h, quint64(quintptr(l.liveMask.get())) ^ quint64(l.liveMask->enabled));
+    if (l.blendIfActive())
+        for (const auto* set : {&l.blendThis, &l.blendUnder})
+            for (const auto& range : *set)
+                hashMix(h, quint64(range[0]) | quint64(range[1]) << 8 | quint64(range[2]) << 16 | quint64(range[3]) << 24);
     hashMix(h, quint64(l.artboard.x()) ^ quint64(l.artboard.width()) << 20 ^ quint64(l.artboard.height()) << 40);
 }
 
@@ -1027,6 +1169,150 @@ void updateGuide(const Layer& root, const Layer& l, quint64 key, quint64 structK
     l.adjGuideKey = key;
 }
 
+// What is drawn below `l` (or its own pixels) in `part` of the document.
+QImage capturePicture(const Layer& root, const Layer& l, bool own, const QRect& part, bool deep)
+{
+    QImage img(part.size(), deep ? QImage::Format_RGBA32FPx4_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+    if (img.isNull())
+        return img;
+    img.fill(Qt::transparent);
+    img.bits();
+    std::vector<QRect> tiles;
+    for (int y = part.top(); y <= part.bottom(); y += 256)
+        for (int x = part.left(); x <= part.right(); x += 256)
+            tiles.push_back(QRect(x, y, 256, 256).intersected(part));
+    QtConcurrent::blockingMap(tiles, [&](const QRect& t) {
+        Buffer buf(size_t(t.width()) * t.height(), Px{0, 0, 0, 0});
+        t_capture = Capture{&l, own, &img, part.topLeft()};
+        t_hit = false;
+        compositeChildren(root, t, buf);
+        t_capture = Capture();
+        t_hit = false;
+    });
+    return img;
+}
+
+// Copies the pixels of `from` (whose corner sits at `at`) inside `part` into the document-sized `to`.
+void patchInto(QImage& to, const QImage& from, const QPoint& at, const QRect& part)
+{
+    const size_t px = size_t(to.depth() / 8);
+    for (int y = part.top(); y <= part.bottom(); ++y)
+        std::memcpy(to.scanLine(y) + size_t(part.left()) * px,
+                    from.constScanLine(y - at.y()) + size_t(part.left() - at.x()) * px, size_t(part.width()) * px);
+}
+
+// `img` covers `have`; the result covers `want` (bigger), with the outermost pixels repeated.
+QImage repeatEdges(const QImage& img, const QRect& have, const QRect& want)
+{
+    QImage out(want.size(), img.format());
+    if (out.isNull())
+        return out;
+    const size_t px = size_t(img.depth() / 8);
+    const int left = have.left() - want.left(), right = want.right() - have.right();
+    for (int y = 0; y < want.height(); ++y) {
+        const uchar* s = img.constScanLine(std::clamp(y + want.top() - have.top(), 0, img.height() - 1));
+        uchar* o = out.scanLine(y);
+        for (int x = 0; x < left; ++x)
+            std::memcpy(o + size_t(x) * px, s, px);
+        std::memcpy(o + size_t(left) * px, s, size_t(img.width()) * px);
+        for (int x = 0; x < right; ++x)
+            std::memcpy(o + size_t(left + img.width() + x) * px, s + size_t(img.width() - 1) * px, px);
+    }
+    return out;
+}
+
+bool opaque(const QImage& img)
+{
+    const bool fl = HighBit::isFloatImage(img);
+    for (int y = 0; y < img.height(); ++y) {
+        const uchar* l = img.constScanLine(y);
+        for (int x = 0; x < img.width(); ++x)
+            if (fl ? reinterpret_cast<const float*>(l)[x * 4 + 3] < 0.999f : qAlpha(reinterpret_cast<const QRgb*>(l)[x]) < 255)
+                return false;
+    }
+    return true;
+}
+
+void makeOpaque(QImage& img)
+{
+    const bool fl = HighBit::isFloatImage(img);
+    for (int y = 0; y < img.height(); ++y) {
+        uchar* l = img.scanLine(y);
+        for (int x = 0; x < img.width(); ++x) {
+            if (fl) {
+                float* p = reinterpret_cast<float*>(l) + size_t(x) * 4;
+                if (p[3] > 0.f && p[3] < 1.f) {
+                    for (int c = 0; c < 3; ++c)
+                        p[c] /= p[3];
+                    p[3] = 1.f;
+                }
+            } else {
+                QRgb& p = reinterpret_cast<QRgb*>(l)[x];
+                if (qAlpha(p) > 0 && qAlpha(p) < 255)
+                    p = qUnpremultiply(p) | 0xff000000u;
+            }
+        }
+    }
+}
+
+// Brings a live filter's picture or a live mask up to date. Only the part being drawn is redone when the
+// effect reaches a known distance and nothing but pixels changed (a brush stroke below it).
+void updateLive(const Layer& root, const Layer& l, quint64 key, quint64 structKey, bool mask)
+{
+    const QRect docRect(QPoint(0, 0), s_docSize);
+    const bool deep = root.colorSetup && root.colorSetup->depth > 8;
+    QImage& have = mask ? l.liveMaskImage : l.live;
+    quint64 &haveKey = mask ? l.liveMaskKey : l.liveKey, &haveStruct = mask ? l.liveMaskStructKey : l.liveStructKey;
+    const int reach = mask ? l.liveMask->reach() : LiveFilter::reach(*l.adjustment);
+    const bool own = mask && l.liveMask->source == 1 && !l.adjustment;
+    const bool same = have.size() == s_docSize && haveStruct == structKey;
+    const QRect area = s_renderArea & docRect;
+    if (same && reach < 0 && s_quick) {
+        s_stale = true;
+        return;
+    }
+    auto make = [&](const QRect& part) {
+        QImage pic = capturePicture(root, l, own, part, deep);
+        if (pic.isNull())
+            return pic;
+        if (mask)
+            return l.liveMask->compute(pic);
+        // Filters that look at neighbours see the edge pixels repeated beyond the canvas (otherwise a blur
+        // would fade out towards the edges of the picture).
+        const int pad = reach > 0 ? std::min(reach, 400) : 0;
+        const QRect big(QPoint(part.left() > 0 ? part.left() : -pad, part.top() > 0 ? part.top() : -pad),
+                        QPoint(part.right() < docRect.right() ? part.right() : docRect.right() + pad,
+                               part.bottom() < docRect.bottom() ? part.bottom() : docRect.bottom() + pad));
+        const bool blurs = pad == 0 && LiveFilter::isBlur(*l.adjustment) && opaque(pic);
+        if (big != part)
+            pic = repeatEdges(pic, part, big);
+        QImage small = deep ? pic.convertToFormat(QImage::Format_ARGB32_Premultiplied) : pic;
+        LiveFilter::run(*l.adjustment, small, deep ? &pic : nullptr, big.topLeft(), s_docSize);
+        small = small.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        QImage out = deep ? pic : small;
+        if (out.size() != big.size())
+            return QImage();
+        if (big != part)
+            out = out.copy(part.translated(-big.topLeft()));
+        if (blurs)
+            makeOpaque(out);
+        return out;
+    };
+    if (same && reach >= 0 && !area.isEmpty()
+        && qint64(area.width()) * area.height() * 2 < qint64(docRect.width()) * docRect.height()) {
+        const QRect part = area.adjusted(-reach, -reach, reach, reach) & docRect;
+        const QImage piece = make(part);
+        if (!piece.isNull() && piece.format() == have.format()) {
+            patchInto(have, piece, part.topLeft(), area);
+            haveKey = key;
+            return;
+        }
+    }
+    have = make(docRect);
+    haveKey = key;
+    haveStruct = structKey;
+}
+
 // Walks the tree in drawing order; every Clarity layer gets a guide made from what's below it.
 // `h` covers everything drawn so far.
 void prepareGuides(const Layer& root, const Layer& group, quint64& h, quint64& hs)
@@ -1040,6 +1326,40 @@ void prepareGuides(const Layer& root, const Layer& group, quint64& h, quint64& h
             hashMix(skey, quint64(s_docSize.width()) << 32 | quint32(s_docSize.height()));
             if (l.adjGuideKey != key || !l.adjGuide)
                 updateGuide(root, l, key, skey);
+        }
+        const bool filter = l.adjustment && l.adjustment->kind == AdjKind::LiveFilter && l.visible;
+        const bool mask = l.liveMask && l.liveMask->enabled && l.visible;
+        if (!mask && !l.liveMaskImage.isNull()) {
+            l.liveMaskImage = QImage();
+            l.liveMaskKey = 0;
+        }
+        if (filter || mask) {
+            quint64 key = h, skey = hs;
+            for (quint64* k : {&key, &skey}) {
+                hashMix(*k, quint64(s_docSize.width()) << 32 | quint32(s_docSize.height()));
+                hashMix(*k, quint64(root.colorSetup ? root.colorSetup->depth : 8) << 1 | quint64(l.clipped));
+            }
+            if (filter) {
+                hashMix(key, l.adjustment->serial.n);
+                hashMix(skey, l.adjustment->serial.n);
+                if (l.liveKey != key || l.live.isNull())
+                    updateLive(root, l, key, skey, false);
+            }
+            if (mask) {
+                hashMix(key, quint64(quintptr(l.liveMask.get())));
+                hashMix(skey, quint64(quintptr(l.liveMask.get())));
+                if (l.liveMask->source == 1 && !l.adjustment) { // its own pixels count too
+                    std::function<void(const Layer&)> all = [&](const Layer& x) {
+                        hashLayer(key, x);
+                        hashLayer(skey, x, false);
+                        for (const auto& k : x.children)
+                            all(*k);
+                    };
+                    all(l);
+                }
+                if (l.liveMaskKey != key || l.liveMaskImage.isNull())
+                    updateLive(root, l, key, skey, true);
+            }
         }
         if (l.isGroup) {
             hashMix(h, 0x6772ull); // group start
@@ -1070,6 +1390,53 @@ void renderImpl(const Layer& root, QImage& target, const QRect& rect, float expo
 float blendSeparable(BlendMode m, float base, float src)
 {
     return blendChannel(m, base, src);
+}
+
+int liveReach(const Layer& root)
+{
+    int sum = 0;
+    for (const auto& c : root.children) {
+        const Layer& l = *c;
+        if (!l.visible)
+            continue;
+        if (l.adjustment && l.adjustment->kind == AdjKind::LiveFilter) {
+            const int r = LiveFilter::reach(*l.adjustment);
+            if (r < 0)
+                return -1;
+            sum += r;
+        }
+        if (l.liveMask && l.liveMask->enabled)
+            sum += l.liveMask->reach();
+        if (l.isGroup) {
+            const int r = liveReach(l);
+            if (r < 0)
+                return -1;
+            sum += r;
+        }
+    }
+    return sum;
+}
+
+void setQuick(bool on)
+{
+    s_quick = on;
+    if (on)
+        s_stale = false;
+}
+
+bool quickLeftWork()
+{
+    return s_stale;
+}
+
+QImage pictureBelow(const Layer& root, const Layer& layer, const QSize& size)
+{
+    QImage tmp(size, QImage::Format_ARGB32_Premultiplied);
+    if (tmp.isNull())
+        return tmp;
+    render(root, tmp, QRect(0, 0, 1, 1)); // (gets effects, masks and guides ready)
+    s_docSize = size;
+    return capturePicture(root, layer, false, QRect(QPoint(0, 0), size), false);
 }
 
 void render(const Layer& root, QImage& target, const QRect& rect)

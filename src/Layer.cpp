@@ -1,4 +1,6 @@
 #include "Layer.h"
+
+#include <atomic>
 #include "VectorPath.h"
 
 #include <algorithm>
@@ -102,6 +104,12 @@ QRect Layer::contentBounds() const
     for (const auto& c : children)
         r |= c->contentBounds();
     return r;
+}
+
+quint64 Serial::next()
+{
+    static std::atomic<quint64> n{0};
+    return ++n;
 }
 
 LayerPtr Layer::clone() const

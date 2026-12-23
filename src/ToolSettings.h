@@ -236,6 +236,9 @@ struct ToolSettings {
     bool adjBrushNew = false;       // Adjustment Brush: the next stroke starts a new adjustment layer
     bool adjBrushPixels = false;    // Adjustment Brush: paint the adjustment straight into the layer's pixels
     QJsonObject adjBrushPixelParams; // ... with these settings per kind ("<AdjKind>": params)
+    double toneArea = 60;           // Tone Brush: how far around each point it looks, px
+    int toneMatch = 1;              // Tone Brush: 0 light only, 1 light and color
+    bool tonePixels = false;        // Tone Brush: into the layer's pixels instead of a "Tone Match" layer
     int samplerSize = 0;            // Color Sampler: 0 point, 1 3x3, 2 5x5 average
     bool rulerUseScale = false;
     QString noteAuthor;

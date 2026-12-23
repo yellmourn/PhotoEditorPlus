@@ -171,5 +171,9 @@
         <file>icons/panel-tool-presets.svg</file>
         <file>icons/symmetry.svg</file>
         <file>icons/airbrush.svg</file>
+        <file>icons/drawing-guide.svg</file>
+        <file>icons/comic-panel.svg</file>
+        <file>icons/auto-color.svg</file>
+        <file>icons/tone-brush.svg</file>
     </qresource>
 </RCC>

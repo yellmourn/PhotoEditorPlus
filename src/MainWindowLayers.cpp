@@ -32,6 +32,7 @@
 #include "MainWindow.h"
 #include "tools/AnnotateTools.h"
 #include "HighBit.h"
+#include "LiveFilter.h"
 #include "Actions.h"
 
 #include "Adjustments.h"
@@ -215,6 +216,10 @@ void MainWindow::newAdjustmentLayer(int k)
     auto layer = std::make_shared<Layer>();
     layer->name = d->nextLayerName(Adjustments::name(kind));
     layer->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{kind, Adjustments::defaults(kind)});
+    if (kind == AdjKind::LiveFilter) {
+        layer->adjustment = LiveFilter::make(LiveFilter::id(*layer->adjustment), {}, m_settings.foreground, m_settings.background);
+        layer->name = d->nextLayerName(LiveFilter::name(*layer->adjustment));
+    }
     layer->mask.image = selectionOrWhite(d);
     d->insertLayer(layer);
     d->setMaskEditing(true);
@@ -396,6 +401,7 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     }
     layer->insertMenu(before, fill);
     layer->insertMenu(before, adjLayer);
+    createLiveMenus(layer, before);
     auto* slice = new QAction("New Layer Based Slice", layer);
     connect(slice, &QAction::triggered, this, [this] { webCommand("layerSlice"); });
     layer->insertAction(before, doc(slice));

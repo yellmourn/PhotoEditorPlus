@@ -102,7 +102,8 @@ int runRawChecks();                        // RawChecks.cpp
 int runWebChecks();                        // WebChecks.cpp
 int runAutomationChecks();                 // AutomationChecks.cpp
 int runAiChecks();                         // AiChecks.cpp
-int runPolishChecks();                     // PolishChecks.cpp
+int runPolishChecks();
+int runStudioChecks();                     // PolishChecks.cpp
 int runCloudChecks();
 int runTypeChecks();                       // TypeChecks.cpp
 
@@ -136,6 +137,8 @@ int main(int argc, char* argv[])
         return fileChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_RAW")) // just the Camera Raw checks
         return runRawChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_STUDIO")) // just live filters, browser, updates, drawing...
+        return runStudioChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_POLISH")) // just presets, brushes, versions, templates and guides
         return runPolishChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_AI")) // just the newer offline AI tools
@@ -3913,6 +3916,7 @@ int main(int argc, char* argv[])
     failures += runWebChecks();
     failures += runAiChecks();
     failures += runPolishChecks();
+    failures += runStudioChecks();
     failures += runAutomationChecks();
     failures += runCloudChecks();
 

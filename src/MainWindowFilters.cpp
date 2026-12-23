@@ -312,6 +312,11 @@ void MainWindow::createFilterMenu(QMenu* filter)
             a->setProperty("pepSelfRecord", true);
             m_docActions << a;
         }
+        if (menu == "Other") {
+            QAction* a = sub->addAction("Frequency Separation…", this, [this] { frequencySeparation(); });
+            a->setToolTip("Splits a portrait into skin texture and skin tone, so that each can be retouched alone");
+            m_docActions << a;
+        }
     }
     // .8bf plug-ins, grouped by the category each plug-in names.
     QStringList pluginMenus;

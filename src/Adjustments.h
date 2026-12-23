@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Layer.h"
+
 #include <QColor>
 #include <QImage>
 #include <QJsonArray>
@@ -44,12 +46,14 @@ enum class AdjKind {
     Grain,         // noise placed by document position
     ColorVibrance, // temperature, tint, vibrance, saturation
     Light,         // exposure, contrast, highlights, shadows, whites, blacks
+    LiveFilter,    // a filter over everything below, as a layer (LiveFilter.h; drawn by the Compositor)
     Count
 };
 
 struct AdjustmentData {
     AdjKind kind = AdjKind::Levels;
     QJsonObject params;
+    Serial serial{};
 };
 using AdjustmentPtr = std::shared_ptr<const AdjustmentData>;
 

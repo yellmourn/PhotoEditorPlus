@@ -1,4 +1,5 @@
 #include "LayersPanel.h"
+#include "LiveFilter.h"
 #include "SmartObject.h"
 #include "VectorPath.h"
 
@@ -1039,7 +1040,8 @@ QPixmap LayersPanel::vectorMaskThumbnail(const Layer& layer) const
 
 QPixmap LayersPanel::maskThumbnail(const Layer& layer) const
 {
-    if (layer.mask.isNull() && !layer.isSpecial())
+    const bool live = layer.liveMask && layer.liveMask->enabled && layer.liveMaskImage.size() == m_doc->size();
+    if (layer.mask.isNull() && !layer.isSpecial() && !live)
         return QPixmap();
     const qreal dpr = devicePixelRatioF();
     QPixmap pm(QSize(kThumb, kThumb) * dpr);
@@ -1053,7 +1055,12 @@ QPixmap LayersPanel::maskThumbnail(const Layer& layer) const
     for (int y = 0; y < img.height(); ++y) {
         uchar* o = img.scanLine(y);
         for (int x = 0; x < img.width(); ++x)
-            o[x] = layer.mask.valueAt(int(x * double(docSize.width()) / img.width()), int(y * double(docSize.height()) / img.height()));
+        {
+            const int dx = int(x * double(docSize.width()) / img.width()), dy = int(y * double(docSize.height()) / img.height());
+            o[x] = layer.mask.valueAt(dx, dy);
+            if (live)
+                o[x] = uchar(o[x] * (reinterpret_cast<const quint16*>(layer.liveMaskImage.constScanLine(dy))[dx] >> 8) / 255);
+        }
     }
     p.drawImage(r, img);
     p.setPen(QColor(0x14, 0x14, 0x14));
@@ -1158,6 +1165,8 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         if (!l->mask.isNull())
             tip << "Has a layer mask: click its thumbnail to paint on it, Shift-click to turn it off, "
                    "Alt-click to view it, Ctrl-click to load it as a selection";
+        if (l->liveMask)
+            tip << "Live mask: follows the picture (Layer \u203A Live Mask, or Properties)";
         if (l->vmask)
             tip << "Has a vector mask: edit its path with the Pen and Path Selection tools; Layer › Vector Mask turns it off, deletes or rasterizes it";
         if (l->adjustment)

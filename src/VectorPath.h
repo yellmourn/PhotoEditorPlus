@@ -57,6 +57,7 @@ struct VectorMask {
     double feather = 0;  // blur in pixels
     QImage raster;      // Format_Grayscale8 coverage of the path over `rect` (document coordinates)
     QRect rect;
+    Serial serial;
     static std::shared_ptr<const VectorMask> make(const VectorPath& path, bool invert, bool enabled = true,
                                                  uchar density = 255, double feather = 0);
     // The same mask settings around another path.

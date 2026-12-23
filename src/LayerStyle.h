@@ -107,6 +107,7 @@ struct StrokeFx {
 };
 
 struct LayerStyle {
+    Serial serial;
     bool enabled = true;
     double globalAngle = 120;
     double globalAltitude = 30;

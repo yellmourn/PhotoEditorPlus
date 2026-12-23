@@ -4,7 +4,10 @@
 #include <QFile>
 #include <QFileDialog>
 
+#include "Filters.h"
 #include "ImageOps.h"
+#include "LiveFilter.h"
+#include "dialogs/FilterDialog.h"
 #include "dialogs/AdjustmentWidgets.h"
 #include "dialogs/ColorPickerDialog.h"
 #include "dialogs/GradientDialog.h"
@@ -17,6 +20,7 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QSlider>
 #include <QToolButton>
@@ -632,6 +636,70 @@ void AdjustmentEditor::build()
         slider("Vibrance", "vibrance", -1, -100, 100);
         slider("Saturation", "saturation", -1, -100, 100);
         break;
+    case AdjKind::LiveFilter: {
+        // Which filter, and its own settings.
+        auto* pick = new QComboBox(this);
+        for (const LiveFilter::Choice& c : LiveFilter::choices())
+            pick->addItem(c.menu + "  \u203A  " + c.name, c.id);
+        pick->setMaxVisibleItems(24);
+        pick->setMinimumContentsLength(18);
+        pick->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        m_top->addWidget(pick);
+        auto* box = new QVBoxLayout;
+        m_top->addLayout(box);
+        auto shown = std::make_shared<std::pair<QPointer<FilterParamPanel>, QString>>();
+        auto rebuild = [this, box, pick, shown] {
+            const QString id = m_params.value("filter").toString();
+            const QJsonObject p = m_params.value("params").toObject();
+            if (shown->first && shown->second == id) {
+                bool same = true;
+                const QJsonObject mine = shown->first->params();
+                for (auto it = mine.begin(); it != mine.end(); ++it)
+                    same = same && (!p.contains(it.key()) || p.value(it.key()) == it.value());
+                if (same)
+                    return;
+            }
+            if (shown->first)
+                shown->first->deleteLater();
+            QSignalBlocker b(pick);
+            pick->setCurrentIndex(pick->findData(id));
+            const Filters::Def* def = Filters::find(id);
+            if (!def)
+                return;
+            auto* panel = new FilterParamPanel(*def, p, this);
+            box->addWidget(panel);
+            shown->first = panel;
+            shown->second = id;
+            connect(panel, &FilterParamPanel::changed, this, [this, panel] {
+                QJsonObject np = panel->params();
+                const QJsonObject old = m_params.value("params").toObject();
+                for (auto it = old.begin(); it != old.end(); ++it)
+                    if (it.key().startsWith('_')) // the colors it was made with
+                        np[it.key()] = it.value();
+                m_params["params"] = np;
+                emitChanged();
+            });
+        };
+        m_loaders.push_back(rebuild);
+        connect(pick, &QComboBox::activated, this, [this, pick, rebuild] {
+            const QJsonObject old = m_params.value("params").toObject();
+            QJsonObject np;
+            for (const char* k : {"_fg", "_bg"})
+                if (old.contains(k))
+                    np[k] = old.value(k);
+            if (const Filters::Def* def = Filters::find(pick->currentData().toString())) {
+                const QJsonObject d = Filters::defaults(*def);
+                for (auto it = d.begin(); it != d.end(); ++it)
+                    np[it.key()] = it.value();
+            }
+            m_params["filter"] = pick->currentData().toString();
+            m_params["params"] = np;
+            rebuild();
+            emitChanged();
+            emit committed();
+        });
+        break;
+    }
     case AdjKind::Light:
         slider("Exposure", "exposure", -1, -5.0, 5.0, 2);
         slider("Contrast", "contrast", -1, -100, 100);

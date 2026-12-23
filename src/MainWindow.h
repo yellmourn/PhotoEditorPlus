@@ -56,6 +56,7 @@ protected:
 
 private:
     friend class MainWindowChecks; // tests/PolishChecks.cpp
+    friend class StudioChecks;     // tests/StudioChecks.cpp
     // setup
     void createMenus();
     void createDocks();
@@ -297,6 +298,12 @@ private:
     void runAdjustmentDialog(int kind);
     void newAdjustmentLayer(int kind);
     void newFillLayer(int type);
+    // Live filter layers, live masks, Frequency Separation (MainWindowLive.cpp)
+    void createLiveMenus(QMenu* layer, QAction* before);
+    void newLiveFilter(const QString& id);
+    void editLiveMask(const struct LiveMask* start); // null = the layer's own, or highlights
+    void liveMaskQuick(int what); // 0 on/off, 1 to an ordinary mask, 2 remove
+    void frequencySeparation();
     void openLayerStyle(int page);
     // Layers panel right-click menu and its own commands (MainWindowLayerMenu.cpp)
     QAction* findMenuAction(const QString& path) const; // "Layer|Rasterize|Type"

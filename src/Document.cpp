@@ -43,6 +43,9 @@ Document::Document(const QSize& size, QObject* parent)
     m_root->blend = BlendMode::Normal;
     m_composite = QImage(size, QImage::Format_ARGB32_Premultiplied);
     m_composite.fill(Qt::transparent);
+    m_liveTimer.setSingleShot(true);
+    m_liveTimer.setInterval(350);
+    connect(&m_liveTimer, &QTimer::timeout, this, [this] { refresh(); });
 }
 
 Document::Document(const QImage& image, QObject* parent)
@@ -457,13 +460,24 @@ void Document::refresh(const QRect& rect)
         const int reach = int(m_active->mask.feather * 3) + 4; // a feathered mask spreads what is painted on it
         want.adjust(-reach, -reach, reach, reach);
     }
+    // Live filters and live masks spread a change; ones that look at the whole picture wait for a pause.
+    const int live = rect.isNull() ? 0 : Compositor::liveReach(*m_root);
+    if (live > 0)
+        want.adjust(-live, -live, live, live);
     const QRect r = rect.isNull() ? m_composite.rect() : want.intersected(m_composite.rect());
     if (r.isEmpty())
         return;
     // Clear the area first, then render the layers into it.
     for (int y = r.top(); y <= r.bottom(); ++y)
         std::fill_n(reinterpret_cast<QRgb*>(m_composite.scanLine(y)) + r.left(), r.width(), QRgb(0));
+    Compositor::setQuick(live < 0);
     Compositor::renderView(*m_root, m_composite, r);
+    const bool later = Compositor::quickLeftWork();
+    Compositor::setQuick(false);
+    if (!later)
+        m_liveTimer.stop();
+    else
+        m_liveTimer.start();
     if (m_root->colorSetup)
         Channels::applyModeLook(*m_root->colorSetup, m_composite, r);
     if (m_maskView && m_active && !m_active->mask.isNull()) {
@@ -508,7 +522,7 @@ void Document::commitRegion(const QString& historyName, const QRect& rect, bool 
         }
     };
     walk(m_root.get());
-    if (clones || rect.isEmpty()) {
+    if (clones || rect.isEmpty() || Compositor::liveReach(*m_root) < 0) {
         structureChanged(historyName);
         return;
     }
