@@ -388,6 +388,16 @@ void GradientTool::paintOverlay(QPainter& p)
     if (m_live || m_handle) {
         // Colour stops along the line, then the end handles and the move handle in the middle.
         QGradientStops stops = GradientLibrary::resolve(m_settings->gradientIndex, m_settings->foreground, m_settings->background);
+        // Midpoints, smoothness and noise make many in-between stops: show only the ones the person set.
+        const GradientDef def = GradientLibrary::definition(m_settings->gradientIndex);
+        if (def.noise)
+            stops.clear();
+        else if (stops.size() > def.colors.size() + def.alphas.size()) {
+            stops.clear();
+            for (const GradientDef::ColorStop& c : def.colors)
+                stops.append({c.pos, c.source == GradientDef::Foreground ? m_settings->foreground
+                                     : c.source == GradientDef::Background ? m_settings->background : c.color});
+        }
         for (const auto& st : stops) {
             const double t = m_settings->gradientReverse ? 1.0 - st.first : st.first;
             const QPointF c = a + (b - a) * t;
