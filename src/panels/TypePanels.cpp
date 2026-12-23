@@ -20,6 +20,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <functional>
 #include <memory>
 
 namespace TypeUi {
@@ -272,6 +273,20 @@ CharacterPanel::CharacterPanel(QWidget* parent) : QWidget(parent)
     lay->setContentsMargins(8, 8, 8, 8);
     lay->addLayout(grid);
     lay->addStretch();
+    // Everything in the V Scale row and below, except the colour.
+    std::function<void(QLayoutItem*)> collect = [&](QLayoutItem* item) {
+        if (item->widget())
+            m_more.push_back(item->widget());
+        else if (QLayout* inner = item->layout())
+            for (int i = 0; i < inner->count(); ++i)
+                collect(inner->itemAt(i));
+    };
+    for (int i = 0; i < grid->count(); ++i) {
+        int row, col, rs, cs;
+        grid->getItemPosition(i, &row, &col, &rs, &cs);
+        if (row == 4 || (row == 5 && col < 2) || row >= 7)
+            collect(grid->itemAt(i));
+    }
 
     connect(m_family, &QFontComboBox::currentFontChanged, this, [this](const QFont& f) {
         TypeUi::fillStyles(m_style, f.family(), m_state.style);
@@ -311,6 +326,13 @@ CharacterPanel::CharacterPanel(QWidget* parent) : QWidget(parent)
     });
     connect(m_aa, &QComboBox::activated, this, [this](int i) { emit antiAliasEdited(i); });
     setState(CharStyle(), 2);
+}
+
+void CharacterPanel::setCompact(bool compact)
+{
+    layout()->setContentsMargins(0, 0, 0, 0);
+    for (QWidget* w : m_more)
+        w->setVisible(!compact);
 }
 
 void CharacterPanel::setState(const CharStyle& s, int antiAlias)
@@ -477,6 +499,12 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     lay->setContentsMargins(8, 8, 8, 8);
     lay->addLayout(grid);
     lay->addStretch();
+    for (int i = 0; i < grid->count(); ++i) {
+        int row, col, rs, cs;
+        grid->getItemPosition(i, &row, &col, &rs, &cs);
+        if (QWidget* w = grid->itemAt(i)->widget(); w && ((row >= 1 && row <= 3) || row == 5))
+            m_more.push_back(w);
+    }
     const std::pair<QDoubleSpinBox*, ParaField> fields[] = {{m_left, ParaField::IndentLeft},
                                                             {m_right, ParaField::IndentRight},
                                                             {m_first, ParaField::IndentFirst},
@@ -490,6 +518,13 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     connect(m_list, &QComboBox::currentIndexChanged, this, [this](int i) { emit paraEdited(int(ParaField::List), i); });
     connect(m_direction, &QComboBox::currentIndexChanged, this, [this](int i) { emit paraEdited(int(ParaField::Direction), i); });
     setState(ParaStyle());
+}
+
+void ParagraphPanel::setCompact(bool compact)
+{
+    layout()->setContentsMargins(0, 0, 0, 0);
+    for (QWidget* w : m_more)
+        w->setVisible(!compact);
 }
 
 void ParagraphPanel::setState(const ParaStyle& s)

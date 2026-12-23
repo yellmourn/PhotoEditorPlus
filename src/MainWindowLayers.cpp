@@ -105,6 +105,16 @@ void MainWindow::createLayerDocks(const std::function<QDockWidget*(const QString
     connect(m_properties, &PropertiesPanel::cropToolRequested, this, [this] {
         m_toolBox->selectTool(ToolId::Crop);
     });
+    connect(m_properties, &PropertiesPanel::charEdited, this, &MainWindow::applyTypeChar);
+    connect(m_properties, &PropertiesPanel::paraEdited, this, &MainWindow::applyTypePara);
+    connect(m_properties, &PropertiesPanel::antiAliasEdited, this, &MainWindow::applyTypeAntiAlias);
+    connect(m_properties, &PropertiesPanel::typeOrientationRequested, this, &MainWindow::setTypeOrientation);
+    connect(m_properties, &PropertiesPanel::typeKindToggleRequested, this, &MainWindow::convertTypeKind);
+    connect(m_properties, &PropertiesPanel::aboutToEdit, this, [this] {
+        if (CanvasView* v = currentView())
+            v->finishTool();
+    });
+    connect(m_layers, &LayersPanel::emptyAreaClicked, this, [this] { m_properties->showDocumentPage(); });
     connect(m_layers, &LayersPanel::propertiesRequested, this, [this] {
         showPanel(m_propertiesDock);
     });

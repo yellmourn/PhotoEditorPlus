@@ -27,6 +27,7 @@ public:
     void setRange(int min, int max);
     void setFieldWidth(int w);
     void setSliderMax(int max); // slider range can be shorter than the typed range (e.g. brush size)
+    void setScrubStep(int step) { m_scrubStep = step; } // change per pixel dragged (0 = from the range)
     void setDefaultValue(int v) { m_default = v; m_hasDefault = true; } // double-click the label to reset
     int defaultValue() const { return m_hasDefault ? m_default : m_min; }
     void resetToDefault();
@@ -55,6 +56,7 @@ private:
     bool m_scrubbing = false;
     int m_scrubStartX = 0;
     int m_scrubStartValue = 0;
+    int m_scrubStep = 0;
     int m_default = 0;
     bool m_hasDefault = false;
 };

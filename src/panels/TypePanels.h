@@ -4,6 +4,8 @@
 
 #include <QWidget>
 
+#include <vector>
+
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -28,6 +30,8 @@ class CharacterPanel : public QWidget
 public:
     explicit CharacterPanel(QWidget* parent = nullptr);
     void setState(const CharStyle& s, int antiAlias);
+    // Shorter version for the Properties panel: without the rarely used rows (scale, OpenType, anti-aliasing...).
+    void setCompact(bool compact);
 
 signals:
     void charEdited(int field, const QVariant& value); // CharField
@@ -50,6 +54,7 @@ private:
     QToolButton* m_axesBtn;
     QToolButton* m_browse;
     QComboBox* m_aa;
+    std::vector<QWidget*> m_more; // hidden in the compact version
     CharStyle m_state;
     void showAxesPopup();
 };
@@ -61,6 +66,7 @@ class ParagraphPanel : public QWidget
 public:
     explicit ParagraphPanel(QWidget* parent = nullptr);
     void setState(const ParaStyle& s);
+    void setCompact(bool compact); // alignment and lists only
 
 signals:
     void paraEdited(int field, const QVariant& value); // ParaField
@@ -75,4 +81,5 @@ private:
     QCheckBox* m_hyphenate;
     QComboBox* m_list;
     QComboBox* m_direction;
+    std::vector<QWidget*> m_more;
 };

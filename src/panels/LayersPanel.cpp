@@ -9,6 +9,7 @@
 #include "LayerTransform.h"
 #include "QuickThumb.h"
 
+#include <QMouseEvent>
 #include <QGuiApplication>
 #include <QApplication>
 #include <functional>
@@ -253,6 +254,13 @@ LayerTree::LayerTree(QWidget* parent)
     setDragDropMode(QAbstractItemView::InternalMove);
     setDefaultDropAction(Qt::MoveAction);
     setDropIndicatorShown(true);
+}
+
+void LayerTree::mouseReleaseEvent(QMouseEvent* event)
+{
+    QTreeWidget::mouseReleaseEvent(event);
+    if (event->button() == Qt::LeftButton && !itemAt(event->position().toPoint()) && selectedItems().isEmpty() && onEmptyClick)
+        onEmptyClick();
 }
 
 void LayerTree::dropEvent(QDropEvent* event)
@@ -588,6 +596,7 @@ LayersPanel::LayersPanel(QWidget* parent)
         }
         emit contextMenuRequested(m_tree->viewport()->mapToGlobal(pos), false);
     });
+    m_tree->onEmptyClick = [this] { emit emptyAreaClicked(); };
     m_tree->onMove = [this](Layer* layer, Layer* parent, int index) {
         if (m_doc)
             QMetaObject::invokeMethod(this, [this, layer, parent, index] {

@@ -96,6 +96,10 @@
         <file>icons/props-pixelgrid.svg</file>
         <file>icons/props-grid.svg</file>
         <file>icons/props-rulers.svg</file>
+        <file>icons/props-document.svg</file>
+        <file>icons/props-flip-h.svg</file>
+        <file>icons/props-flip-v.svg</file>
+        <file>icons/props-angle.svg</file>
         <file>icons/pattern-stamp.svg</file>
         <file>icons/clone-stamp.svg</file>
         <file>icons/marquee-col.svg</file>

@@ -38,7 +38,7 @@
 #include <QVBoxLayout>
 
 namespace {
-enum Shown { None = -1, Info = 1000, FillShown = 1001, ShapeShown = 1002, DocShown = 1003 };
+enum Shown { None = -1, Info = 1000, FillShown = 1001, ShapeShown = 1002, DocShown = 1003, SeveralShown = 1004 };
 
 QToolButton* colorButton(QWidget* parent, const QColor& c)
 {
@@ -65,8 +65,27 @@ PropertiesPanel::PropertiesPanel(QWidget* parent) : QWidget(parent)
     scroll->setWidget(m_body);
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(8, 6, 8, 6);
-    lay->addWidget(m_title);
+    auto* head = new QHBoxLayout;
+    head->setSpacing(6);
+    m_icon = new QLabel(this);
+    m_docButton = iconButton(":/icons/props-document.svg", "Show the document's settings: canvas, rulers, grid and guides");
+    m_layerButton = iconButton(":/icons/panel-layers.svg", "Show the selected layer's settings");
+    for (QToolButton* b : {m_docButton, m_layerButton}) {
+        b->setFixedSize(24, 22);
+        b->setIconSize(QSize(16, 16));
+    }
+    connect(m_docButton, &QToolButton::clicked, this, [this] { showDocumentPage(true); });
+    connect(m_layerButton, &QToolButton::clicked, this, [this] { showDocumentPage(false); });
+    head->addWidget(m_icon);
+    head->addWidget(m_title, 1);
+    head->addWidget(m_docButton);
+    head->addWidget(m_layerButton);
+    lay->addLayout(head);
     lay->addWidget(scroll, 1);
+    m_loadTimer = new QTimer(this);
+    m_loadTimer->setSingleShot(true);
+    m_loadTimer->setInterval(150);
+    connect(m_loadTimer, &QTimer::timeout, this, &PropertiesPanel::runLoaders);
     // Slider drags send many changes; redraw once for all that arrived meanwhile (big pictures take a while).
     m_refreshTimer = new QTimer(this);
     m_refreshTimer->setSingleShot(true);
@@ -101,9 +120,16 @@ void PropertiesPanel::setDocument(Document* doc)
     for (const auto& c : m_conns)
         disconnect(c);
     m_conns.clear();
+    m_before.clear();
+    m_showDoc = false;
     m_doc = doc;
     if (doc) {
-        m_conns << connect(doc, &Document::activeLayerChanged, this, &PropertiesPanel::rebuild);
+        auto otherLayer = [this] {
+            m_showDoc = false;
+            rebuild();
+        };
+        m_conns << connect(doc, &Document::activeLayerChanged, this, otherLayer);
+        m_conns << connect(doc, &Document::layerSelectionChanged, this, otherLayer);
         m_conns << connect(doc, &Document::layersChanged, this, &PropertiesPanel::rebuild);
         m_conns << connect(doc, &Document::maskEditingChanged, this, &PropertiesPanel::rebuild);
     }
@@ -125,14 +151,30 @@ void PropertiesPanel::scheduleCommit(const QString& name)
 void PropertiesPanel::clearBody()
 {
     m_editor = nullptr;
-    m_maskLoaders.clear();
+    m_loaders.clear();
+    m_into = m_bodyLayout;
+    m_char = nullptr;
+    m_para = nullptr;
+    m_typeOptions = nullptr;
+    m_showGeometry = nullptr;
+    m_loadTimer->stop();
+    m_stale = false;
+    // Gone from view at once (they are deleted a moment later), and silent: a box that loses the keyboard while
+    // it goes away must not send its value to the layer that is selected now.
+    auto drop = [](QWidget* w) {
+        for (QWidget* c : w->findChildren<QWidget*>())
+            c->blockSignals(true);
+        w->blockSignals(true);
+        w->hide();
+        w->deleteLater();
+    };
     while (QLayoutItem* it = m_bodyLayout->takeAt(0)) {
         if (QWidget* w = it->widget())
-            w->deleteLater();
+            drop(w);
         if (QLayout* l = it->layout()) {
             while (QLayoutItem* c = l->takeAt(0)) {
                 if (c->widget())
-                    c->widget()->deleteLater();
+                    drop(c->widget());
                 delete c;
             }
         }
@@ -143,14 +185,20 @@ void PropertiesPanel::clearBody()
 void PropertiesPanel::rebuild()
 {
     Layer* l = currentLayer();
+    const bool layerPage = l && (!l->isBackground || l->adjustment || l->fill);
+    m_docButton->setVisible(layerPage);
+    m_layerButton->setVisible(layerPage);
+    m_docButton->setChecked(m_showDoc);
+    m_layerButton->setChecked(!m_showDoc);
     if (!m_doc) {
         clearBody();
+        m_icon->clear();
         m_title->setText("No properties");
         m_shownKind = None;
         m_layerId = 0;
         return;
     }
-    if (!l || (l->isBackground && !l->adjustment && !l->fill)) {
+    if (!layerPage || m_showDoc) {
         // No layer, or the Background: the document's own settings (like the reference app).
         const ColorSetup& cs = Channels::setup(m_doc);
         const QString key = QString("%1x%2 %3 %4 %5").arg(m_doc->width()).arg(m_doc->height()).arg(int(cs.mode)).arg(cs.depth).arg(m_doc->dpi());
@@ -165,25 +213,34 @@ void PropertiesPanel::rebuild()
         clearBody();
         m_shownKind = DocShown;
         m_layerId = 0;
+        m_icon->setPixmap(QIcon(":/icons/props-document.svg").pixmap(18, 18));
         buildDocument();
+        guardWheel();
         m_bodyLayout->addStretch();
         return;
     }
+    const QString key = pageKey();
     int kind = Info;
-    if (l->adjustment)
+    if (m_doc->selectedTopLayers().size() > 1)
+        kind = SeveralShown;
+    else if (l->adjustment)
         kind = int(l->adjustment->kind);
     else if (l->fill)
         kind = FillShown;
     else if (l->shape)
         kind = ShapeShown;
     // Same layer, same kind: keep the controls (the user may be dragging a slider).
-    if (l->id() == m_layerId && kind == m_shownKind && (m_committing || m_commitTimer->isActive())) {
+    const bool samePage = l->id() == m_layerId && kind == m_shownKind && key == m_pageKey;
+    if (samePage && (m_committing || m_commitTimer->isActive()))
+        return;
+    if (samePage && m_editor && l->adjustment) {
+        m_editor->setParams(l->adjustment->params);
+        for (const auto& f : m_loaders)
+            f(l);
         return;
     }
-    if (l->id() == m_layerId && kind == m_shownKind && m_editor && l->adjustment) {
-        m_editor->setParams(l->adjustment->params);
-        for (const auto& f : m_maskLoaders)
-            f(l);
+    if (samePage && (kind == Info || kind == SeveralShown)) {
+        m_loadTimer->start(); // the same controls with new values
         return;
     }
     if (m_commitTimer->isActive()) {
@@ -194,7 +251,14 @@ void PropertiesPanel::rebuild()
     clearBody();
     m_layerId = l->id();
     m_shownKind = kind;
-    if (l->adjustment)
+    m_pageKey = key;
+    m_before.clear();
+    const char* icon = kind == SeveralShown ? "panel-layers" : l->adjustment ? "adjustments" : l->fill ? "bucket"
+                       : l->shape ? "shape-rect" : l->text ? "type" : l->isGroup ? "folder" : l->smart ? "duplicate" : "layer-new";
+    m_icon->setPixmap(QIcon(QString(":/icons/%1.svg").arg(icon)).pixmap(18, 18));
+    if (kind == SeveralShown)
+        buildSeveral();
+    else if (l->adjustment)
         buildAdjustment(l);
     else if (l->fill)
         buildFill(l);
@@ -202,20 +266,37 @@ void PropertiesPanel::rebuild()
         buildShape(l);
     else
         buildLayerInfo(l);
-    if (!l->isGroup) {
-        buildMaskSection(l);
-    } else if (!l->mask.isNull()) {
-        auto* head = new QLabel("<b>Mask</b>", m_body);
-        head->setContentsMargins(0, 10, 0, 0);
-        m_bodyLayout->addWidget(head);
-        buildMaskSliders(l, false);
+    if (kind != SeveralShown) {
+        if (!l->isGroup) {
+            buildMaskSection(l);
+        } else if (!l->mask.isNull()) {
+            section("Mask", m_into);
+            buildMaskSliders(l, false);
+        }
+        if (l->vmask) {
+            section("Vector Mask", m_into);
+            buildMaskSliders(l, true);
+        }
+        if (kind == Info || kind == ShapeShown) {
+            buildAlign();
+            const QString smart = "Layer|Smart Objects|Convert to Smart Object";
+            if (l->text)
+                buildQuickActions({{"Warp Text", "Type|Warp Text…"}, {"Free Transform", "Edit|Free Transform"},
+                                   {"Rasterize", "Type|Rasterize Type Layer"}, {"To Smart Object", smart}});
+            else if (l->shape)
+                buildQuickActions({{"Free Transform", "Edit|Free Transform"}, {"Rasterize", "Layer|Rasterize|Shape"},
+                                   {"To Smart Object", smart}});
+            else if (l->isGroup)
+                buildQuickActions({{"Free Transform", "Edit|Free Transform"}, {"Ungroup", "Layer|Ungroup Layers"},
+                                   {"Merge Group", "Layer|Merge Down"}, {"To Smart Object", smart}});
+            else if (l->smart)
+                buildQuickActions({{"Free Transform", "Edit|Free Transform"}, {"Rasterize", "Layer|Rasterize|Smart Object"}});
+            else
+                buildQuickActions({{"Remove Background", "Layer|Remove Background"}, {"Select Subject", "Select|Subject"},
+                                   {"Free Transform", "Edit|Free Transform"}, {"To Smart Object", smart}});
+        }
     }
-    if (l->vmask) {
-        auto* head = new QLabel("<b>Vector Mask</b>", m_body);
-        head->setContentsMargins(0, 10, 0, 0);
-        m_bodyLayout->addWidget(head);
-        buildMaskSliders(l, true);
-    }
+    guardWheel();
     m_bodyLayout->addStretch();
 }
 
@@ -374,10 +455,11 @@ void PropertiesPanel::buildShape(Layer* l)
         m_doc->refresh(before.united(layer->bounds()).intersected(QRect(QPoint(0, 0), m_doc->size())));
         scheduleCommit("Modify Shape");
     };
-    // Size and position: live shapes are rebuilt from their box, other paths are scaled.
-    const QRectF b = sd.kind ? sd.box : sd.path.bounds();
+    buildTransform(l);
+    QVBoxLayout* look = nullptr;
+    section("Appearance", look);
     auto* form = new QFormLayout;
-    m_bodyLayout->addLayout(form);
+    look->addLayout(form);
     auto num = [this](double v, int min, int max) {
         auto* sb = new QSpinBox(m_body);
         sb->setRange(min, max);
@@ -386,38 +468,6 @@ void PropertiesPanel::buildShape(Layer* l)
         sb->setKeyboardTracking(false);
         return sb;
     };
-    auto* w = num(b.width(), 1, 30000);
-    auto* h = num(b.height(), 1, 30000);
-    auto* x = num(b.left(), -30000, 30000);
-    auto* y = num(b.top(), -30000, 30000);
-    form->addRow("W:", w);
-    form->addRow("H:", h);
-    form->addRow("X:", x);
-    form->addRow("Y:", y);
-    auto geometry = [apply, w, h, x, y] {
-        apply([&](ShapeData& d) {
-            const QRectF nb(x->value(), y->value(), w->value(), h->value());
-            if (d.kind >= 1 && d.kind <= 4) {
-                d.box = nb;
-                d.path = d.kind == 1 ? Shapes::rectangle(nb, d.radius)
-                       : d.kind == 2 ? Shapes::ellipse(nb)
-                       : d.kind == 3 ? Shapes::triangle(nb)
-                                     : Shapes::polygon(nb, d.sides, d.starRatio);
-                return;
-            }
-            const QRectF ob = d.kind ? d.box : d.path.bounds();
-            if (ob.width() < 1e-6 || ob.height() < 1e-6)
-                return;
-            QTransform t;
-            t.translate(nb.left(), nb.top());
-            t.scale(nb.width() / ob.width(), nb.height() / ob.height());
-            t.translate(-ob.left(), -ob.top());
-            d.path.transform(t);
-            d.box = nb;
-        });
-    };
-    for (QSpinBox* sb : {w, h, x, y})
-        connect(sb, &QSpinBox::valueChanged, this, geometry);
     if (sd.kind == 1) {
         auto* r = num(sd.radius, 0, 10000);
         form->addRow("Corner radius:", r);
@@ -433,12 +483,7 @@ void PropertiesPanel::buildShape(Layer* l)
             apply([v](ShapeData& d) { d.sides = v; d.path = Shapes::polygon(d.box, v, d.starRatio); });
         });
     }
-    // Appearance.
-    auto* head = new QLabel("<b>Appearance</b>", m_body);
-    head->setContentsMargins(0, 8, 0, 0);
-    m_bodyLayout->addWidget(head);
-    auto* app = new QFormLayout;
-    m_bodyLayout->addLayout(app);
+    auto* app = form;
     auto colorRow = [this, app, apply](const QString& label, bool on, const QColor& c,
                                        const std::function<void(ShapeData&, bool)>& setOn,
                                        const std::function<void(ShapeData&, QColor)>& setColor) {
@@ -489,14 +534,14 @@ void PropertiesPanel::buildShape(Layer* l)
     });
 }
 
-QWidget* PropertiesPanel::section(const QString& name, QVBoxLayout*& content)
+QWidget* PropertiesPanel::section(const QString& name, QVBoxLayout*& content, const QString& title)
 {
     auto* box = new QWidget(m_body);
     auto* v = new QVBoxLayout(box);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(4);
     auto* head = new QToolButton(box);
-    head->setText(QString(name).replace("&", "&&"));
+    head->setText(QString(title.isEmpty() ? name : title).replace("&", "&&"));
     head->setCheckable(true);
     head->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     head->setAutoRaise(true);
@@ -531,18 +576,8 @@ void PropertiesPanel::buildDocument()
 {
     m_title->setText("Document");
     Document* d = m_doc;
-    auto iconButton = [this](const QString& icon, const QString& tip) {
-        auto* b = new QToolButton(m_body);
-        b->setIcon(QIcon(icon));
-        b->setIconSize(QSize(20, 20));
-        b->setToolTip(tip);
-        b->setCheckable(true);
-        b->setAutoRaise(true);
-        b->setFixedSize(30, 30);
-        return b;
-    };
     // A button that mirrors a checkable menu command (it stays in step when the menu is used).
-    auto commandButton = [this, iconButton](const QString& icon, const QString& tip, const QString& path) {
+    auto commandButton = [this](const QString& icon, const QString& tip, const QString& path) {
         QToolButton* b = iconButton(icon, tip);
         QAction* a = m_findAction ? m_findAction(path) : nullptr;
         b->setEnabled(a != nullptr);
@@ -560,11 +595,7 @@ void PropertiesPanel::buildDocument()
         }
         return b;
     };
-    auto run = [this](const QString& path) {
-        if (QAction* a = m_findAction ? m_findAction(path) : nullptr)
-            if (a->isEnabled())
-                a->trigger();
-    };
+    auto run = [this](const QString& path) { runCommand(path); };
 
     // ---- Canvas
     QVBoxLayout* c = nullptr;
@@ -578,8 +609,10 @@ void PropertiesPanel::buildDocument()
     auto* h = new ScrubField("H", 1, 300000, " px", false, m_body);
     auto* x = new ScrubField("X", 0, 0, " px", false, m_body);
     auto* y = new ScrubField("Y", 0, 0, " px", false, m_body);
-    for (ScrubField* f : {w, h, x, y})
+    for (ScrubField* f : {w, h, x, y}) {
         f->setFieldWidth(72);
+        f->setScrubStep(1);
+    }
     w->setValue(d->width());
     h->setValue(d->height());
     x->setEnabled(false);
@@ -730,10 +763,30 @@ void PropertiesPanel::buildDocument()
     gRow->addWidget(commandButton(":/icons/props-guides-lock.svg", "Lock Guides (Alt+Ctrl+;)", "View|Lock Guides"));
     gRow->addWidget(commandButton(":/icons/props-guides-smart.svg", "Smart Guides", "View|Show|Smart Guides"));
     gRow->addStretch();
-    auto* layout = new QPushButton("Guide Layout…", m_body);
-    connect(layout, &QPushButton::clicked, this, [run] { run("View|New Guide Layout…"); });
-    gRow->addWidget(layout);
+    auto* style = new QComboBox(m_body);
+    for (int i = 0; i < 2; ++i) {
+        QPixmap pm(56, 12);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setPen(QPen(Preferences::get().guideColor, 2, i ? Qt::DashLine : Qt::SolidLine));
+        p.drawLine(2, 6, 54, 6);
+        p.end();
+        style->addItem(QIcon(pm), QString());
+        style->setItemData(i, i ? "Dashed lines" : "Lines", Qt::ToolTipRole);
+    }
+    style->setIconSize(QSize(56, 12));
+    style->setCurrentIndex(std::clamp(Preferences::get().guideStyle, 0, 1));
+    style->setToolTip("Guide style (the colour is in Preferences > Guides, Grid & Slices)");
+    connect(style, qOverload<int>(&QComboBox::activated), this, [](int i) {
+        Prefs p = Preferences::get();
+        p.guideStyle = i;
+        Preferences::instance()->set(p);
+    });
+    gRow->addWidget(style);
     gd->addLayout(gRow);
+    auto* layout = new QPushButton("New Guide Layout…", m_body);
+    connect(layout, &QPushButton::clicked, this, [run] { run("View|New Guide Layout…"); });
+    gd->addWidget(layout);
 
     // ---- Quick Actions
     QVBoxLayout* qa = nullptr;
@@ -758,44 +811,16 @@ void PropertiesPanel::buildDocument()
     qa->addLayout(grid);
 }
 
-void PropertiesPanel::buildLayerInfo(Layer* l)
-{
-    QString kind = l->isGroup ? "Group" : l->text ? "Type Layer" : l->smart ? "Smart Object" : "Pixel Layer";
-    m_title->setText(kind);
-    const QRect r = l->contentBounds();
-    auto* grid = new QFormLayout;
-    m_bodyLayout->addLayout(grid);
-    if (!r.isEmpty()) {
-        grid->addRow("W:", new QLabel(QString("%1 px").arg(r.width()), m_body));
-        grid->addRow("H:", new QLabel(QString("%1 px").arg(r.height()), m_body));
-        grid->addRow("X:", new QLabel(QString("%1 px").arg(r.left()), m_body));
-        grid->addRow("Y:", new QLabel(QString("%1 px").arg(r.top()), m_body));
-    }
-    if (l->style && l->style->any()) {
-        auto* fx = new QPushButton("Layer Style: " + l->style->activeNames().join(", "), m_body);
-        fx->setStyleSheet("text-align: left;");
-        m_bodyLayout->addWidget(fx);
-        connect(fx, &QPushButton::clicked, this, &PropertiesPanel::layerStyleRequested);
-    }
-    if (l->smart) {
-        auto* edit = new QPushButton("Edit Contents", m_body);
-        m_bodyLayout->addWidget(edit);
-        connect(edit, &QPushButton::clicked, this, &PropertiesPanel::smartObjectEditRequested);
-    }
-}
-
 void PropertiesPanel::buildMaskSection(Layer* l)
 {
     const bool hasMask = !l->mask.isNull() || l->isSpecial();
     if (!hasMask)
         return;
     const quint64 id = l->id();
-    auto* head = new QLabel("<b>Mask</b>", m_body);
-    head->setContentsMargins(0, 10, 0, 0);
-    m_bodyLayout->addWidget(head);
+    section("Mask", m_into);
     buildMaskSliders(l, false);
     auto* grid = new QGridLayout;
-    m_bodyLayout->addLayout(grid);
+    m_into->addLayout(grid);
     auto* edit = new QCheckBox("Paint on the mask", m_body);
     edit->setChecked(m_doc->maskEditing());
     edit->setToolTip("When on, painting tools change the mask: black hides, white shows. "
@@ -878,7 +903,7 @@ void PropertiesPanel::buildMaskSliders(Layer* l, bool vector)
     const QString what = vector ? "Vector Mask" : "Layer Mask";
     auto* grid = new QGridLayout;
     grid->setColumnStretch(1, 1);
-    m_bodyLayout->addLayout(grid);
+    m_into->addLayout(grid);
     auto density = [vector](const Layer* layer) -> double {
         return vector ? (layer->vmask ? layer->vmask->density : 255) / 2.55 : layer->mask.density / 2.55;
     };
@@ -930,7 +955,7 @@ void PropertiesPanel::buildMaskSliders(Layer* l, bool vector)
             slider->setValue(isFeather ? toSlider(v) : int(std::lround(v)));
         };
         load(l);
-        m_maskLoaders.push_back(load);
+        m_loaders.push_back(load);
         const QString step = what + (isFeather ? " Feather" : " Density");
         auto change = [this, apply, isFeather, step](double v) {
             isFeather ? apply(-1, v) : apply(std::round(v * 2.55), -1);

@@ -93,11 +93,14 @@ static QRgb px(const Document& d, int x, int y) { return d.image().pixel(x, y); 
 
 int runPsdChecks(const QString& fixtures); // PsdChecks.cpp
 int runBasicsChecks();                     // BasicsChecks.cpp
+int runPropertiesChecks();                 // PropertiesChecks.cpp
 
 int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
+    if (qgetenv("PEP_ONLY") == "properties") // just the Properties panel, while working on it
+        return runPropertiesChecks() ? 1 : 0;
     Filters::installSmartFilterRunner();
     CanvasView::viewOptions().smartGuides = false; // exact positions in these checks
     QTemporaryDir tmp;
@@ -3864,6 +3867,7 @@ int main(int argc, char* argv[])
     failures += runPsdChecks(QString());
 #endif
     failures += runBasicsChecks();
+    failures += runPropertiesChecks();
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;

@@ -221,5 +221,10 @@
   and `ImageOps::KeepTransparency`. Masks: read through `shownAt` after `prepareSoft()` (density/feather). `Resample` = resizing
   methods at 8/16/32 bits. `Fade` compares the last two history states. Commands in `MainWindowBasics.cpp`; layer filter row and
   Isolate in LayersPanel. Checks: `tests/BasicsChecks.cpp`.
+- Properties panel: `PropertiesPanel.cpp` (document, adjustment, fill, shape, mask pages) + `PropertiesLayer.cpp` (Transform, type, smart
+  object, artboard, several layers, align, quick actions). `LayerGeometry` = size/position/angle as numbers (measure/apply; live shapes
+  stay live, artboards change their frame only). Pages are rebuilt only when `pageKey()` changes; otherwise `m_loaders` refill the
+  controls. Its Character/Paragraph sections are the real panels in compact form. Checks: `tests/PropertiesChecks.cpp`
+  (`PEP_ONLY=properties layerops` runs just these).
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
