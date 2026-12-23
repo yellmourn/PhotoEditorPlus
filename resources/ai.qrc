@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/ai">
         <file alias="models.json">ai/models.json</file>
+        <file alias="names.bin">ai/names.bin</file>
     </qresource>
 </RCC>

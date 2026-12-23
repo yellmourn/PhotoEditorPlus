@@ -203,6 +203,12 @@ QImage maskFromTensor(const Tensor& t, int index, const QJsonObject& output, QSi
     return g;
 }
 
+void Worker::dropSession(const QString& path)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_sessions.erase(path.toStdString());
+}
+
 Session* Worker::session(const QString& modelId, const QString& path, QString* why)
 {
     if (modelId != m_activeModel) {
@@ -259,14 +265,32 @@ Result Worker::run(Job& job)
         return object(job);
     if (job.task == AiCatalog::kInpaint)
         return inpaint(job);
-    if (job.task == AiCatalog::kUpscale || job.task == AiCatalog::kDenoise)
-        return upscale(job); // noise removal is "upscaling" to the same size
+    if (job.task == AiCatalog::kUpscale || job.task == AiCatalog::kDenoise || job.task == AiCatalog::kJpeg)
+        return upscale(job); // noise and JPEG repair are "upscaling" to the same size
     if (job.task == AiCatalog::kScene)
         return scene(job);
     if (job.task == AiCatalog::kDepth)
         return depth(job);
     if (job.task == AiCatalog::kGenerate)
         return generate(job);
+    if (job.task == AiCatalog::kEdit)
+        return edit(job);
+    if (job.task == AiCatalog::kHarmonize)
+        return harmonize(job);
+    if (job.task == AiCatalog::kColorize)
+        return colorize(job);
+    if (job.task == AiCatalog::kFaces)
+        return faces(job);
+    if (job.task == AiCatalog::kFace)
+        return face(job);
+    if (job.task == AiCatalog::kRestoreFace)
+        return restoreFace(job);
+    if (job.task == AiCatalog::kStyle)
+        return style(job);
+    if (job.task == AiCatalog::kNames)
+        return names(job);
+    if (job.task == AiCatalog::kObject3d)
+        return object3d(job);
     Result r;
     r.error = QString("Unknown AI task \"%1\".").arg(job.task);
     return r;

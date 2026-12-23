@@ -81,6 +81,9 @@ jobs:
           Copy-Item build\pep8bf.exe $out
           Copy-Item build\PEPSetup.exe $out
           Copy-Item build\PhotoEditorPlus.AIWorker.exe $out
+          # The small AI models that come with the program (Harmonize, finding faces).
+          New-Item -ItemType Directory -Force -Path "$out\Models\packs" | Out-Null
+          Copy-Item -Recurse aimodels\builtin "$out\Models\packs\builtin"
           Set-Content -Path "$out\version.txt" -Value $env:APP_VERSION -NoNewline
           New-Item -ItemType Directory -Force -Path "$out\Plug-ins" | Out-Null
           Copy-Item -Recurse codecs "$out\codecs"

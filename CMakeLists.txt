@@ -50,7 +50,7 @@ endif()
 # Everything except main.cpp goes into one object library shared by the app and the dev tools.
 file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/ai.qrc resources/spell.qrc resources/script.qrc)
+add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/ai.qrc resources/aistyles.qrc resources/spell.qrc resources/script.qrc)
 target_include_directories(pepcore PUBLIC src setup)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(pepcore PUBLIC lcms2 libraw hunspell Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
@@ -69,7 +69,7 @@ endif()
 if(WIN32)
     set(PLATFORM_RESOURCES resources/app.rc)
     # Media Foundation: video import and MP4 export (Video timeline).
-    target_link_libraries(pepcore PUBLIC mfplat mfreadwrite mfuuid ole32 dwmapi windowscodecs gdi32 psapi winmm dxgi)
+    target_link_libraries(pepcore PUBLIC mfplat mfreadwrite mfuuid ole32 dwmapi windowscodecs gdi32 psapi winmm dxgi crypt32)
 endif()
 
 add_executable(PhotoEditorPlus WIN32 src/main.cpp resources/resources.qrc ${PLATFORM_RESOURCES})
@@ -95,7 +95,7 @@ endif()
 # Offline AI worker: runs ONNX Runtime models in their own process. ONNX Runtime itself is loaded at run
 # time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it.
 add_executable(PEPAIWorker aiworker/main.cpp aiworker/OrtRuntime.cpp aiworker/Tasks.cpp aiworker/Diffusion.cpp
-               aiworker/Tokenizer.cpp src/ai/AiCatalog.cpp resources/ai.qrc)
+               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp src/ai/AiCatalog.cpp resources/ai.qrc)
 set_target_properties(PEPAIWorker PROPERTIES OUTPUT_NAME "PhotoEditorPlus.AIWorker")
 target_include_directories(PEPAIWorker PRIVATE third_party/onnxruntime/include src)
 target_link_libraries(PEPAIWorker PRIVATE Qt6::Gui Qt6::Network)
@@ -107,6 +107,9 @@ if(MSVC)
 else()
     target_compile_options(PEPAIWorker PRIVATE -Wall -Wextra)
 endif()
+
+# The small models that come with the program sit beside it (the build machine copies the same folder).
+file(COPY aimodels/builtin DESTINATION ${CMAKE_BINARY_DIR}/Models/packs)
 
 # The installer (setup, update, uninstall): its own small program using only Qt Widgets.
 add_executable(PEPSetup WIN32 setup/SetupMain.cpp setup/SetupWindow.cpp setup/Installer.cpp setup/SystemCheck.cpp
@@ -137,7 +140,7 @@ option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
     add_executable(psdtool tests/psdtool.cpp)
     target_link_libraries(psdtool PRIVATE pepcore)
-    add_executable(layerops tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp)
+    add_executable(layerops tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp)
     target_link_libraries(layerops PRIVATE pepcore)
     target_compile_definitions(layerops PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 endif()

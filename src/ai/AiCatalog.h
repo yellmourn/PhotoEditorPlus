@@ -26,6 +26,10 @@ struct Pack {
     QList<PackFile> files;
     QString target;      // empty = a model pack; "engine:cuda" = an ONNX Runtime engine folder
     QString os;          // empty = any; "windows" = Windows only
+    bool bundled = false; // small, comes with the program: never downloaded or listed
+    bool old = false;     // a better pack took its place: setup doesn't install it any more
+    bool extra = false;   // big and only for one tool: offered in Local Models, not part of a tier
+    QString replaces;     // setup leaves this lower-tier pack out when this one is installed
     qint64 totalSize() const;
     bool isEngine() const { return target.startsWith("engine:"); }
     bool forThisOs() const;
@@ -49,6 +53,17 @@ inline const char* kScene = "scene";           // everything in the picture: peo
 inline const char* kDenoise = "denoise";       // noise removal, same size
 inline const char* kGenerate = "generate";     // generative fill / expand with a prompt
 
+inline const char* kEdit = "edit";             // change a picture from a sentence
+inline const char* kHarmonize = "harmonize";   // match a pasted thing's colour and light to the picture around it
+inline const char* kColorize = "colorize";     // colour for black and white pictures
+inline const char* kFaces = "faces";           // where the faces are
+inline const char* kFace = "face";             // expression, gaze and head direction
+inline const char* kRestoreFace = "restoreface"; // blurred or damaged faces made clear
+inline const char* kJpeg = "jpeg";             // JPEG blocks and rings removed, same size
+inline const char* kStyle = "style";           // the look of one picture on another
+inline const char* kNames = "names";           // what a picture shows, in a word or two
+inline const char* kObject3d = "object3d";     // a flat object as a 3D model, seen from any side
+
 const QList<Pack>& packs();
 const QList<Model>& models();
 const Pack* findPack(const QString& id);
@@ -71,7 +86,8 @@ bool engineInstalled(const QString& engine); // "dml", "cuda", "cpu"
 QString engineUserDir(const QString& engine); // <AppLocalData>/AI/<engine> (downloaded engines go there)
 QString packTargetDir(const Pack& p);         // where install/import puts a pack's files
 bool runtimeInstalled(); // worker + at least one engine
-bool aiAvailable();      // runtime + at least one installed model
+bool aiAvailable();      // runtime + at least one installed model (the small built-in ones don't count)
+QStringList tierPacks(int tier); // what setup installs for a tier
 
 // hardware_profile.json (written by setup's system check or "Re-detect Hardware").
 QString hardwareProfilePath();

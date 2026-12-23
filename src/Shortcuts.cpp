@@ -19,6 +19,15 @@ QList<MenuCommand>& commands()
     return list;
 }
 
+// Remembers a command for as long as its menu entry exists.
+void remember(const QString& id, QAction* action)
+{
+    commands().push_back({id, action, action->shortcuts(), action->shortcuts()});
+    QObject::connect(action, &QObject::destroyed, [action] {
+        commands().removeIf([action](const MenuCommand& c) { return c.action == action; });
+    });
+}
+
 QStringList toStrings(const QList<QKeySequence>& keys)
 {
     QStringList out;
@@ -43,7 +52,7 @@ void walk(QMenu* menu, const QString& path)
             walk(a->menu(), id);
             continue;
         }
-        commands().push_back({id, a, a->shortcuts(), a->shortcuts()});
+        remember(id, a);
     }
 }
 int s_style = 0;
@@ -111,7 +120,7 @@ void registerExtra(const QString& id, QAction* action)
     for (const MenuCommand& c : commands())
         if (c.id == id)
             return;
-    commands().push_back({id, action, action->shortcuts(), action->shortcuts()});
+    remember(id, action);
     applyKeys();
 }
 

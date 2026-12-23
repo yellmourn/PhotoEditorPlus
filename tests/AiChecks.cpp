@@ -1,0 +1,614 @@
+// Self-checks for Describe a Change, Harmonize, Neural Filters, Rotate Object and Clean Up Layers, with stand-ins
+// for the AI helper. Run alone with PEP_ONLY_AI=1 layerops; PEP_AI_REAL=<folder with man.png, coffee.png, cat.png,
+// toy.png> also runs the real models and leaves pictures of the windows there.
+#include "CanvasView.h"
+#include "Compositor.h"
+#include "Document.h"
+#include "Layer.h"
+#include "LayerCleanup.h"
+#include "MainWindow.h"
+#include "SystemCheck.h"
+#include "TextEngine.h"
+#include "ai/AiCatalog.h"
+#include "ai/AiMake.h"
+#include "dialogs/NeuralDialog.h"
+#include "dialogs/RotateObjectDialog.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QElapsedTimer>
+#include <QJsonArray>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QProgressDialog>
+#include <QTemporaryDir>
+#include <QTextStream>
+#include <QTimer>
+
+#include <cmath>
+#include <memory>
+
+namespace {
+int failures = 0;
+#define CHECK(cond) do { if (!(cond)) { QTextStream(stdout) << "FAIL AiChecks line " << __LINE__ << ": " #cond "\n"; ++failures; } } while (0)
+
+QImage plain(QSize s, const QColor& c)
+{
+    QImage i(s, QImage::Format_ARGB32_Premultiplied);
+    i.fill(c);
+    return i;
+}
+
+LayerPtr add(Document* d, const QString& name, const QImage& img, QPoint at = {})
+{
+    LayerPtr l = Layer::createPixelLayer(name, img, at);
+    d->root()->addChild(l);
+    return l;
+}
+
+QImage scene(QSize s)
+{
+    QImage i = plain(s, QColor(90, 120, 150));
+    QPainter p(&i);
+    p.fillRect(QRect(0, s.height() / 2, s.width(), s.height() / 2), QColor(110, 90, 60));
+    return i;
+}
+
+void change()
+{
+    const QImage pic = scene({400, 300});
+    // An "AI" that works at half size, drifts a little in colour and paints a red square.
+    QSize seen;
+    AiMake::Runner fake = [&seen](const QString& task, const QImage& in, const QImage&, const QJsonObject&, const QImage&) {
+        AiResult r;
+        if (task != AiCatalog::kEdit) {
+            r.error = "unexpected";
+            return r;
+        }
+        seen = in.size();
+        QImage o = in.convertToFormat(QImage::Format_RGB32).scaled(in.size() / 2);
+        for (int y = 0; y < o.height(); ++y)
+            for (int x = 0; x < o.width(); ++x) {
+                const QRgb c = o.pixel(x, y);
+                o.setPixel(x, y, qRgb(std::min(255, qRed(c) + 5), qGreen(c), qBlue(c)));
+            }
+        QPainter p(&o);
+        p.fillRect(QRect(60, 40, 40, 30), Qt::red);
+        p.end();
+        r.ok = true;
+        r.image = o.convertToFormat(QImage::Format_RGBA8888);
+        return r;
+    };
+    AiMake::Wish w;
+    w.prompt = "a red square";
+    QString why;
+    AiEdit::Patch p = AiMake::describeChange(pic, w, fake, &why);
+    CHECK(!p.image.isNull() && why.isEmpty());
+    CHECK(p.rect.contains(QRect(120, 80, 80, 60)) && p.rect.width() < 140 && p.rect.height() < 120); // only what changed
+    CHECK(qRed(p.image.pixel(QPoint(160, 110) - p.rect.topLeft())) > 240);
+    // The rim has the picture's own colours: the drift is taken off.
+    QImage after = pic;
+    {
+        QPainter q(&after);
+        q.drawImage(p.rect.topLeft(), p.image);
+    }
+    int off = 0;
+    for (int y = 0; y < after.height(); ++y)
+        for (int x = 0; x < after.width(); ++x)
+            if (!QRect(112, 72, 96, 76).contains(x, y) && std::abs(y - 150) > 4) // (the horizon is redrawn softer)
+                off = std::max(off, std::abs(qRed(after.pixel(x, y)) - qRed(pic.pixel(x, y))));
+    CHECK(off <= 2);
+
+    // Inside a selection: a smaller piece is sent, and nothing outside the selection changes.
+    w.limit = QImage(pic.size(), QImage::Format_Grayscale8);
+    w.limit.fill(0);
+    for (int y = 100; y < 200; ++y)
+        std::fill_n(w.limit.scanLine(y) + 20, 60, uchar(255));
+    p = AiMake::describeChange(pic, w, fake, &why);
+    CHECK(seen.width() < 400);
+    CHECK(p.image.isNull() || QRect(20, 100, 60, 100).contains(p.rect));
+
+    // Nothing changed: says so instead of adding an empty layer.
+    w.limit = QImage();
+    why.clear();
+    p = AiMake::describeChange(pic, w, [](const QString&, const QImage& in, const QImage&, const QJsonObject&, const QImage&) {
+        AiResult r;
+        r.ok = true;
+        r.image = in;
+        return r;
+    }, &why);
+    CHECK(p.image.isNull() && !why.isEmpty());
+    // Everything changed: all of it comes along.
+    p = AiMake::describeChange(pic, w, [](const QString&, const QImage& in, const QImage&, const QJsonObject&, const QImage&) {
+        AiResult r;
+        r.ok = true;
+        r.image = QImage(in.size(), QImage::Format_RGBA8888);
+        r.image.fill(Qt::white);
+        return r;
+    }, &why);
+    CHECK(p.rect == pic.rect() && qAlpha(p.image.pixel(3, 3)) == 255);
+}
+
+void harmony()
+{
+    std::unique_ptr<Document> d(Document::createBlank(200, 150, Qt::white, 72, "h"));
+    LayerPtr l = add(d.get(), "Thing", plain({60, 50}, QColor(0, 0, 255)), {40, 30});
+    l->opacity = 100;
+    l->visible = false; // what counts is the layer itself
+    bool blue = false;
+    QString why;
+    const AiEdit::Patch p = AiMake::harmonize(d.get(), l.get(), [&blue](const QString&, const QImage& in, const QImage& mask, const QJsonObject&, const QImage& own) {
+        blue = in.pixelColor(50, 40).blue() == 255 && in.pixelColor(50, 40).red() == 0 && mask.pixel(50, 40) == qRgb(255, 255, 255) && own.size() == in.size();
+        AiResult r;
+        r.ok = true;
+        r.rect = QRect(40, 30, 60, 50);
+        r.image = QImage(r.rect.size(), QImage::Format_RGBA8888);
+        r.image.fill(QColor(200, 100, 50));
+        return r;
+    }, &why);
+    CHECK(blue && p.rect == QRect(40, 30, 60, 50) && p.image.pixelColor(5, 5) == QColor(200, 100, 50));
+    CHECK(AiMake::harmonize(d.get(), d->root()->children.front().get(), AiMake::Runner(), &why).image.isNull() && why.contains("whole picture"));
+}
+
+// A drawn face with spots: the spots go, the eyes and the background stay.
+void skin()
+{
+    QImage i = plain({300, 340}, QColor(60, 90, 120));
+    QPainter p(&i);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(224, 172, 140));
+    p.drawEllipse(QRect(60, 40, 180, 240));
+    p.setBrush(QColor(180, 110, 90));
+    p.drawEllipse(QRect(95, 190, 5, 5)); // spots on a cheek
+    p.drawEllipse(QRect(108, 182, 4, 4));
+    p.setBrush(Qt::black);
+    p.drawEllipse(QPoint(110, 140), 8, 5);
+    p.drawEllipse(QPoint(190, 140), 8, 5);
+    p.setBrush(QColor(170, 40, 50));
+    p.drawEllipse(QPoint(150, 225), 30, 9);
+    p.end();
+    AiMake::Face f;
+    f.box = QRectF(65, 60, 170, 215);
+    f.points = {QPointF(110, 140), QPointF(190, 140), QPointF(150, 180), QPointF(122, 225), QPointF(178, 225)};
+    const QImage o = AiMake::smoothSkin(i, {f}, 60, 100);
+    CHECK(qGreen(i.pixel(97, 192)) < 130 && qGreen(o.pixel(97, 192)) > qGreen(i.pixel(97, 192)) + 18);
+    CHECK(o.pixel(110, 140) == i.pixel(110, 140) && o.pixel(20, 20) == i.pixel(20, 20));
+    CHECK(std::abs(qGreen(o.pixel(150, 225)) - qGreen(i.pixel(150, 225))) < 6);
+    CHECK(AiMake::smoothSkin(i, {f}, 60, 0) == i.convertToFormat(QImage::Format_ARGB32));
+}
+
+void neural()
+{
+    QImage pic = plain({80, 60}, QColor(100, 100, 100));
+    for (int x = 0; x < 20; ++x)
+        for (int y = 0; y < 60; ++y)
+            pic.setPixel(x, y, 0); // see-through on the left
+    QStringList asked;
+    const AiMake::Runner fake = [&asked](const QString& task, const QImage& in, const QImage&, const QJsonObject&, const QImage&) {
+        asked << task;
+        AiResult r;
+        r.ok = true;
+        r.image = QImage(in.size(), QImage::Format_RGBA8888);
+        r.image.fill(QColor(200, 50, 50));
+        return r;
+    };
+    AiMake::Neural s;
+    s.kind = AiMake::Neural::Restore;
+    s.clearFaces = 0;
+    CHECK(s.idle());
+    s.jpeg = 100;
+    s.noise = 50;
+    CHECK(!s.idle());
+    QString why;
+    QImage o = AiMake::neural(pic, s, {}, fake, &why);
+    CHECK(o.size() == pic.size() && qAlpha(o.pixel(5, 5)) == 0 && qRed(o.pixel(50, 30)) == 200);
+    CHECK(asked == QStringList({AiCatalog::kJpeg, AiCatalog::kDenoise}));
+    s = AiMake::Neural();
+    s.kind = AiMake::Neural::Colorize;
+    s.strength = 50;
+    o = AiMake::neural(pic, s, {}, fake, &why);
+    CHECK(std::abs(qRed(o.pixel(50, 30)) - 150) <= 2);
+    s.strength = 100;
+    s.saturation = -100;
+    o = AiMake::neural(pic, s, {}, fake, &why);
+    CHECK(std::abs(qRed(o.pixel(50, 30)) - qBlue(o.pixel(50, 30))) <= 2);
+    s = AiMake::Neural();
+    s.kind = AiMake::Neural::Style;
+    CHECK(s.idle());
+    s.look = pic;
+    s.keepColors = true;
+    o = AiMake::neural(pic, s, {}, fake, &why);
+    CHECK(std::abs(qRed(o.pixel(50, 30)) - qGreen(o.pixel(50, 30))) <= 2); // grey stays grey
+    s = AiMake::Neural();
+    s.kind = AiMake::Neural::FaceChange;
+    s.faces[0]["smile"] = 0;
+    CHECK(s.idle());
+    CHECK(AiMake::neural(pic, AiMake::Neural(), {}, fake, &why).isNull() && why.contains("face"));
+}
+
+void solid()
+{
+    QImage alone = plain({300, 200}, Qt::transparent);
+    {
+        QPainter p(&alone);
+        p.fillRect(QRect(100, 60, 80, 40), Qt::red);
+    }
+    AiMake::Solid s = AiMake::cutSquare(alone);
+    CHECK(s.box == QRect(100, 60, 80, 40) && s.square.width() == s.square.height());
+    CHECK(std::abs(s.place.width() - 80 / 0.85) < 1 && std::abs(s.place.center().x() - s.box.center().x()) < 1.5);
+    // The model draws it at 70 % and to the left: turned by nothing, it must land where it was.
+    const AiMake::Runner fake = [](const QString&, const QImage&, const QImage&, const QJsonObject& params, const QImage&) {
+        const int n = params.value("size").toInt();
+        AiResult r;
+        r.ok = true;
+        r.image = QImage(n, n, QImage::Format_RGBA8888);
+        r.image.fill(Qt::transparent);
+        QPainter p(&r.image);
+        p.fillRect(QRectF(n * 0.1, n * 0.35, n * 0.6, n * 0.3), Qt::red);
+        return r;
+    };
+    QString why;
+    CHECK(AiMake::prepare(&s, fake, &why));
+    QRectF place;
+    const QImage t = AiMake::turned(s, {}, 256, fake, &place, &why);
+    const QRectF red(place.x() + place.width() * 0.1, place.y() + place.height() * 0.35, place.width() * 0.6, place.height() * 0.3);
+    CHECK(!t.isNull() && std::abs(red.x() - 100) < 2 && std::abs(red.y() - 60) < 2 && std::abs(red.width() - 80) < 2 && std::abs(red.height() - 40) < 2);
+    CHECK(AiMake::cutSquare(plain({50, 50}, Qt::transparent)).box.isEmpty());
+}
+
+void cleanup()
+{
+    for (const char* n : {"Layer 1", "Layer 12 copy", "layer 3 copy 2", "Group 4", "Rectangle 1", "Shape 2", "", "IMG_2034"}) {
+        Layer l;
+        l.name = n;
+        CHECK(LayerCleanup::automaticName(l));
+    }
+    for (const char* n : {"Sky", "Layer mask test", "Grouped cats", "Logo 2", "Shapely"}) {
+        Layer l;
+        l.name = n;
+        CHECK(!LayerCleanup::automaticName(l));
+    }
+    std::unique_ptr<Document> d(Document::createBlank(120, 90, Qt::white, 72, "c"));
+    QImage photo = plain({40, 40}, Qt::red);
+    QPainter p(&photo);
+    p.fillRect(QRect(0, 0, 20, 40), Qt::blue);
+    p.end();
+    const quint64 cat = add(d.get(), "Layer 1", photo)->id();
+    const quint64 cat2 = add(d.get(), "Layer 2", photo.mirrored(true, false))->id();
+    const quint64 kept = add(d.get(), "My Photo", photo)->id();
+    const quint64 nothing = add(d.get(), "Layer 3", plain({120, 90}, Qt::transparent))->id();
+    const quint64 green = add(d.get(), "Layer 4", plain({30, 30}, QColor(30, 160, 40)))->id();
+    LayerPtr group = Layer::createGroup("Group 1");
+    group->addChild(Layer::createPixelLayer("Layer 5", photo));
+    d->root()->addChild(group);
+    LayerPtr hollow = Layer::createGroup("Group 2");
+    hollow->addChild(Layer::createPixelLayer("Layer 6", plain({9, 9}, Qt::transparent)));
+    d->root()->addChild(hollow);
+    LayerPtr words = add(d.get(), "Layer 7", photo);
+    TextData t;
+    t.text = "Summer sale\nstarts today and runs until the end of August";
+    words->text = std::make_shared<TextData>(t);
+    d->setActiveLayer(d->findLayer(nothing));
+    d->commit("Setup");
+    int looked = 0;
+    const LayerCleanup::Namer namer = [&looked](const QImage&) { ++looked; return QString("Cat"); };
+    const QList<LayerCleanup::Item> items = LayerCleanup::plan(d.get(), {}, namer);
+    auto find = [&items](quint64 id) {
+        for (const LayerCleanup::Item& i : items)
+            if (i.layer == id)
+                return i;
+        return LayerCleanup::Item();
+    };
+    CHECK(looked == 3); // not for plain colours, type, or layers with a name
+    CHECK(find(kept).layer == 0 && find(nothing).kind == LayerCleanup::Item::RemoveEmpty && find(hollow->id()).kind == LayerCleanup::Item::RemoveEmpty);
+    CHECK(find(green).now == "Green Color" && find(words->id()).now.startsWith("Summer sale"));
+    CHECK(find(cat).now.startsWith("Cat") && find(cat2).now.startsWith("Cat") && find(cat).now != find(cat2).now);
+    CHECK(find(group->id()).now == "Cat Group");
+    const int before = d->layerCount(), step = d->historyIndex();
+    CHECK(LayerCleanup::apply(d.get(), items) == items.size());
+    CHECK(d->historyIndex() == step + 1 && d->activeLayer() && !d->findLayer(nothing) && !d->findLayer(hollow->id()) && d->layerCount() < before);
+    CHECK(d->findLayer(green)->name == "Green Color");
+    d->undo();
+    CHECK(d->findLayer(nothing) && d->findLayer(green)->name == "Layer 4" && d->layerCount() == before);
+    // A document of empty layers keeps one.
+    std::unique_ptr<Document> e(Document::createBlank(20, 20, Qt::transparent, 72, "e"));
+    e->addLayer();
+    LayerCleanup::apply(e.get(), LayerCleanup::plan(e.get(), {}, LayerCleanup::Namer()));
+    CHECK(e->root()->children.size() >= 1 && e->activeLayer());
+}
+
+void packs()
+{
+    if (qEnvironmentVariableIsSet("PEP_AI_TEST") || qEnvironmentVariableIsSet("PEP_AI_REAL"))
+        return; // another catalog
+    const QStringList t2 = AiCatalog::tierPacks(2), t3 = AiCatalog::tierPacks(3);
+    CHECK(t2.contains("t2e") && !t2.contains("t2") && !t2.contains("builtin") && !t2.contains("t0o"));
+    CHECK(t3.contains("t3e") && !t3.contains("t2e") && !t3.contains("t3")); // the better version replaces the other
+    CHECK(AiCatalog::recommendedTier(12 * 1024, 32 * 1024, true) == 3 && AiCatalog::recommendedTier(8 * 1024, 16 * 1024, true) == 2);
+    CHECK(AiCatalog::packInstalled("builtin")); // beside the program
+}
+
+// ---- with the real models
+QImage cut(const QImage& pic, const QString& why0)
+{
+    QString why = why0;
+    const QImage m = AiEdit::subjectMask(pic, nullptr, &why);
+    QImage o = pic.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (m.isNull())
+        return o;
+    QImage a = m;
+    a.reinterpretAsFormat(QImage::Format_Alpha8);
+    QPainter p(&o);
+    p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+    p.drawImage(0, 0, a);
+    return o;
+}
+
+void real(const QString& dir)
+{
+    QTextStream out(stdout);
+    QElapsedTimer t;
+    t.start();
+    const QStringList only = qEnvironmentVariable("PEP_AI_REAL_ONLY").split(',', Qt::SkipEmptyParts);
+    auto wanted = [&only](const char* n) { return only.isEmpty() || only.contains(n); };
+    auto lap = [&](const QString& n) { out << "real: " << n << " " << t.restart() << " ms\n"; out.flush(); };
+    const QImage man(dir + "/man.png"), coffee(dir + "/coffee.png");
+    if (wanted("neural")) {
+        NeuralDialog dlg(man);
+        dlg.show();
+        AiMake::Neural s;
+        s.blur = 60;
+        s.smooth = 80;
+        dlg.chooseForTest(0, s);
+        CHECK(dlg.waitForTest());
+        CHECK(dlg.faces().size() == 1);
+        dlg.grab().save(dir + "/win_skin.png");
+        dlg.previewForTest().save(dir + "/skin.png");
+        lap("skin");
+        s.faces[0] = QJsonObject{{"smile", -50}, {"eyes", 40}, {"gazeX", 40}};
+        dlg.chooseForTest(1, s);
+        CHECK(dlg.waitForTest());
+        CHECK(dlg.previewForTest() != man.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+        dlg.grab().save(dir + "/win_face.png");
+        lap("face");
+        s.clearFaces = 80;
+        dlg.chooseForTest(4, s);
+        CHECK(dlg.waitForTest());
+        lap("restore");
+        dlg.reject();
+    }
+    if (wanted("style")) {
+        NeuralDialog dlg(coffee);
+        dlg.show();
+        AiMake::Neural s;
+        dlg.chooseForTest(3, s);
+        CHECK(dlg.waitForTest());
+        dlg.grab().save(dir + "/win_style.png");
+        lap("style");
+        dlg.accept();
+        const QImage full = AiMake::neural(coffee, dlg.settings(), {}, AiMake::withProgress(nullptr, "Style"), nullptr);
+        CHECK(full.size() == coffee.size());
+        full.save(dir + "/style.png");
+    }
+    if (wanted("colorize")) {
+        NeuralDialog dlg(coffee.convertToFormat(QImage::Format_Grayscale8).convertToFormat(QImage::Format_RGB32));
+        dlg.show();
+        dlg.chooseForTest(2, {});
+        CHECK(dlg.waitForTest());
+        dlg.grab().save(dir + "/win_colorize.png");
+        lap("colorize");
+        dlg.reject();
+    }
+    if (wanted("styles")) { // every built-in style on one sheet
+        QImage sheet(4 * 384, 2 * 384, QImage::Format_RGB32);
+        QPainter p(&sheet);
+        int i = 0;
+        for (const char* name : {"oil", "watercolor", "ink", "swirl", "mosaic", "pop", "pencil", "wave"}) {
+            AiMake::Neural s;
+            s.kind = AiMake::Neural::Style;
+            s.look = QImage(QString(":/ai/styles/%1.jpg").arg(name));
+            const QImage o = AiMake::neural(coffee, s, {}, AiMake::withProgress(nullptr, "Style"), nullptr);
+            CHECK(!o.isNull());
+            p.drawImage(QRect(i % 4 * 384, i / 4 * 384, 384, 384), o);
+            ++i;
+        }
+        p.end();
+        sheet.save(dir + "/styles.png");
+        lap("styles");
+    }
+    if (wanted("harmonize")) {
+        std::unique_ptr<Document> d(Document::createBlank(coffee.width(), coffee.height(), Qt::white, 72, "h"));
+        add(d.get(), "Coffee", coffee.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+        QImage cat = cut(QImage(dir + "/cat.png"), {});
+        for (int y = 0; y < cat.height(); ++y)
+            for (int x = 0; x < cat.width(); ++x) {
+                const QColor c = cat.pixelColor(x, y);
+                cat.setPixelColor(x, y, QColor(int(c.red() * 0.7), int(c.green() * 0.95), std::min(255, int(c.blue() * 1.3)), c.alpha()));
+            }
+        LayerPtr l = add(d.get(), "Cat", cat.scaledToWidth(coffee.width() / 2, Qt::SmoothTransformation), {coffee.width() / 20, coffee.height() / 3});
+        d->refresh();
+        d->composite8().save(dir + "/harm_before.png");
+        QString why;
+        const AiEdit::Patch p = AiMake::harmonize(d.get(), l.get(), AiMake::withProgress(nullptr, "Harmonize"), &why);
+        CHECK(!p.image.isNull());
+        LayerPtr h = add(d.get(), "Harmonize", p.image, p.rect.topLeft());
+        h->clipped = true;
+        d->refresh();
+        d->composite8().save(dir + "/harm_after.png");
+        lap("harmonize");
+    }
+    if (wanted("rotate")) {
+        const QImage toy(dir + "/toy.png");
+        AiMake::Solid s = AiMake::cutSquare(cut(toy, {}));
+        QString why;
+        CHECK(AiMake::prepare(&s, AiMake::withProgress(nullptr, "3D"), &why));
+        lap("3D shape " + why);
+        RotateObjectDialog dlg(s, plain(toy.size(), QColor(235, 235, 235)));
+        dlg.show();
+        for (const int a : {0, 35, -50}) {
+            dlg.setTurnForTest({double(a), a ? 10.0 : 0.0, 0});
+            CHECK(dlg.waitForTest());
+            dlg.grab().save(dir + QString("/win_rotate%1.png").arg(a));
+            lap(QString("turn %1").arg(a));
+        }
+        dlg.reject();
+    }
+}
+
+// The commands themselves in the app's window, with whatever models are installed (the tiny ones of
+// tests/ai/make_test_models.py do). `answer` fills in each window that opens.
+void inApp(const QString& shots)
+{
+    QTemporaryDir tmp;
+    const QString file = tmp.path() + "/scene.png";
+    const QImage coffee(shots.isEmpty() ? QString() : shots + "/coffee.png");
+    (coffee.isNull() ? scene({320, 240}) : coffee).save(file);
+    MainWindow w;
+    w.resize(1500, 900);
+    w.show();
+    w.openFiles({file});
+    CanvasView* v = w.findChild<CanvasView*>();
+    CHECK(v);
+    if (!v)
+        return;
+    Document* d = v->document();
+    QStringList windows;
+    std::function<void(QDialog*)> answer;
+    QTimer watch;
+    QObject::connect(&watch, &QTimer::timeout, &w, [&] {
+        auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dlg || qobject_cast<QProgressDialog*>(dlg) || dlg->property("seen").toBool())
+            return;
+        dlg->setProperty("seen", true);
+        windows << dlg->windowTitle();
+        if (auto* box = qobject_cast<QMessageBox*>(dlg)) {
+            QTextStream(stdout) << "message: " << box->text() << "\n";
+            dlg->reject();
+            return;
+        }
+        if (answer)
+            answer(dlg);
+        if (!shots.isEmpty())
+            dlg->grab().save(shots + "/app_" + dlg->windowTitle().toLower().replace(' ', '_') + ".png");
+        dlg->accept();
+    });
+    watch.start(30);
+    auto run = [&w](const QString& name) {
+        for (QAction* a : w.findChildren<QAction*>())
+            if (a->text() == name) {
+                CHECK(a->isEnabled() && a->isVisible());
+                a->trigger();
+                return;
+            }
+        QTextStream(stdout) << "no command " << name << "\n";
+        ++failures;
+    };
+    const QStringList only = qEnvironmentVariable("PEP_AI_REAL_ONLY").split(',', Qt::SkipEmptyParts);
+    auto wanted = [&only](const char* n) { return only.isEmpty() || only.contains(n); };
+    QElapsedTimer t;
+    t.start();
+    auto lap = [&t](const char* n) { QTextStream(stdout) << "app: " << n << " " << t.restart() << " ms\n"; };
+
+    if (wanted("app-change") && AiClient::hasTask(AiCatalog::kEdit)) {
+        const int step = d->historyIndex(), n = d->layerCount();
+        answer = [](QDialog* dlg) {
+            if (auto* e = dlg->findChild<QPlainTextEdit*>())
+                e->setPlainText("Make the cup and saucer deep blue");
+            for (QComboBox* q : dlg->findChildren<QComboBox*>())
+                q->setCurrentIndex(0);
+        };
+        run("Describe a Change…");
+        // The tiny model makes a blur of the picture: a change, so a layer.
+        CHECK(windows.contains("Describe a Change") && d->historyIndex() == step + 1 && d->layerCount() == n + 1);
+        CHECK(d->activeLayer()->name.startsWith("Change: "));
+        if (!shots.isEmpty())
+            d->composite8().save(shots + "/app_change.png");
+        d->undo();
+        CHECK(d->layerCount() == n);
+        lap("change");
+    }
+    if (wanted("app-harmonize") && AiClient::hasTask(AiCatalog::kHarmonize)) {
+        d->insertLayer(Layer::createPixelLayer("Layer 1", plain({90, 70}, QColor(60, 90, 220)), {40, 50}));
+        d->commit("Paste");
+        const int n = d->layerCount();
+        run("Harmonize");
+        CHECK(d->layerCount() == n + 1 && d->activeLayer()->clipped && d->activeLayer()->name == "Harmonize: Layer 1");
+        CHECK(d->composite8().pixel(80, 80) != qRgb(60, 90, 220) && qAlpha(d->composite8().pixel(80, 80)) == 255);
+        run("Harmonize"); // again: replaces the earlier one
+        CHECK(d->layerCount() == n + 1 && d->activeLayer()->clipped);
+        d->undo();
+        d->undo();
+        CHECK(d->layerCount() == n);
+        lap("harmonize");
+    }
+    if (wanted("app-neural") && AiClient::hasTask(AiCatalog::kStyle)) {
+        d->setActiveLayer(d->root()->children.front().get());
+        const int n = d->layerCount();
+        answer = [](QDialog* dlg) {
+            if (auto* nd = qobject_cast<NeuralDialog*>(dlg)) {
+                AiMake::Neural s;
+                nd->chooseForTest(3, s);
+                CHECK(nd->waitForTest());
+            }
+        };
+        run("Neural Filters…");
+        CHECK(d->layerCount() == n + 1 && d->activeLayer()->name == "Style Transfer" && d->activeLayer()->bounds() == QRect(QPoint(), d->size()));
+        d->undo();
+        lap("neural");
+    }
+    if (wanted("app-cleanup")) {
+        const int step = d->historyIndex();
+        d->addLayer();
+        answer = {};
+        run("Clean Up Layers…");
+        CHECK(windows.contains("Clean Up Layers") && d->historyIndex() == step + 2);
+        lap("cleanup");
+    }
+    if (wanted("app-rotate") && AiClient::hasTask(AiCatalog::kObject3d) && !shots.isEmpty()) {
+        d->insertLayer(Layer::createPixelLayer("Locomotive", cut(QImage(shots + "/toy.png"), {}).scaledToWidth(300, Qt::SmoothTransformation), {20, 80}));
+        d->commit("Paste");
+        const int n = d->layerCount();
+        const bool redraw = qEnvironmentVariableIsSet("PEP_AI_REDRAW");
+        answer = [redraw](QDialog* dlg) {
+            if (auto* r = qobject_cast<RotateObjectDialog*>(dlg)) {
+                for (QCheckBox* c : r->findChildren<QCheckBox*>())
+                    c->setChecked(redraw);
+                r->setTurnForTest({40, 5, 0});
+                CHECK(r->waitForTest());
+            }
+        };
+        run("Rotate Object…");
+        CHECK(d->layerCount() == n + 1 && d->activeLayer()->name == "Locomotive turned");
+        d->composite8().save(shots + "/app_rotated.png");
+        lap("rotate");
+    }
+    if (!shots.isEmpty()) {
+        QCoreApplication::processEvents();
+        w.grab().save(shots + "/app.png");
+    }
+    d->setModified(false);
+    watch.stop();
+}
+
+} // namespace
+
+int runAiChecks()
+{
+    change();
+    harmony();
+    skin();
+    neural();
+    solid();
+    cleanup();
+    packs();
+    if (qEnvironmentVariableIsSet("PEP_AI_REAL"))
+        real(qEnvironmentVariable("PEP_AI_REAL"));
+    if (AiCatalog::runtimeInstalled())
+        inApp(qEnvironmentVariable("PEP_AI_REAL"));
+    QTextStream(stdout) << (failures ? "AI TOOL CHECKS FAILED\n" : "ai tools: ok\n");
+    return failures;
+}

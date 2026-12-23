@@ -1,10 +1,12 @@
 #include "Tokenizer.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <climits>
 
 namespace Ai {
@@ -119,6 +121,108 @@ std::vector<int64_t> ClipTokenizer::encode(const QString& text, int length, cons
     const int pad = m_vocab.value(padToken, 49407);
     while (int(ids.size()) < length)
         ids.push_back(pad);
+    return ids;
+}
+
+// ------------------------------------------------------------------ Qwen
+
+bool QwenTokenizer::load(const QString& path, QString* why)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        *why = "The text model's word list is missing.";
+        return false;
+    }
+    const QJsonObject model = QJsonDocument::fromJson(f.readAll()).object().value("model").toObject();
+    const QJsonObject vocab = model.value("vocab").toObject();
+    m_vocab.clear();
+    m_vocab.reserve(vocab.size());
+    for (auto it = vocab.begin(); it != vocab.end(); ++it)
+        m_vocab.insert(it.key(), it.value().toInt());
+    m_ranks.clear();
+    int rank = 0;
+    const QJsonArray merges = model.value("merges").toArray();
+    m_ranks.reserve(merges.size());
+    for (const QJsonValue& v : merges) // "a b" or ["a", "b"]
+        m_ranks.insert(v.isArray() ? v.toArray().at(0).toString() + ' ' + v.toArray().at(1).toString() : v.toString(), rank++);
+    int n = 0;
+    for (int b = 0; b < 256; ++b) {
+        const bool printable = (b >= '!' && b <= '~') || (b >= 0xA1 && b <= 0xAC) || (b >= 0xAE && b <= 0xFF);
+        m_byteChar[b] = QString(QChar(printable ? b : 256 + n++));
+    }
+    if (m_vocab.isEmpty() || m_ranks.isEmpty()) {
+        *why = "The text model's word list couldn't be read.";
+        return false;
+    }
+    return true;
+}
+
+QStringList QwenTokenizer::bpe(const QString& word) const
+{
+    QStringList parts;
+    for (const QChar c : word)
+        parts << QString(c);
+    while (parts.size() > 1) {
+        int best = INT_MAX, at = -1;
+        for (int i = 0; i + 1 < parts.size(); ++i) {
+            const auto r = m_ranks.constFind(parts[i] + ' ' + parts[i + 1]);
+            if (r != m_ranks.constEnd() && *r < best) {
+                best = *r;
+                at = i;
+            }
+        }
+        if (at < 0)
+            break;
+        parts[at] += parts[at + 1];
+        parts.removeAt(at + 1);
+    }
+    return parts;
+}
+
+std::vector<int64_t> QwenTokenizer::tokens(const QString& text) const
+{
+    static const QRegularExpression pat(
+        "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+        QRegularExpression::UseUnicodePropertiesOption);
+    std::vector<int64_t> ids;
+    auto it = pat.globalMatch(text.normalized(QString::NormalizationForm_C));
+    while (it.hasNext()) {
+        QString mapped;
+        const QByteArray bytes = it.next().captured(0).toUtf8();
+        for (const char c : bytes)
+            mapped += m_byteChar[uchar(c)];
+        for (const QString& t : bpe(mapped))
+            if (const auto v = m_vocab.constFind(t); v != m_vocab.constEnd())
+                ids.push_back(*v);
+    }
+    return ids;
+}
+
+std::vector<int64_t> QwenTokenizer::prompt(const QString& text, int length, std::vector<int64_t>* mask) const
+{
+    constexpr int64_t start = 151644, end = 151645, think = 151667, thinkEnd = 151668, pad = 151643;
+    std::vector<int64_t> ids{start}, tail{end};
+    auto add = [this](std::vector<int64_t>& to, const QString& t) {
+        const std::vector<int64_t> x = tokens(t);
+        to.insert(to.end(), x.begin(), x.end());
+    };
+    add(ids, "user\n");
+    add(tail, "\n");
+    tail.push_back(start);
+    add(tail, "assistant\n");
+    tail.push_back(think);
+    add(tail, "\n\n");
+    tail.push_back(thinkEnd);
+    add(tail, "\n\n");
+    std::vector<int64_t> body = tokens(text);
+    const size_t room = size_t(length) - ids.size() - tail.size();
+    if (body.size() > room)
+        body.resize(room);
+    ids.insert(ids.end(), body.begin(), body.end());
+    ids.insert(ids.end(), tail.begin(), tail.end());
+    mask->assign(size_t(length), 0);
+    std::fill_n(mask->begin(), ids.size(), 1);
+    ids.resize(size_t(length), pad);
     return ids;
 }
 

@@ -1,5 +1,5 @@
 // Developer tool: runs one offline AI job through the real worker.
-// aitool <task> <image> <out.png> [mask.png] [params json] [model id]
+// aitool <task> <image> <out.png> [mask.png] [params json] [model id] [second image]
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 
@@ -7,6 +7,7 @@
 #include <QColor>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QTextStream>
 
@@ -31,15 +32,25 @@ int main(int argc, char* argv[])
                 hole.setPixel(x, y, 255);
         int fails = 0, ran = 0;
         for (const QString& task : {QString(AiCatalog::kSubject), QString(AiCatalog::kUpscale), QString(AiCatalog::kInpaint), QString(AiCatalog::kDepth),
-                                    QString(AiCatalog::kScene), QString(AiCatalog::kDenoise)}) {
+                                    QString(AiCatalog::kScene), QString(AiCatalog::kDenoise), QString(AiCatalog::kHarmonize), QString(AiCatalog::kFaces),
+                                    QString(AiCatalog::kColorize), QString(AiCatalog::kJpeg), QString(AiCatalog::kStyle), QString(AiCatalog::kNames),
+                                    QString(AiCatalog::kRestoreFace), QString(AiCatalog::kGenerate), QString(AiCatalog::kEdit)}) {
             if (!AiCatalog::bestModel(task, 3))
                 continue;
             QElapsedTimer t;
             t.start();
-            const AiResult r = AiClient::runWithProgress(nullptr, task, task, img, task == AiCatalog::kInpaint ? hole : QImage(),
-                                                         task == AiCatalog::kUpscale ? QJsonObject{{"scale", 2}} : QJsonObject{});
+            const bool wantsHole = task == AiCatalog::kInpaint || task == AiCatalog::kHarmonize || task == AiCatalog::kGenerate;
+            QJsonObject params;
+            if (task == AiCatalog::kUpscale)
+                params = {{"scale", 2}};
+            else if (task == AiCatalog::kRestoreFace)
+                params = {{"points", QJsonArray{30, 20, 60, 20, 45, 32, 34, 44, 56, 44}}};
+            else if (task == AiCatalog::kGenerate || task == AiCatalog::kEdit)
+                params = {{"prompt", "abc def"}};
+            const AiResult r = AiClient::runWithProgress(nullptr, task, task, img, wantsHole ? hole : QImage(), params, QString(),
+                                                         task == AiCatalog::kStyle ? img : QImage());
             ++ran;
-            fails += !r.ok || r.image.isNull();
+            fails += !r.ok || (r.image.isNull() && r.info.isEmpty());
             out << (r.ok ? "ok   " : "FAIL ") << task << " in " << t.elapsed() << " ms, engine " << AiClient::instance()->engineInUse()
                 << (r.ok ? QString() : " (" + r.error + ")") << "\n";
             out.flush();
@@ -49,7 +60,7 @@ int main(int argc, char* argv[])
         return ran && !fails ? 0 : 1;
     }
     if (a.size() < 4) {
-        out << "aitool <task> <image> <out.png> [mask.png] [params json] [model id]\n";
+        out << "aitool <task> <image> <out.png> [mask.png] [params json] [model id] [second image]\n";
         return 2;
     }
     const QImage img(a[2]);
@@ -58,9 +69,11 @@ int main(int argc, char* argv[])
     const QString model = a.size() > 6 ? a[6] : QString();
     QElapsedTimer t;
     t.start();
-    const AiResult r = AiClient::runWithProgress(nullptr, a[1], a[1], img, mask, params, model);
+    const AiResult r = AiClient::runWithProgress(nullptr, a[1], a[1], img, mask, params, model, a.size() > 7 ? QImage(a[7]) : QImage());
     out << (r.ok ? "ok" : "error: " + r.error) << " in " << t.elapsed() << " ms, engine " << AiClient::instance()->engineInUse()
         << ", rect " << r.rect.x() << "," << r.rect.y() << " " << r.rect.width() << "x" << r.rect.height() << "\n";
+    if (!r.info.isEmpty())
+        out << QJsonDocument(r.info).toJson(QJsonDocument::Compact) << "\n";
     if (r.ok)
         r.image.save(a[3]);
     AiClient::instance()->stop();

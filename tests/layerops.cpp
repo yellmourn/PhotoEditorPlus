@@ -101,6 +101,8 @@ int runRawChecks();                        // RawChecks.cpp
 
 int runWebChecks();                        // WebChecks.cpp
 int runAutomationChecks();                 // AutomationChecks.cpp
+int runAiChecks();                         // AiChecks.cpp
+int runCloudChecks();
 int runTypeChecks();                       // TypeChecks.cpp
 
 int main(int argc, char* argv[])
@@ -117,6 +119,8 @@ int main(int argc, char* argv[])
         return runPhotoChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes
         return runTypeChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_CLOUD")) // just cloud storage
+        return runCloudChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_AUTO"))
         return runAutomationChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_WEB"))
@@ -125,6 +129,8 @@ int main(int argc, char* argv[])
         return fileChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_RAW")) // just the Camera Raw checks
         return runRawChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_AI")) // just the newer offline AI tools
+        return runAiChecks() ? 1 : 0;
     QTemporaryDir tmp;
 
     Document* doc = Document::createBlank(64, 48, Qt::white, 72, "t");
@@ -3781,12 +3787,12 @@ int main(int argc, char* argv[])
         }
         for (const AiCatalog::Pack& p : AiCatalog::packs())
             for (const AiCatalog::PackFile& f : p.files)
-                CHECK(f.sha256.size() == 64 && f.size > 0 && f.url.startsWith("https://"));
+                CHECK(f.sha256.size() == 64 && f.size > 0 && (p.bundled ? f.url.isEmpty() : f.url.startsWith("https://")));
         for (const QString& task : {QString(AiCatalog::kSubject), QString(AiCatalog::kObject), QString(AiCatalog::kInpaint),
                                     QString(AiCatalog::kUpscale)})
             CHECK(std::any_of(AiCatalog::models().begin(), AiCatalog::models().end(),
                               [&task](const AiCatalog::Model& m) { return m.task == task && AiCatalog::findPack(m.pack)->tier == 0; }));
-        CHECK(Setup::aiTiers().size() == 4 && Setup::aiTiers()[3].packs.size() == 5 && !Setup::aiTiers()[0].needsGpu);
+        CHECK(Setup::aiTiers().size() == 4 && Setup::aiTiers()[3].packs.size() == 5 && Setup::aiTiers()[0].packs.size() == 3 && !Setup::aiTiers()[0].needsGpu);
         Setup::SystemInfo weak;
         weak.ramMB = 4096;
         CHECK(!Setup::tierFits(weak, Setup::aiTiers()[0]));
@@ -3896,7 +3902,9 @@ int main(int argc, char* argv[])
     failures += fileChecks();
     failures += runTypeChecks();
     failures += runWebChecks();
+    failures += runAiChecks();
     failures += runAutomationChecks();
+    failures += runCloudChecks();
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;

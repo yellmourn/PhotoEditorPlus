@@ -1,5 +1,6 @@
 // .jsx scripts (File > Scripts > Browse, Script.h) and Edit > Customize Toolbar.
 #include "MainWindow.h"
+#include "cloud/CloudSync.h"
 
 #include "Actions.h"
 #include "CanvasView.h"
@@ -62,8 +63,10 @@ QString MainWindow::runJsx(const QString& path)
     app.close = [this, viewOf](Document* d, int how) {
         if (how == 0 && d->isModified() && !d->isUntitled()) {
             QString why;
-            if (d->save(d->filePath(), 92, &why))
+            if (d->save(d->filePath(), 92, &why)) {
                 d->setModified(false);
+                CloudSync::instance()->saved(d->filePath());
+            }
         } else if (how == 1) {
             d->setModified(false);
         }

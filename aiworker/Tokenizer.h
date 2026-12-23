@@ -27,4 +27,18 @@ private:
     mutable QHash<QString, QStringList> m_cache;
 };
 
+// Qwen's tokenizer (the text model behind "Describe a Change"), read from a Hugging Face tokenizer.json.
+class QwenTokenizer {
+public:
+    bool load(const QString& tokenizerJson, QString* why);
+    std::vector<int64_t> tokens(const QString& text) const; // plain text: special markers in it stay text
+    // The chat wrapping the image model was trained with, cut or padded to `length`; mask = 1 for real tokens.
+    std::vector<int64_t> prompt(const QString& text, int length, std::vector<int64_t>* mask) const;
+
+private:
+    QStringList bpe(const QString& word) const;
+    QHash<QString, int> m_vocab, m_ranks;
+    QString m_byteChar[256];
+};
+
 } // namespace Ai

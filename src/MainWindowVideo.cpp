@@ -1,5 +1,6 @@
 // Video timeline commands: File > Import > Video Frames to Layers, File > Export > Render Video.
 #include "MainWindow.h"
+#include "ExportFiles.h"
 
 #include "CanvasView.h"
 #include "Document.h"
@@ -130,8 +131,7 @@ void MainWindow::renderVideo()
     dlg.setWindowTitle("Render Video");
     auto* name = new QLineEdit(&dlg);
     QSettings s;
-    const QString base = d->isUntitled() ? s.value("lastSaveDir").toString() + "/" + d->displayName() : d->filePath();
-    name->setText(QFileInfo(base).path() + "/" + QFileInfo(base).completeBaseName());
+    name->setText(ExportFiles::docDir(d) + "/" + ExportFiles::docBase(d));
     auto* browse = new QPushButton("Select Folder…", &dlg);
     auto* format = new QComboBox(&dlg);
     if (VideoFFmpeg::available()) {

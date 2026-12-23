@@ -261,6 +261,10 @@ void MainWindow::createFilterMenu(QMenu* filter)
         }
         smartObjectAction(0);
     });
+    m_docActions << filter->addAction("Neural Filters…", this, [this] { neuralFilters(); });
+    m_docActions.last()->setData("runtime");
+    m_docActions.last()->setToolTip("Skin smoothing, face changes, colorizing, style transfer and photo repair");
+    m_aiActions << m_docActions.last();
     m_docActions << filter->addAction("Filter &Gallery…", this, [this] { runFilter("filterGallery", true); });
     m_docActions.last()->setProperty("pepSelfRecord", true);
     for (const Filters::Def& d : Filters::all())

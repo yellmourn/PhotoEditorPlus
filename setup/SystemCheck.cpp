@@ -243,37 +243,36 @@ int recommendedMemoryPercent(const SystemInfo& s)
 
 const QList<AiTier>& aiTiers()
 {
-    // From the AI catalog: tier N installs the packs of tiers 0..N.
+    // From the AI catalog: tier N installs the packs of tiers 0..N (without those a better one replaces).
     static QList<AiTier> t;
     if (!t.isEmpty())
         return t;
     const QStringList names = {"Basic", "Standard", "Advanced", "Maximum"};
     const QStringList tools = {
-        "Select Subject and Sky, Object Selection, Remove tool, Find Distractions, noise removal and AI Upscale (runs on the processor)",
+        "Select Subject and Sky, Object Selection, Remove tool, Harmonize, Neural Filters (colorize, faces, styles, photo repair), Clean Up Layers, "
+        "noise removal and AI Upscale (runs on the processor)",
         "Basic tools with finer edges and hair, a stronger Object Selection and sharper upscaling",
-        "Standard tools plus Generative Fill, Generative Expand and depth-aware Relight",
-        "Everything, with the larger generative model"};
-    qint64 size = 0;
+        "Standard tools plus Describe a Change, Generative Fill and Expand, Remove Reflections and depth-aware Relight",
+        "Everything, with a finer version of the generative model"};
     for (int tier = 0; tier < 4; ++tier) {
+        AiTier a;
+        a.packs = AiCatalog::tierPacks(tier);
         const AiCatalog::Pack* p = nullptr;
-        for (const AiCatalog::Pack& k : AiCatalog::packs())
-            if (k.tier == tier && !k.isEngine()) {
-                size += k.totalSize();
-                if (!p || k.minVramMB > p->minVramMB)
-                    p = &k;
-            }
+        qint64 size = 0;
+        for (const QString& id : std::as_const(a.packs)) {
+            const AiCatalog::Pack* k = AiCatalog::findPack(id);
+            size += k->totalSize();
+            if (k->tier == tier && (!p || k->minVramMB > p->minVramMB))
+                p = k;
+        }
         if (!p)
             break;
-        AiTier a;
         a.name = names.value(tier);
         a.tools = tools.value(tier);
         a.minVramMB = p->minVramMB;
         a.minRamMB = p->minRamMB;
         a.needsGpu = p->minVramMB > 0;
         a.downloadMB = size / (1024 * 1024);
-        for (const AiCatalog::Pack& k : AiCatalog::packs())
-            if (k.tier >= 0 && k.tier <= tier && !k.isEngine())
-                a.packs << k.id;
         auto gb = [](qint64 mb) { return QString::number(double(mb) / 1024.0, 'f', mb % 1024 ? 1 : 0) + " GB"; };
         a.needs = a.needsGpu ? QString("Graphics card with %1 of its own memory, %2 memory").arg(gb(a.minVramMB), gb(a.minRamMB))
                              : QString("%1 memory (runs on the processor)").arg(gb(a.minRamMB));

@@ -104,7 +104,19 @@ private:
     void addDocument(Document* doc, bool isNew);
     bool saveDocument(CanvasView* view);
     int askAboutLosses(Document* doc);
-    bool saveDocumentAs(CanvasView* view, bool asCopy);
+    bool saveDocumentAs(CanvasView* view, bool asCopy, const QString& folder = {});
+    // Asks what the format needs, then writes the file (Save As, Save to Cloud).
+    bool writeDocumentAs(CanvasView* view, QString path, bool asCopy);
+    // Google Drive, Dropbox, OneDrive (MainWindowCloud.cpp)
+    void setupCloud();
+    void openFromCloud();
+    bool saveToCloud(CanvasView* view);
+    void freshenCloudCopy(const QString& path);
+    void finishUploads(); // when closing
+    void cloudConflict(const QString& path, bool deletedThere);
+    QLabel* m_cloudStatus = nullptr;
+    bool m_cloudFresh = false; // the files being opened were downloaded a moment ago
+    QStringList m_cloudTold;   // failed uploads the person knows about
     bool closeTab(int index);
     bool closeAll();
     bool maybeSave(CanvasView* view);
@@ -388,6 +400,13 @@ private:
     void aiUpscale();
     void aiGenerate(bool expand);
     void updateAiActions();
+    // MainWindowNeural.cpp
+    bool wantsAiPack(const QString& task, const QString& title, const QString& pack);
+    void aiDescribeChange(bool reflections);
+    void aiHarmonize();
+    void aiRotateObject();
+    void neuralFilters();
+    void cleanUpLayers();
     // Lens Blur's depth map from one of its sources (document-sized, near = bright; null + *why).
     QImage lensDepth(Document* d, const Layer* l, const QString& source, QWidget* parent, QString* why);
     bool ensureDepthMap(Document* d); // Relight's AI depth map for the document (false when there's none) // AI-only commands show only when their models are installed

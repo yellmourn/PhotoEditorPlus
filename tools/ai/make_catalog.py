@@ -2,7 +2,7 @@
 # Builds resources/ai/models.json: the offline AI packs and models. Every file is pinned to a
 # Hugging Face commit, with its size and SHA-256 taken from the Hub, so setup can check downloads.
 # Usage: python3 tools/ai/make_catalog.py > resources/ai/models.json
-import json, sys, urllib.request
+import hashlib, json, os, sys, urllib.request
 
 def hub(repo):
     with urllib.request.urlopen(f"https://huggingface.co/api/models/{repo}?blobs=true", timeout=60) as r:
@@ -20,7 +20,6 @@ def file(repo, path, name):
             url = f"https://huggingface.co/{repo}/resolve/{sha}/{path}"
             digest = lfs.get("sha256", "")
             if not digest:  # small files aren't in LFS: hash them here
-                import hashlib
                 with urllib.request.urlopen(url, timeout=120) as r:
                     digest = hashlib.sha256(r.read()).hexdigest()
             return {"name": name, "url": url, "size": s.get("size") or lfs.get("size"), "sha256": digest}
@@ -31,14 +30,32 @@ IMAGENET = {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}
 packs = []
 models = []
 
-def pack(pid, tier, name, desc, vram, ram, files):
-    packs.append({"id": pid, "tier": tier, "name": name, "description": desc, "minVramMB": vram, "minRamMB": ram,
+def pack(pid, tier, name, desc, vram, ram, files, **more):
+    packs.append({"id": pid, "tier": tier, "name": name, "description": desc, "minVramMB": vram, "minRamMB": ram, **more,
                   "license": ", ".join(sorted({f.pop("license") for f in files})), "files": files})
 
 def F(repo, path, name, lic):
     f = file(repo, path, name)
     f["license"] = lic
     return f
+
+# Comes with the program (aimodels/builtin): small, and used by several tools.
+def B(name, lic):
+    path = os.path.join(os.path.dirname(__file__), "../../aimodels/builtin", name)
+    with open(path, "rb") as f:
+        data = f.read()
+    return {"name": name, "url": "", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "license": lic}
+
+pack("builtin", 0, "Built in", "Harmonize and finding faces.", 0, 4096, [
+    B("pctnet/pctnet.onnx", "MPL-2.0"),  # github.com/rakutentech/PCT-Net-Image-Harmonization, exported by tools/ai/export_pctnet.py
+    B("yunet/yunet.onnx", "MIT"),        # github.com/opencv/opencv_zoo, face_detection_yunet_2023mar
+], bundled=True)
+models += [
+    {"id": "harmonize-pctnet", "pack": "builtin", "task": "harmonize", "label": "PCT-Net", "quality": 10, "vramMB": 300, "size": 256,
+     "files": {"model": "pctnet/pctnet.onnx"}},
+    {"id": "faces-yunet", "pack": "builtin", "task": "faces", "label": "YuNet", "quality": 10, "vramMB": 200, "size": 640,
+     "files": {"model": "yunet/yunet.onnx"}},
+]
 
 # Tier 0: runs on the processor.
 pack("t0", 0, "Tier 0 - Essentials (processor)",
@@ -94,6 +111,38 @@ models += [
      "tile": 256, "overlap": 16, "multiple": 64, "files": {"model": "scunet/scunet_color_real_psnr.onnx"}, "input": {}, "output": {"range": 1}},
 ]
 
+# Tier 0, third pack: Neural Filters and Layer Cleanup.
+LP = "myn0908/Live-Portrait-ONNX"
+CLIP = "Xenova/clip-vit-base-patch32"
+pack("t0n", 0, "Tier 0 - Neural Filters (processor)",
+     "Colorize, Smile and Gaze, Style Transfer, Photo Restoration and JPEG repair, and naming layers by what they show.", 0, 8192, [
+    F("asdfljku/ddcolor-tiny-onnx", "ddcolor_tiny.fp32.onnx", "ddcolor/ddcolor_tiny.fp32.onnx", "Apache-2.0"),
+    F(LP, "appearance_feature_extractor.onnx", "liveportrait/appearance_feature_extractor.onnx", "MIT"),
+    F(LP, "motion_extractor.onnx", "liveportrait/motion_extractor.onnx", "MIT"),
+    F(LP, "stitching.onnx", "liveportrait/stitching.onnx", "MIT"),
+    F(LP, "generator_fix_grid.onnx", "liveportrait/generator_fix_grid.onnx", "MIT"),
+    F("neurobytemind/GFPGANv1.4.onnx", "GFPGANv1.4.onnx", "gfpgan/GFPGANv1.4.onnx", "Apache-2.0"),
+    F("julienkay/FBCNN-onnx", "onnx/fbcnn_color.onnx", "fbcnn/fbcnn_color.onnx", "Apache-2.0"),
+    F("nkyygitt/magenta-style-transfer-onnx", "style_transfer.onnx", "magenta-style/style_transfer.onnx", "Apache-2.0"),
+    F(CLIP, "onnx/vision_model_quantized.onnx", "clip/vision_model_quantized.onnx", "MIT"),
+])
+models += [
+    {"id": "colorize-ddcolor-tiny", "pack": "t0n", "task": "colorize", "label": "DDColor tiny", "quality": 10, "vramMB": 1000,
+     "files": {"model": "ddcolor/ddcolor_tiny.fp32.onnx"}, "size": 512, "colorScale": 0.85, "maxChroma": 45},
+    {"id": "face-liveportrait", "pack": "t0n", "task": "face", "label": "LivePortrait", "quality": 10, "vramMB": 1500,
+     "files": {"appearance": "liveportrait/appearance_feature_extractor.onnx", "motion": "liveportrait/motion_extractor.onnx",
+               "stitching": "liveportrait/stitching.onnx", "generator": "liveportrait/generator_fix_grid.onnx"}},
+    {"id": "restoreface-gfpgan", "pack": "t0n", "task": "restoreface", "label": "GFPGAN 1.4", "quality": 10, "vramMB": 1500,
+     "files": {"model": "gfpgan/GFPGANv1.4.onnx"}},
+    {"id": "jpeg-fbcnn", "pack": "t0n", "task": "jpeg", "label": "FBCNN", "quality": 10, "vramMB": 1500, "scale": 1,
+     "tile": 256, "overlap": 16, "multiple": 8, "files": {"model": "fbcnn/fbcnn_color.onnx"}, "input": {}, "output": {"range": 1}},
+    {"id": "style-magenta", "pack": "t0n", "task": "style", "label": "Magenta arbitrary style", "quality": 10, "vramMB": 800,
+     "files": {"model": "magenta-style/style_transfer.onnx"}, "tile": 256},
+    {"id": "names-clip", "pack": "t0n", "task": "names", "label": "CLIP ViT-B/32", "quality": 10, "vramMB": 300,
+     "files": {"model": "clip/vision_model_quantized.onnx"},
+     "input": {"size": 224, "mean": [0.48145466, 0.4578275, 0.40821073], "std": [0.26862954, 0.26130258, 0.27577711]}},
+]
+
 # Tier 1: better models for a graphics card with 4 GB or more.
 pack("t1", 1, "Tier 1 - Quality (4 GB graphics card)",
      "Finer subject edges and hair, a stronger SAM 2 object selection and sharper Real-ESRGAN upscaling.", 3584, 8192, [
@@ -127,11 +176,11 @@ def sdModel(mid, pk, folder, label, quality, vram, size, scheduler, pad="<|endof
             "size": size, "latentScale": 0.18215, "steps": 25, "guidance": 7.5, "scheduler": scheduler}
 
 # Tier 2: generative fill (Stable Diffusion 1.5 inpainting) and depth for Relight, 8 GB graphics card.
-pack("t2", 2, "Tier 2 - Generative (8 GB graphics card)",
+pack("t2", 2, "Older Tier 2 - Stable Diffusion 1.5 (8 GB graphics card)",
      "Generative Fill and Generative Expand at 512 pixels, and depth maps for Relight. Uses the graphics card heavily.", 7680, 16384,
      sd(SD15, "sd15", "CreativeML-OpenRAIL-M") + [
     F("onnx-community/depth-anything-v2-small", "onnx/model.onnx", "depth-small/model.onnx", "Apache-2.0"),
-])
+], old=True)
 models += [
     sdModel("generate-sd15", "t2", "sd15", "Stable Diffusion 1.5 inpainting", 20, 6000, 512,
             {"type": "ddim", "trainSteps": 1000, "betaStart": 0.00085, "betaEnd": 0.012, "prediction": "epsilon"}),
@@ -141,11 +190,51 @@ models += [
 ]
 
 # Tier 3: Stable Diffusion 2 inpainting at 768 pixels, 16 GB graphics card.
-pack("t3", 3, "Tier 3 - Generative HD (16 GB graphics card)",
-     "Generative Fill and Expand with the larger Stable Diffusion 2 model (better detail and prompt following).", 15360, 16384, sd(SD2, "sd2", "CreativeML-OpenRAIL++-M"))
+pack("t3", 3, "Older Tier 3 - Stable Diffusion 2 (16 GB graphics card)",
+     "Generative Fill and Expand with the larger Stable Diffusion 2 model (better detail and prompt following).", 15360, 16384, sd(SD2, "sd2", "CreativeML-OpenRAIL++-M"), old=True)
 models += [
     sdModel("generate-sd2", "t3", "sd2", "Stable Diffusion 2 inpainting", 30, 9000, 512,
             {"type": "ddim", "trainSteps": 1000, "betaStart": 0.00085, "betaEnd": 0.012, "prediction": "epsilon"}, pad="!"),
+]
+
+# Tiers 2 and 3 since Batch V: FLUX.2 [klein] 4B fills areas, changes pictures from a sentence and needs only 4 steps.
+KLEIN = "moonbox-dev/FLUX.2-klein-4B-ONNX"
+KLEINVAE = "hlhc/FLUX.2-klein-4B-onnx-int4"  # its picture coder has the normalisation built in
+def klein(bits):
+    return [F(KLEINVAE, "tokenizer/tokenizer.json", "klein/tokenizer.json", "Apache-2.0"),
+            F(KLEINVAE, "vae_encoder.onnx", "klein/vae_encoder.onnx", "Apache-2.0"),
+            F(KLEINVAE, "vae_decoder.onnx", "klein/vae_decoder.onnx", "Apache-2.0")] + [
+            F(KLEIN, f"{bits}/{part}/{name}", f"klein/{part}/{name}", "Apache-2.0")
+            for part in ("text_encoder", "transformer") for name in ("model.onnx", "model.onnx.data")]
+def kleinModels(pk, bits, quality, vram, size):
+    files = {"tokenizer": "klein/tokenizer.json", "text": "klein/text_encoder/model.onnx", "transformer": "klein/transformer/model.onnx",
+             "vaeEncoder": "klein/vae_encoder.onnx", "vaeDecoder": "klein/vae_decoder.onnx"}
+    return [{"id": f"{task}-klein-{bits}", "pack": pk, "task": task, "engine": "flux2", "label": f"FLUX.2 klein 4B ({bits})", "quality": quality,
+             "vramMB": vram, "files": files, "size": size, "steps": 4} for task in ("generate", "edit")]
+DEPTH = F("onnx-community/depth-anything-v2-small", "onnx/model.onnx", "depth-small/model.onnx", "Apache-2.0")
+def depthModel(pk, quality):
+    return {"id": "depth-anything-small-" + pk, "pack": pk, "task": "depth", "label": "Depth Anything V2 small", "quality": quality, "vramMB": 800,
+            "files": {"model": "depth-small/model.onnx"}, "input": dict(size=518, multiple=14, keepAspect=True, **IMAGENET), "output": {"normalize": "minmax"}}
+
+pack("t2e", 2, "Tier 2 - Generative (8 GB graphics card)",
+     "Describe a Change, Generative Fill and Expand, Remove Reflections and depth maps for Relight. Uses the graphics card heavily.",
+     7680, 16384, klein("int4") + [dict(DEPTH)])
+models += kleinModels("t2e", "int4", 40, 6000, 768) + [depthModel("t2e", 21)]
+pack("t3e", 3, "Tier 3 - Generative HD (12 GB graphics card)",
+     "The same generative tools with a finer version of the model: closer to what you ask for, with cleaner detail.",
+     11776, 16384, klein("int8") + [dict(DEPTH)], replaces="t2e")
+models += kleinModels("t3e", "int8", 50, 9000, 1024) + [depthModel("t3e", 22)]
+
+# On its own, because it is big: a flat object as a 3D model.
+pack("t0o", 0, "Extra - Rotate Object (processor)",
+     "Edit > Rotate Object: turns a cut-out object in 3D. 3.4 GB; needs 16 GB of memory, a graphics card isn't needed.", 0, 15360, [
+    F("Heliosoph/triposr-onnx", "triplane.onnx", "triposr/triplane.onnx", "MIT"),
+    F("Heliosoph/triposr-onnx", "triplane.onnx_data", "triposr/triplane.onnx_data", "MIT"),
+    F("Heliosoph/triposr-onnx", "nerf.onnx", "triposr/nerf.onnx", "MIT"),
+], extra=True)
+models += [
+    {"id": "object3d-triposr", "pack": "t0o", "task": "object3d", "label": "TripoSR", "quality": 10, "vramMB": 6000,
+     "files": {"model": "triposr/triplane.onnx", "field": "triposr/nerf.onnx"}, "size": 512, "level": 25},
 ]
 
 # CUDA engine (NVIDIA only, Windows): ONNX Runtime's CUDA build plus NVIDIA's CUDA 12 / cuDNN 9 libraries.

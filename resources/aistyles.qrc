@@ -1,0 +1,13 @@
+<RCC>
+    <!-- Pictures for Style Transfer, made for this program -->
+    <qresource prefix="/ai/styles">
+        <file alias="oil.jpg">ai/styles/oil.jpg</file>
+        <file alias="watercolor.jpg">ai/styles/watercolor.jpg</file>
+        <file alias="ink.jpg">ai/styles/ink.jpg</file>
+        <file alias="swirl.jpg">ai/styles/swirl.jpg</file>
+        <file alias="mosaic.jpg">ai/styles/mosaic.jpg</file>
+        <file alias="pop.jpg">ai/styles/pop.jpg</file>
+        <file alias="pencil.jpg">ai/styles/pencil.jpg</file>
+        <file alias="wave.jpg">ai/styles/wave.jpg</file>
+    </qresource>
+</RCC>
