@@ -33,6 +33,8 @@ QImage guided(const QImage& picture, const QImage& mask, int radius, double eps)
 // Select > Focus Area. range 0..1 (how much blur still counts as sharp), noise 0..1.
 QImage focusMask(const QImage& picture, double range, double noise);
 // The range that suits the picture ("Auto").
+// How sharp each spot is (0..255), at a reduced size.
+QImage focusMap(const QImage& picture, double noise);
 double autoFocusRange(const QImage& picture, double noise);
 
 // Sky by colour and position alone (no AI): smooth, bright or blue, connected to the top. May be empty.

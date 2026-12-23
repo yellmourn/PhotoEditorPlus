@@ -129,22 +129,37 @@ QRect maskBounds(const QImage& m)
 
 // Smooth parts of a sharp thing (a suit, white fur) have no detail of their own: when a good share of a
 // person, animal or object is sharp, take all of it.
-static void wholeThings(QImage& mask, const AiEdit::Scene& scene, const QImage& picture)
+static void wholeThings(QImage& mask, const AiEdit::Scene& scene, const QImage& picture, double range, double noise)
 {
-    const QImage small = mask.scaled(scene.map.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
-    std::array<double, 256> sum{}, count{};
-    for (int y = 0; y < small.height(); ++y) {
-        const uchar* s = small.constScanLine(y);
-        const uchar* m = scene.map.constScanLine(y);
-        for (int x = 0; x < small.width(); ++x) {
-            sum[m[x]] += s[x] / 255.0;
-            count[m[x]] += 1;
-        }
-    }
+    const QImage sharp = Matting::focusMap(picture, noise).scaled(scene.map.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+    const int w = sharp.width(), h = sharp.height(), r = std::max(2, std::max(w, h) / 60);
     QList<int> ids;
-    for (const AiEdit::Thing& t : scene.things)
-        if (t.thing && count[size_t(t.id)] > 0 && sum[size_t(t.id)] / count[size_t(t.id)] > 0.06)
+    for (const AiEdit::Thing& t : scene.things) {
+        if (!t.thing)
+            continue;
+        // Its sharpest parts count, away from its outline (where something else may be the sharp one):
+        // smooth skin or a white coat has no detail to be seen, but the eyes do.
+        std::array<int, 256> hist{};
+        int n = 0;
+        for (int in : {r, 0}) { // tiny things have no inside: all of them counts
+            for (int y = in; y < h - in; ++y) {
+                const uchar *m = scene.map.constScanLine(y), *up = scene.map.constScanLine(y - in), *down = scene.map.constScanLine(y + in);
+                const uchar* s = sharp.constScanLine(y);
+                for (int x = in; x < w - in; ++x)
+                    if (m[x] == t.id && m[x - in] == t.id && m[x + in] == t.id && up[x] == t.id && down[x] == t.id) {
+                        ++hist[s[x]];
+                        ++n;
+                    }
+            }
+            if (n > 0)
+                break;
+        }
+        int level = 255;
+        for (int above = 0; level > 0 && above < n * 0.02; --level)
+            above += hist[size_t(level)];
+        if (n > 0 && level > (1 - range) * 255 * 0.8)
             ids << t.id;
+    }
     if (ids.isEmpty())
         return;
     const QImage add = scene.mask(ids, picture);
@@ -296,7 +311,7 @@ void FocusAreaDialog::compute()
         r.range = set < 0 ? Matting::autoFocusRange(pic, noise) : set;
         r.mask = Matting::focusMask(pic, r.range, noise);
         if (!scene.map.isNull())
-            wholeThings(r.mask, scene, pic);
+            wholeThings(r.mask, scene, pic, r.range, noise);
         return r;
     }));
 }

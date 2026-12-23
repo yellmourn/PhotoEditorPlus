@@ -597,6 +597,19 @@ std::vector<float> sharpness(const QImage& picture, double noise, int* sw, int* 
 
 } // namespace
 
+QImage focusMap(const QImage& picture, double noise)
+{
+    int w = 0, h = 0;
+    const std::vector<float> s = sharpness(picture, noise, &w, &h);
+    QImage m(w, h, QImage::Format_Grayscale8);
+    for (int y = 0; y < h; ++y) {
+        uchar* d = m.scanLine(y);
+        for (int x = 0; x < w; ++x)
+            d[x] = uchar(s[size_t(y) * w + x] * 255.f);
+    }
+    return m;
+}
+
 double autoFocusRange(const QImage& picture, double noise)
 {
     int w = 0, h = 0;

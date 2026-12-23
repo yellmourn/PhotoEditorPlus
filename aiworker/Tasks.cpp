@@ -671,7 +671,11 @@ Result Worker::upscale(Job& job)
                 t.moveTop(H - tile), t.setHeight(tile);
             t &= rgb.rect();
             // Some models want sides that divide evenly: small pictures are padded by repeating the edge.
-            const int pw = (t.width() + multiple - 1) / multiple * multiple, ph = (t.height() + multiple - 1) / multiple * multiple;
+            // Others take whole tiles only.
+            const std::vector<int64_t> want = s->inputs().front().shape;
+            const bool fixed = want.size() == 4 && want[2] > 0 && want[3] > 0;
+            const int pw = fixed ? std::max(t.width(), int(want[3])) : (t.width() + multiple - 1) / multiple * multiple;
+            const int ph = fixed ? std::max(t.height(), int(want[2])) : (t.height() + multiple - 1) / multiple * multiple;
             QImage piece = rgb.copy(t);
             if (piece.width() != pw || piece.height() != ph) {
                 QImage pad(pw, ph, QImage::Format_RGB888);
