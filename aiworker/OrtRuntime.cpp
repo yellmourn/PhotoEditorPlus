@@ -2,7 +2,9 @@
 
 #include "onnxruntime_c_api.h"
 
+#include <QByteArrayView>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 
 #include <cmath>
@@ -13,6 +15,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <d3d12.h>
+#include <dxgi1_4.h>
+#include <DirectML.h>
 #else
 #include <dlfcn.h>
 #endif
@@ -21,10 +26,57 @@ namespace Ai {
 
 namespace {
 
-// Only the first entry of OrtDmlApi is used; declaring it here avoids the DirectX headers.
+// The first two entries of OrtDmlApi (its own header isn't part of our copy).
 struct DmlApiStart {
     OrtStatus*(ORT_API_CALL* appendDml)(OrtSessionOptions* options, int device_id);
+    OrtStatus*(ORT_API_CALL* appendDmlDevice)(OrtSessionOptions* options, void* dmlDevice, void* commandQueue);
 };
+
+// Build machines have no graphics card: PEP_AI_SOFTWARE=1 uses Windows' software one, which appendDml() refuses.
+bool softwareCard()
+{
+    static const bool on = qEnvironmentVariableIntValue("PEP_AI_SOFTWARE") > 0;
+    return on;
+}
+
+#ifdef _WIN32
+// The software card's DirectML device and queue, made once and kept until the helper ends.
+bool softwareDevice(const QString& engineLib, void** dmlDevice, void** commandQueue)
+{
+    static IDMLDevice* dml = nullptr;
+    static ID3D12CommandQueue* queue = nullptr;
+    if (!dml) {
+        const HMODULE dxgi = LoadLibraryW(L"dxgi.dll"), d3d = LoadLibraryW(L"d3d12.dll");
+        const QString mlPath = QDir::toNativeSeparators(QFileInfo(engineLib).absoluteDir().filePath("DirectML.dll"));
+        const HMODULE ml = LoadLibraryW(reinterpret_cast<LPCWSTR>(mlPath.utf16()));
+        if (!dxgi || !d3d || !ml)
+            return false;
+        const auto makeFactory = reinterpret_cast<HRESULT(WINAPI*)(REFIID, void**)>(GetProcAddress(dxgi, "CreateDXGIFactory1"));
+        const auto makeDevice = reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(d3d, "D3D12CreateDevice"));
+        const auto makeDml = reinterpret_cast<HRESULT(WINAPI*)(ID3D12Device*, DML_CREATE_DEVICE_FLAGS, REFIID, void**)>(GetProcAddress(ml, "DMLCreateDevice"));
+        IDXGIFactory4* factory = nullptr;
+        IDXGIAdapter* adapter = nullptr;
+        ID3D12Device* device = nullptr;
+        D3D12_COMMAND_QUEUE_DESC desc = {};
+        desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        desc.Flags = D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT;
+        if (!makeFactory || !makeDevice || !makeDml || FAILED(makeFactory(IID_PPV_ARGS(&factory)))
+            || FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)))
+            || FAILED(makeDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))
+            || FAILED(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)))
+            || FAILED(makeDml(device, DML_CREATE_DEVICE_FLAG_NONE, IID_PPV_ARGS(&dml))))
+            return false;
+    }
+    *dmlDevice = dml;
+    *commandQueue = queue;
+    return true;
+}
+#else
+bool softwareDevice(const QString&, void**, void**)
+{
+    return false;
+}
+#endif
 
 void drop(const OrtApi* api, OrtStatus* st)
 {
@@ -137,6 +189,25 @@ std::vector<IoInfo> ioList(const OrtApi* api, OrtSession* s, bool inputs)
         list.push_back(io);
     }
     return list;
+}
+
+// DirectML misreads Reshape steps marked "allowzero" whose size has a -1 in it ("work this one out"): it fails
+// with "The parameter is incorrect" or "Not enough memory". The mark only matters for sizes of 0, so it's
+// switched off in a private copy of the file in memory; the file itself, which has a checksum, stays as it is.
+// Returns null when the model has no such steps.
+uchar* withoutAllowZero(QFile& file)
+{
+    static const QByteArray mark = QByteArray::fromRawData("\x0a\x09" "allowzero" "\x18\x01", 13); // name, then value 1
+    if (!file.open(QIODevice::ReadOnly) || file.size() == 0)
+        return nullptr;
+    uchar* data = file.map(0, file.size(), QFileDevice::MapPrivateOption);
+    if (!data)
+        return nullptr;
+    const QByteArrayView all(data, file.size());
+    qsizetype found = 0;
+    for (qsizetype at = all.indexOf(mark); at >= 0; at = all.indexOf(mark, at + mark.size()), ++found)
+        data[at + mark.size() - 1] = 0;
+    return found ? data : nullptr;
 }
 
 } // namespace
@@ -300,7 +371,14 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, b
         if (!st && dml) {
             drop(api, api->DisableMemPattern(opts));
             drop(api, api->SetSessionExecutionMode(opts, ORT_SEQUENTIAL));
-            epWhy = takeStatus(api, static_cast<const DmlApiStart*>(dml)->appendDml(opts, deviceId));
+            const auto* ep = static_cast<const DmlApiStart*>(dml);
+            void *device = nullptr, *queue = nullptr;
+            if (!softwareCard())
+                epWhy = takeStatus(api, ep->appendDml(opts, deviceId));
+            else if (softwareDevice(m_libPath, &device, &queue))
+                epWhy = takeStatus(api, ep->appendDmlDevice(opts, device, queue));
+            else
+                epWhy = "The software graphics card couldn't be started.";
         } else {
             epWhy = st ? takeStatus(api, st) : QString("DirectML isn't available.");
         }
@@ -318,14 +396,32 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, b
         }
         epWhy = takeStatus(api, st);
     }
+    if (softwareCard() && !epWhy.isEmpty()) { // a check that quietly ran on the processor would prove nothing
+        api->ReleaseSessionOptions(opts);
+        if (why)
+            *why = epWhy;
+        return nullptr;
+    }
     OrtSession* s = nullptr;
+    OrtStatus* st = nullptr;
+    QFile file(modelPath);
+    const uchar* patched = !onProcessor && m_engine == Engine::DirectML ? withoutAllowZero(file) : nullptr;
+    if (patched) {
+        // Models from memory have to be told where their weights (a file of their own) are.
+        st = api->AddSessionConfigEntry(opts, "session.model_external_initializers_file_folder_path",
+                                        QDir::toNativeSeparators(QFileInfo(modelPath).absolutePath()).toUtf8().constData());
+        if (!st)
+            st = api->CreateSessionFromArray(m_env, patched, size_t(file.size()), opts, &s);
+    } else {
+        file.close();
 #ifdef _WIN32
-    const std::wstring wpath = QDir::toNativeSeparators(modelPath).toStdWString();
-    OrtStatus* st = api->CreateSession(m_env, wpath.c_str(), opts, &s);
+        const std::wstring wpath = QDir::toNativeSeparators(modelPath).toStdWString();
+        st = api->CreateSession(m_env, wpath.c_str(), opts, &s);
 #else
-    const QByteArray p = modelPath.toLocal8Bit();
-    OrtStatus* st = api->CreateSession(m_env, p.constData(), opts, &s);
+        const QByteArray p = modelPath.toLocal8Bit();
+        st = api->CreateSession(m_env, p.constData(), opts, &s);
 #endif
+    }
     api->ReleaseSessionOptions(opts);
     if (st) {
         if (why)
