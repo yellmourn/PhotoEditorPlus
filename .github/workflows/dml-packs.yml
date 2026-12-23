@@ -1,5 +1,6 @@
 name: DirectML probe
-on:
+on: workflow_dispatch
+xon:
   push:
     branches: ['claude/project-thread-6n30j4']
 permissions:
