@@ -1,6 +1,7 @@
 // File menu: Export submenu (Quick Export, Save for Web, artboards/layers/comps to files),
 // Save a Copy, and printing.
 #include "MainWindow.h"
+#include "cloud/CloudSync.h"
 
 #include "BoxFormats.h"
 #include "ExportFiles.h"
@@ -64,7 +65,7 @@ QString docBase(Document* d)
 
 QString docDir(Document* d)
 {
-    if (!d->isUntitled())
+    if (!d->isUntitled() && !CloudSync::instance()->isLinked(d->filePath())) // (a cloud file's working copy lives out of sight)
         return QFileInfo(d->filePath()).absolutePath();
     return QSettings().value("lastSaveDir", QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)).toString();
 }

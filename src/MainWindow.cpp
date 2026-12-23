@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+#include "cloud/CloudSync.h"
+#include "ExportFiles.h"
 #include "tools/FillTools.h"
 
 #include "BoxFormats.h"
@@ -312,6 +314,7 @@ MainWindow::MainWindow(QWidget* parent)
     createMenus();
     WindowFrame::install(this);
     createStatusBar();
+    setupCloud();
     connect(m_layers, &LayersPanel::contextMenuRequested, this, &MainWindow::showLayerContextMenu);
 
     ColorSwatches* sw = m_toolBox->swatches();
@@ -405,6 +408,7 @@ QWidget* MainWindow::createWelcomePage()
     m_home = new HomePage(this);
     connect(m_home, &HomePage::newFileRequested, this, &MainWindow::newDocument);
     connect(m_home, &HomePage::openRequested, this, &MainWindow::openDialog);
+    connect(m_home, &HomePage::cloudRequested, this, [this] { openFromCloud(); });
     connect(m_home, &HomePage::openFileRequested, this, [this](const QString& path) { openFile(path); });
     connect(m_home, &HomePage::backRequested, this, [this] { showHome(false); });
     connect(m_home, &HomePage::clearRecentRequested, this, [this] {
@@ -574,6 +578,7 @@ void MainWindow::createMenus()
     QMenu* file = mb->addMenu("&File");
     file->addAction("&New…", QKeySequence::New, this, &MainWindow::newDocument);
     file->addAction("&Open…", QKeySequence::Open, this, &MainWindow::openDialog);
+    file->addAction("Open from Cloud…", this, [this] { openFromCloud(); })->setProperty("pepSelfRecord", true);
     file->addAction("Open in Camera Raw…", this, [this] {
         QStringList pats{"*.jpg", "*.jpeg", "*.png", "*.tif", "*.tiff", "*.webp", "*.heic", "*.heif", "*.avif", "*.jxl"};
         for (const QString& s : ExtraFormats::rawSuffixes())
@@ -594,6 +599,7 @@ void MainWindow::createMenus()
     docAction(file->addAction("&Save", QKeySequence::Save, this, [this] { saveDocument(currentView()); }));
     docAction(file->addAction("Save &As…", QKeySequence("Shift+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), false); }));
     docAction(file->addAction("Save a Cop&y…", QKeySequence("Alt+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), true); }));
+    docAction(file->addAction("Save to Cloud…", this, [this] { saveToCloud(currentView()); }))->setProperty("pepSelfRecord", true);
     docAction(file->addAction("Re&vert", QKeySequence("F12"), this, [this] { revertDocument(); }));
     file->addSeparator();
     createExportMenu(file);
@@ -1320,6 +1326,7 @@ bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
         }
     }
 
+    freshenCloudCopy(abs);
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
     Document* doc = Document::load(path, &error, this);
@@ -1540,7 +1547,8 @@ CanvasView* MainWindow::createView(Document* doc)
 
     ImageAssets::Watcher::of(doc); // File > Generate > Image Assets
     const int index = m_tabs->addTab(view, doc->displayName());
-    m_tabs->setTabToolTip(index, doc->isUntitled() ? doc->displayName() : doc->filePath());
+    const QString inCloud = CloudSync::instance()->label(doc->filePath());
+    m_tabs->setTabToolTip(index, doc->isUntitled() ? doc->displayName() : inCloud.isEmpty() ? doc->filePath() : inCloud);
     m_tabs->setCurrentIndex(index);
     showHome(false);
     updateTabTitle(view);
@@ -1588,13 +1596,14 @@ bool MainWindow::saveDocument(CanvasView* view)
         return saveDocumentAs(view, false);
     const QString suffix = QFileInfo(doc->filePath()).suffix().toLower();
     const bool writable = FileFormats::canWrite(suffix);
+    const bool cloud = CloudSync::instance()->isLinked(doc->filePath());
     // Saving layers over a flat file would lose them: ask where to save instead.
     if (!writable || (!FileFormats::keepsLayers(suffix) && doc->layerCount() > 1))
-        return saveDocumentAs(view, false);
+        return cloud ? saveToCloud(view) : saveDocumentAs(view, false);
     if (doc->isPsd()) {
         const int answer = askAboutLosses(doc);
         if (answer == 1)
-            return saveDocumentAs(view, false);
+            return cloud ? saveToCloud(view) : saveDocumentAs(view, false);
         if (answer == 2)
             return false;
     }
@@ -1611,11 +1620,12 @@ bool MainWindow::saveDocument(CanvasView* view)
     }
     statusBar()->showMessage(QString("Saved %1").arg(doc->displayName()), 3000);
     updateTabTitle(view);
+    CloudSync::instance()->saved(doc->filePath());
     smartContentsSaved(doc);
     return true;
 }
 
-bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
+bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy, const QString& folder)
 {
     if (!view)
         return false;
@@ -1625,6 +1635,10 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
         ? QDir(s.value("lastSaveDir", QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)).toString())
               .filePath(doc->displayName())
         : doc->filePath();
+    if (CloudSync::instance()->isLinked(base)) // its working copy lives out of sight
+        base = ExportFiles::docDir(doc) + "/" + QFileInfo(base).fileName();
+    if (!folder.isEmpty())
+        base = folder + "/" + QFileInfo(base).fileName();
     base = QFileInfo(base).path() + "/" + QFileInfo(base).completeBaseName();
 
     QStringList filters;
@@ -1657,7 +1671,13 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
         path += extFor(selected);
     s.setValue("lastSaveDir", QFileInfo(path).absolutePath());
     s.setValue(asCopy ? "lastExportFilter" : "lastSaveFilter", selected);
+    return writeDocumentAs(view, path, asCopy);
+}
 
+bool MainWindow::writeDocumentAs(CanvasView* view, QString path, bool asCopy)
+{
+    Document* doc = view->document();
+    QSettings s;
     const QString suffix = QFileInfo(path).suffix().toLower();
     if (!FileFormats::keepsLayers(suffix) && doc->layerCount() > 1 && !asCopy) {
         const auto answer = QMessageBox::question(this, "Save As",
@@ -2151,7 +2171,9 @@ void MainWindow::rebuildRecentMenus()
     m_recentMenu->clear();
     for (int i = 0; i < recent.size() && i < maxRecentMenu(); ++i) {
         const QString path = recent[i];
-        m_recentMenu->addAction(QFileInfo(path).fileName(), this, [this, path] { openFile(path); })->setToolTip(path);
+        const QString inCloud = CloudSync::instance()->label(path);
+        m_recentMenu->addAction(QFileInfo(path).fileName() + (inCloud.isEmpty() ? QString() : " (" + inCloud.section(" / ", 0, 0) + ")"),
+                                this, [this, path] { openFile(path); })->setToolTip(inCloud.isEmpty() ? path : inCloud);
     }
     QHash<QString, QDateTime> times;
     const QVariantMap stored = QSettings().value("recentTimes").toMap();
@@ -2378,6 +2400,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
             return;
         }
     }
+    finishUploads();
     // Don't remember the panels as hidden just because the Home screen is showing.
     for (QWidget* w : m_hiddenForHome)
         if (w)
