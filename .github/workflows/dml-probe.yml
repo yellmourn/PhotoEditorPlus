@@ -1,0 +1,23 @@
+name: DirectML probe
+on:
+  push:
+    branches: ['claude/project-thread-6n30j4']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [text, transformer, vae]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          python -m pip install --quiet numpy onnxruntime-directml==1.24.4
+          python tests\ai\dml_probe.py $env:RUNNER_TEMP\m ${{ matrix.part }}
