@@ -1,6 +1,7 @@
 // Actions panel: recording and playing commands, and File > Automate > Batch.
 #include "MainWindow.h"
 #include "DocArea.h"
+#include "ExportFiles.h"
 #include "CrashLog.h"
 #include "ExtraFormats.h"
 #include "HighBit.h"
@@ -71,11 +72,8 @@ void MainWindow::createActionsDock(const std::function<QDockWidget*(const QStrin
         CanvasView* v = currentView();
         if (!v)
             return;
-        QSettings s;
-        const QString base = v->document()->isUntitled() ? s.value("lastSaveDir").toString() + "/" + v->document()->displayName()
-                                                         : v->document()->filePath();
         QString path = QFileDialog::getSaveFileName(this, "Save as Animated GIF",
-                                                    QFileInfo(base).path() + "/" + QFileInfo(base).completeBaseName() + ".gif",
+                                                    ExportFiles::docDir(v->document()) + "/" + ExportFiles::docBase(v->document()) + ".gif",
                                                     "GIF (*.gif)");
         if (path.isEmpty())
             return;

@@ -1,6 +1,7 @@
 #include "HomePage.h"
 
 #include "PsdFormat.h"
+#include "cloud/CloudSync.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -103,6 +104,11 @@ HomePage::HomePage(QWidget* parent)
     openBtn->setStyleSheet("QPushButton { background: transparent; color: #e8e8e8; border: none; text-align: left;"
                            " padding: 7px 18px; font-size: 13px; font-weight: 600; }"
                            "QPushButton:hover { color: white; text-decoration: underline; }");
+    auto* cloudBtn = new QPushButton("Open from cloud", side);
+    cloudBtn->setCursor(Qt::PointingHandCursor);
+    cloudBtn->setToolTip("Google Drive, Dropbox and OneDrive");
+    cloudBtn->setStyleSheet(openBtn->styleSheet());
+    connect(cloudBtn, &QPushButton::clicked, this, &HomePage::cloudRequested);
     m_back = new QPushButton("Back to documents", side);
     m_back->setCursor(Qt::PointingHandCursor);
     m_back->setStyleSheet(openBtn->styleSheet());
@@ -112,6 +118,7 @@ HomePage::HomePage(QWidget* parent)
     connect(m_back, &QPushButton::clicked, this, &HomePage::backRequested);
     sideLay->addWidget(newBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(openBtn, 0, Qt::AlignLeft);
+    sideLay->addWidget(cloudBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(m_back, 0, Qt::AlignLeft);
     sideLay->addSpacing(14);
     auto* line = new QFrame(side);
@@ -311,12 +318,13 @@ void HomePage::rebuild()
     }
     for (const Entry& e : shown) {
         const QImage thumb = m_thumbs.value(e.path);
-        const QString when = relativeTime(e.opened);
+        const QString inCloud = CloudSync::instance()->label(e.path);
+        const QString when = relativeTime(e.opened) + (grid && !inCloud.isEmpty() ? " · " + inCloud.section(" / ", 0, 0) : QString());
         auto* it = new QListWidgetItem(framedIcon(thumb, grid ? kThumb : 40, dpr),
                                        grid ? QString("%1\n%2").arg(e.name, when)
-                                            : QString("%1      %2      %3").arg(e.name, QFileInfo(e.path).absolutePath(), when));
+                                            : QString("%1      %2      %3").arg(e.name, inCloud.isEmpty() ? QFileInfo(e.path).absolutePath() : inCloud, when));
         it->setData(Qt::UserRole, e.path);
-        it->setToolTip(e.path);
+        it->setToolTip(inCloud.isEmpty() ? e.path : inCloud);
         if (grid)
             it->setTextAlignment(Qt::AlignLeft | Qt::AlignTop);
         m_list->addItem(it);

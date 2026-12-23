@@ -26,6 +26,7 @@ public:
 signals:
     void newFileRequested();
     void openRequested();
+    void cloudRequested();
     void openFileRequested(const QString& path);
     void backRequested();
     void clearRecentRequested();

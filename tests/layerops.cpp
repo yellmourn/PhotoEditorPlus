@@ -102,6 +102,7 @@ int runRawChecks();                        // RawChecks.cpp
 int runWebChecks();                        // WebChecks.cpp
 int runAutomationChecks();                 // AutomationChecks.cpp
 int runAiChecks();                         // AiChecks.cpp
+int runCloudChecks();
 int runTypeChecks();                       // TypeChecks.cpp
 
 int main(int argc, char* argv[])
@@ -118,6 +119,8 @@ int main(int argc, char* argv[])
         return runPhotoChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes
         return runTypeChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_CLOUD")) // just cloud storage
+        return runCloudChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_AUTO"))
         return runAutomationChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_WEB"))
@@ -3901,6 +3904,7 @@ int main(int argc, char* argv[])
     failures += runWebChecks();
     failures += runAiChecks();
     failures += runAutomationChecks();
+    failures += runCloudChecks();
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;

@@ -261,5 +261,12 @@
   `extra` (Rotate Object, Local Models only), `replaces`. resources/ai/names.bin = `tools/ai/make_names.py`; resources/ai/styles = our own style pictures.
   Half-precision models are ~100x slower on the processor: tier 0 models must be fp32 or int8. FLUX needs ~11 GB of memory when tried on the processor.
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
+- Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
+  pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
+  their own in `dialogs/CloudDialog` (set-up steps there), kept in QSettings `cloud/<id>/*`, tokens locked with DPAPI (`Vault`).
+  `CloudSync` = working copies in AppLocalData/CloudFiles + links.json: documents open/save the copy, then `saved(path)` uploads it
+  (anything that saves to `doc->filePath()` must call it); a changed or deleted original leads to `conflict`, unsent copies are retried.
+  Use `ExportFiles::docDir(doc)` for default folders, never the working copy's own. UI hooks in `MainWindowCloud.cpp`.
+  Checks: `PEP_ONLY_CLOUD=1 layerops` (stand-in server for all three; `PEP_CLOUD_SHOTS=<dir>`); never tried with real accounts.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
