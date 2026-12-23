@@ -91,6 +91,7 @@ struct ToolSettings {
     int wandTolerance = 32;
     bool wandContiguous = true;
     bool wandSampleAll = false;
+    bool objectFinder = true;  // Object Selection lights up what's under the pointer (offline AI)
     int quickSelectSize = 25;
 
     int tolerance = 32;

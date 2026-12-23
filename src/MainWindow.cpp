@@ -656,11 +656,14 @@ void MainWindow::createMenus()
     edit->addAction("Paste as &New Document", this, &MainWindow::pasteAsNewDocument);
     edit->addSeparator();
     docAction(edit->addAction("&Fill…", QKeySequence("Shift+F5"), this, &MainWindow::editFill));
+    docAction(edit->addAction("Sky Replacement…", this, [this] { skyReplacement(); }));
     docAction(edit->addAction("Content-Aware Fill…", this, [this] { contentAwareFillDialog(); }));
     docAction(edit->addAction("Remove Selected Area", this, [this] { aiRemoveSelection(); }))
         ->setToolTip("Takes away what's selected and fills it in (offline AI when installed, otherwise Content-Aware)");
     m_aiActions << docAction(edit->addAction("Generative Fill…", this, [this] { aiGenerate(false); }));
     m_aiActions.last()->setData(QString(AiCatalog::kGenerate));
+    docAction(edit->addAction("Find Distractions…", this, [this] { findDistractions(); }))
+        ->setToolTip("Finds people in the background, clutter and wires, and takes away the ones you tick");
     docAction(edit->addAction("Remove Wires and Power Lines…", this, [this] { runFilter("removeWires", true); }));
     QAction* clear = docAction(edit->addAction("Clear", this, [this] {
         if (auto* v = currentView()) {
@@ -963,7 +966,9 @@ void MainWindow::createMenus()
         }
     }));
     m_aiActions.last()->setData(QString(AiCatalog::kSubject));
+    docAction(select->addAction("Sky", this, [this] { selectSky(); }))->setToolTip("Finds the sky in the picture");
     docAction(select->addAction("Color Range…", this, [this] { colorRange(); }));
+    docAction(select->addAction("Focus Area…", this, [this] { focusArea(); }))->setToolTip("Selects what's sharp in the photo");
     docAction(select->addAction("Select and Mask…", QKeySequence("Alt+Ctrl+R"), this, [this] { selectAndMask(); }));
     QMenu* modify = select->addMenu("Modify");
     docAction(modify->addAction("Border…", this, [this] { modifySelection(0); }));
@@ -2402,62 +2407,6 @@ void MainWindow::growSelection(bool contiguous)
     const QImage src = SelectOps::samplingImage(d, m_settings.wandSampleAll);
     d->setSelection(SelectOps::growSimilar(src, d->selection(), m_settings.wandTolerance, contiguous),
                     contiguous ? "Grow" : "Similar");
-}
-
-void MainWindow::selectAndMask()
-{
-    CanvasView* v = currentView();
-    if (!v)
-        return;
-    Document* d = v->document();
-    SelectAndMaskDialog dlg(d, this);
-    if (dlg.exec() != QDialog::Accepted)
-        return;
-    const QImage m = dlg.mask();
-    Layer* layer = d->activeLayer();
-    const auto out = dlg.output();
-    if (out == SelectAndMaskDialog::ToSelection || !layer || layer->isGroup || layer->image.isNull()) {
-        d->setSelection(m, "Select and Mask");
-        return;
-    }
-    if (out == SelectAndMaskDialog::ToLayerMask) {
-        layer->mask.image = m;
-        layer->mask.offset = QPoint();
-        layer->mask.defaultColor = 0;
-        layer->mask.enabled = true;
-        if (layer->isBackground)
-            layer->isBackground = false;
-        d->deselect();
-        d->commit("Select and Mask");
-        return;
-    }
-    // New layer (with the mask applied, or kept as a layer mask).
-    Layer* copy = d->duplicateLayer(layer);
-    if (!copy)
-        return;
-    copy->isBackground = false;
-    if (out == SelectAndMaskDialog::ToNewLayerWithMask) {
-        copy->mask.image = m;
-        copy->mask.offset = QPoint();
-        copy->mask.defaultColor = 0;
-        copy->mask.enabled = true;
-    } else {
-        QImage img = copy->image.copy();
-        for (int y = 0; y < img.height(); ++y) {
-            QRgb* px = reinterpret_cast<QRgb*>(img.scanLine(y));
-            const int dy = y + copy->offset.y();
-            for (int x = 0; x < img.width(); ++x) {
-                const int dx = x + copy->offset.x();
-                const int a = (dx >= 0 && dy >= 0 && dx < m.width() && dy < m.height()) ? m.constScanLine(dy)[dx] : 0;
-                const QRgb p = px[x];
-                px[x] = qRgba(qRed(p) * a / 255, qGreen(p) * a / 255, qBlue(p) * a / 255, qAlpha(p) * a / 255);
-            }
-        }
-        copy->image = img;
-    }
-    layer->visible = false;
-    d->deselect();
-    d->commit("Select and Mask");
 }
 
 void MainWindow::showPreferences(int page)

@@ -50,6 +50,7 @@ private:
     Result inpaint(Job& job);
     Result upscale(Job& job);
     Result depth(Job& job);
+    Result scene(Job& job);
     Result generate(Job& job);
 
     Runtime* m_rt;
@@ -57,6 +58,9 @@ private:
     std::unordered_map<std::string, std::unique_ptr<Session>> m_sessions; // path -> session
     std::mutex m_mutex;
     Session* m_running = nullptr;
+    // Object Selection: what the encoder made of the last picture, so pointing at things is quick.
+    QByteArray m_seenKey;
+    std::vector<Tensor> m_seen;
 };
 
 namespace detail {

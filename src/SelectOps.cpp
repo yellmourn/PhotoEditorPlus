@@ -362,17 +362,18 @@ QImage refine(const QImage& mask, int smoothRadius, double featherRadius, int co
     if (featherRadius >= 0.5)
         m = feather(m, featherRadius);
     if (contrast > 0 || shiftEdge != 0) {
-        // Contrast steepens the soft edge; shift edge moves its midpoint.
-        const double k = 1.0 + contrast / 10.0;
-        const double mid = 0.5 - shiftEdge / 200.0;
+        // Shift edge makes soft pixels stronger or weaker, contrast steepens them. Solid and empty
+        // pixels stay what they are.
+        uchar lut[256];
+        const double k = 1.0 + contrast / 10.0, power = std::pow(2.0, -shiftEdge / 100.0 * 3.0);
+        for (int i = 0; i < 256; ++i)
+            lut[i] = uchar(std::clamp((std::pow(i / 255.0, power) - 0.5) * k + 0.5, 0.0, 1.0) * 255 + 0.5);
         QImage out(m.size(), QImage::Format_Grayscale8);
         for (int y = 0; y < m.height(); ++y) {
             uchar* o = out.scanLine(y);
             const uchar* s = m.constScanLine(y);
-            for (int x = 0; x < m.width(); ++x) {
-                const double v = s[x] / 255.0;
-                o[x] = uchar(std::clamp((v - mid) * k + 0.5, 0.0, 1.0) * 255 + 0.5);
-            }
+            for (int x = 0; x < m.width(); ++x)
+                o[x] = lut[s[x]];
         }
         m = out;
     }
@@ -402,6 +403,73 @@ QImage edgeMap(const QImage& src)
         }
     }
     return out;
+}
+
+void quickGrow(const QImage& source, const QImage& edges, QImage& stroke, const QPointF& center, int size)
+{
+    const int w = source.width(), h = source.height();
+    const double r = std::max(1, size) / 2.0;
+    const QPoint c(int(std::floor(center.x())), int(std::floor(center.y())));
+    // Learn the colours under the brush.
+    double sum[3] = {0, 0, 0}, sq[3] = {0, 0, 0};
+    int n = 0;
+    std::vector<QPoint> seeds;
+    for (int y = int(c.y() - r); y <= int(c.y() + r); ++y) {
+        if (y < 0 || y >= h)
+            continue;
+        const QRgb* line = reinterpret_cast<const QRgb*>(source.constScanLine(y));
+        for (int x = int(c.x() - r); x <= int(c.x() + r); ++x) {
+            if (x < 0 || x >= w || (x - c.x()) * (x - c.x()) + (y - c.y()) * (y - c.y()) > r * r)
+                continue;
+            const int v[3] = {qRed(line[x]), qGreen(line[x]), qBlue(line[x])};
+            for (int k = 0; k < 3; ++k) {
+                sum[k] += v[k];
+                sq[k] += double(v[k]) * v[k];
+            }
+            ++n;
+            seeds.push_back(QPoint(x, y));
+        }
+    }
+    if (!n)
+        return;
+    double mean[3], spread = 0;
+    for (int k = 0; k < 3; ++k) {
+        mean[k] = sum[k] / n;
+        spread += std::sqrt(std::max(0.0, sq[k] / n - mean[k] * mean[k]));
+    }
+    const double tol = std::clamp(spread * 1.5 + 18.0, 18.0, 90.0);
+    // Grow from the brush across similar colours, stopping at strong edges and
+    // staying within a window around the brush so it doesn't flood the image.
+    const int reach = int(r * 4 + 20);
+    const QRect window = QRect(c.x() - reach, c.y() - reach, 2 * reach + 1, 2 * reach + 1) & QRect(0, 0, w, h);
+    std::vector<uchar> visited(size_t(window.width()) * window.height(), 0);
+    auto vis = [&](int x, int y) -> uchar& {
+        return visited[size_t(y - window.top()) * window.width() + (x - window.left())];
+    };
+    std::vector<QPoint> stack;
+    for (const QPoint& s : seeds) {
+        vis(s.x(), s.y()) = 1;
+        stroke.scanLine(s.y())[s.x()] = 255;
+        stack.push_back(s);
+    }
+    while (!stack.empty()) {
+        const QPoint q = stack.back();
+        stack.pop_back();
+        const QPoint nb[4] = {{q.x() - 1, q.y()}, {q.x() + 1, q.y()}, {q.x(), q.y() - 1}, {q.x(), q.y() + 1}};
+        for (const QPoint& p : nb) {
+            if (!window.contains(p) || vis(p.x(), p.y()))
+                continue;
+            vis(p.x(), p.y()) = 1;
+            const QRgb px = reinterpret_cast<const QRgb*>(source.constScanLine(p.y()))[p.x()];
+            const double d = std::sqrt((qRed(px) - mean[0]) * (qRed(px) - mean[0])
+                                       + (qGreen(px) - mean[1]) * (qGreen(px) - mean[1])
+                                       + (qBlue(px) - mean[2]) * (qBlue(px) - mean[2]));
+            if (d > tol || edges.constScanLine(p.y())[p.x()] > 90)
+                continue;
+            stroke.scanLine(p.y())[p.x()] = 255;
+            stack.push_back(p);
+        }
+    }
 }
 
 QImage samplingImage(Document* doc, bool allLayers)

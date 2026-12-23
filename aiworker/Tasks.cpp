@@ -2,6 +2,7 @@
 
 #include "../src/ai/AiCatalog.h"
 
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QPainter>
 
@@ -209,6 +210,8 @@ Session* Worker::session(const QString& modelId, const QString& path, QString* w
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.clear();
         m_activeModel = modelId;
+        m_seenKey.clear();
+        m_seen.clear();
     }
     const std::string key = path.toStdString();
     auto it = m_sessions.find(key);
@@ -239,6 +242,8 @@ void Worker::unloadAll()
     std::lock_guard<std::mutex> lock(m_mutex);
     m_sessions.clear();
     m_activeModel.clear();
+    m_seenKey.clear();
+    m_seen.clear();
 }
 
 Result Worker::run(Job& job)
@@ -254,8 +259,10 @@ Result Worker::run(Job& job)
         return object(job);
     if (job.task == AiCatalog::kInpaint)
         return inpaint(job);
-    if (job.task == AiCatalog::kUpscale)
-        return upscale(job);
+    if (job.task == AiCatalog::kUpscale || job.task == AiCatalog::kDenoise)
+        return upscale(job); // noise removal is "upscaling" to the same size
+    if (job.task == AiCatalog::kScene)
+        return scene(job);
     if (job.task == AiCatalog::kDepth)
         return depth(job);
     if (job.task == AiCatalog::kGenerate)
@@ -365,11 +372,17 @@ Result Worker::object(Job& job)
     Session* enc = session(m->id, AiCatalog::modelFile(*m, "encoder"), &r.error);
     if (!enc)
         return r;
-    std::map<std::string, Tensor> in;
-    in[enc->inputs().front().name] = toTensor(padded, input);
-    std::vector<Tensor> embeds;
-    if (!enc->run(in, embeds, &r.error))
-        return r;
+    QCryptographicHash hash(QCryptographicHash::Md5);
+    hash.addData(QByteArray::fromRawData(reinterpret_cast<const char*>(padded.constBits()), padded.sizeInBytes()));
+    const QByteArray key = hash.result();
+    if (m_seenKey != key) {
+        m_seenKey.clear();
+        std::map<std::string, Tensor> in;
+        in[enc->inputs().front().name] = toTensor(padded, input);
+        if (!enc->run(in, m_seen, &r.error))
+            return r;
+        m_seenKey = key;
+    }
     if (job.progress)
         job.progress(0.6);
     Session* dec = session(m->id, AiCatalog::modelFile(*m, "decoder"), &r.error);
@@ -377,8 +390,8 @@ Result Worker::object(Job& job)
         return r;
     // Encoder outputs go to the decoder inputs of the same name; prompts by the names in the spec.
     std::map<std::string, Tensor> din;
-    for (size_t i = 0; i < embeds.size() && i < enc->outputs().size(); ++i)
-        din[enc->outputs()[i].name] = std::move(embeds[i]);
+    for (size_t i = 0; i < m_seen.size() && i < enc->outputs().size(); ++i)
+        din[enc->outputs()[i].name] = m_seen[i];
     const QJsonObject names = spec.value("decoderInputs").toObject();
     auto toModel = [&](QPointF p) { return QPointF((p.x() - area.x()) * fx, (p.y() - area.y()) * fy); };
     const QString style = spec.value("prompt").toString("sam2"); // how points/boxes are packed
@@ -631,6 +644,7 @@ Result Worker::upscale(Job& job)
     const int wanted = job.params.value("scale").toInt(modelScale);
     const int tile = spec.value("tile").toInt(256);
     const int overlap = spec.value("overlap").toInt(16);
+    const int multiple = std::max(1, spec.value("multiple").toInt(1));
     const float range = jnum(spec.value("output").toObject(), "range", 1.f);
     Session* s = session(m->id, AiCatalog::modelFile(*m, "model"), &r.error);
     if (!s)
@@ -656,16 +670,30 @@ Result Worker::upscale(Job& job)
             if (t.height() < tile && H >= tile)
                 t.moveTop(H - tile), t.setHeight(tile);
             t &= rgb.rect();
+            // Some models want sides that divide evenly: small pictures are padded by repeating the edge.
+            const int pw = (t.width() + multiple - 1) / multiple * multiple, ph = (t.height() + multiple - 1) / multiple * multiple;
+            QImage piece = rgb.copy(t);
+            if (piece.width() != pw || piece.height() != ph) {
+                QImage pad(pw, ph, QImage::Format_RGB888);
+                for (int y = 0; y < ph; ++y) {
+                    const uchar* from = piece.constScanLine(std::min(y, piece.height() - 1));
+                    uchar* to = pad.scanLine(y);
+                    for (int x = 0; x < pw; ++x)
+                        std::copy_n(from + std::min(x, piece.width() - 1) * 3, 3, to + x * 3);
+                }
+                piece = pad;
+            }
             std::map<std::string, Tensor> in;
-            in[s->inputs().front().name] = toTensor(rgb.copy(t), input);
+            in[s->inputs().front().name] = toTensor(piece, input);
             std::vector<Tensor> out;
             if (!s->run(in, out, &r.error))
                 return r;
             const Tensor& o = out[0];
-            if (o.shape.size() != 4 || o.shape[2] != t.height() * modelScale || o.shape[3] != t.width() * modelScale) {
+            if (o.shape.size() != 4 || o.shape[2] != ph * modelScale || o.shape[3] != pw * modelScale) {
                 r.error = "The upscale model's answer has an unexpected size.";
                 return r;
             }
+            const int ow = pw * modelScale, oh = ph * modelScale;
             const int tw = t.width() * modelScale, th = t.height() * modelScale, ramp = overlap * modelScale;
             for (int y = 0; y < th; ++y)
                 for (int x = 0; x < tw; ++x) {
@@ -684,7 +712,7 @@ Result Worker::upscale(Job& job)
                     const float wgt = std::clamp(wx, 0.001f, 1.f) * std::clamp(wy, 0.001f, 1.f);
                     const size_t gi = size_t(t.top() * modelScale + y) * OW + size_t(t.left() * modelScale + x);
                     for (int c = 0; c < 3; ++c)
-                        acc[gi * 3 + size_t(c)] += o.f[(size_t(c) * th + y) * tw + x] / range * wgt;
+                        acc[gi * 3 + size_t(c)] += o.f[(size_t(c) * oh + y) * ow + x] / range * wgt;
                     wsum[gi] += wgt;
                 }
             ++done;
@@ -707,6 +735,120 @@ Result Worker::upscale(Job& job)
     if (wanted != modelScale)
         up = up.scaled(W * wanted, H * wanted, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     r.image = up;
+    return r;
+}
+
+// Everything in the picture (DETR panoptic): a Grayscale8 map with a number per piece, and in info
+// "segments" [{id, name, thing, sky, score, box}]. The map's longest side is at most 1024.
+Result Worker::scene(Job& job)
+{
+    Result r;
+    const AiCatalog::Model* m = AiCatalog::findModel(job.modelId);
+    if (!m) {
+        r.error = "The selected model isn't in the catalog.";
+        return r;
+    }
+    Session* s = session(m->id, AiCatalog::modelFile(*m, "model"), &r.error);
+    if (!s)
+        return r;
+    const QJsonObject input = m->spec.value("input").toObject();
+    const int W = job.image.width(), H = job.image.height();
+    double k = double(input.value("short").toInt(800)) / std::min(W, H);
+    k = std::min(k, double(input.value("long").toInt(1333)) / std::max(W, H));
+    const int w = std::max(32, int(std::lround(W * k))), h = std::max(32, int(std::lround(H * k)));
+    QImage flat(job.image.size(), QImage::Format_RGB888);
+    flat.fill(Qt::white);
+    {
+        QPainter p(&flat);
+        p.drawImage(0, 0, job.image);
+    }
+    std::map<std::string, Tensor> in;
+    in["pixel_values"] = toTensor(flat.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), input);
+    in["pixel_mask"] = Tensor::ints({1, 64, 64}, std::vector<int64_t>(64 * 64, 1));
+    if (job.progress)
+        job.progress(0.1);
+    std::vector<Tensor> out;
+    if (!s->run(in, out, &r.error))
+        return r;
+    int li = -1, mi = -1;
+    for (size_t i = 0; i < s->outputs().size() && i < out.size(); ++i) {
+        if (s->outputs()[i].name == "logits")
+            li = int(i);
+        if (s->outputs()[i].name == "pred_masks")
+            mi = int(i);
+    }
+    if (li < 0 || mi < 0 || out[size_t(li)].shape.size() != 3 || out[size_t(mi)].shape.size() != 4) {
+        r.error = "The scene model's answer has an unexpected shape.";
+        return r;
+    }
+    const Tensor& logits = out[size_t(li)];
+    const Tensor& masks = out[size_t(mi)];
+    const int queries = int(logits.shape[1]), classes = int(logits.shape[2]);
+    const int mw = int(masks.shape[3]), mh = int(masks.shape[2]);
+    const QJsonObject things = m->spec.value("things").toObject(), around = m->spec.value("surroundings").toObject();
+    const int sky = m->spec.value("sky").toInt(-1);
+    struct Seg { int query; int label; float score; };
+    std::vector<Seg> found;
+    for (int q = 0; q < queries; ++q) {
+        const float* l = logits.f.data() + size_t(q) * classes;
+        const float mx = *std::max_element(l, l + classes);
+        double sum = 0;
+        for (int c = 0; c < classes; ++c)
+            sum += std::exp(double(l[c] - mx));
+        const int best = int(std::max_element(l, l + classes) - l);
+        const float score = float(1.0 / sum);
+        // The last class means "nothing here".
+        if (best != classes - 1 && score >= jnum(m->spec, "minScore", 0.8f))
+            found.push_back({q, best, score});
+    }
+    // Each point belongs to the piece that claims it most strongly.
+    const double os = std::min(1.0, 1024.0 / std::max(W, H));
+    const int ow = std::max(1, int(std::lround(W * os))), oh = std::max(1, int(std::lround(H * os)));
+    QImage map(ow, oh, QImage::Format_Grayscale8);
+    map.fill(0);
+    std::vector<QRect> boxes(found.size());
+    std::vector<int> count(found.size(), 0);
+    for (int y = 0; y < oh; ++y) {
+        uchar* row = map.scanLine(y);
+        const float fy = std::clamp((y + 0.5f) * mh / oh - 0.5f, 0.f, mh - 1.f);
+        const int y0 = int(fy), y1 = std::min(y0 + 1, mh - 1);
+        for (int x = 0; x < ow; ++x) {
+            const float fx = std::clamp((x + 0.5f) * mw / ow - 0.5f, 0.f, mw - 1.f);
+            const int x0 = int(fx), x1 = std::min(x0 + 1, mw - 1);
+            float bestV = 0.f;
+            int bestI = -1;
+            for (size_t i = 0; i < found.size(); ++i) {
+                const float* p = masks.f.data() + size_t(found[i].query) * mw * mh;
+                const float a = p[size_t(y0) * mw + x0] * (1 - (fx - x0)) + p[size_t(y0) * mw + x1] * (fx - x0);
+                const float b = p[size_t(y1) * mw + x0] * (1 - (fx - x0)) + p[size_t(y1) * mw + x1] * (fx - x0);
+                const float v = a * (1 - (fy - y0)) + b * (fy - y0);
+                if (v > bestV) {
+                    bestV = v;
+                    bestI = int(i);
+                }
+            }
+            if (bestI >= 0) {
+                row[x] = uchar(bestI + 1);
+                boxes[size_t(bestI)] |= QRect(x, y, 1, 1);
+                ++count[size_t(bestI)];
+            }
+        }
+    }
+    QJsonArray segs;
+    for (size_t i = 0; i < found.size(); ++i) {
+        if (count[i] < 12)
+            continue;
+        const QString key = QString::number(found[i].label);
+        const bool thing = things.contains(key);
+        const QRect b = boxes[i];
+        segs.append(QJsonObject{{"id", int(i) + 1}, {"name", thing ? things.value(key).toString() : around.value(key).toString("Background")},
+                                {"thing", thing}, {"sky", found[i].label == sky}, {"score", found[i].score}, {"area", double(count[i]) / (ow * oh)},
+                                {"box", QJsonArray{b.x() / os, b.y() / os, b.width() / os, b.height() / os}}});
+    }
+    r.image = map;
+    r.info = QJsonObject{{"segments", segs}};
+    if (job.progress)
+        job.progress(1.0);
     return r;
 }
 

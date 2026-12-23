@@ -697,6 +697,11 @@ QWidget* OptionsBar::buildSelectionPage(int kind)
         lay->addWidget(intControl(w, "Feather:", 0, 250, " px", &m_settings->feather, false, m_refreshers));
     if (kind != 5)
         lay->addWidget(boolControl(w, "Anti-alias", &m_settings->antiAlias, m_refreshers));
+    if (kind == 6 && AiClient::hasTask(AiCatalog::kObject)) {
+        auto* finder = boolControl(w, "Object Finder", &m_settings->objectFinder, m_refreshers);
+        finder->setToolTip("Lights up what's under the pointer; click to select it");
+        lay->addWidget(finder);
+    }
 
     if (kind == 0) {
         // Style: Normal, Fixed Ratio or Fixed Size, with the width and height and a swap button.

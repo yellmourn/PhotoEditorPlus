@@ -439,7 +439,7 @@ QImage fill(const QImage& imgIn, const QImage& holeMask, const QImage& allowed, 
         return img;
     const int r = std::max(1, o.patch / 2);
     QRect crop = img.rect();
-    if (!o.wholeLayer || qint64(img.width()) * img.height() > 2600LL * 2600) {
+    if (!o.everywhere && (!o.wholeLayer || qint64(img.width()) * img.height() > 2600LL * 2600)) {
         const int m = std::max(48, std::max(hb.width(), hb.height()));
         crop = hb.adjusted(-m, -m, m, m).intersected(img.rect());
     }
