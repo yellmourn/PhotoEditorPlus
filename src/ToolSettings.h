@@ -268,6 +268,15 @@ struct ToolSettings {
     int bucketSource = 0;
     int bucketMode = 1;
     bool bucketAntiAlias = true;
+    int bucketGap = 0;              // Close Gaps: openings in the lines up to this many pixels don't let the fill out
+    int bucketGrow = 0;             // Grow: the fill goes on this many pixels under the lines
+    int autoColorLines = 50;        // Auto Color: how readily something counts as a line, 0..100
+    int autoColorGap = 20;          // ... openings up to this many pixels count as closed
+    bool autoColorEmpty = false;    // ... strokes keep their area empty
+    bool autoColorShow = true;      // ... show the strokes
+    int comicLayout = 4;            // Comic Panel: Comic::layouts()
+    int comicGutter = 24, comicMargin = 60, comicBorder = 6; // px
+    int guideKind = 0;              // Drawing Guide: DrawGuides::Kind of the next one
     // Move tool: auto-select 0 layer, 1 group.
     int moveAutoSelectGroup = 0;
     // Crop: 0 ratio, 1 W x H x resolution; values (0 = free); content-aware fill of new areas.

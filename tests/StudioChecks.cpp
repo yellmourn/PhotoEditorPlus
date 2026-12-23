@@ -25,6 +25,12 @@
 #include "ColorHarmony.h"
 #include "Scopes.h"
 #include "Pdf.h"
+#include "Comic.h"
+#include "DrawGuides.h"
+#include "LineArt.h"
+#include "LayerStyle.h"
+#include "tools/AutoColorTool.h"
+#include "tools/ComicPanelTool.h"
 #include "SmartObject.h"
 #include "ExtraFormats.h"
 #include "dialogs/PdfDialog.h"
@@ -754,6 +760,271 @@ void StudioChecks::pdf()
     CHECK(o && o->root()->children.size() == 2 && o->isUntitled() && o->size() == QSize(360, 216) && o->root()->children[1]->name == "Page 1");
 }
 
+static void s_shot(const QImage& img, const char* name)
+{
+    if (const QString dir = qEnvironmentVariable("PEP_STUDIO_SHOTS"); !dir.isEmpty())
+        img.save(dir + "/" + name + ".png");
+}
+
+// A circle and a box with openings in their lines.
+static QImage lineDrawing()
+{
+    QImage img(600, 400, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::white);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(Qt::black, 4, Qt::SolidLine, Qt::FlatCap));
+    p.drawEllipse(QPointF(150, 200), 100, 100);
+    p.drawRect(320, 100, 220, 200);
+    p.drawLine(430, 100, 430, 300);
+    p.setPen(Qt::NoPen);
+    p.setBrush(Qt::white);
+    p.drawRect(245, 194, 12, 12);  // openings: circle to the outside, 12 px
+    p.drawRect(424, 190, 12, 14);  // between the halves of the box, 14 px
+    return img;
+}
+
+static void mouse(CanvasView& v, const QPointF& from, const QPointF& to, Qt::KeyboardModifiers m = {}, int steps = 12)
+{
+    Tool* t = v.currentTool();
+    ToolEvent e;
+    e.modifiers = m;
+    e.button = Qt::LeftButton;
+    e.buttons = Qt::LeftButton;
+    e.pos = from;
+    t->press(e);
+    for (int i = 1; i <= steps; ++i) {
+        e.pos = from + (to - from) * double(i) / steps;
+        t->move(e);
+    }
+    t->release(e);
+}
+
+static void colorChecks()
+{
+    // Paint Bucket: with Close Gaps the circle fills, without it everything does.
+    const QImage art = lineDrawing();
+    auto filled = [](const QImage& m, int x, int y) { return m.constScanLine(y)[x] > 0; };
+    const QImage open = LineArt::floodMask(art, {150, 200}, 40, 0), closed = LineArt::floodMask(art, {150, 200}, 40, 20);
+    CHECK(filled(open, 150, 200) && filled(open, 20, 20));
+    CHECK(filled(closed, 150, 200) && filled(closed, 60, 200) && filled(closed, 150, 104) && !filled(closed, 20, 20) && !filled(closed, 280, 200));
+    CHECK(filled(LineArt::floodMask(art, {350, 150}, 40, 20), 422, 110) && !filled(LineArt::floodMask(art, {350, 150}, 40, 20), 500, 200));
+    // The outside, which is narrow in places, stays in one piece.
+    const QImage out = LineArt::floodMask(art, {5, 5}, 40, 20);
+    CHECK(filled(out, 595, 395) && filled(out, 285, 200) && filled(out, 40, 390));
+
+    Document d(art);
+    ToolSettings s;
+    s.foreground = QColor(220, 60, 40);
+    s.brushFor(int(ToolId::AutoColor)).size = 12;
+    s.autoColorGap = 20;
+    CanvasView v(&d, &s);
+    v.setTool(ToolId::AutoColor);
+    auto* t = dynamic_cast<AutoColorTool*>(v.currentTool());
+    CHECK(t);
+    if (!t)
+        return;
+    mouse(v, {110, 180}, {190, 230});
+    s.foreground = QColor(40, 90, 220);
+    mouse(v, {350, 150}, {390, 260});
+    s.foreground = QColor(50, 180, 70);
+    mouse(v, {470, 150}, {426, 250}); // slips over the line
+    const Layer* c = AutoColorTool::colorsLayer(&d);
+    CHECK(c && c->blend == BlendMode::Multiply && AutoColorTool::strokesLayer(&d) && !AutoColorTool::strokesLayer(&d)->visible);
+    if (!c)
+        return;
+    s_shot(c->image, "autocolor-colors");
+    s_shot(d.image(), "autocolor");
+    CHECK(c->image.pixel(150, 110) == qRgb(220, 60, 40) && qAlpha(c->image.pixel(20, 20)) == 0);
+    CHECK(c->image.pixel(330, 290) == qRgb(40, 90, 220) && c->image.pixel(530, 290) == qRgb(50, 180, 70) && c->image.pixel(420, 270) == qRgb(40, 90, 220));
+    CHECK(qRed(d.image().pixel(320, 200)) < 40); // the line is still black
+    // Painting a new color over a stroke changes it; two colors in one area meet halfway.
+    s.foreground = QColor(250, 220, 40);
+    mouse(v, {190, 160}, {200, 170});
+    c = AutoColorTool::colorsLayer(&d);
+    CHECK(c->image.pixel(215, 150) == qRgb(250, 220, 40) && c->image.pixel(80, 200) == qRgb(220, 60, 40));
+    s.autoColorEmpty = true;
+    mouse(v, {470, 150}, {470, 160});
+    CHECK(qAlpha(AutoColorTool::colorsLayer(&d)->image.pixel(480, 140)) == 0);
+    d.undo();
+    CHECK(AutoColorTool::colorsLayer(&d)->image.pixel(480, 140) == qRgb(50, 180, 70));
+    t->finish();
+    CHECK(!AutoColorTool::strokesLayer(&d) && d.activeLayer()->name == "Colors");
+    QElapsedTimer time;
+    time.start();
+    const QImage big = art.scaled(4000, 2667, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const auto a = LineArt::areas(LineArt::openParts(big, 50), big.width(), big.height(), 130);
+    QTextStream(stdout) << "  areas of 10.7 MP: " << time.elapsed() << " ms, " << a.count << "\n";
+    CHECK(a.count >= 4);
+}
+
+static void comicChecks()
+{
+    QImage paper(1000, 1400, QImage::Format_ARGB32_Premultiplied);
+    paper.fill(QColor(180, 200, 220));
+    Document d(paper);
+    ToolSettings s;
+    for (int i = 0; i < Comic::layouts().size(); ++i) {
+        const auto l = Comic::layout(i, d.size(), {});
+        CHECK(!l.empty());
+        for (size_t a = 0; a < l.size(); ++a)
+            for (size_t b = a + 1; b < l.size(); ++b)
+                CHECK(l[a].intersected(l[b]).isEmpty() || l[a].intersected(l[b]).boundingRect().width() < 0.1);
+    }
+    CanvasView v(&d, &s);
+    v.setTool(ToolId::ComicPanel);
+    CHECK(Comic::addPage(&d, 3, {24, 60, 6}) && Comic::panels(&d).size() == 4);
+    const QImage page = d.image();
+    CHECK(page.pixel(30, 30) == qRgb(180, 200, 220) && page.pixel(62, 300) == qRgb(0, 0, 0) && page.pixel(300, 300) == qRgb(255, 255, 255));
+    CHECK(page.pixel(500, 300) == qRgb(180, 200, 220)); // the gutter
+    CHECK(d.activeLayer()->name == "Drawing" && d.activeLayer()->parent->name == "Panel 1");
+    // Cut the first panel across, move the gutter, join again.
+    mouse(v, {100, 300}, {400, 305});
+    CHECK(Comic::panels(&d).size() == 5 && d.image().pixel(300, 300) == qRgb(180, 200, 220));
+    mouse(v, {488, 200}, {588, 200}); // the edge beside the upper left panel: the right one follows
+    CHECK(d.image().pixel(500, 200) != qRgb(180, 200, 220) && d.image().pixel(600, 200) == qRgb(180, 200, 220) && d.image().pixel(660, 200) == qRgb(255, 255, 255));
+    CHECK(d.image().pixel(560, 500) == qRgb(255, 255, 255)); // and the lower half beside it comes along
+    s_shot(d.image(), "comic-cut");
+    d.undo();
+    mouse(v, {300, 300}, {300, 300}, Qt::AltModifier, 1);
+    CHECK(Comic::panels(&d).size() == 4 && d.image().pixel(300, 300) == qRgb(255, 255, 255));
+    // A slanted cut through two panels at once, exactly as drawn.
+    mouse(v, {80, 1000}, {920, 1200}, Qt::ControlModifier);
+    CHECK(Comic::panels(&d).size() == 6);
+    // Drawing stays inside its panel, and it all survives a PSD file.
+    Layer* draw = Comic::drawing(Comic::panels(&d).back());
+    draw->image.fill(QColor(200, 40, 40));
+    d.commit("Fill");
+    const QImage before = d.image();
+    s_shot(before, "comic-page");
+    CHECK(before.pixel(30, 1390) == qRgb(180, 200, 220));
+    QString why;
+    CHECK(Psd::write(d, "/tmp/comic.psd", &why));
+    std::unique_ptr<Document> back(Psd::read("/tmp/comic.psd", &why));
+    CHECK(back && Comic::panels(back.get()).size() == 6);
+    if (back) {
+        int off = 0;
+        for (int y = 0; y < before.height(); y += 3)
+            for (int x = 0; x < before.width(); x += 3)
+                off = std::max(off, std::abs(qGreen(before.pixel(x, y)) - qGreen(back->image().pixel(x, y))));
+        CHECK(off <= 2);
+    }
+    // Effects on a whole group (these used to prepare themselves without end).
+    Document fx(paper);
+    fx.root()->addChild(Layer::createGroup("G"));
+    Layer* g = fx.root()->children.back().get();
+    QImage dot(100, 100, QImage::Format_ARGB32_Premultiplied);
+    dot.fill(Qt::white);
+    g->addChild(Layer::createPixelLayer("Dot", dot, {200, 200}));
+    auto style = std::make_shared<LayerStyle>();
+    style->stroke.on = true;
+    style->stroke.size = 10;
+    style->stroke.fill.color = Qt::red;
+    g->style = style;
+    fx.commit("Effects");
+    CHECK(fx.image().pixel(195, 250) == qRgb(255, 0, 0) && fx.image().pixel(250, 250) == qRgb(255, 255, 255));
+
+    Document e(paper);
+    CanvasView w(&e, &s);
+    w.setTool(ToolId::ComicPanel);
+    mouse(w, {100, 100}, {600, 500});
+    CHECK(Comic::panels(&e).size() == 1 && e.image().pixel(300, 300) == qRgb(255, 255, 255));
+}
+
+static void guideChecks()
+{
+    using namespace DrawGuides;
+    Document d(QSize(800, 600));
+    ToolSettings s;
+    CanvasView v(&d, &s);
+    v.setTool(ToolId::DrawingGuide);
+    s.guideKind = DrawGuides::Ruler;
+    mouse(v, {100, 100}, {700, 300});
+    Set set = load(&d);
+    CHECK(set.list.size() == 1 && set.list[0].pts[1] == QPointF(700, 300));
+    Follower f;
+    auto stroke = [&](const std::vector<QPointF>& pts) {
+        std::vector<QPointF> out{f.begin(&d, pts[0], 1, true)};
+        for (size_t i = 1; i < pts.size(); ++i) {
+            const auto way = f.to(pts[i], 1);
+            out.insert(out.end(), way.begin(), way.end());
+        }
+        return out;
+    };
+    auto most = [](const std::vector<QPointF>& pts, auto off) {
+        double m = 0;
+        for (const QPointF& p : pts)
+            m = std::max<double>(m, std::fabs(off(p)));
+        return m;
+    };
+    auto way = stroke({{200, 145}, {300, 150}, {500, 260}});
+    CHECK(way.size() == 3 && most(way, [](const QPointF& p) { return (p.y() - 100) - (p.x() - 100) / 3; }) < 1e-6);
+    stroke({{200, 400}, {300, 500}});
+    CHECK(!f.active()); // too far from the ruler: free
+    auto only = [&](const DrawGuides::Guide& g) {
+        Set o;
+        o.list = {g};
+        save(&d, o);
+    };
+    only(make(Ellipse, {200, 200}, {600, 400}));
+    auto onEllipse = [](const QPointF& p) { return std::hypot((p.x() - 400) / 200, (p.y() - 300) / 100) - 1; };
+    way = stroke({{395, 205}, {620, 290}, {400, 420}, {210, 290}});
+    CHECK(way.size() > 100 && most(way, onEllipse) < 0.01 && way.back().x() < 210);
+    only(make(Concentric, {200, 200}, {600, 400}));
+    way = stroke({{400, 250}, {520, 300}, {400, 380}});
+    CHECK(most(way, [&](const QPointF& p) { return onEllipse(p) + 0.5; }) < 0.01 && f.active());
+    only(make(Curve, {100, 300}, {700, 300}));
+    way = stroke({{100, 305}, {400, 200}, {690, 290}});
+    CHECK(way.size() > 100 && most(way, [&](const QPointF& p) { return distance(load(&d).list[0], p); }) < 0.01);
+    only(make(Isometric, {100, 100}, {180, 100}));
+    way = stroke({{300, 300}, {303, 302}, {400, 350}, {480, 410}});
+    CHECK(way.size() == 3 && std::fabs((way[2].y() - 300) / (way[2].x() - 300) - std::tan(std::acos(-1.0) / 6)) < 1e-6);
+    only(make(FishEye, {400, 300}, {600, 300}));
+    way = stroke({{400, 200}, {450, 203}, {560, 250}});
+    // An arc from pole to pole (200, 300), (600, 300): it is lower further out.
+    CHECK(way.size() > 10 && way.back().y() > 230 && way.back().y() < 262 && std::fabs(way.front().y() - 200) < 1e-6);
+    // Through the brush: a wobbly stroke comes out as a clean ellipse.
+    only(make(Ellipse, {200, 200}, {600, 400}));
+    v.setTool(ToolId::Brush);
+    s.brushFor(int(ToolId::Brush)).size = 6;
+    s.foreground = Qt::black;
+    d.addLayer("Ink");
+    ToolEvent e;
+    e.button = Qt::LeftButton;
+    e.buttons = Qt::LeftButton;
+    for (int i = 0; i <= 60; ++i) {
+        const double a = i * std::acos(-1.0) / 30, r = 1 + (i % 3 - 1) * 0.05;
+        e.pos = QPointF(400 + 200 * r * std::cos(a), 300 + 100 * r * std::sin(a));
+        i ? v.currentTool()->move(e) : v.currentTool()->press(e);
+    }
+    v.currentTool()->release(e);
+    const QImage ink = d.activeLayer()->image;
+    const QPoint at = d.activeLayer()->offset;
+    int off = 0, on = 0;
+    for (int y = 0; y < ink.height(); ++y)
+        for (int x = 0; x < ink.width(); ++x)
+            if (qAlpha(ink.pixel(x, y)) > 100)
+                (std::fabs(onEllipse(QPointF(x + at.x() + 0.5, y + at.y() + 0.5))) < 0.15 ? on : off)++;
+    QTextStream(stdout) << "  ink on " << on << " off " << off << " zoom " << v.zoom() << "\n";
+    s_shot(ink, "guide-ink");
+    CHECK(off == 0 && on > 3000);
+    // All kinds drawn, for a look.
+    Set all;
+    for (int k = 0; k < KindCount; ++k)
+        all.list.push_back(make(k, {100.0 + k * 20, 100}, {500, 300.0 + k * 20}));
+    save(&d, all);
+    v.setTool(ToolId::DrawingGuide);
+    v.resize(900, 700);
+    for (int k = 0; k < KindCount; ++k) {
+        only(make(k, {200, 150}, {600, 420}));
+        s_shot(v.grab().toImage(), qPrintable(QString("guide-%1").arg(k)));
+    }
+    QString why;
+    CHECK(Psd::write(d, "/tmp/guides.psd", &why));
+    std::unique_ptr<Document> back(Psd::read("/tmp/guides.psd", &why));
+    CHECK(back && load(back.get()) == load(&d));
+}
+
 int runStudioChecks()
 {
     s_failed = 0;
@@ -776,5 +1047,8 @@ int runStudioChecks()
     part("home", StudioChecks::home);
     part("panels", StudioChecks::panels);
     part("pdf", StudioChecks::pdf);
+    part("color", colorChecks);
+    part("comic", comicChecks);
+    part("guides", guideChecks);
     return s_failed;
 }

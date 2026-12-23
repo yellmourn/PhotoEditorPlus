@@ -70,7 +70,11 @@ const IntField kInts[] = {
     {"symmetry", &ToolSettings::symmetry}, {"symmetrySegments", &ToolSettings::symmetrySegments},
     {"marqueeStyle", &ToolSettings::marqueeStyle}, {"sampleLayers", &ToolSettings::sampleLayers},
     {"gradientStyle", &ToolSettings::gradientStyle}, {"bucketSource", &ToolSettings::bucketSource},
-    {"bucketMode", &ToolSettings::bucketMode}, {"cropRatioMode", &ToolSettings::cropRatioMode},
+    {"bucketMode", &ToolSettings::bucketMode}, {"bucketGap", &ToolSettings::bucketGap},
+    {"bucketGrow", &ToolSettings::bucketGrow}, {"comicLayout", &ToolSettings::comicLayout},
+    {"comicGutter", &ToolSettings::comicGutter}, {"comicMargin", &ToolSettings::comicMargin},
+    {"comicBorder", &ToolSettings::comicBorder}, {"guideKind", &ToolSettings::guideKind}, {"autoColorLines", &ToolSettings::autoColorLines},
+    {"autoColorGap", &ToolSettings::autoColorGap}, {"cropRatioMode", &ToolSettings::cropRatioMode},
 };
 const BoolField kBools[] = {
     {"pressureSize", &ToolSettings::pressureSize}, {"pressureOpacity", &ToolSettings::pressureOpacity},

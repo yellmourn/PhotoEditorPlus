@@ -803,7 +803,8 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
 
         const bool passThrough = layer.isGroup && !layer.isArtboard() && layer.blend == BlendMode::PassThrough
                                  && layer.opacity == 255 && layer.timeOpacity >= 1.f && layer.fillOpacity == 255 && !hasMask(layer)
-                                 && !layer.timeFx.active();
+                                 && !layer.timeFx.active()
+                                 && !(layer.style && layer.style->enabled && layer.style->any()); // effects need the group's own shape
         if (passThrough && !isClipped && !carries) {
             // Children blend straight onto what's below.
             compositeChildren(layer, tile, dst);
@@ -1450,7 +1451,9 @@ void renderImpl(const Layer& root, QImage& target, const QRect& rect, float expo
     if (area.isEmpty())
         return;
     s_docSize = target.size();
-    prepare(root);
+    // (not the root itself: its effects are not drawn here, and preparing them would come back to this very place)
+    for (const auto& c : root.children)
+        prepare(*c);
     if (s_guideDepth == 0) {
         s_renderArea = area;
         quint64 h = 0, hs = 0;

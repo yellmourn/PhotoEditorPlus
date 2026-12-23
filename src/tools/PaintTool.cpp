@@ -478,10 +478,12 @@ void PaintTool::beginStroke(const ToolEvent& e)
         m_sample = m_settings->background.rgb(), m_sampled = true;
     prepareSource();
 
-    const QPointF start = ((e.modifiers & Qt::ShiftModifier) && m_lastStrokeEnd.x() > -1e8) ? m_lastStrokeEnd : e.pos;
+    QPointF start = ((e.modifiers & Qt::ShiftModifier) && m_lastStrokeEnd.x() > -1e8) ? m_lastStrokeEnd : e.pos;
+    const bool plain = smoothingKind() && start == e.pos; // not a straight line from the last stroke
+    start = m_guide.begin(d, start, m_view->zoom(), plain && CanvasView::viewOptions().drawGuides && CanvasView::viewOptions().extras);
     m_last = start;
     m_smoothPos = start;
-    m_follow.begin(d, start, smoothingKind() && start == e.pos && CanvasView::viewOptions().perspective && CanvasView::viewOptions().extras);
+    m_follow.begin(d, start, plain && !m_guide.active() && CanvasView::viewOptions().perspective && CanvasView::viewOptions().extras);
     m_lastPressure = e.pressure;
     m_pen = e;
     m_haveInitialAngle = false;
@@ -491,7 +493,7 @@ void PaintTool::beginStroke(const ToolEvent& e)
         dab(start, e.pressure);
     if (dual)
         strokeDual(start, start, e.pressure);
-    if (start != e.pos)
+    if (start != e.pos && !m_guide.active())
         strokeTo(e.pos, e.pressure);
     if (!smudgeLike())
         composite(m_dirty);
@@ -643,6 +645,19 @@ void PaintTool::move(const ToolEvent& e)
             updateView();
         return;
     }
+    if (m_guide.active()) { // a drawing guide: it is smooth already
+        const std::vector<QPointF> way = m_guide.to(e.pos, m_view->zoom());
+        if (way.empty())
+            return;
+        m_pen = e;
+        const qreal from = m_lastPressure;
+        for (size_t i = 0; i < way.size(); ++i)
+            strokeTo(way[i], from + (e.pressure - from) * double(i + 1) / double(way.size()));
+        m_smoothPos = way.back();
+        composite(m_dirty);
+        updateView();
+        return;
+    }
     const std::optional<QPointF> along = m_follow.at(e.pos, m_view->zoom()); // Perspective Guide lines
     if (!along)
         return;
@@ -692,7 +707,7 @@ void PaintTool::release(const ToolEvent& e)
     const bool smoothed = (m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser
                            || m_kind == ToolId::MixerBrush) && dyn.smoothingOn && dyn.smoothing > 0;
     // Catch-up: finish at the pointer; otherwise the stroke ends where the brush got to.
-    const QPointF end = smoothed && !dyn.catchUp ? m_smoothPos : m_follow.at(e.pos, m_view->zoom()).value_or(m_smoothPos);
+    const QPointF end = m_guide.active() ? m_smoothPos : smoothed && !dyn.catchUp ? m_smoothPos : m_follow.at(e.pos, m_view->zoom()).value_or(m_smoothPos);
     strokeTo(end, e.pressure);
     if (!smudgeLike())
         composite(m_dirty);

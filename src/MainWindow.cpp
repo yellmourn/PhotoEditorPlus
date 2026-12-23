@@ -1145,6 +1145,7 @@ void MainWindow::createMenus()
         toggle(show, "G&uides", QKeySequence("Ctrl+;"), &vo.guides, {});
         vo.smartGuides = st.value("view/smartGuides", true).toBool();
         toggle(show, "&Perspective Guides", {}, &vo.perspective, {});
+        toggle(show, "&Drawing Guides", {}, &vo.drawGuides, {});
         toggle(show, "&Slices", {}, &vo.slices, {});
         toggle(show, "S&mart Guides", {}, &vo.smartGuides, "view/smartGuides");
         toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");

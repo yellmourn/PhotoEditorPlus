@@ -15,6 +15,8 @@
 #include "BrushPicker.h"
 #include "CanvasView.h"
 #include "Perspective.h"
+#include "Comic.h"
+#include "DrawGuides.h"
 #include "ScrubField.h"
 #include "Patterns.h"
 #include "tools/PaintTool.h"
@@ -1291,6 +1293,12 @@ QWidget* OptionsBar::buildBucketPage()
     lay->addWidget(boolControl(w, "Anti-alias", &m_settings->bucketAntiAlias, m_refreshers));
     lay->addWidget(boolControl(w, "Contiguous", &m_settings->contiguous, m_refreshers));
     lay->addWidget(boolControl(w, "All Layers", &m_settings->sampleAllLayers, m_refreshers));
+    auto* gap = intControl(w, "Close Gaps:", 0, 200, " px", &m_settings->bucketGap, false, m_refreshers);
+    gap->setToolTip("For line drawings: the fill doesn't run out through openings in the lines up to this wide. 0 = off");
+    lay->addWidget(gap);
+    auto* grow = intControl(w, "Grow:", 0, 20, " px", &m_settings->bucketGrow, false, m_refreshers);
+    grow->setToolTip("The fill goes on this far under the lines, so that no light rim is left");
+    lay->addWidget(grow);
     lay->addStretch();
     return w;
 }
@@ -1915,6 +1923,9 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::ArtHistoryBrush: w = buildArtHistoryPage(); break;
     case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: case ToolId::RemoveTool:
     case ToolId::ToneBrush: w = buildMaskBrushPage(id); break;
+    case ToolId::AutoColor: w = buildAutoColorPage(); break;
+    case ToolId::ComicPanel: w = buildComicPage(); break;
+    case ToolId::DrawingGuide: w = buildGuidePage(); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
     }
     if (auto* box = qobject_cast<QBoxLayout*>(w->layout()))
@@ -2361,6 +2372,121 @@ QWidget* OptionsBar::buildArtboardPage()
     lay->addWidget(commandButton("Add Artboard", "web:artboardAdd", "A new artboard of this size, to the right of the current one", w));
     lay->addWidget(hintLabel("Drag on an empty place for a new artboard. Drag one to move it, its handles to resize it, or click a plus sign.", w));
     lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildAutoColorPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->addWidget(intControl(w, "Size:", 1, 500, " px", &m_settings->brushFor(int(ToolId::AutoColor)).size, true, m_refreshers));
+    auto recolor = [this] { emit annotationRequested("draw:autoColor"); };
+    auto number = [&](const char* label, int max, const char* unit, int* value, const char* tip) {
+        auto* f = new ScrubField(label, 0, max, unit, false, w);
+        f->setToolTip(tip);
+        f->setValue(*value);
+        auto* wait = new QTimer(f);
+        wait->setSingleShot(true);
+        wait->setInterval(300);
+        connect(wait, &QTimer::timeout, this, recolor);
+        connect(f, &ScrubField::valueChanged, this, [value, f, wait] {
+            if (*value == int(f->value()))
+                return;
+            *value = int(f->value());
+            wait->start();
+        });
+        m_refreshers.push_back([value, f] {
+            const QSignalBlocker b(f);
+            f->setValue(*value);
+        });
+        lay->addWidget(f);
+    };
+    number("Lines:", 100, "%", &m_settings->autoColorLines, "Higher: thin and light lines count too. Lower: only the dark ones do.");
+    number("Close Gaps:", 200, " px", &m_settings->autoColorGap, "Openings in the lines up to this wide don't let the color out");
+    auto* empty = boolControl(w, "Keep Empty", &m_settings->autoColorEmpty, m_refreshers);
+    empty->setToolTip("Strokes say \"no color here\", for the paper around the drawing for example");
+    lay->addWidget(empty);
+    lay->addWidget(boolControl(w, "Show Strokes", &m_settings->autoColorShow, m_refreshers));
+    auto button = [&](const char* text, const char* what, const char* tip) {
+        auto* b = new QPushButton(text, w);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tip);
+        connect(b, &QPushButton::clicked, this, [this, what] { emit annotationRequested(what); });
+        lay->addWidget(b);
+    };
+    button("Clear Strokes", "draw:autoColorClear", "Starts again with an empty drawing");
+    button("Finish", "draw:autoColorFinish", "Keeps the colors as a normal layer and removes the strokes");
+    lay->addWidget(hintLabel("Paint rough strokes in the colors you want; the areas fill up to the lines. Alt takes strokes away.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildComicPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->addWidget(comboControl(w, "Page:", Comic::layouts(), &m_settings->comicLayout, m_refreshers));
+    auto button = [&](const char* text, const char* what, const char* tip) {
+        auto* b = new QPushButton(text, w);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tip);
+        connect(b, &QPushButton::clicked, this, [this, what] { emit annotationRequested(what); });
+        lay->addWidget(b);
+    };
+    button("Make Page", "draw:comicPage", "Lays the panels out over the whole canvas, each as a group with its own paper and drawing layer");
+    lay->addWidget(intControl(w, "Gutter:", 0, 400, " px", &m_settings->comicGutter, false, m_refreshers));
+    lay->addWidget(intControl(w, "Margin:", 0, 1000, " px", &m_settings->comicMargin, false, m_refreshers));
+    lay->addWidget(intControl(w, "Border:", 0, 100, " px", &m_settings->comicBorder, false, m_refreshers));
+    button("Border for All", "draw:comicBorder", "Gives every panel of the page this border");
+    lay->addWidget(hintLabel("Drag across a panel to cut it. Drag its edges or corners to move them (Ctrl: without the neighbor). "
+                             "Alt+click between two panels joins them. Delete removes a panel.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildGuidePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->addWidget(comboControl(w, "New guide:", DrawGuides::names(), &m_settings->guideKind, m_refreshers));
+    auto* follow = new QCheckBox("Strokes follow the guides", w);
+    follow->setFocusPolicy(Qt::NoFocus);
+    follow->setToolTip("Brush, pencil and eraser strokes run along the guides. Rulers, ellipses and curves take strokes that start near them.");
+    auto* strength = new ScrubField("Opacity:", 5, 100, "%", true, w);
+    lay->addWidget(follow);
+    lay->addWidget(strength);
+    auto* remove = new QPushButton("Remove", w);
+    remove->setToolTip("Removes the orange guide (Delete)");
+    auto* all = new QPushButton("Remove All", w);
+    for (QPushButton* b : {remove, all}) {
+        b->setFocusPolicy(Qt::NoFocus);
+        lay->addWidget(b);
+    }
+    connect(remove, &QPushButton::clicked, this, [this] { emit annotationRequested("draw:guideRemove"); });
+    connect(all, &QPushButton::clicked, this, [this] { emit annotationRequested("draw:guideClear"); });
+    lay->addWidget(hintLabel("Drag on the canvas to place a guide, then drag its points. Shift: even angles, circles. "
+                             "On a curve, Alt+click adds or removes a point.", w));
+    lay->addStretch();
+    auto doc = [this] { return docProvider ? docProvider() : nullptr; };
+    auto sync = [=] {
+        const DrawGuides::Set s = DrawGuides::load(doc());
+        const QSignalBlocker b1(follow), b2(strength);
+        follow->setChecked(s.follow);
+        strength->setValue(s.opacity);
+        for (QWidget* c : std::initializer_list<QWidget*>{follow, strength, remove, all})
+            c->setEnabled(!s.list.empty());
+    };
+    auto change = [=](auto f) {
+        if (Document* d = doc()) {
+            DrawGuides::Set s = DrawGuides::load(d);
+            f(s);
+            DrawGuides::save(d, s);
+        }
+    };
+    connect(follow, &QCheckBox::clicked, this, [=](bool on) { change([on](DrawGuides::Set& s) { s.follow = on; }); });
+    connect(strength, &ScrubField::valueChanged, this, [=](int v) { change([v](DrawGuides::Set& s) { s.opacity = v; }); });
+    sync();
+    m_refreshers.push_back(sync);
     return w;
 }
 

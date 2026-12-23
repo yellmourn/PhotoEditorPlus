@@ -467,6 +467,10 @@ void MainWindow::annotationAction(const QString& what)
         webCommand(what.mid(4));
         return;
     }
+    if (what.startsWith("draw:")) {
+        drawCommand(what.mid(5));
+        return;
+    }
     CanvasView* v = currentView();
     if (!v)
         return;

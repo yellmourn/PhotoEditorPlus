@@ -203,7 +203,8 @@ private:
     // MainWindowWeb.cpp
     void createGenerateMenu(QMenu* file);
     void createSliceActions(QMenu* view);
-    void webCommand(const QString& what); // slices and artboards: options bar buttons and menus
+    void webCommand(const QString& what);
+    void drawCommand(const QString& what); // MainWindowDraw.cpp // slices and artboards: options bar buttons and menus
     void exportSlices();
     void cropAndStraighten();
     void fitImage();

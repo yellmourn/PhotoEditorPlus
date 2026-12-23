@@ -4,6 +4,8 @@
 #include "Document.h"
 #include "ImageOps.h"
 #include "Layer.h"
+#include "LineArt.h"
+#include "SelectOps.h"
 
 #include <QPainter>
 #include <QJsonDocument>
@@ -46,7 +48,9 @@ void BucketTool::press(const ToolEvent& e)
 
     QImage mask(w, h, QImage::Format_Grayscale8);
     mask.fill(0);
-    if (m_settings->contiguous) {
+    if (m_settings->contiguous && m_settings->bucketGap > 0) {
+        mask = LineArt::floodMask(source, p, tol, m_settings->bucketGap);
+    } else if (m_settings->contiguous) {
         // Scanline flood fill.
         std::vector<QPoint> stack{p};
         while (!stack.empty()) {
@@ -80,6 +84,15 @@ void BucketTool::press(const ToolEvent& e)
             uchar* m = mask.scanLine(y);
             for (int x = 0; x < w; ++x)
                 if (similar(line[x]))
+                    m[x] = 255;
+        }
+    }
+    if (m_settings->bucketGrow > 0) {
+        const std::vector<float> away = SelectOps::distanceTo(mask, true);
+        for (int y = 0; y < h; ++y) {
+            uchar* m = mask.scanLine(y);
+            for (int x = 0; x < w; ++x)
+                if (away[size_t(y) * w + x] <= float(m_settings->bucketGrow))
                     m[x] = 255;
         }
     }

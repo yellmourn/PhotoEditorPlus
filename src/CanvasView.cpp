@@ -33,6 +33,9 @@
 #include "tools/MoveTool.h"
 #include "tools/MaskBrushTools.h"
 #include "tools/ToneBrushTool.h"
+#include "tools/AutoColorTool.h"
+#include "tools/ComicPanelTool.h"
+#include "tools/DrawGuideTool.h"
 #include "tools/AiTools.h"
 #include "tools/SelectionTools.h"
 #include "tools/Tool.h"
@@ -493,6 +496,9 @@ Tool* CanvasView::currentTool()
     case ToolId::QuickSelect: t = std::make_unique<QuickSelectTool>(this, m_settings); break;
     case ToolId::ObjectSelect: t = std::make_unique<ObjectSelectTool>(this, m_settings); break;
     case ToolId::ToneBrush: t = std::make_unique<ToneBrushTool>(this, m_settings); break;
+    case ToolId::AutoColor: t = std::make_unique<AutoColorTool>(this, m_settings); break;
+    case ToolId::ComicPanel: t = std::make_unique<ComicPanelTool>(this, m_settings); break;
+    case ToolId::DrawingGuide: t = std::make_unique<DrawGuideTool>(this, m_settings); break;
     case ToolId::RemoveTool: t = std::make_unique<RemoveTool>(this, m_settings); break;
     case ToolId::Type: t = std::make_unique<TextTool>(this, m_settings); break;
     case ToolId::Pen: t = std::make_unique<PenTool>(this, m_settings); break;
@@ -904,7 +910,7 @@ bool recordableTool(ToolId t)
     case ToolId::Hand: case ToolId::RotateView: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform: case ToolId::PuppetWarp: case ToolId::BlurGallery: case ToolId::CageWarp: case ToolId::Relight:
     case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop: case ToolId::ColorSampler: case ToolId::Ruler: case ToolId::PerspectiveGuide:
     case ToolId::Note: case ToolId::Count: case ToolId::PerspectiveCrop: case ToolId::Frame:
-    case ToolId::Slice: case ToolId::SliceSelect: case ToolId::Artboard:
+    case ToolId::Slice: case ToolId::SliceSelect: case ToolId::Artboard: case ToolId::AutoColor: case ToolId::ComicPanel: case ToolId::DrawingGuide:
         return false;
     default:
         return true;
@@ -1350,6 +1356,8 @@ void CanvasView::paintScene(QPainter& p, const QRect& screenRect, bool imageOnGp
 
     if (viewOptions().extras && viewOptions().perspective && m_tool != ToolId::PerspectiveGuide)
         Perspective::draw(p, this, Perspective::load(m_doc), false);
+    if (viewOptions().extras && viewOptions().drawGuides && m_tool != ToolId::DrawingGuide)
+        DrawGuides::draw(p, this, DrawGuides::load(m_doc), false);
 
     // Artboard names above their frames, plus a thin outline.
     {
