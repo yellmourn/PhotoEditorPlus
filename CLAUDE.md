@@ -268,6 +268,7 @@
   `CloudSync` = working copies in AppLocalData/CloudFiles + links.json: documents open/save the copy, then `saved(path)` uploads it
   (anything that saves to `doc->filePath()` must call it); a changed or deleted original leads to `conflict`, unsent copies are retried.
   Use `ExportFiles::docDir(doc)` for default folders, never the working copy's own. UI hooks in `MainWindowCloud.cpp`.
+  iCloud has no sign-in for other programs: `ICloudFolders` finds the folder of Apple's Windows app (`folderOnly()` services).
   Checks: `PEP_ONLY_CLOUD=1 layerops` (stand-in server for all three; `PEP_CLOUD_SHOTS=<dir>`); never tried with real accounts.
 - Batch W (polish, templates, painting, touch, version history):
   Presets: `PsPresets` reads .abr/.pat/.asl/.grd/.csh/.aco/.atn and Photoshop's own *.psp preset files (`PsPresets::read`/import;

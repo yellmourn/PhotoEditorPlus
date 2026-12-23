@@ -901,6 +901,53 @@ void checkService(CloudService* s, FakeCloud& fake, const QString& dir, const QS
         QTextStream(stdout) << "  " << s->id() << ": " << p << "\n";
     fake.problems.clear();
 }
+
+void iCloudChecks(const QString& dir, const QString& shots)
+{
+    g_now = "icloud";
+    const QString me = dir + "/Users/me";
+    QDir().mkpath(me);
+    CHECK(ICloudFolders::find(me, {}, {}).drive.isEmpty() && ICloudFolders::find(me, {}, {}).photos.isEmpty());
+    QDir().mkpath(me + "/Pictures/iCloud Photos/Photos");
+    QDir().mkpath(me + "/iCloud Drive");
+    QDir().mkpath(dir + "/Users/meg/iCloudDrive");
+    QDir().mkpath(dir + "/D/Apple");
+    QDir().mkpath(dir + "/chosen");
+    const QPair<QString, QString> other{"iCloudDrive!S-2", dir + "/Users/meg/iCloudDrive"}, moved{"iCloudDrive!S-1", dir + "/D/Apple"};
+    ICloudFolders f = ICloudFolders::find(me, {other, {"OneDrive!S-1", dir + "/chosen"}}, {});
+    CHECK(f.drive == me + "/iCloud Drive" && f.photos == me + "/Pictures/iCloud Photos/Photos"); // someone else's isn't taken
+    CHECK(ICloudFolders::find(me, {other, moved}, {}).drive == dir + "/D/Apple");
+    CHECK(ICloudFolders::find(me, {moved}, dir + "/chosen").drive == dir + "/chosen");
+    CHECK(ICloudFolders::find(me, {moved}, dir + "/gone").drive == dir + "/D/Apple");
+
+    CloudService* s = CloudService::byId("icloud");
+    CHECK(s && !s->signedIn());
+    for (const bool found : {false, true}) {
+        ICloudFolders::choose(found ? dir + "/chosen" : QString());
+        CloudDialog dlg(CloudDialog::Open, {"png"});
+        dlg.goTo(CloudService::byId("gdrive"), {});
+        dlg.goTo(s, {});
+        dlg.show();
+        waitFor([] { return false; }, 50);
+        QStringList shown;
+        QPushButton* use = nullptr;
+        for (QPushButton* b : dlg.findChildren<QPushButton*>())
+            if (b->isVisible()) {
+                shown << b->text();
+                if (b->text() == "Open from iCloud Drive")
+                    use = b;
+            }
+        CHECK(!shown.contains("Connect") && (use != nullptr) == found);
+        if (!shots.isEmpty())
+            dlg.grab().save(shots + (found ? "/icloud-found.png" : "/icloud-missing.png"));
+        if (use) {
+            use->click();
+            CHECK(dlg.result() == QDialog::Accepted && dlg.localFolder() == dir + "/chosen");
+        }
+        dlg.goTo(CloudService::byId("dropbox"), {}); // the others get their page back
+    }
+    ICloudFolders::choose({});
+}
 } // namespace
 
 int runCloudChecks()
@@ -919,9 +966,11 @@ int runCloudChecks()
     {
         FakeCloud fake;
         for (CloudService* s : CloudService::all())
-            checkService(s, fake, tmp.path(), qEnvironmentVariable("PEP_CLOUD_SHOTS"));
+            if (!s->folderOnly())
+                checkService(s, fake, tmp.path(), qEnvironmentVariable("PEP_CLOUD_SHOTS"));
     }
     CloudService::setTestHooks({}, nullptr);
+    iCloudChecks(tmp.path(), qEnvironmentVariable("PEP_CLOUD_SHOTS"));
     CloudSync::instance()->reload(tmp.path() + "/none");
     QSettings().clear();
     QStandardPaths::setTestModeEnabled(false);
