@@ -703,11 +703,11 @@ void ScriptHost::selectionOp(int id, const QString& op, const QVariantMap& a)
         if (op == "stroke") {
             const int w = std::max(1, int(std::lround(a["width"].toDouble()))), where = a["where"].toInt();
             const int out = where == 0 ? 0 : where == 2 ? w : w / 2, in = w - out;
-            const QImage big = out ? SelectOps::expand(mask, out) : mask, small = in ? SelectOps::contract(mask, in) : mask;
+            const QImage big = out ? SelectOps::expand(mask, out) : mask, inner = in ? SelectOps::contract(mask, in) : mask;
             mask = big.copy();
             for (int y = 0; y < mask.height(); ++y) {
                 uchar* m = mask.scanLine(y);
-                const uchar* s = small.constScanLine(y);
+                const uchar* s = inner.constScanLine(y);
                 for (int x = 0; x < mask.width(); ++x)
                     m[x] = uchar(std::max(0, m[x] - s[x]));
             }
