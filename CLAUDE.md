@@ -160,7 +160,8 @@
   `--uninstall` copies PEPSetup + Qt DLLs to %TEMP% and reruns with `--uninstall-from <dir>`. Shipped as one file by
   `installer/SetupBootstrap.iss` (Inno unpacks dist to {tmp}\pep, hides itself, runs PEPSetup); the classic
   `PhotoEditorPlus.iss` still builds as PhotoEditorPlus-Setup-Classic. CI writes dist\version.txt. On Linux the setup
-  runs against ~/.local/share/PhotoEditorPlus-test-install for screenshots.
+  runs against ~/.local/share/PhotoEditorPlus-test-install for screenshots. Every page must fit the fixed 980x640 window (a page that
+  needs more height gets squashed and can make the window grow on Windows): `SetupWindow::layoutProblem()`, checked by `PEPSetup --selftest`.
 - Batch L (high bit depth): `Layer::hi` is RGBA64 in 16-bit docs and Format_RGBA32FPx4_Premultiplied (gamma-encoded floats,
   may exceed 1.0) in 32-bit docs (`HighBit::setHi/mergedHi/mergedFloat/pixelF`, `HighBit::fromLinear/toLinear` = gamma 2.2;
   HDR files store linear light). `Compositor::render32`, `renderView` (32-bit preview exposure, status bar slider,

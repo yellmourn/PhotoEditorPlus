@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFontInfo>
 #include <QMessageBox>
 #include <QSettings>
 #include <QProcess>
@@ -31,6 +32,14 @@ int selfTest(const QString& dir)
         << info.vramMB << " MB) | DX11 " << info.d3d11 << " DX12 " << info.d3d12 << " Vulkan " << info.vulkan
         << " OpenGL " << info.opengl << "\n";
     expect(info.ramMB > 0 && !info.cpu.isEmpty(), "system check found processor and memory");
+    {
+        Setup::SetupWindow w(Setup::SetupWindow::Mode::Install);
+        w.show();
+        QApplication::processEvents();
+        const QString problem = w.layoutProblem();
+        out << "Font: " << QFontInfo(w.font()).family() << " " << QFontInfo(w.font()).pixelSize() << " px\n";
+        expect(problem.isEmpty(), "setup pages fit in the window " + problem);
+    }
     Setup::Options o;
     o.dir = dir;
     o.writeSettings = false;
