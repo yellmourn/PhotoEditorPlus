@@ -9,6 +9,7 @@
 #include "Layer.h"
 #include "OptionsBar.h"
 #include "dialogs/WarpTextDialog.h"
+#include "panels/PropertiesPanel.h"
 #include "panels/TypePanels.h"
 #include "tools/TextTool.h"
 #include "ToolBox.h"
@@ -224,10 +225,11 @@ void MainWindow::refreshTypeUi()
         vertical = l->text->vertical;
         box = l->text->boxText;
     }
-    Q_UNUSED(vertical);
     m_optionsBar->setTypeState(cs, ps, aa, editing);
     m_character->setState(cs, aa);
     m_paragraph->setState(ps);
+    if (m_properties)
+        m_properties->setTypeState(cs, ps, aa, vertical, box);
     if (m_typeConvertAction) {
         m_typeConvertAction->setText(box ? "Convert to Point Text" : "Convert to Paragraph Text");
         m_typeConvertAction->setEnabled(activeTypeLayer() != nullptr);

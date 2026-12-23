@@ -697,6 +697,11 @@ QWidget* OptionsBar::buildSelectionPage(int kind)
         lay->addWidget(intControl(w, "Feather:", 0, 250, " px", &m_settings->feather, false, m_refreshers));
     if (kind != 5)
         lay->addWidget(boolControl(w, "Anti-alias", &m_settings->antiAlias, m_refreshers));
+    if (kind == 6 && AiClient::hasTask(AiCatalog::kObject)) {
+        auto* finder = boolControl(w, "Object Finder", &m_settings->objectFinder, m_refreshers);
+        finder->setToolTip("Lights up what's under the pointer; click to select it");
+        lay->addWidget(finder);
+    }
 
     if (kind == 0) {
         // Style: Normal, Fixed Ratio or Fixed Size, with the width and height and a swap button.
@@ -806,6 +811,53 @@ QWidget* OptionsBar::buildSelectionPage(int kind)
     return w;
 }
 
+// Small drawn icons for the align / distribute buttons.
+QIcon alignIcon(int what)
+{
+    QPixmap pm(20, 20);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    const QColor c(0xd8, 0xd8, 0xd8);
+    p.setPen(QPen(c, 1));
+    const bool vertical = (what % 6) < 3 ? false : true; // edges along x (left..right) or y
+    const int k = what % 3;
+    if (what < 6) {
+        // Two bars lined up against a line.
+        if (!vertical) {
+            const int x = k == 0 ? 3 : k == 1 ? 10 : 17;
+            p.drawLine(x, 2, x, 18);
+            p.fillRect(k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, 4, c);
+            p.fillRect(k == 0 ? 4 : k == 1 ? 7 : 11, 12, 6, 4, c);
+        } else {
+            const int y = k == 0 ? 3 : k == 1 ? 10 : 17;
+            p.drawLine(2, y, 18, y);
+            p.fillRect(4, k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, c);
+            p.fillRect(12, k == 0 ? 4 : k == 1 ? 7 : 11, 4, 6, c);
+        }
+    } else if (what < 12) {
+        // Three evenly spaced bars with marker lines.
+        for (int i = 0; i < 3; ++i) {
+            const int o = 2 + i * 7;
+            if (!vertical) {
+                p.fillRect(o, 5 + (i % 2) * 2, 3, 8, c);
+                p.drawLine(o + (k == 0 ? 0 : k == 1 ? 1 : 2), 2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18);
+            } else {
+                p.fillRect(5 + (i % 2) * 2, o, 8, 3, c);
+                p.drawLine(2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18, o + (k == 0 ? 0 : k == 1 ? 1 : 2));
+            }
+        }
+    } else {
+        const bool h = what == 12;
+        for (int i = 0; i < 3; ++i) {
+            const int o = 2 + i * 7;
+            h ? p.fillRect(o, 5, 3, 10, c) : p.fillRect(5, o, 10, 3, c);
+        }
+        p.setPen(QPen(QColor(0x5a, 0x9a, 0xe0), 1));
+        h ? p.drawLine(5, 10, 16, 10) : p.drawLine(10, 5, 10, 16);
+    }
+    return QIcon(pm);
+}
+
 QWidget* OptionsBar::buildMovePage()
 {
     auto* w = new QWidget(this);
@@ -825,51 +877,6 @@ QWidget* OptionsBar::buildMovePage()
         lay->addWidget(f);
     };
     sep();
-    // Align / distribute buttons with small drawn icons.
-    auto icon = [](int what) {
-        QPixmap pm(20, 20);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        const QColor c(0xd8, 0xd8, 0xd8);
-        p.setPen(QPen(c, 1));
-        const bool vertical = (what % 6) < 3 ? false : true; // edges along x (left..right) or y
-        const int k = what % 3;
-        if (what < 6) {
-            // Two bars lined up against a line.
-            if (!vertical) {
-                const int x = k == 0 ? 3 : k == 1 ? 10 : 17;
-                p.drawLine(x, 2, x, 18);
-                p.fillRect(k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, 4, c);
-                p.fillRect(k == 0 ? 4 : k == 1 ? 7 : 11, 12, 6, 4, c);
-            } else {
-                const int y = k == 0 ? 3 : k == 1 ? 10 : 17;
-                p.drawLine(2, y, 18, y);
-                p.fillRect(4, k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, c);
-                p.fillRect(12, k == 0 ? 4 : k == 1 ? 7 : 11, 4, 6, c);
-            }
-        } else if (what < 12) {
-            // Three evenly spaced bars with marker lines.
-            for (int i = 0; i < 3; ++i) {
-                const int o = 2 + i * 7;
-                if (!vertical) {
-                    p.fillRect(o, 5 + (i % 2) * 2, 3, 8, c);
-                    p.drawLine(o + (k == 0 ? 0 : k == 1 ? 1 : 2), 2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18);
-                } else {
-                    p.fillRect(5 + (i % 2) * 2, o, 8, 3, c);
-                    p.drawLine(2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18, o + (k == 0 ? 0 : k == 1 ? 1 : 2));
-                }
-            }
-        } else {
-            const bool h = what == 12;
-            for (int i = 0; i < 3; ++i) {
-                const int o = 2 + i * 7;
-                h ? p.fillRect(o, 5, 3, 10, c) : p.fillRect(5, o, 10, 3, c);
-            }
-            p.setPen(QPen(QColor(0x5a, 0x9a, 0xe0), 1));
-            h ? p.drawLine(5, 10, 16, 10) : p.drawLine(10, 5, 10, 16);
-        }
-        return QIcon(pm);
-    };
     const char* tips[14] = {"Align left edges", "Align horizontal centers", "Align right edges", "Align top edges",
                             "Align vertical centers", "Align bottom edges", "Distribute left edges",
                             "Distribute horizontal centers", "Distribute right edges", "Distribute top edges",
@@ -877,7 +884,7 @@ QWidget* OptionsBar::buildMovePage()
                             "Distribute vertical spacing"};
     for (int i = 0; i < 14; ++i) {
         auto* b = new QToolButton(w);
-        b->setIcon(icon(i));
+        b->setIcon(alignIcon(i));
         b->setIconSize(QSize(20, 20));
         b->setAutoRaise(true);
         b->setToolTip(QString(tips[i]) + (i < 6 ? " (to the selection, or the canvas for a single layer)" : " (3 or more layers)"));

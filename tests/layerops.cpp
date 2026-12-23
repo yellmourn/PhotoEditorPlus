@@ -93,13 +93,25 @@ static QRgb px(const Document& d, int x, int y) { return d.image().pixel(x, y); 
 
 int runPsdChecks(const QString& fixtures); // PsdChecks.cpp
 int runBasicsChecks();                     // BasicsChecks.cpp
+int runPropertiesChecks();                 // PropertiesChecks.cpp
+int runPhotoChecks();                      // PhotoChecks.cpp
+int fileChecks();                          // FileChecks.cpp
+int runRawChecks();                        // RawChecks.cpp
 
 int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
+    if (qgetenv("PEP_ONLY") == "properties") // just the Properties panel, while working on it
+        return runPropertiesChecks() ? 1 : 0;
     Filters::installSmartFilterRunner();
     CanvasView::viewOptions().smartGuides = false; // exact positions in these checks
+    if (qEnvironmentVariableIsSet("PEP_ONLY_PHOTO")) // just the photo and selection checks
+        return runPhotoChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_FILES")) // just photo information and the newer file kinds
+        return fileChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_RAW")) // just the Camera Raw checks
+        return runRawChecks() ? 1 : 0;
     QTemporaryDir tmp;
 
     Document* doc = Document::createBlank(64, 48, Qt::white, 72, "t");
@@ -3761,7 +3773,7 @@ int main(int argc, char* argv[])
                                     QString(AiCatalog::kUpscale)})
             CHECK(std::any_of(AiCatalog::models().begin(), AiCatalog::models().end(),
                               [&task](const AiCatalog::Model& m) { return m.task == task && AiCatalog::findPack(m.pack)->tier == 0; }));
-        CHECK(Setup::aiTiers().size() == 4 && Setup::aiTiers()[3].packs.size() == 4 && !Setup::aiTiers()[0].needsGpu);
+        CHECK(Setup::aiTiers().size() == 4 && Setup::aiTiers()[3].packs.size() == 5 && !Setup::aiTiers()[0].needsGpu);
         Setup::SystemInfo weak;
         weak.ramMB = 4096;
         CHECK(!Setup::tierFits(weak, Setup::aiTiers()[0]));
@@ -3864,6 +3876,10 @@ int main(int argc, char* argv[])
     failures += runPsdChecks(QString());
 #endif
     failures += runBasicsChecks();
+    failures += runPropertiesChecks();
+    failures += runPhotoChecks();
+    failures += runRawChecks();
+    failures += fileChecks();
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;

@@ -23,10 +23,12 @@ class LayerTree : public QTreeWidget
 public:
     explicit LayerTree(QWidget* parent = nullptr);
     std::function<void(Layer* layer, Layer* newParent, int index)> onMove;
+    std::function<void()> onEmptyClick; // a click below the last layer
     QRect cellRect(QTreeWidgetItem* item, int column) const { return visualRect(indexFromItem(item, column)); }
 
 protected:
     void dropEvent(QDropEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
 };
 
 class LayersPanel : public QWidget
@@ -47,6 +49,7 @@ signals:
     void layerStyleRequested();           // double-click the fx badge
     void propertiesRequested();           // double-click an adjustment or fill layer
     void addMaskRequested();
+    void emptyAreaClicked();              // clicked below the last layer: nothing is selected
     void contextMenuRequested(const QPoint& globalPos, bool labelsOnly);
 
 protected:

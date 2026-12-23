@@ -5,8 +5,12 @@
 #include <QComboBox>
 #include "HighBit.h"
 #include "dialogs/CameraRawDialog.h"
+#include "dialogs/LensBlurDialog.h"
 #include "LensProfiles.h"
 #include "CameraRaw.h"
+#include "CameraRawPrep.h"
+#include "CameraRawPresets.h"
+#include "ai/AiEdit.h"
 #include "CrashLog.h"
 #include "Actions.h"
 #include "CanvasView.h"
@@ -396,6 +400,8 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     QJsonObject params = given;
     if (params.isEmpty() && def->id != "liquify" && def->id != "puppetWarp")
         params = QJsonDocument::fromJson(s.value(key).toByteArray()).object();
+    if (given.isEmpty() && showDialog && def->id == "cameraRaw")
+        params = CameraRawPresets::withoutPictureSettings(params); // the last picture's spots don't fit this one
 
     // The pixels the big filter windows (gallery, liquify) show.
     auto sourcePixels = [&](QPoint* off) {
@@ -455,6 +461,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
             cr.setCropAllowed(true);
         }
         cr.setShot(LensProfiles::fromFile(d->filePath()));
+        cr.setAiDenoiseAllowed(job.kind == FilterJob::Pixels);
         if (cr.exec() != QDialog::Accepted)
             return;
         params = cr.params();
@@ -469,6 +476,17 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         }
         showDialog = false;
         deepCameraRaw = deep;
+    }
+    if (showDialog && def->id == "lensBlur") {
+        QPoint off;
+        const QImage src = sourcePixels(&off);
+        const Layer* masked = job.kind == FilterJob::Mask ? nullptr : l;
+        const auto depthFor = [&](const QString& source, QWidget* parent, QString* why) { return lensDepth(d, masked, source, parent, why); };
+        LensBlurDialog lb(src, off, d->size(), params, depthFor, this);
+        if (lb.exec() != QDialog::Accepted)
+            return;
+        params = lb.params();
+        showDialog = false;
     }
     if (showDialog && def->id == "filterGallery") {
         QPoint off;
@@ -521,6 +539,18 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         }
         params = dlg.params();
     }
+    if (def->id == "cameraRaw" && job.kind == FilterJob::Pixels && params.value("denoiseAi").toBool() && params.value("denoise").toDouble() > 0) {
+        // The AI's clean version belongs to exactly these pixels; make it now when the window didn't.
+        const QImage src = HighBit::has(*l) && !d->hasSelection() ? HighBit::merged16(*l) : l->image;
+        if (!CameraRaw::hasDenoised(src)) {
+            QString why;
+            const QImage clean = AiEdit::denoise(src, this, &why);
+            if (!clean.isNull())
+                CameraRaw::setDenoised(src, clean);
+            else
+                statusBar()->showMessage("Noise was removed with the quick method: " + why, 8000);
+        }
+    }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     if (deepCameraRaw || (def->id == "cameraRaw" && job.kind == FilterJob::Pixels && HighBit::has(*l) && !d->hasSelection())) {
         // 16-bit layers keep 16 bits through Camera Raw.
@@ -530,6 +560,8 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         job.apply(*def, params);
     }
     QApplication::restoreOverrideCursor();
+    if (def->id == "cameraRaw")
+        CameraRaw::clearPrepCache();
     if (plugin && !Plugins::lastError().isEmpty()) {
         job.restore();
         d->refresh(QRect(QPoint(), d->size()));

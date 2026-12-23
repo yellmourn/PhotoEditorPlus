@@ -1,5 +1,6 @@
 #include "Filters.h"
 #include "FilterUtil.h"
+#include "LensBlur.h"
 #include "HighBit.h"
 #include "gpu/GpuCompute.h"
 
@@ -481,8 +482,14 @@ std::vector<Def> build()
         });
     add("Blur", "lensBlur", "Lens Blur…", {P("radius", "Iris Radius", 1, 100, 15, " px"), P("brightness", "Specular Brightness", 0, 100, 0),
                                           P("threshold", "Specular Threshold", 0, 255, 255)},
-        [](QImage& img, const QJsonObject& p, const Context&) {
-            // Disc-shaped (out of focus) blur; bright spots bloom like a camera lens.
+        [](QImage& img, const QJsonObject& p, const Context& c) {
+            if (num(p, "engine") >= 2) {
+                FImg f = toF(img);
+                LensBlur::run(f, p, c.offset, c.docSize.isEmpty() ? img.size() : c.docSize);
+                fromF(f, img);
+                return;
+            }
+            // Settings saved before the depth map came: a plain disc-shaped blur; bright spots bloom.
             const int r = int(num(p, "radius", 15));
             const float bright = float(num(p, "brightness") / 100.0 * 4), thr = float(num(p, "threshold", 255) / 255.0);
             FImg src = toF(img);

@@ -30,7 +30,8 @@ int main(int argc, char* argv[])
             for (int x = 5; x < 15; ++x)
                 hole.setPixel(x, y, 255);
         int fails = 0, ran = 0;
-        for (const QString& task : {QString(AiCatalog::kSubject), QString(AiCatalog::kUpscale), QString(AiCatalog::kInpaint), QString(AiCatalog::kDepth)}) {
+        for (const QString& task : {QString(AiCatalog::kSubject), QString(AiCatalog::kUpscale), QString(AiCatalog::kInpaint), QString(AiCatalog::kDepth),
+                                    QString(AiCatalog::kScene), QString(AiCatalog::kDenoise)}) {
             if (!AiCatalog::bestModel(task, 3))
                 continue;
             QElapsedTimer t;

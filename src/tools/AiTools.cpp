@@ -2,11 +2,105 @@
 
 #include "CanvasView.h"
 #include "Document.h"
+#include "Matting.h"
+#include "SelectOps.h"
 #include "ToolSettings.h"
+#include "ai/AiCatalog.h"
+#include "ai/AiClient.h"
 #include "ai/AiEdit.h"
 
+#include <QApplication>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QMessageBox>
 #include <QPainter>
+
+ObjectSelectTool::ObjectSelectTool(CanvasView* view, ToolSettings* settings) : Tool(view, settings)
+{
+    m_wait.setSingleShot(true);
+    m_wait.setInterval(90);
+    QObject::connect(&m_wait, &QTimer::timeout, &m_wait, [this] { look(); });
+}
+
+ObjectSelectTool::~ObjectSelectTool() { *m_alive = false; }
+
+void ObjectSelectTool::deactivate()
+{
+    m_dragging = false;
+    forget();
+}
+
+void ObjectSelectTool::forget()
+{
+    m_wait.stop();
+    m_at = QPointF(-1, -1);
+    m_found = m_glow = QImage();
+    updateView();
+}
+
+bool ObjectSelectTool::lit(const QPointF& at) const
+{
+    if (m_found.isNull() || m_smallKey != doc()->image().cacheKey())
+        return false;
+    const int x = int(at.x() * m_found.width() / doc()->width()), y = int(at.y() * m_found.height() / doc()->height());
+    return m_found.rect().contains(x, y) && m_found.constScanLine(y)[x] > 100;
+}
+
+void ObjectSelectTool::look()
+{
+    Document* d = doc();
+    if (m_asking || m_dragging || !m_settings->objectFinder || !AiClient::hasTask(AiCatalog::kObject) ||
+        !QRectF(QPointF(), QSizeF(d->size())).contains(m_at))
+        return;
+    if (m_smallKey != d->image().cacheKey()) {
+        m_smallKey = d->image().cacheKey();
+        m_found = m_glow = QImage();
+        const QImage pic = d->composite8();
+        m_small = std::max(pic.width(), pic.height()) > 1024 ? pic.scaled(1024, 1024, Qt::KeepAspectRatio, Qt::SmoothTransformation) : pic;
+    }
+    const QPointF asked = m_at;
+    const qint64 key = m_smallKey;
+    const QJsonObject params{{"points", QJsonArray{QJsonArray{asked.x() * m_small.width() / d->width(), asked.y() * m_small.height() / d->height(), 1}}}};
+    m_asking = true;
+    std::weak_ptr<bool> alive = m_alive;
+    // The worker remembers what it saw in the last picture, so only the first look takes long.
+    AiClient::instance()->run(AiCatalog::kObject, m_small, QImage(), params, [this, alive, asked, key](const AiResult& r) {
+        if (!alive.lock())
+            return;
+        m_asking = false;
+        if (key == m_smallKey && r.ok && !m_dragging && m_at.x() >= 0) {
+            QImage m(m_small.size(), QImage::Format_Grayscale8);
+            m.fill(0);
+            {
+                QPainter p(&m);
+                p.drawImage(r.rect.isEmpty() ? QPoint() : r.rect.topLeft(), r.image.convertToFormat(QImage::Format_Grayscale8));
+            }
+            // The whole picture isn't an object.
+            qint64 n = 0;
+            for (int y = 0; y < m.height(); ++y)
+                for (int x = 0; x < m.width(); ++x)
+                    n += m.constScanLine(y)[x] > 127;
+            const bool sensible = n > 30 && n < qint64(m.width()) * m.height() * 9 / 10;
+            m_found = sensible ? m : QImage();
+            m_glow = QImage();
+            if (sensible) {
+                m_glow = QImage(m.size(), QImage::Format_ARGB32_Premultiplied);
+                const QImage wide = SelectOps::expand(SelectOps::threshold(m), 2);
+                for (int y = 0; y < m.height(); ++y) {
+                    const uchar* s = m.constScanLine(y);
+                    const uchar* o = wide.constScanLine(y);
+                    QRgb* g = reinterpret_cast<QRgb*>(m_glow.scanLine(y));
+                    for (int x = 0; x < m.width(); ++x)
+                        g[x] = s[x] > 127 ? qRgba(22, 60, 110, 115) : o[x] > 127 ? qRgba(110, 190, 255, 255) : 0;
+                }
+            }
+            updateView();
+        }
+        // The pointer went on while the AI was looking.
+        if (m_at != asked && !lit(m_at))
+            m_wait.start();
+    });
+}
 
 void ObjectSelectTool::press(const ToolEvent& e)
 {
@@ -20,8 +114,14 @@ void ObjectSelectTool::press(const ToolEvent& e)
 
 void ObjectSelectTool::move(const ToolEvent& e)
 {
-    if (!m_dragging)
+    if (!m_dragging) {
+        if (e.buttons != Qt::NoButton)
+            return;
+        m_at = e.pos;
+        if (!lit(m_at))
+            m_wait.start();
         return;
+    }
     m_end = e.pos;
     updateView();
 }
@@ -37,6 +137,21 @@ void ObjectSelectTool::release(const ToolEvent& e)
     QRect box = QRectF(m_start, m_end).normalized().toAlignedRect() & QRect(QPoint(), d->size());
     QList<QPointF> points;
     QList<int> labels;
+    if ((box.width() < 4 || box.height() < 4) && lit(m_end)) {
+        // Take what's lit, with its outline fitted to the full-size picture.
+        QImage mask = m_found;
+        if (mask.size() != d->size()) {
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            const double scale = double(d->width()) / mask.width();
+            mask = Matting::snapToPicture(d->composite8(), mask.scaled(d->size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8),
+                                          std::max(3.0, scale * 2));
+            QApplication::restoreOverrideCursor();
+        }
+        const SelectionMode mode = m_mode;
+        forget();
+        d->setSelection(ToolUtil::combineSelection(d->selection(), mask, mode), "Object Selection");
+        return;
+    }
     if (box.width() < 4 || box.height() < 4) {
         // A click: the object under the pointer (AI only).
         box = QRect();
@@ -57,6 +172,20 @@ void ObjectSelectTool::release(const ToolEvent& e)
 
 void ObjectSelectTool::paintOverlay(QPainter& p)
 {
+    if (!m_dragging && !m_glow.isNull() && m_smallKey == doc()->image().cacheKey()) {
+        p.save();
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const QSize s = doc()->size();
+        const QPolygonF to{{m_view->imageToView(QPointF(0, 0)), m_view->imageToView(QPointF(s.width(), 0)),
+                            m_view->imageToView(QPointF(s.width(), s.height())), m_view->imageToView(QPointF(0, s.height()))}};
+        const QPolygonF from{{QPointF(0, 0), QPointF(m_glow.width(), 0), QPointF(m_glow.width(), m_glow.height()), QPointF(0, m_glow.height())}};
+        QTransform t;
+        if (QTransform::quadToQuad(from, to, t)) {
+            p.setTransform(t, true);
+            p.drawImage(0, 0, m_glow);
+        }
+        p.restore();
+    }
     if (!m_dragging)
         return;
     const QRectF r(m_view->imageToView(m_start), m_view->imageToView(m_end));

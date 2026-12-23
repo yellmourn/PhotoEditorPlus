@@ -6,6 +6,7 @@
 #include "Document.h"
 #include "ImageOps.h"
 #include "Layer.h"
+#include "dialogs/PhotoSelectDialogs.h"
 #include "tools/Tool.h"
 
 #include <QApplication>
@@ -115,153 +116,67 @@ void MainWindow::contentAwareFillDialog()
         return;
     }
     Layer* l = d->activeLayer();
-    const QImage origImage = l->image;
-    const QPoint origOffset = l->offset;
-    const QImage sel = d->selection();
-
-    QDialog dlg(this);
-    dlg.setWindowTitle("Content-Aware Fill");
-    auto* sampling = new QComboBox(&dlg);
-    sampling->addItems({"Auto (around the selection)", "Rectangular", "Whole Image"});
-    auto* patch = new QComboBox(&dlg);
-    patch->addItems({"Fine detail", "Normal", "Large structures"});
-    patch->setCurrentIndex(1);
-    auto* adapt = new QCheckBox("Color Adaptation", &dlg);
-    adapt->setChecked(true);
-    adapt->setToolTip("Evens out brightness so the fill blends with its surroundings");
-    auto* allLayers = new QCheckBox("Sample All Layers", &dlg);
-    auto* output = new QComboBox(&dlg);
-    output->addItems({"Current Layer", "New Layer", "Duplicate Layer"});
-    auto* preview = new QCheckBox("Preview", &dlg);
-    preview->setChecked(true);
-    auto* seed = new QSpinBox(&dlg);
-    seed->setRange(1, 999);
-    seed->setToolTip("Try another number for a different result");
-    auto* form = new QFormLayout;
-    form->addRow(new QLabel("Fills the selection with matching detail from the rest of the picture.", &dlg));
-    form->addRow("Sampling Area:", sampling);
-    form->addRow("Detail:", patch);
-    form->addRow("", adapt);
-    form->addRow("", allLayers);
-    form->addRow("Variation:", seed);
-    form->addRow("Output To:", output);
-    form->addRow("", preview);
-    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    auto* lay = new QVBoxLayout(&dlg);
-    lay->addLayout(form);
-    lay->addWidget(box);
-
-    // Source pixels: the layer (made to cover the canvas) or everything visible.
-    auto source = [&](QPoint* off) {
-        if (allLayers->isChecked()) {
-            *off = QPoint(0, 0);
-            return d->image().convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        }
-        Layer tmp;
-        tmp.image = origImage;
-        tmp.offset = origOffset;
-        ToolUtil::ensureCoversCanvas(&tmp, d->size());
-        *off = tmp.offset;
-        return tmp.image;
-    };
-    auto run = [&](QPoint* off) {
-        CaFillSettings s;
-        s.sampling = sampling->currentIndex();
-        s.patch = patch->currentIndex() == 0 ? 5 : patch->currentIndex() == 1 ? 7 : 11;
-        s.adapt = adapt->isChecked();
-        s.seed = unsigned(seed->value());
-        return caFill(source(off), *off, sel, s);
-    };
-    // Only the filled pixels (for a new layer).
-    auto onlyFill = [&sel](const QImage& filled, const QPoint& off) {
-        QImage o(filled.size(), QImage::Format_ARGB32_Premultiplied);
-        o.fill(Qt::transparent);
-        const QImage m = ContentAware::maskForLayer(sel, QRect(off, filled.size()));
-        for (int y = 0; y < o.height(); ++y) {
-            const QRgb* s = reinterpret_cast<const QRgb*>(filled.constScanLine(y));
-            const uchar* mm = m.constScanLine(y);
-            QRgb* dd = reinterpret_cast<QRgb*>(o.scanLine(y));
-            for (int x = 0; x < o.width(); ++x)
-                if (mm[x])
-                    dd[x] = qRgba(qRed(s[x]) * mm[x] / 255, qGreen(s[x]) * mm[x] / 255, qBlue(s[x]) * mm[x] / 255,
-                                  qAlpha(s[x]) * mm[x] / 255);
-        }
-        return o;
-    };
-    QImage last;
-    QPoint lastOff;
-    QTimer timer;
-    timer.setSingleShot(true);
-    timer.setInterval(200);
-    auto showPreview = [&] {
-        if (!preview->isChecked() || last.isNull()) {
-            l->image = origImage;
-            l->offset = origOffset;
-        } else if (allLayers->isChecked()) {
-            // Show the fill on top of the layer.
-            Layer tmp;
-            tmp.image = origImage;
-            tmp.offset = origOffset;
-            ToolUtil::ensureCoversCanvas(&tmp, d->size());
-            QPainter p(&tmp.image);
-            p.drawImage(lastOff - tmp.offset, onlyFill(last, lastOff));
-            p.end();
-            l->image = tmp.image;
-            l->offset = tmp.offset;
-        } else {
-            l->image = last;
-            l->offset = lastOff;
-        }
-        d->refresh();
-    };
-    connect(&timer, &QTimer::timeout, &dlg, [&] {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        last = run(&lastOff);
-        QApplication::restoreOverrideCursor();
-        if (last.isNull())
-            statusBar()->showMessage("There isn't enough of the picture to sample from: try a larger sampling area.", 5000);
-        showPreview();
-    });
-    auto again = [&timer] { timer.start(); };
-    connect(sampling, &QComboBox::currentIndexChanged, &dlg, again);
-    connect(patch, &QComboBox::currentIndexChanged, &dlg, again);
-    connect(adapt, &QCheckBox::toggled, &dlg, again);
-    connect(allLayers, &QCheckBox::toggled, &dlg, again);
-    connect(seed, qOverload<int>(&QSpinBox::valueChanged), &dlg, again);
-    connect(preview, &QCheckBox::toggled, &dlg, [&] { showPreview(); });
-    again();
-    const int res = dlg.exec();
-    timer.stop();
-    l->image = origImage;
-    l->offset = origOffset;
-    if (res != QDialog::Accepted) {
-        d->refresh();
+    const QImage sel = d->selection().convertToFormat(QImage::Format_Grayscale8);
+    // The layer's pixels over the whole canvas.
+    QImage own(d->size(), QImage::Format_ARGB32_Premultiplied);
+    own.fill(Qt::transparent);
+    {
+        QPainter p(&own);
+        p.drawImage(l->offset, l->image);
+    }
+    ContentFillDialog dlg(own, d->composite8().convertToFormat(QImage::Format_ARGB32_Premultiplied), sel, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const QImage filled = dlg.result();
+    if (filled.isNull()) {
+        QMessageBox::information(this, "Content-Aware Fill", "There isn't enough of the picture to copy from. Try a larger sampling area.");
         return;
     }
-    if (last.isNull() || timer.isActive()) {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        last = run(&lastOff);
-        QApplication::restoreOverrideCursor();
+    // Only the filled pixels, and where they are.
+    QImage only(d->size(), QImage::Format_ARGB32_Premultiplied);
+    only.fill(Qt::transparent);
+    QRect box;
+    for (int y = 0; y < only.height(); ++y) {
+        const QRgb* s = reinterpret_cast<const QRgb*>(filled.constScanLine(y));
+        const uchar* m = sel.constScanLine(y);
+        QRgb* o = reinterpret_cast<QRgb*>(only.scanLine(y));
+        int first = -1, last = -1;
+        for (int x = 0; x < only.width(); ++x)
+            if (m[x]) {
+                o[x] = qRgba(qRed(s[x]) * m[x] / 255, qGreen(s[x]) * m[x] / 255, qBlue(s[x]) * m[x] / 255, qAlpha(s[x]) * m[x] / 255);
+                if (first < 0)
+                    first = x;
+                last = x;
+            }
+        if (first >= 0)
+            box |= QRect(QPoint(first, y), QPoint(last, y));
     }
-    if (last.isNull()) {
-        d->refresh();
-        QMessageBox::information(this, "Content-Aware Fill", "There isn't enough of the picture outside the selection to fill it from.");
-        return;
-    }
-    const int out = output->currentIndex();
-    if (out == 0 && !allLayers->isChecked()) {
-        l->image = last;
-        l->offset = lastOff;
-    } else if (out == 0) {
-        showPreview(); // fill drawn onto the layer
-    } else if (out == 1) {
-        auto nl = Layer::createPixelLayer(d->nextLayerName(), onlyFill(last, lastOff), lastOff);
-        d->insertLayer(nl);
+    if (dlg.output() == 1) {
+        d->insertLayer(Layer::createPixelLayer(d->nextLayerName(), only.copy(box), box.topLeft()));
     } else {
-        auto nl = Layer::createPixelLayer(l->name + " copy", last, lastOff);
-        d->insertLayer(nl);
+        Layer* target = l;
+        if (dlg.output() == 2) {
+            LayerPtr copy = l->clone();
+            copy->name = l->name + " copy";
+            copy->isBackground = false;
+            target = d->insertLayer(copy);
+        }
+        if (dlg.allLayers()) {
+            ToolUtil::ensureCoversCanvas(target, d->size());
+            QPainter p(&target->image);
+            p.drawImage(-target->offset, only);
+        } else {
+            ToolUtil::ensureCoversCanvas(target, d->size());
+            // `filled` already holds the blend at soft edges.
+            for (int y = box.top(); y <= box.bottom(); ++y) {
+                const QRgb* s = reinterpret_cast<const QRgb*>(filled.constScanLine(y));
+                const uchar* m = sel.constScanLine(y);
+                QRgb* o = reinterpret_cast<QRgb*>(target->image.scanLine(y - target->offset.y())) - target->offset.x();
+                for (int x = box.left(); x <= box.right(); ++x)
+                    if (m[x])
+                        o[x] = s[x];
+            }
+        }
     }
     d->refresh();
     d->commit("Content-Aware Fill");

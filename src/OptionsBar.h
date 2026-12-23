@@ -3,6 +3,7 @@
 #include "Tools.h"
 #include "TextEngine.h"
 
+#include <QIcon>
 #include <QToolBar>
 #include <functional>
 #include <vector>
@@ -10,6 +11,9 @@
 class QLabel;
 class QStackedWidget;
 struct ToolSettings;
+
+// Icon of an align (0-5) or distribute (6-13) button, in LayerAlign's order.
+QIcon alignIcon(int what);
 
 // The bar across the top that shows settings for the selected tool.
 class OptionsBar : public QToolBar

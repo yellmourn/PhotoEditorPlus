@@ -1,6 +1,8 @@
 // Offline AI commands in the menus: Edit > Remove Selected Area, Image > Upscale, Generative Fill/Expand.
 // The AI-only ones are hidden when their models aren't installed (Core-Only installs never see them).
 #include "MainWindow.h"
+#include "LensBlur.h"
+#include "ai/AiEdit.h"
 
 #include "CanvasView.h"
 #include "Filters.h"
@@ -150,6 +152,39 @@ bool MainWindow::ensureDepthMap(Document* d)
     lastDoc = d;
     lastState = d->historyIndex();
     return true;
+}
+
+QImage MainWindow::lensDepth(Document* d, const Layer* l, const QString& source, QWidget* parent, QString* why)
+{
+    const QImage comp = d->composite8();
+    if (source == "ai") {
+        if (!AiClient::hasTask(AiCatalog::kDepth)) {
+            *why = "Finding depth needs an offline AI pack with a depth model (Preferences > Local Models, tier 2 or higher).";
+            return {};
+        }
+        const AiResult r = AiClient::runWithProgress(parent, "Finding depth", AiCatalog::kDepth, comp.convertToFormat(QImage::Format_RGBA8888));
+        if (!r.ok) {
+            *why = r.error;
+            return {};
+        }
+        return LensBlur::refineDepth(r.image, comp);
+    }
+    if (source == "subject")
+        return AiEdit::subjectMask(comp, parent, why); // sharp in its outline already
+    if (source == "brightness")
+        return comp.convertToFormat(QImage::Format_Grayscale8);
+    if (source == "mask" && l && !l->mask.isNull()) {
+        QImage m(d->size(), QImage::Format_Grayscale8);
+        m.fill(l->mask.defaultColor);
+        QPainter p(&m);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.drawImage(l->mask.offset, l->mask.image);
+        return m;
+    }
+    if (source == "selection" && d->hasSelection())
+        return d->selection().convertToFormat(QImage::Format_Grayscale8);
+    *why = source == "mask" ? "This layer has no mask." : "There is no selection.";
+    return {};
 }
 
 // Generative Fill (selection) and Generative Expand (bigger canvas): a prompt window, then one layer per

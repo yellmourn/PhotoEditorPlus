@@ -1,6 +1,7 @@
 #include "dialogs/CameraRawDialog.h"
 
 #include "CameraRaw.h"
+#include "CameraRawPrep.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -61,7 +62,7 @@ protected:
     }
     void mouseDoubleClickEvent(QMouseEvent* e) override
     {
-        if (m_d->m_mode != CameraRawDialog::EditMode)
+        if (m_d->m_mode != CameraRawDialog::EditMode && m_d->m_mode != CameraRawDialog::PresetMode)
             return;
         // Double-click: switch between Fit and 100% at that spot.
         if (!m_d->m_actual) {
@@ -171,11 +172,6 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
     setWindowTitle("Camera Raw");
     setWindowFlag(Qt::WindowMaximizeButtonHint, true);
     resize(1280, 820);
-    const int maxSide = 1400;
-    m_smallScale = std::min(1.0, double(maxSide) / std::max(src.width(), src.height()));
-    m_small = m_smallScale < 1 ? src.scaled(src.size() * m_smallScale, Qt::KeepAspectRatio, Qt::SmoothTransformation) : src;
-    m_smallScale = double(m_small.width()) / std::max(1, src.width());
-    m_center = QPointF(src.width() / 2.0, src.height() / 2.0);
     if (!m_params.contains("seed"))
         m_params["seed"] = 7;
 
@@ -187,6 +183,7 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
 
     // Left: preview with a small bar under it.
     m_preview = new CrPreview(this);
+    m_view = m_preview;
     m_zoom = new QComboBox(this);
     m_zoom->addItems({"Fit in View", "100%"});
     connect(m_zoom, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) {
@@ -202,17 +199,18 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
         m_before = on;
         m_preview->update();
     });
-    auto* infoLabel = new QLabel(info + QString("   %1 × %2 px%3").arg(src.width()).arg(src.height())
-                                            .arg(src.depth() == 64 ? ", 16 bits" : ", 8 bits"), this);
-    infoLabel->setStyleSheet("color: #9a9a9a;");
+    m_infoLabel = new QLabel(this);
+    m_infoLabel->setStyleSheet("color: #9a9a9a;");
     auto* bar = new QHBoxLayout;
     bar->addWidget(m_zoom);
     bar->addWidget(m_beforeBtn);
     bar->addStretch();
-    bar->addWidget(infoLabel);
+    bar->addWidget(m_infoLabel);
     auto* left = new QVBoxLayout;
     left->addWidget(m_preview, 1);
     left->addLayout(bar);
+    buildStrip(left);
+    setPicture(src, offset, docSize, info);
 
     // Right: histogram + sections.
     m_hist = new CrHistogram(this);
@@ -317,6 +315,7 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
         slider(l, "sharpenMasking", "Masking", 0, 100, 0);
         slider(l, "noise", "Noise Reduction", 0, 100, 0);
         slider(l, "colorNoise", "Color Noise Reduction", 0, 100, 0);
+        buildNoise(l);
     }
     // Color Mixer
     {
@@ -339,6 +338,7 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
             tabs->addTab(page, tabNames[t]);
         }
         l->addWidget(tabs);
+        buildPointColor(l);
     }
     // Color Grading
     {
@@ -365,7 +365,9 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
         l->addWidget(manual);
         slider(l, "distortion", "Distortion", -100, 100, 0);
         slider(l, "lensVignette", "Lens Vignetting", -100, 100, 0);
+        buildFringes(l);
     }
+    buildGeometry(sectionBody("Geometry", false));
     // Effects
     {
         QVBoxLayout* l = sectionBody("Effects", false);
@@ -374,6 +376,7 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
         slider(l, "grain", "Grain", 0, 100, 0);
         slider(l, "grainSize", "Size", 0, 100, 25);
     }
+    buildCalibration(sectionBody("Calibration", false));
     pv->addStretch();
     auto* scroll = new QScrollArea(this);
     scroll->setWidget(panel);
@@ -384,7 +387,13 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     m_buttons = buttons;
     auto* resetAll = buttons->addButton("Reset All", QDialogButtonBox::ResetRole);
-    connect(resetAll, &QPushButton::clicked, this, [this] { setAll(QJsonObject{{"seed", m_params.value("seed")}}); });
+    connect(resetAll, &QPushButton::clicked, this, [this] {
+        // Snapshots stay: they are the way back.
+        QJsonObject p{{"seed", m_params.value("seed")}};
+        if (m_params.contains("snapshots"))
+            p["snapshots"] = m_params.value("snapshots");
+        setAll(p);
+    });
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
@@ -392,6 +401,8 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
     m_panels->addWidget(scroll);
     m_panels->addWidget(buildCropPanel());
     m_panels->addWidget(buildMaskPanel());
+    m_panels->addWidget(buildSpotPanel());
+    m_panels->addWidget(buildPresetPanel());
 
     auto* right = new QVBoxLayout;
     right->addWidget(m_hist);
@@ -401,19 +412,21 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
     rightW->setLayout(right);
     rightW->setFixedWidth(360);
 
-    // Tool column: Edit, Crop & Rotate, Masking.
+    // Tool column: Edit, Crop & Rotate, Spots, Masking, Presets.
     auto* tools = new QVBoxLayout;
     tools->setSpacing(4);
-    const char* toolText[3] = {"Edit", "Crop", "Mask"};
-    const char* toolTip[3] = {"Edit: the develop settings (E)", "Crop & Rotate: crop and straighten the picture (C)",
-                              "Masking: adjust parts of the picture with gradients, a brush or colour and brightness ranges (M)"};
-    for (int i = 0; i < 3; ++i) {
+    const char* toolText[5] = {"Edit", "Crop", "Mask", "Spots", "Presets"};
+    const char* toolTip[5] = {"Edit: the develop settings (E)", "Crop & Rotate: crop and straighten the picture (C)",
+                              "Masking: adjust parts of the picture with gradients, a brush or colour and brightness ranges (M)",
+                              "Spot Removal: cover dust and marks with a place that matches (B)",
+                              "Presets and Snapshots: ready-made looks, and versions of your own (Shift+P)"};
+    for (int i : {0, 1, 3, 2, 4}) {
         auto* b = new QToolButton(this);
         b->setText(toolText[i]);
         b->setToolTip(toolTip[i]);
         b->setCheckable(true);
         b->setAutoExclusive(true);
-        b->setFixedSize(52, 40);
+        b->setFixedSize(58, 40);
         b->setStyleSheet("QToolButton:checked { background: #2d5f9a; color: white; border-radius: 3px; }");
         tools->addWidget(b);
         m_modeBtns[i] = b;
@@ -523,7 +536,9 @@ void CameraRawDialog::setAll(const QJsonObject& p)
         m_params["seed"] = 7;
     static const std::map<QString, double> nonZero{{"sharpenRadius", 1.0}, {"sharpenDetail", 25}, {"gradeBlending", 50},
                                                    {"vignetteMidpoint", 50}, {"grainSize", 25},
-                                                   {"lensDistortionAmt", 100}, {"lensVignetteAmt", 100}};
+                                                   {"lensDistortionAmt", 100}, {"lensVignetteAmt", 100}, {"tScale", 100},
+                                                   {"fringePurpleFrom", 250}, {"fringePurpleTo", 325},
+                                                   {"fringeGreenFrom", 90}, {"fringeGreenTo", 170}};
     for (auto& [key, set] : m_setters) {
         const auto nz = nonZero.find(key);
         const double def = nz == nonZero.end() ? 0.0 : nz->second;
@@ -538,6 +553,7 @@ void CameraRawDialog::setAll(const QJsonObject& p)
             m_wb->setCurrentText(m_params.value("temp").toDouble() == 0 && m_params.value("tint").toDouble() == 0 ? "As Shot" : "Custom");
     }
     syncLensControls();
+    syncExtras();
     if (m_angleSetter)
         m_angleSetter(m_params.value("cropAngle").toDouble());
     m_mask = std::min(m_mask, int(masks().size()) - 1);
@@ -560,7 +576,20 @@ void CameraRawDialog::render()
         return;
     }
     m_dirty = false;
-    const QJsonObject p = m_params;
+    const QJsonObject p = effective();
+    if (m_actual && CameraRaw::needsPrep(p)) {
+        // Spots, straightening and noise removal need the whole picture; they are kept between renders.
+        const int margin = 64;
+        const QRect r = m_preview->visibleRect().adjusted(-margin, -margin, margin, margin) & m_src.rect();
+        m_pendingRect = r;
+        const QImage full = m_src;
+        const QPoint off = m_offset;
+        const QSize doc = m_docSize;
+        m_watch.setFuture(QtConcurrent::run([full, p, off, doc, r] {
+            return CameraRaw::develop(CameraRaw::prepare(full, p, 1.0, off, doc).copy(r), CameraRaw::afterPrep(p), 1.0, off + r.topLeft(), doc);
+        }));
+        return;
+    }
     if (m_actual) {
         const QRect vr = m_preview->visibleRect();
         const int margin = 64;
@@ -604,12 +633,35 @@ void CameraRawDialog::showRendered(const QImage& img)
     m_shown = img;
     m_shownRect = m_pendingRect;
     m_hist->compute(m_shown);
+    if (m_photo >= 0 && m_shownRect.isEmpty() && m_try.isEmpty())
+        m_strip->item(m_photo)->setIcon(QPixmap::fromImage(m_shown.scaled(96, 68, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    if (m_mode == EditMode && m_pointShow && m_pointShow->isChecked() && m_point >= 0 && m_point < points().size()) {
+        // Show the picked colour's reach: everything else turns grey.
+        const QImage in = m_shownRect.isEmpty() ? base(false) : base(true).copy(m_shownRect);
+        const QImage w = CameraRaw::pointWeights(in, points().at(m_point).toObject());
+        if (w.size() == m_shown.size()) {
+            m_shown = m_shown.convertToFormat(QImage::Format_ARGB32);
+            for (int y = 0; y < m_shown.height(); ++y) {
+                QRgb* o = reinterpret_cast<QRgb*>(m_shown.scanLine(y));
+                const uchar* k = w.constScanLine(y);
+                for (int x = 0; x < m_shown.width(); ++x) {
+                    const int g = qGray(o[x]);
+                    auto c = [&](int v) { return g + (v - g) * k[x] / 255; };
+                    o[x] = qRgba(c(qRed(o[x])), c(qGreen(o[x])), c(qBlue(o[x])), qAlpha(o[x]));
+                }
+            }
+        }
+    } else if (m_mode == SpotMode && m_spotShow && m_spotShow->isChecked()) {
+        m_shown = CameraRaw::visualizeSpots(m_shown, m_spotThreshold / 100.0);
+    }
     updateOverlay();
     m_preview->update();
 }
 
 void CameraRawDialog::keyPressEvent(QKeyEvent* e)
 {
+    if (extraKey(e))
+        return;
     if ((e->key() == Qt::Key_Backslash || e->key() == Qt::Key_P) && !e->isAutoRepeat()) {
         m_beforeBtn->setChecked(!m_beforeBtn->isChecked());
         return;
@@ -722,6 +774,8 @@ void CameraRawDialog::setMode(Mode m)
     if (m == CropMode && m_actual)
         m_zoom->setCurrentIndex(0);
     m_zoom->setEnabled(m != CropMode);
+    m_try = QJsonObject();
+    changed();
     m_preview->unsetCursor();
     updateOverlay();
     m_preview->update();
@@ -920,6 +974,7 @@ void CameraRawDialog::paintPreview(QPainter& p)
         }
     }
 
+    paintExtras(p);
     if (m_before) {
         p.setPen(Qt::white);
         p.fillRect(QRect(10, 10, 70, 22), QColor(0, 0, 0, 150));
@@ -934,7 +989,9 @@ void CameraRawDialog::previewPress(QMouseEvent* e)
     m_pressPos = m_lastPos = pos;
     if (e->button() != Qt::LeftButton)
         return;
-    if (m_mode == EditMode) {
+    if (extraPress(e))
+        return;
+    if (m_mode == EditMode || m_mode == PresetMode) {
         if (m_actual)
             m_preview->setCursor(Qt::ClosedHandCursor);
         return;
@@ -1042,14 +1099,7 @@ void CameraRawDialog::previewPress(QMouseEvent* e)
         const QPointF img = viewTransform().inverted().map(pos);
         if (!m_src.rect().contains(img.toPoint()))
             return;
-        QColor col;
-        if (m_actual) {
-            col = m_src.pixelColor(img.toPoint());
-        } else {
-            const QPoint sp(std::clamp(int(img.x() * m_smallScale), 0, m_small.width() - 1),
-                            std::clamp(int(img.y() * m_smallScale), 0, m_small.height() - 1));
-            col = m_small.pixelColor(sp);
-        }
+        const QColor col = pickColor(pos);
         QJsonObject cc = c;
         QJsonArray samples = (e->modifiers() & Qt::ShiftModifier) ? cc.value("samples").toArray() : QJsonArray();
         samples.append(QJsonArray{col.redF(), col.greenF(), col.blueF()});
@@ -1063,6 +1113,8 @@ void CameraRawDialog::previewMove(QMouseEvent* e)
     const QPointF pos = e->position();
     m_hover = pos;
     m_hoverIn = true;
+    if (extraMove(e))
+        return;
     if (!(e->buttons() & Qt::LeftButton)) {
         if (m_mode == MaskMode) {
             const QString t = currentComp().value("type").toString();
@@ -1081,7 +1133,7 @@ void CameraRawDialog::previewMove(QMouseEvent* e)
         }
         return;
     }
-    if (m_mode == EditMode) {
+    if (m_mode == EditMode || m_mode == PresetMode) {
         if (!m_actual)
             return;
         m_center -= pos - m_lastPos;
@@ -1261,9 +1313,11 @@ void CameraRawDialog::previewMove(QMouseEvent* e)
     m_lastPos = pos;
 }
 
-void CameraRawDialog::previewRelease(QMouseEvent*)
+void CameraRawDialog::previewRelease(QMouseEvent* e)
 {
-    if (m_mode == EditMode) {
+    if (extraRelease(e))
+        return;
+    if (m_mode == EditMode || m_mode == PresetMode) {
         m_preview->unsetCursor();
         if (m_actual)
             changed();
@@ -1622,8 +1676,8 @@ QWidget* CameraRawDialog::buildMaskPanel()
     auto* title = new QLabel("<b>Masks</b>", panel);
     l->addWidget(title);
 
-    const QStringList typeNames{"Linear Gradient", "Radial Gradient", "Brush", "Luminance Range", "Color Range"};
-    const QStringList types{"linear", "radial", "brush", "luminance", "color"};
+    const QStringList typeNames{"Subject", "Sky", "Background", "Linear Gradient", "Radial Gradient", "Brush", "Luminance Range", "Color Range"};
+    const QStringList types{"subject", "sky", "background", "linear", "radial", "brush", "luminance", "color"};
     auto* create = new QToolButton(panel);
     create->setText("Create New Mask");
     create->setPopupMode(QToolButton::InstantPopup);
@@ -1908,6 +1962,10 @@ void CameraRawDialog::setCurrentComp(const QJsonObject& c)
 
 void CameraRawDialog::addMask(const QString& type)
 {
+    if (type == "subject" || type == "sky" || type == "background") {
+        addAiMask(type, "add", true);
+        return;
+    }
     if (type == "linear" || type == "radial") {
         // Placed by a drag on the picture.
         m_pending = type;
@@ -1941,6 +1999,10 @@ void CameraRawDialog::addComponent(const QString& type, const QString& op)
 {
     if (m_mask < 0 || m_mask >= masks().size()) {
         addMask(type);
+        return;
+    }
+    if (type == "subject" || type == "sky" || type == "background") {
+        addAiMask(type, op, false);
         return;
     }
     if (type == "linear" || type == "radial") {
@@ -1994,7 +2056,8 @@ void CameraRawDialog::refreshMaskList()
     m_compList->clear();
     if (m_mask >= 0) {
         static const std::map<QString, QString> names{{"linear", "Linear Gradient"}, {"radial", "Radial Gradient"}, {"brush", "Brush"},
-                                                      {"luminance", "Luminance Range"}, {"color", "Color Range"}};
+                                                      {"luminance", "Luminance Range"}, {"color", "Color Range"},
+                                                      {"subject", "Subject"}, {"sky", "Sky"}, {"background", "Background"}};
         const QJsonArray comps = ms.at(m_mask).toObject().value("components").toArray();
         int i = 0;
         for (const QJsonValue& v : comps) {
@@ -2066,9 +2129,9 @@ void CameraRawDialog::updateOverlay()
         return;
     QImage weights;
     if (m_actual && !m_shownRect.isEmpty())
-        weights = CameraRaw::maskWeights(m_src.copy(m_shownRect), ms.at(m_mask).toObject(), 1.0, m_offset + m_shownRect.topLeft(), m_docSize);
+        weights = CameraRaw::maskWeights(base(true).copy(m_shownRect), ms.at(m_mask).toObject(), 1.0, m_offset + m_shownRect.topLeft(), m_docSize);
     else
-        weights = CameraRaw::maskWeights(m_small, ms.at(m_mask).toObject(), m_smallScale, m_offset, m_docSize);
+        weights = CameraRaw::maskWeights(base(false), ms.at(m_mask).toObject(), m_smallScale, m_offset, m_docSize);
     if (weights.isNull())
         return;
     QImage ov(weights.size(), QImage::Format_ARGB32_Premultiplied);

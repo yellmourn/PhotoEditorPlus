@@ -1,5 +1,7 @@
 #include "dialogs/SaveForWebDialog.h"
 
+#include "PhotoInfo.h"
+
 #include "Channels.h"
 #include "GifWriter.h"
 
@@ -217,6 +219,9 @@ SaveForWebDialog::SaveForWebDialog(const std::vector<QImage>& frames, const std:
             QMessageBox::warning(this, "Save for Web", "Couldn't save the file. " + f.errorString());
             return;
         }
+        f.close();
+        if (!m_photoInfo.empty())
+            PhotoInfo::embed(path, m_photoInfo, QSize(m_width->value(), m_height->value()));
         st.setValue("sfw/dir", QFileInfo(path).path());
         st.setValue("sfw/format", m_format->currentIndex());
         st.setValue("sfw/palette", m_palette->currentIndex());

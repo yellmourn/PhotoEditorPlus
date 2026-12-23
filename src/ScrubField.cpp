@@ -202,7 +202,7 @@ bool ScrubField::eventFilter(QObject* obj, QEvent* e)
         } else if (e->type() == QEvent::MouseMove && m_scrubbing) {
             auto* me = static_cast<QMouseEvent*>(e);
             const int dx = int(me->globalPosition().x()) - m_scrubStartX;
-            int step = std::max(1, (m_sliderMax - m_min) / 300);
+            int step = m_scrubStep > 0 ? m_scrubStep : std::max(1, (m_sliderMax - m_min) / 300);
             if (me->modifiers() & Qt::ShiftModifier)
                 step *= 10;
             // Alt: finer (one step every 4 pixels).

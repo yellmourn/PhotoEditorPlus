@@ -1,5 +1,7 @@
 // Decoders for picture formats Qt doesn't read. Ported from PhotoViewerPlus (same author/owner).
 #include "ExtraFormats.h"
+
+#include "BoxFormats.h"
 #include "HdrFormats.h"
 #include "RawDecode.h"
 
@@ -1602,7 +1604,7 @@ bool isRaw(const QString& suffix) { return kRaw.contains(suffix.toLower()); }
 
 QStringList readableSuffixes()
 {
-    QStringList s = {"tga", "icb", "vda", "vst", "dds", "blp", "heic", "heif", "avif", "jxr", "wdp", "hdp", "svg", "svgz"};
+    QStringList s = {"tga", "icb", "vda", "vst", "dds", "blp", "heic", "heif", "avif", "jxl", "jxr", "wdp", "hdp", "svg", "svgz"};
     s << kRaw;
     s << HdrFormats::suffixes(); // OpenEXR, Radiance, PFM (32-bit documents)
     return s;
@@ -1740,6 +1742,14 @@ QImage read(const QString& path, QString* why, QString* format)
         }
     }
 #endif
+    if (img.isNull() && (ext == "jxl" || ext == "avif")) {
+        QString ffWhy;
+        img = BoxFormats::decode(data, ext, &ffWhy);
+        if (!img.isNull() && format)
+            *format = ext == "jxl" ? "JPEG XL" : "AVIF";
+        if (img.isNull() && ext == "jxl")
+            err = ffWhy.isEmpty() ? QString("This JPEG XL file could not be read.") : ffWhy;
+    }
     if (img.isNull()) {
         QString wicWhy;
         img = readWic(path, &wicWhy);
@@ -1753,6 +1763,25 @@ QImage read(const QString& path, QString* why, QString* format)
     if (img.isNull() && why)
         *why = err.isEmpty() ? QString("This file could not be read.") : err;
     return img;
+}
+
+QImage thumbnail(const QString& path, QSize box)
+{
+    const QString ext = QFileInfo(path).suffix().toLower();
+    QImage img;
+    if (isRaw(ext)) {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly))
+            img = rawPreview(f.readAll(), ext, nullptr);
+    } else {
+        QImageReader r(path);
+        r.setAutoTransform(true);
+        QSize s = r.size();
+        if (s.isValid())
+            r.setScaledSize(s.scaled(s.width() < s.height() ? box.transposed() : box, Qt::KeepAspectRatio));
+        img = r.read();
+    }
+    return img.isNull() ? img : img.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
 
 } // namespace ExtraFormats

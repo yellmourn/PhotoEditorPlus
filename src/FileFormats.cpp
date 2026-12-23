@@ -1,5 +1,7 @@
 #include "FileFormats.h"
 
+#include "BoxFormats.h"
+
 #include <QFile>
 #include <QImageWriter>
 #include <QPageSize>
@@ -32,6 +34,11 @@ const QList<Format>& writable()
             l.append({"TIFF", "tif", {"tif", "tiff"}, false});
         if (qt.contains("webp"))
             l.append({"WebP", "webp", {"webp"}, false});
+        if (BoxFormats::canWrite()) {
+            l.append({"AVIF", "avif", {"avif"}, false});
+            l.append({"HEIC", "heic", {"heic", "heif"}, false});
+            l.append({"JPEG XL", "jxl", {"jxl"}, false});
+        }
         l.append({"Targa", "tga", {"tga"}, false});
         l.append({"Photoshop PDF", "pdf", {"pdf"}, false});
         l.append({"OpenEXR", "exr", {"exr"}, false});
