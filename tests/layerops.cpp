@@ -94,6 +94,7 @@ static QRgb px(const Document& d, int x, int y) { return d.image().pixel(x, y); 
 int runPsdChecks(const QString& fixtures); // PsdChecks.cpp
 int runBasicsChecks();                     // BasicsChecks.cpp
 int runPhotoChecks();                      // PhotoChecks.cpp
+int runRawChecks();                        // RawChecks.cpp
 
 int main(int argc, char* argv[])
 {
@@ -103,6 +104,8 @@ int main(int argc, char* argv[])
     CanvasView::viewOptions().smartGuides = false; // exact positions in these checks
     if (qEnvironmentVariableIsSet("PEP_ONLY_PHOTO")) // just the photo and selection checks
         return runPhotoChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_RAW")) // just the Camera Raw checks
+        return runRawChecks() ? 1 : 0;
     QTemporaryDir tmp;
 
     Document* doc = Document::createBlank(64, 48, Qt::white, 72, "t");
@@ -3868,6 +3871,7 @@ int main(int argc, char* argv[])
 #endif
     failures += runBasicsChecks();
     failures += runPhotoChecks();
+    failures += runRawChecks();
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;
