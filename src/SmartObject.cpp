@@ -1,4 +1,5 @@
 #include "SmartObject.h"
+#include "Pdf.h"
 #include <QElapsedTimer>
 #include <QDateTime>
 #include <functional>
@@ -82,6 +83,10 @@ QImage decode(const QByteArray& contents, const QString& fileName)
         if (!doc)
             return {};
         return Compositor::render(*doc->root(), doc->size());
+    }
+    if (contents.startsWith("%PDF")) {
+        const auto pdf = Pdf::open(contents, {}, nullptr);
+        return pdf ? pdf->render(0, 300, Qt::transparent) : QImage();
     }
     QBuffer buf;
     buf.setData(contents);

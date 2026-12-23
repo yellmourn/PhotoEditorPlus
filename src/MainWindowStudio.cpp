@@ -13,6 +13,7 @@
 #include "HomePage.h"
 #include "Updates.h"
 #include "dialogs/UpdateDialog.h"
+#include "dialogs/PdfDialog.h"
 #include "dialogs/PhotoBrowser.h"
 #include "dialogs/SkyDialogs.h"
 
@@ -20,6 +21,8 @@
 #include <QDir>
 #include <QMenu>
 #include <QMessageBox>
+#include <QFileInfo>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QStatusBar>
 
@@ -83,6 +86,72 @@ void MainWindow::browsePhotos(const QString& folder)
         b->showNormal();
     b->raise();
     b->activateWindow();
+}
+
+// ------------------------------------------------------------------ PDF files
+
+bool MainWindow::openPdf(const QString& path)
+{
+    QString why;
+    const std::shared_ptr<Pdf> pdf = PdfDialog::load(path, this, &why);
+    if (!pdf) {
+        if (!why.isEmpty())
+            QMessageBox::warning(this, "Open", QString("Could not open \"%1\".\n\n%2").arg(QFileInfo(path).fileName(), why));
+        return false;
+    }
+    PdfDialog dlg(pdf, QFileInfo(path).fileName(), this);
+    if (dlg.exec() != QDialog::Accepted)
+        return true;
+    addRecentFile(path);
+    const QList<int> pages = dlg.pages();
+    const QString base = QFileInfo(path).completeBaseName();
+    const QColor paper = dlg.transparent() ? QColor(Qt::transparent) : QColor(Qt::white);
+    QProgressDialog wait("Drawing the pages…", "Cancel", 0, int(pages.size()), this);
+    wait.setWindowModality(Qt::WindowModal);
+    // Documents of their own: saving one must never replace the PDF, which has more in it than a picture.
+    auto finish = [&](Document* doc, const QString& name) {
+        doc->setDpi(dlg.dpi());
+        doc->setUntitledName(name);
+        addDocument(doc, true);
+        currentView()->fitOnScreen();
+    };
+    std::vector<LayerPtr> layers;
+    QSize size;
+    for (int i = 0; i < pages.size() && !wait.wasCanceled(); ++i) {
+        wait.setValue(i);
+        const QImage img = pdf->render(pages[i], dlg.dpi(), paper);
+        if (img.isNull()) {
+            QMessageBox::warning(this, "Open", QString("Page %1 is too large at this resolution. Choose a lower one.").arg(pages[i] + 1));
+            break;
+        }
+        const QString page = QString("Page %1").arg(pages[i] + 1);
+        if (dlg.asLayers() || dlg.transparent())
+            layers.push_back(Layer::createPixelLayer(page, img));
+        size = size.expandedTo(img.size());
+        if (dlg.asLayers())
+            continue;
+        const QString name = pdf->pages() > 1 ? base + ", " + page : base;
+        if (dlg.transparent()) {
+            auto* doc = new Document(img.size(), this);
+            doc->root()->children.clear();
+            doc->root()->addChild(layers.back());
+            doc->setActiveLayer(layers.back().get());
+            finish(doc, name);
+        } else {
+            finish(new Document(img, this), name);
+        }
+    }
+    wait.reset();
+    if (dlg.asLayers() && !layers.empty()) {
+        auto* doc = new Document(size, this);
+        doc->root()->children.clear();
+        // The first page on top, as in a stack of paper.
+        for (auto it = layers.rbegin(); it != layers.rend(); ++it)
+            doc->root()->addChild(*it);
+        doc->setActiveLayer(layers.front().get());
+        finish(doc, base);
+    }
+    return true;
 }
 
 // ------------------------------------------------------------------ new versions

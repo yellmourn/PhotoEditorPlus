@@ -160,6 +160,8 @@ private:
     class PresetGridPanel* m_stylesPanel = nullptr;
     class PresetGridPanel* m_charStylesPanel = nullptr;
     class PresetGridPanel* m_paraStylesPanel = nullptr;
+    class HistogramPanel* m_histogram = nullptr;
+    class ColorWheelPanel* m_colorWheel = nullptr;
     class NotesPanel* m_notesPanel = nullptr;
     class MeasurementLogPanel* m_measurePanel = nullptr;
     class CloneSourcePanel* m_cloneSourcePanel = nullptr;   // 0 in place, 1 into selection, 2 outside selection
@@ -312,6 +314,7 @@ private:
     void browsePhotos(const QString& folder = {});
     QPointer<QWidget> m_browser;
     void createUpdateUi(QMenu* help);
+    bool openPdf(const QString& path);
     void checkForUpdates();
     bool putViewBack(Document* flat); // false = not a view of a 360-degree photo
     struct PanoLink {

@@ -16,6 +16,7 @@
 #include "panels/LayerCompsPanel.h"
 #include "panels/TimelinePanel.h"
 #include "panels/AdjustmentsPanel.h"
+#include "Pdf.h"
 #include "LayerAlign.h"
 #include <QSettings>
 #include <QFileInfo>
@@ -622,7 +623,7 @@ void MainWindow::placeEmbedded(bool linked)
         return;
     QSettings st;
     const QString path = QFileDialog::getOpenFileName(this, title, st.value("lastDir").toString(),
-        "Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp);;All files (*)");
+        QString("Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp%1);;All files (*)").arg(Pdf::available() ? " *.pdf *.ai" : ""));
     if (path.isEmpty())
         return;
     v->finishTool();

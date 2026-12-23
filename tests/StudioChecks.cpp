@@ -9,6 +9,8 @@
 #include "FrequencySplit.h"
 #include "HighBit.h"
 #include "HomePage.h"
+#include "ColorSwatches.h"
+#include "ToolBox.h"
 #include "Layer.h"
 #include "LiveFilter.h"
 #include "MainWindow.h"
@@ -20,6 +22,15 @@
 #include "Updates.h"
 #include "dialogs/PhotoBrowser.h"
 #include "dialogs/UpdateDialog.h"
+#include "ColorHarmony.h"
+#include "Scopes.h"
+#include "Pdf.h"
+#include "SmartObject.h"
+#include "ExtraFormats.h"
+#include "dialogs/PdfDialog.h"
+#include <QPdfWriter>
+#include <QTimer>
+#include "panels/ScopePanels.h"
 #include "PhotoInfo.h"
 #include "StarStack.h"
 #include "dialogs/SkyDialogs.h"
@@ -30,6 +41,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QLabel>
+#include <QDoubleSpinBox>
 #include <QLineEdit>
 #include <QSettings>
 #include <QToolButton>
@@ -99,6 +111,8 @@ public:
     static void browser();
     static void updates();
     static void home();
+    static void panels();
+    static void pdf();
 };
 
 void StudioChecks::liveFilters()
@@ -656,6 +670,90 @@ void StudioChecks::home()
     QSettings().setValue("recentFiles", before);
 }
 
+void StudioChecks::panels()
+{
+    QImage half(200, 100, QImage::Format_ARGB32_Premultiplied);
+    half.fill(qRgb(0, 0, 0));
+    QPainter p(&half);
+    p.fillRect(100, 0, 100, 100, QColor(200, 100, 50));
+    p.end();
+    const Scopes::Histogram h = Scopes::histogram(half);
+    CHECK(h.count == 20000 && h.r[0] == 10000 && h.r[200] == 10000 && h.b[50] == 10000);
+    CHECK(std::abs(h.numbers(h.r).mean - 100) < 0.01 && std::abs(h.numbers(h.r).black - 0.5) < 1e-6);
+    QImage m(200, 100, QImage::Format_Grayscale8);
+    m.fill(0);
+    for (int y = 0; y < 100; ++y)
+        for (int x = 150; x < 200; ++x)
+            m.scanLine(y)[x] = 255;
+    CHECK(Scopes::histogram(half, m).r[0] == 0 && Scopes::histogram(half, m).count == 5000);
+    CHECK(qRed(Scopes::draw(Scopes::Parade, half, {}, {300, 128}).pixel(90, 127 - 200 * 127 / 255)) > 60);
+    // Opposites: cyan on the screen's wheel, green on the painter's.
+    CHECK(ColorHarmony::colors(Qt::red, ColorHarmony::Complementary, false)[1].hsvHue() == 180);
+    const int g = ColorHarmony::colors(Qt::red, ColorHarmony::Complementary, true)[1].hsvHue();
+    CHECK(g > 110 && g < 140);
+    for (int a = 0; a < 360; a += 7)
+        CHECK(std::fabs(ColorHarmony::fromPainter(ColorHarmony::toPainter(a)) - a) < 1e-6);
+    CHECK(ColorHarmony::colors(Qt::red, ColorHarmony::Square, true).size() == 4 && ColorHarmony::colors(Qt::white, ColorHarmony::Shades, true).size() == 5);
+    MainWindow w;
+    w.addDocument(new Document(half), true);
+    w.m_histogram->setDocument(w.currentView()->document());
+    w.m_histogram->refresh();
+    CHECK(w.m_histogram->histogram().r[200] == 10000);
+    w.m_toolBox->swatches()->setForeground(QColor(200, 100, 50));
+    w.m_colorWheel->setRule(ColorHarmony::Triad);
+    CHECK(w.m_colorWheel->colors().size() == 3 && w.m_colorWheel->colors()[0].rgb() == qRgb(200, 100, 50));
+}
+
+void StudioChecks::pdf()
+{
+    if (!Pdf::available()) {
+        QTextStream(stdout) << "pdf: no PDFium here (PEP_PDFIUM=<library>), left out\n";
+        return;
+    }
+    QTemporaryDir dir;
+    const QString file = dir.filePath("two.pdf");
+    {
+        QPdfWriter pw(file);
+        pw.setPageSize(QPageSize(QSizeF(360, 216), QPageSize::Point));
+        pw.setPageMargins(QMarginsF(0, 0, 0, 0));
+        pw.setResolution(72);
+        QPainter p(&pw);
+        p.fillRect(100, 50, 100, 60, QColor(200, 30, 40));
+        pw.newPage();
+        p.fillRect(0, 0, 360, 216, QColor(20, 60, 200));
+    }
+    QFile f(file);
+    CHECK(f.open(QIODevice::ReadOnly));
+    Pdf::Result r;
+    const auto p = Pdf::open(f.readAll(), {}, &r);
+    CHECK(p && r == Pdf::Ok && p->pages() == 2 && std::abs(p->size(0).width() - 360) < 0.5);
+    const QImage a = p->render(0, 144), t = p->render(0, 72, Qt::transparent);
+    CHECK(a.size() == QSize(720, 432) && qRed(a.pixel(300, 160)) == 200 && a.pixel(10, 10) == qRgb(255, 255, 255));
+    CHECK(qAlpha(t.pixel(5, 5)) == 0 && qAlpha(t.pixel(150, 80)) == 255);
+    CHECK(qBlue(p->render(1, 72).pixel(100, 100)) == 200);
+    Pdf::open("%PDF-1.4 nonsense", {}, &r);
+    CHECK(r == Pdf::Broken);
+    QString why;
+    CHECK(ExtraFormats::read(file, &why).width() == 1500 && !ExtraFormats::thumbnail(file, {200, 200}).isNull());
+    Document d(scene(400, 300));
+    CHECK(SmartObjects::placeFile(&d, file, &why, false) && d.root()->children.size() == 2);
+    // Through the window: both pages as layers, and never saved over the PDF.
+    MainWindow w;
+    QTimer::singleShot(50, [] {
+        auto* dlg = qobject_cast<PdfDialog*>(QApplication::activeModalWidget());
+        CHECK(dlg);
+        if (!dlg)
+            return;
+        dlg->findChild<QListWidget*>()->selectAll();
+        dlg->findChild<QDoubleSpinBox*>()->setValue(72);
+        dlg->findChild<QComboBox*>()->setCurrentIndex(1);
+        dlg->accept();
+    });
+    CHECK(w.openFile(file));
+    Document* o = w.currentView() ? w.currentView()->document() : nullptr;
+    CHECK(o && o->root()->children.size() == 2 && o->isUntitled() && o->size() == QSize(360, 216) && o->root()->children[1]->name == "Page 1");
+}
+
 int runStudioChecks()
 {
     s_failed = 0;
@@ -676,5 +774,7 @@ int runStudioChecks()
     part("browser", StudioChecks::browser);
     part("updates", StudioChecks::updates);
     part("home", StudioChecks::home);
+    part("panels", StudioChecks::panels);
+    part("pdf", StudioChecks::pdf);
     return s_failed;
 }

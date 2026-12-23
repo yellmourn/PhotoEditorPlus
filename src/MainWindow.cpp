@@ -12,6 +12,7 @@
 #include "PanelArea.h"
 #include "CrashLog.h"
 #include "ExtraFormats.h"
+#include "panels/ScopePanels.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
@@ -41,6 +42,7 @@
 #include "Theme.h"
 #include "Versions.h"
 
+#include "Pdf.h"
 #include "HomePage.h"
 #include "tools/TransformTool.h"
 #include "tools/PuppetTool.h"
@@ -331,6 +333,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(sw, &ColorSwatches::foregroundChanged, m_colorPanel, &ColorPanel::setColor);
     connect(sw, &ColorSwatches::foregroundChanged, this, [this](const QColor& c) { m_settings.foreground = c; });
     connect(sw, &ColorSwatches::backgroundChanged, this, [this](const QColor& c) { m_settings.background = c; });
+    connect(sw, &ColorSwatches::foregroundChanged, m_colorWheel, &ColorWheelPanel::setColor);
+    connect(m_colorWheel, &ColorWheelPanel::colorEdited, sw, &ColorSwatches::setForeground);
+    connect(m_colorWheel, &ColorWheelPanel::backgroundPicked, sw, &ColorSwatches::setBackground);
     connect(m_colorPanel, &ColorPanel::colorEdited, sw, &ColorSwatches::setForeground);
     connect(sw, &ColorSwatches::foregroundChanged, m_swatches, &SwatchesPanel::setForeground);
     connect(m_swatches, &SwatchesPanel::foregroundPicked, sw, &ColorSwatches::setForeground);
@@ -1407,6 +1412,8 @@ bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
     }
 
     freshenCloudCopy(abs);
+    if (const QString s = QFileInfo(path).suffix().toLower(); (s == "pdf" || s == "ai") && Pdf::available() && m_quietOpen == 0 && m_unattended == 0 && !ActionManager::get().playing())
+        return openPdf(abs);
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
     Document* doc = Document::load(path, &error, this);
@@ -2158,6 +2165,7 @@ void MainWindow::currentTabChanged()
     CanvasView* view = currentView();
     m_navigator->setView(view);
     m_layers->setDocument(view ? view->document() : nullptr);
+    m_histogram->setDocument(view ? view->document() : nullptr);
     setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {
         m_history->setDocument(view->document());

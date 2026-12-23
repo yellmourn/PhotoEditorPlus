@@ -94,7 +94,7 @@ void MainWindow::registerPanels()
         {"Gradients", "gradients"}, {"Patterns", "patterns"}, {"Shapes", "shapes"}, {"Styles", "styles"},
         {"Glyphs", "glyphs"}, {"Character Styles", "char-styles"}, {"Paragraph Styles", "para-styles"},
         {"Tool Presets", "tool-presets"}, {"Clone Source", "clone-source"}, {"Notes", "notes"},
-        {"Measurement Log", "measure"}};
+        {"Measurement Log", "measure"}, {"Histogram", "histogram"}, {"Color Wheel", "wheel"}};
     auto add = [this](QDockWidget* d, const QString& icon) {
         QWidget* w = d->widget();
         if (!w)
@@ -181,14 +181,14 @@ QJsonObject workspaceLayout(int which)
     case 1: // Painting
         icons = {groupJ({"Brush Settings", "Brushes", "Clone Source"}, 0), groupJ({"History", "Info"}, 0),
                  groupJ({"Character", "Paragraph", "Glyphs"}, 0), groupJ({"Tool Presets", "Actions"}, 0)};
-        main = {groupJ({"Color", "Swatches", "Gradients", "Patterns"}, 260),
+        main = {groupJ({"Color", "Color Wheel", "Swatches", "Gradients", "Patterns"}, 260),
                 groupJ({"Properties", "Adjustments"}, 260),
                 groupJ({"Layers", "Channels", "Paths"}, 360)};
         break;
     case 2: // Photography
         icons = {groupJ({"Brushes", "Brush Settings"}, 0), groupJ({"Character", "Paragraph", "Glyphs"}, 0),
                  groupJ({"Actions", "Layer Comps"}, 0)};
-        main = {groupJ({"Navigator", "Info", "History"}, 220),
+        main = {groupJ({"Histogram", "Navigator", "Info", "History"}, 220),
                 groupJ({"Adjustments", "Properties"}, 300),
                 groupJ({"Layers", "Channels", "Paths"}, 360)};
         break;

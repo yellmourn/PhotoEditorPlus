@@ -189,7 +189,6 @@ bool isPhoto(const QString& path)
             s.insert(e);
         for (const char* e : {"psd", "psb", "xcf"})
             s.insert(e);
-        s.remove("pdf");
         return s;
     }();
     return known.contains(QFileInfo(path).suffix().toLower());

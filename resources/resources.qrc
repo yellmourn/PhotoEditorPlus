@@ -157,6 +157,8 @@
         <file>icons/panel-color.svg</file>
         <file>icons/panel-glyphs.svg</file>
         <file>icons/panel-gradients.svg</file>
+        <file>icons/panel-histogram.svg</file>
+        <file>icons/panel-wheel.svg</file>
         <file>icons/panel-layers.svg</file>
         <file>icons/panel-measure.svg</file>
         <file>icons/panel-navigator.svg</file>
