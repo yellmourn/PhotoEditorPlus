@@ -1,6 +1,9 @@
 #include "VectorPath.h"
 
+#include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QSettings>
 #include <QPainter>
 #include <QPainterPathStroker>
 #include <QtEndian>
@@ -93,11 +96,21 @@ QPainterPath VectorPath::toPainterPath() const
 {
     // Plain "add" sub-paths that don't overlap are simply put together (fast, keeps curves);
     // other operations use boolean path maths.
-    bool simple = true;
-    for (size_t i = 1; i < subs.size(); ++i)
+    bool simple = true, exclude = subs.size() > 1;
+    for (size_t i = 1; i < subs.size(); ++i) {
         if (subs[i].op != 0)
             simple = false;
+        if (subs[i].op != 3)
+            exclude = false;
+    }
     QPainterPath result;
+    if (exclude) {
+        // "Exclude overlapping" all the way through is the even-odd rule (letters turned into shapes).
+        result.setFillRule(Qt::OddEvenFill);
+        for (const SubPath& s : subs)
+            addSub(result, s);
+        return result;
+    }
     result.setFillRule(Qt::WindingFill);
     if (simple) {
         for (const SubPath& s : subs) {
@@ -243,6 +256,51 @@ VectorPath VectorPath::fromPainterPath(const QPainterPath& p)
     return v;
 }
 
+namespace {
+bool edgesCross(const QPolygonF& a, const QPolygonF& b)
+{
+    if (!a.boundingRect().intersects(b.boundingRect()))
+        return false;
+    const QRectF rb = b.boundingRect();
+    for (int i = 0; i + 1 < a.size(); ++i) {
+        const QLineF e(a[i], a[i + 1]);
+        if (std::max(e.y1(), e.y2()) < rb.top() || std::min(e.y1(), e.y2()) > rb.bottom() ||
+            std::max(e.x1(), e.x2()) < rb.left() || std::min(e.x1(), e.x2()) > rb.right())
+            continue;
+        for (int j = 0; j + 1 < b.size(); ++j)
+            if (e.intersects(QLineF(b[j], b[j + 1]), nullptr) == QLineF::BoundedIntersection)
+                return true;
+    }
+    return false;
+}
+} // namespace
+
+VectorPath VectorPath::fromGlyphs(const QPainterPath& path)
+{
+    // Joining overlaps turns curves into many small lines, so it's done only when letters really overlap.
+    const QList<QPolygonF> polys = path.toSubpathPolygons();
+    bool overlap = false;
+    for (int i = 0; i < polys.size() && !overlap; ++i)
+        for (int j = i + 1; j < polys.size() && !overlap; ++j)
+            overlap = edgesCross(polys[i], polys[j]);
+    QPainterPath src = path;
+    if (overlap) {
+        src.setFillRule(Qt::WindingFill);
+        src = src.simplified();
+    }
+    VectorPath v = fromPainterPath(src);
+    std::vector<SubPath> keep;
+    for (SubPath& s : v.subs) {
+        if (s.pts.size() < 2)
+            continue;
+        s.closed = true;
+        s.op = keep.empty() ? 0 : 3;
+        keep.push_back(s);
+    }
+    v.subs = keep;
+    return v;
+}
+
 VectorPath VectorPath::fromOutline(const QPainterPath& outline, double tolerance)
 {
     VectorPath v;
@@ -354,6 +412,11 @@ QJsonObject ShapeData::toJson() const
     o["fill"] = QJsonObject{{"type", int(fill.type)}, {"color", fill.color.name(QColor::HexArgb)}, {"stops", stops},
                             {"style", fill.gradientStyle}, {"angle", fill.angle}, {"scale", fill.scale},
                             {"reverse", fill.reverse}, {"pattern", fill.patternName}, {"patternId", fill.patternId}};
+    if (fill.gradient) {
+        QJsonObject f = o["fill"].toObject();
+        f["gradient"] = fill.gradient->toJson();
+        o["fill"] = f;
+    }
     o["stroke"] = stroke.toJson();
     o["kind"] = kind;
     o["box"] = QJsonArray{box.x(), box.y(), box.width(), box.height()};
@@ -380,6 +443,8 @@ ShapeData ShapeData::fromJson(const QJsonObject& o)
         for (const QJsonValue& v : stops)
             d.fill.stops.append({v.toArray().at(0).toDouble(), QColor::fromString(v.toArray().at(1).toString())});
     }
+    if (f.contains("gradient"))
+        d.fill.setGradient(GradientDef::fromJson(f.value("gradient").toObject()));
     d.fill.gradientStyle = f.value("style").toInt();
     d.fill.angle = f.value("angle").toDouble(90);
     d.fill.scale = f.value("scale").toDouble(100);
@@ -504,14 +569,159 @@ VectorPath line(const QPointF& a, const QPointF& b, double weight)
     return v;
 }
 
+namespace {
+constexpr int kBuiltInShapes = 10;
+
+struct UserShape {
+    QString name;
+    double aspect = 1;
+    VectorPath path; // in a 100 x 100 box
+};
+
+std::vector<UserShape>& userShapes()
+{
+    static std::vector<UserShape> list = [] {
+        std::vector<UserShape> l;
+        for (const QJsonValue& v : QJsonDocument::fromJson(QSettings().value("shapes/user").toByteArray()).array()) {
+            const QJsonObject o = v.toObject();
+            l.push_back({o.value("name").toString(), o.value("aspect").toDouble(1), VectorPath::fromJson(o.value("path").toObject())});
+        }
+        return l;
+    }();
+    return list;
+}
+
+void saveUserShapes()
+{
+    QJsonArray a;
+    for (const UserShape& s : userShapes())
+        a.append(QJsonObject{{"name", s.name}, {"aspect", s.aspect}, {"path", s.path.toJson()}});
+    QSettings().setValue("shapes/user", QJsonDocument(a).toJson(QJsonDocument::Compact));
+}
+
+bool appendUserShape(const QString& name, VectorPath path)
+{
+    const QRectF b = path.toPainterPath().boundingRect();
+    if (b.width() < 1e-6 && b.height() < 1e-6)
+        return false;
+    const double w = std::max(1e-6, b.width()), h = std::max(1e-6, b.height());
+    path.transform(QTransform::fromTranslate(-b.left(), -b.top()) * QTransform::fromScale(100 / w, 100 / h));
+    userShapes().push_back({name.isEmpty() ? QString("Shape %1").arg(userShapes().size() + 1) : name, w / h, path});
+    return true;
+}
+} // namespace
+
 QStringList customNames()
 {
-    return {"Heart", "Star", "Arrow", "Check Mark", "Speech Bubble", "Cross", "Lightning", "Drop", "Moon", "Puzzle Piece"};
+    QStringList l = {"Heart", "Star", "Arrow", "Check Mark", "Speech Bubble", "Cross", "Lightning", "Drop", "Moon", "Puzzle Piece"};
+    for (const UserShape& s : userShapes())
+        l << s.name;
+    return l;
+}
+
+bool isUserCustom(int index) { return index >= kBuiltInShapes && index - kBuiltInShapes < int(userShapes().size()); }
+
+double customAspect(int index)
+{
+    return isUserCustom(index) ? std::max(0.001, userShapes()[size_t(index - kBuiltInShapes)].aspect) : 1.0;
+}
+
+int addCustom(const QString& name, const VectorPath& path)
+{
+    if (!appendUserShape(name, path))
+        return -1;
+    saveUserShapes();
+    return kBuiltInShapes + int(userShapes().size()) - 1;
+}
+
+void removeCustom(int index)
+{
+    if (!isUserCustom(index))
+        return;
+    userShapes().erase(userShapes().begin() + (index - kBuiltInShapes));
+    saveUserShapes();
+}
+
+void renameCustom(int index, const QString& name)
+{
+    if (!isUserCustom(index) || name.isEmpty())
+        return;
+    userShapes()[size_t(index - kBuiltInShapes)].name = name;
+    saveUserShapes();
+}
+
+int importCsh(const QString& file, QString* why)
+{
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly)) {
+        *why = "The file could not be opened.";
+        return 0;
+    }
+    const QByteArray d = f.readAll();
+    qint64 pos = 0;
+    auto u32 = [&]() -> quint32 {
+        if (pos < 0 || pos + 4 > d.size()) {
+            pos = d.size() + 1;
+            return 0;
+        }
+        const quint32 v = qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(d.constData() + pos));
+        pos += 4;
+        return v;
+    };
+    if (d.left(4) != "cush") {
+        *why = "This is not a Photoshop custom shapes file.";
+        return 0;
+    }
+    pos = 4;
+    if (u32() != 2) {
+        *why = "This version of custom shapes file isn't supported.";
+        return 0;
+    }
+    const quint32 count = u32();
+    int added = 0;
+    for (quint32 i = 0; i < count && pos < d.size(); ++i) {
+        const quint32 len = u32();
+        if (len > 4096 || pos + qint64(len) * 2 > d.size())
+            break;
+        QString name;
+        for (quint32 k = 0; k < len; ++k) {
+            const ushort c = qFromBigEndian<quint16>(reinterpret_cast<const uchar*>(d.constData() + pos + k * 2));
+            if (c)
+                name += QChar(c);
+        }
+        pos += qint64(len) * 2;
+        while (pos % 4)
+            ++pos;
+        if (u32() != 1)
+            break;
+        const qint64 size = u32(), end = pos + size;
+        if (size <= 0 || end > d.size())
+            break;
+        pos += 1 + uchar(d[pos]); // the shape's id
+        const qint32 top = qint32(u32()), left = qint32(u32()), bottom = qint32(u32()), right = qint32(u32());
+        const QSize box(std::max(1, right - left), std::max(1, bottom - top));
+        if (pos < end) {
+            VectorPath v = VectorPath::fromPsdRecords(d.mid(pos, end - pos), 0, box);
+            if (!v.isEmpty() && appendUserShape(name.section('=', -1), v))
+                ++added;
+        }
+        pos = end;
+    }
+    if (added)
+        saveUserShapes();
+    else
+        *why = "No shapes were found in the file.";
+    return added;
 }
 
 VectorPath custom(int index, const QRectF& r0)
 {
     const QRectF r = r0.normalized();
+    if (isUserCustom(index)) {
+        VectorPath v = userShapes()[size_t(index - kBuiltInShapes)].path;
+        v.transform(QTransform::fromScale(r.width() / 100, r.height() / 100) * QTransform::fromTranslate(r.left(), r.top()));
+        return v;
+    }
     // Shapes are designed in a 100 x 100 box, then scaled into r.
     QPainterPath p;
     switch (index) {

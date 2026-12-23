@@ -110,20 +110,8 @@ ToolBox::ToolBox(QWidget* parent)
     m_grid->setSpacing(1);
     outer->addWidget(m_gridHolder, 0, Qt::AlignHCenter);
 
-    const auto& groups = toolGroups();
+    buildSlots();
     QSettings s;
-    for (int g = 0; g < int(groups.size()); ++g) {
-        auto* b = new ToolSlotButton(g, m_gridHolder);
-        connect(b, &QToolButton::clicked, this, [this, g] { selectEntry(g, m_chosen[g]); });
-        connect(b, &ToolSlotButton::flyoutRequested, this, &ToolBox::showFlyout);
-        m_slots.push_back(b);
-        // Remember the last tool picked in each group between sessions.
-        int idx = s.value(QString("tools/group%1").arg(g), 0).toInt();
-        if (idx < 0 || idx >= int(groups[g].items.size()) || !groups[g].items[idx].implemented)
-            idx = 0;
-        m_chosen.push_back(idx);
-        updateSlot(g);
-    }
 
     rebuildShortcuts();
 
@@ -151,14 +139,16 @@ ToolBox::ToolBox(QWidget* parent)
     QToolButton* screen = small(":/icons/screen-mode.svg", "Change Screen Mode (F)");
     m_screenButton = screen;
     connect(screen, &QToolButton::clicked, this, [this] { emit screenModeRequested(); });
-    QToolButton* more = small(":/icons/more.svg", "All tools");
+    QToolButton* more = small(":/icons/more.svg", "More tools, and Customize Toolbar");
     m_moreButton = more;
     connect(more, &QToolButton::clicked, this, [this, more] {
         QMenu menu(this);
         const auto& groups = toolGroups();
-        for (int g = 0; g < int(groups.size()); ++g) {
-            if (g)
-                menu.addSeparator();
+        menu.addAction("Customize Toolbar…", this, &ToolBox::customizeRequested);
+        const int n = int(groups.size());
+        for (int k = 0; k < n; ++k) {
+            const int g = groups.back().extra ? (k + n - 1) % n : k; // put-away tools first
+            menu.addSeparator();
             for (int i = 0; i < int(groups[g].items.size()); ++i) {
                 const ToolVariant& v = groups[g].items[i];
                 if (!v.implemented)
@@ -178,13 +168,47 @@ ToolBox::ToolBox(QWidget* parent)
     setTwoColumns(s.value("tools/twoColumns", false).toBool());
 
     // Start on the Hand tool.
+    const auto& groups = toolGroups();
     for (int g = 0; g < int(groups.size()); ++g)
         if (groups[g].items[0].id == ToolId::Hand) {
             m_currentGroup = g;
             m_chosen[g] = 0;
             updateSlot(g);
             m_slots[g]->setChecked(true);
+            m_slots[g]->show();
         }
+}
+
+void ToolBox::buildSlots()
+{
+    const auto& groups = toolGroups();
+    QSettings s;
+    for (int g = 0; g < int(groups.size()); ++g) {
+        auto* b = new ToolSlotButton(g, m_gridHolder);
+        connect(b, &QToolButton::clicked, this, [this, g] { selectEntry(g, m_chosen[g]); });
+        connect(b, &ToolSlotButton::flyoutRequested, this, &ToolBox::showFlyout);
+        m_slots.push_back(b);
+        // Remember the last tool picked in each group between sessions.
+        int idx = s.value(QString("tools/group%1").arg(g), 0).toInt();
+        if (idx < 0 || idx >= int(groups[g].items.size()) || !groups[g].items[idx].implemented)
+            idx = 0;
+        m_chosen.push_back(idx);
+        updateSlot(g);
+        b->setVisible(!groups[g].extra);
+    }
+}
+
+void ToolBox::reloadGroups()
+{
+    const ToolId id = m_current;
+    qDeleteAll(m_slots);
+    m_slots.clear();
+    m_chosen.clear();
+    m_currentGroup = 0;
+    buildSlots();
+    rebuildShortcuts();
+    setTwoColumns(m_twoColumns);
+    selectTool(id);
 }
 
 const ToolVariant& ToolBox::currentEntry() const
@@ -213,8 +237,13 @@ void ToolBox::selectEntry(int g, int index)
     m_currentGroup = g;
     QSettings().setValue(QString("tools/group%1").arg(g), index);
     updateSlot(g);
-    for (ToolSlotButton* b : m_slots)
+    for (ToolSlotButton* b : m_slots) {
         b->setChecked(b->group() == g);
+        if (toolGroups()[b->group()].extra && b->isHidden() == (b->group() == g)) { // shows only while it's in use
+            b->setVisible(b->group() == g);
+            m_gridHolder->adjustSize();
+        }
+    }
     emit variantChosen(v.id, v.variant);
     const bool changed = m_current != v.id;
     m_current = v.id;

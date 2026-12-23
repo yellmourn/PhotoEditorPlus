@@ -48,6 +48,8 @@ QJsonObject fillToJson(const FillData& f)
         stops.append(s.second.name(QColor::HexArgb));
     }
     o["stops"] = stops;
+    if (f.gradient)
+        o["gradient"] = f.gradient->toJson();
     o["style"] = f.gradientStyle;
     o["angle"] = f.angle;
     o["scale"] = f.scale;
@@ -71,6 +73,9 @@ FillData fillFromJson(const QJsonObject& o, const FillData& def)
         for (int i = 0; i + 1 < st.size(); i += 2)
             f.stops.append({st[i].toDouble(), colorFrom(st[i + 1], Qt::black)});
     }
+    f.gradient.reset();
+    if (o.contains("gradient"))
+        f.setGradient(GradientDef::fromJson(o.value("gradient").toObject()));
     f.gradientStyle = o.value("style").toInt(def.gradientStyle);
     f.angle = o.value("angle").toDouble(def.angle);
     f.scale = o.value("scale").toDouble(def.scale);
@@ -1097,32 +1102,43 @@ void readGradient(const QVariantMap& m, FillData& f)
 {
     f.type = FillData::Gradient;
     const QVariantMap grad = m.value("Grad").toMap();
-    const QVariantList clrs = grad.value("Clrs").toList();
+    const QVariantList clrs = grad.value("Clrs").toList(), trns = grad.value("Trns").toList();
+    auto place = [](const QVariantMap& s) { return std::clamp(s.value("Lctn").toDouble() / 4096.0, 0.0, 1.0); };
+    auto middle = [](const QVariantMap& s) { return std::clamp(s.value("Mdpn", 50).toDouble() / 100.0, 0.01, 0.99); };
+    GradientDef d;
     if (!clrs.isEmpty()) {
-        f.stops.clear();
+        d.colors.clear();
+        d.smoothness = std::clamp(grad.value("Intr", 4096).toDouble() / 4096.0, 0.0, 1.0);
         for (const QVariant& c : clrs) {
             const QVariantMap cm = c.toMap();
-            f.stops.append({std::clamp(cm.value("Lctn").toDouble() / 4096.0, 0.0, 1.0), psdColor(cm.value("Clr "), Qt::black)});
+            const QString kind = cm.value("Type").toString();
+            const QColor def = kind == "BckC" ? Qt::white : Qt::black;
+            d.colors.push_back({place(cm), psdColor(cm.value("Clr "), def), middle(cm), GradientDef::Fixed});
         }
-        // Opacity stops
-        const QVariantList trns = grad.value("Trns").toList();
         if (!trns.isEmpty()) {
-            for (auto& st : f.stops) {
-                double a = 100;
-                const QVariantMap first = trns.first().toMap();
-                a = first.value("Opct", 100).toDouble();
-                for (int i = 0; i + 1 < trns.size(); ++i) {
-                    const QVariantMap t0 = trns[i].toMap(), t1 = trns[i + 1].toMap();
-                    const double l0 = t0.value("Lctn").toDouble() / 4096.0, l1 = t1.value("Lctn").toDouble() / 4096.0;
-                    if (st.first >= l0 && st.first <= l1) {
-                        const double k = (st.first - l0) / std::max(1e-6, l1 - l0);
-                        a = t0.value("Opct", 100).toDouble() * (1 - k) + t1.value("Opct", 100).toDouble() * k;
-                    }
-                }
-                st.second.setAlphaF(std::clamp(a / 100.0, 0.0, 1.0));
+            d.alphas.clear();
+            for (const QVariant& s : trns) {
+                const QVariantMap sm = s.toMap();
+                d.alphas.push_back({place(sm), std::clamp(sm.value("Opct", 100).toDouble() / 100.0, 0.0, 1.0), middle(sm)});
             }
         }
-        std::sort(f.stops.begin(), f.stops.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        d.sort();
+        f.setGradient(d);
+    } else if (grad.contains("Mnm ")) {
+        // A noise gradient. Its random numbers are the other program's own, so ours look alike, not the same.
+        d.noise = true;
+        d.roughness = std::clamp(grad.value("Smth").toDouble() / 4096.0, 0.0, 1.0);
+        const QString space = grad.value("ClrS").toString();
+        d.model = space.startsWith("HSB") ? 1 : space.startsWith("Lb") ? 2 : 0;
+        d.seed = quint32(grad.value("RndS").toLongLong());
+        d.restrictColors = grad.value("VctC").toBool();
+        d.transparency = grad.value("ShTr").toBool();
+        const QVariantList lo = grad.value("Mnm ").toList(), hi = grad.value("Mxm ").toList();
+        for (int i = 0; i < 3; ++i) {
+            d.low[i] = std::clamp(lo.value(i, 0).toDouble() / 100.0, 0.0, 1.0);
+            d.high[i] = std::clamp(hi.value(i, 100).toDouble() / 100.0, 0.0, 1.0);
+        }
+        f.setGradient(d);
     }
     f.angle = m.value("Angl", 90).toDouble();
     const QString type = m.value("Type").toString();

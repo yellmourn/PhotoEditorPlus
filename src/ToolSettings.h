@@ -200,6 +200,10 @@ struct ToolSettings {
     int samplerSize = 0;            // Color Sampler: 0 point, 1 3x3, 2 5x5 average
     bool rulerUseScale = false;
     QString noteAuthor;
+    int sliceStyle = 0;             // Slice tool: 0 normal, 1 fixed aspect ratio, 2 fixed size
+    int sliceW = 1, sliceH = 1;
+    int artboardW = 1080, artboardH = 1920; // Artboard tool: size of the active / next artboard
+    int artboardColor = 0;          // 0 white, 1 black, 2 transparent
     QColor noteColor{0xff, 0xd6, 0x3c};
     int sampleRadius = 0;
     // Brush / Pencil blend mode (BlendMode value; Behind and Clear are painting-only, see PaintModes).

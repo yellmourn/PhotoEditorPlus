@@ -196,6 +196,7 @@ public:
     void undo();
     void redo();
     void jumpToHistory(int index);
+    void joinHistorySince(int index, const QString& name); // everything after step `index` becomes one step
     int historyIndex() const { return m_historyIndex; }
     const std::vector<HistoryEntry>& history() const { return m_history; }
     static int historyLimit();

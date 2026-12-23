@@ -6,6 +6,7 @@
 #include "Layer.h"
 
 #include <QPainter>
+#include <QJsonDocument>
 #include <QKeyEvent>
 
 #include <cmath>
@@ -122,7 +123,10 @@ QString GradientTool::signature() const
 {
     return QString("%1|%2|%3|%4|%5|%6|%7|%8").arg(m_settings->gradientStyle).arg(m_settings->gradientReverse)
         .arg(m_settings->gradientIndex).arg(m_settings->gradientOpacity).arg(m_settings->gradientMode)
-        .arg(m_settings->gradientDither).arg(m_settings->foreground.rgba()).arg(m_settings->background.rgba());
+        .arg(m_settings->gradientDither).arg(m_settings->foreground.rgba()).arg(m_settings->background.rgba())
+        + (m_settings->gradientIndex == GradientLibrary::Custom
+               ? QString::fromUtf8(QJsonDocument(GradientLibrary::definition(GradientLibrary::Custom).toJson()).toJson(QJsonDocument::Compact))
+               : QString());
 }
 
 bool GradientTool::isLive() const
@@ -384,6 +388,16 @@ void GradientTool::paintOverlay(QPainter& p)
     if (m_live || m_handle) {
         // Colour stops along the line, then the end handles and the move handle in the middle.
         QGradientStops stops = GradientLibrary::resolve(m_settings->gradientIndex, m_settings->foreground, m_settings->background);
+        // Midpoints, smoothness and noise make many in-between stops: show only the ones the person set.
+        const GradientDef def = GradientLibrary::definition(m_settings->gradientIndex);
+        if (def.noise)
+            stops.clear();
+        else if (stops.size() > def.colors.size() + def.alphas.size()) {
+            stops.clear();
+            for (const GradientDef::ColorStop& c : def.colors)
+                stops.append({c.pos, c.source == GradientDef::Foreground ? m_settings->foreground
+                                     : c.source == GradientDef::Background ? m_settings->background : c.color});
+        }
         for (const auto& st : stops) {
             const double t = m_settings->gradientReverse ? 1.0 - st.first : st.first;
             const QPointF c = a + (b - a) * t;

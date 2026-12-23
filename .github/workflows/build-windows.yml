@@ -56,7 +56,7 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: cmake --build build
+        run: cmake --build build -- -k 0  # (go on after an error, to see them all in one run)
 
       - name: Graphics card checks (software rendering)
         shell: pwsh

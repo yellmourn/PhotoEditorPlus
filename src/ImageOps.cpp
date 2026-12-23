@@ -7,6 +7,7 @@
 #include "ToolSettings.h"
 #include "Compositor.h"
 #include "Channels.h"
+#include "Slices.h"
 #include "SmartObject.h"
 #include "HighBit.h"
 #include "VectorPath.h"
@@ -503,6 +504,12 @@ struct SmartRemap {
                 p = map(p);
             items.push_back({l, q});
         });
+        if (doc->root()->slices) {
+            SliceList sl = *doc->root()->slices;
+            for (Slice& s : sl.items)
+                s.rect = t.mapRect(QRectF(s.rect)).toRect();
+            doc->root()->slices = std::make_shared<const SliceList>(sl);
+        }
         if (doc->root()->paths) {
             PathList pl = *doc->root()->paths;
             for (NamedPath& np : pl.paths)

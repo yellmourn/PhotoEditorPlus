@@ -74,9 +74,9 @@ TextData TextTool::currentData(const Layer* l)
     return d;
 }
 
-void TextTool::renderInto(Document* doc, Layer* l, TextData& data)
+namespace {
+TextData expanded(const Document* doc, const TextData& data)
 {
-    const QRect before = l->bounds();
     TextEngine::DynamicContext ctx;
     ctx.fileName = QFileInfo(doc->filePath()).fileName();
     if (ctx.fileName.isEmpty())
@@ -84,7 +84,19 @@ void TextTool::renderInto(Document* doc, Layer* l, TextData& data)
     ctx.width = doc->width();
     ctx.height = doc->height();
     ctx.dpi = doc->dpi();
-    TextRaster r = TextEngine::rasterize(TextEngine::expandDynamic(data, ctx), doc->dpi());
+    return TextEngine::expandDynamic(data, ctx);
+}
+} // namespace
+
+TextData TextTool::drawnData(const Document* doc, const Layer* l)
+{
+    return expanded(doc, currentData(l));
+}
+
+void TextTool::renderInto(Document* doc, Layer* l, TextData& data)
+{
+    const QRect before = l->bounds();
+    TextRaster r = TextEngine::rasterize(expanded(doc, data), doc->dpi());
     if (r.image.isNull()) {
         r.image = QImage(1, 1, QImage::Format_ARGB32_Premultiplied);
         r.image.fill(Qt::transparent);
@@ -220,6 +232,90 @@ bool TextTool::beginOnPath(const QPointF& docPos)
         return true;
     }
     return false;
+}
+
+int TextTool::pathHit(const QPointF& docPos) const
+{
+    Document* d = doc();
+    const PathEdit::Target t = d ? PathEdit::current(d) : PathEdit::Target();
+    if (t.path.isEmpty())
+        return 0;
+    const double tol = 6 / std::max(0.01, m_view->zoom());
+    bool closed = false;
+    for (int i = 0; i < int(t.path.subs.size()); ++i) {
+        const QPainterPath sub = t.path.outline(i);
+        closed |= t.path.subs[size_t(i)].closed;
+        // Points along the outline, close enough together not to miss it.
+        if (!sub.controlPointRect().adjusted(-tol, -tol, tol, tol).contains(docPos))
+            continue;
+        QPainterPathStroker st;
+        st.setWidth(tol * 2);
+        if (st.createStroke(sub).contains(docPos))
+            return 1;
+    }
+    return closed && t.path.toPainterPath().contains(docPos) ? 2 : 0;
+}
+
+bool TextTool::beginInShape(const QPointF& docPos)
+{
+    Document* d = doc();
+    if (!d || pathHit(docPos) != 2)
+        return false;
+    VectorPath closed = PathEdit::current(d).path;
+    closed.subs.erase(std::remove_if(closed.subs.begin(), closed.subs.end(), [](const SubPath& s) { return !s.closed; }),
+                      closed.subs.end());
+    if (closed.subs.empty())
+        return false;
+    closed.subs.front().op = 0;
+    const QPainterPath shape = closed.toPainterPath();
+    beginNew(QPointF(0, 0), QSizeF());
+    m_data.transform = QTransform();
+    m_data.setShape(shape);
+    relayout();
+    render();
+    status("Type inside the shape: the lines follow its outline. Drag the box handles to stretch it. "
+           "(Shift+click places ordinary text over a shape.)");
+    return true;
+}
+
+QCursor TextTool::cursor() const
+{
+    if (m_editing || m_hoverKind == 0 || isMask())
+        return Qt::IBeamCursor;
+    QCursor& c = m_hoverKind == 2 ? m_shapeCursor : m_pathCursor;
+    if (c.shape() != Qt::BitmapCursor) {
+        // An I-beam inside a dotted ring (text in a shape) or on a curve (text along a path).
+        QPixmap pm(32, 32);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        for (int pass = 0; pass < 2; ++pass) {
+            const QColor col = pass ? QColor(Qt::black) : QColor(Qt::white);
+            p.setPen(QPen(col, pass ? 1.2 : 3.2));
+            p.drawLine(QPointF(16, 9), QPointF(16, 23));
+            p.drawLine(QPointF(13, 9), QPointF(19, 9));
+            p.drawLine(QPointF(13, 23), QPointF(19, 23));
+            if (m_hoverKind == 2) {
+                p.setPen(QPen(col, pass ? 1.2 : 3.2, pass ? Qt::DotLine : Qt::SolidLine));
+                p.drawEllipse(QPointF(16, 16), 12, 12);
+            } else {
+                QPainterPath w(QPointF(5, 21));
+                w.cubicTo(QPointF(11, 13), QPointF(20, 26), QPointF(27, 17));
+                p.drawPath(w);
+            }
+        }
+        p.end();
+        c = QCursor(pm, 16, 16);
+    }
+    return c;
+}
+
+void TextTool::selectRange(int from, int to)
+{
+    if (!m_editing)
+        return;
+    m_anchor = std::clamp(from, 0, int(m_data.text.size()));
+    moveCursor(to, true);
 }
 
 // ---------------------------------------------------------------- editing sessions
@@ -580,7 +676,8 @@ void TextTool::press(const ToolEvent& e)
             return;
         }
     }
-    if (!isMask() && beginOnPath(e.pos)) {
+    if (!isMask() && !(e.modifiers & Qt::ShiftModifier) && (beginOnPath(e.pos) || beginInShape(e.pos))) {
+        m_hoverKind = 0;
         m_drag = Drag::None;
         return;
     }
@@ -592,6 +689,13 @@ void TextTool::move(const ToolEvent& e)
 {
     switch (m_drag) {
     case Drag::None:
+        if (!m_editing && !isMask()) {
+            const int kind = (e.modifiers & Qt::ShiftModifier) || textLayerAt(e.pos) ? 0 : pathHit(e.pos);
+            if (kind != m_hoverKind) {
+                m_hoverKind = kind;
+                m_view->viewport()->setCursor(cursor());
+            }
+        }
         return;
     case Drag::Create:
         m_dragCur = e.pos;
@@ -635,7 +739,7 @@ void TextTool::move(const ToolEvent& e)
             r.setTop(std::min(r.bottom() - 4, r.top() + d.y()));
         if (h == 4 || h == 5 || h == 6)
             r.setBottom(std::max(r.top() + 4, r.bottom() + d.y()));
-        m_data.box = r.size();
+        m_data.resizeBox(r.size());
         m_data.transform = QTransform::fromTranslate(r.left(), r.top()) * m_xfBefore;
         edited();
         return;
@@ -900,6 +1004,15 @@ void TextTool::paintOverlay(QPainter& p)
         p.drawPath(vp);
         p.setRenderHint(QPainter::Antialiasing, false);
     } else if (m_data.boxText) {
+        if (m_data.inShape) {
+            p.setRenderHint(QPainter::Antialiasing, true);
+            const QPainterPath vp = tv.map(m_data.path);
+            p.setPen(QPen(QColor(0, 0, 0, 140), 3));
+            p.drawPath(vp);
+            p.setPen(QPen(QColor(90, 170, 255), 1));
+            p.drawPath(vp);
+            p.setRenderHint(QPainter::Antialiasing, false);
+        }
         p.setPen(QPen(QColor(40, 40, 40), 1));
         p.drawPolygon(frame);
         p.setPen(QPen(QColor(120, 120, 120), 1, Qt::DashLine));

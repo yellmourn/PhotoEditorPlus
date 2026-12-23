@@ -3,6 +3,7 @@
         <file>icons/move.svg</file>
         <file>icons/pen.svg</file>
         <file>icons/pen-freeform.svg</file>
+        <file>icons/pen-curvature.svg</file>
         <file>icons/anchor-add.svg</file>
         <file>icons/anchor-delete.svg</file>
         <file>icons/anchor-convert.svg</file>
@@ -117,6 +118,8 @@
         <file>icons/rotate-view.svg</file>
         <file>icons/ruler.svg</file>
         <file>icons/slice.svg</file>
+        <file>icons/slice-select.svg</file>
+        <file>icons/artboard.svg</file>
         <file>icons/type-vertical.svg</file>
         <file>icons/type-mask.svg</file>
         <file>icons/type-orientation.svg</file>

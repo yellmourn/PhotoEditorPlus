@@ -10,6 +10,7 @@ class QComboBox;
 class QFontComboBox;
 class QLabel;
 class QListWidget;
+class QMenu;
 class QTableWidget;
 class QTextEdit;
 class QCheckBox;
@@ -35,6 +36,10 @@ public:
     void reload();
     void setCurrent(int index);
     int current() const;
+    std::function<void(QMenu*)> menuExtras; // more items for the panel menu
+
+public slots:
+    void fillPanelMenu(QMenu* menu);
 
 signals:
     void chosen(int index);           // click

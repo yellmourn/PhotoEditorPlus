@@ -8,6 +8,7 @@
 #include "Adjustments.h"
 #include "CanvasView.h"
 #include "Document.h"
+#include "Filters.h"
 #include "Layer.h"
 #include "Shortcuts.h"
 #include "dialogs/AdjustmentDialogs.h"
@@ -19,7 +20,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QDirIterator>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -33,13 +33,27 @@
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
-#include <QRadioButton>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTextStream>
+#include <QUuid>
 #include <QVBoxLayout>
+
+#include <memory>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#endif
 
 void MainWindow::createActionsDock(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock)
 {
@@ -133,6 +147,104 @@ void MainWindow::applyAdjustmentStep(int k, const QJsonObject& params, bool dial
     d->commit(Adjustments::name(kind));
 }
 
+namespace {
+// Windows opened by a step get the normal pointer, not the hourglass.
+struct NormalCursor {
+    NormalCursor() : had(QApplication::overrideCursor() != nullptr)
+    {
+        if (had)
+            QApplication::setOverrideCursor(Qt::ArrowCursor);
+    }
+    ~NormalCursor()
+    {
+        if (had)
+            QApplication::restoreOverrideCursor();
+    }
+    bool had;
+};
+} // namespace
+
+QString MainWindow::playStep(const ActionStep& st, const ActionSet* set, int depth)
+{
+    ActionManager& m = ActionManager::get();
+    if (st.type == "script")
+        return runJsx(st.id);
+    if (st.type == "stop") {
+        const NormalCursor c;
+        QMessageBox box(QMessageBox::Information, "Actions", st.params.value("text").toString(), QMessageBox::NoButton, this);
+        QPushButton* stop = box.addButton("Stop", QMessageBox::RejectRole);
+        if (st.params.value("continue").toBool())
+            box.setDefaultButton(box.addButton("Continue", QMessageBox::AcceptRole));
+        box.exec();
+        return box.clickedButton() == stop || !st.params.value("continue").toBool() ? QString(kStopped) : QString();
+    }
+    if (st.type == "menu") {
+        QAction* a = nullptr;
+        for (const Shortcuts::MenuCommand& c : Shortcuts::menuCommands())
+            if (c.id == st.id || QString(c.id).remove("…") == st.id)
+                a = c.action;
+        if (!a || !a->isEnabled())
+            return QString("The command \"%1\" isn't available now.").arg(st.id.isEmpty() ? st.name : st.id);
+        const NormalCursor c;
+        m.setPlayback(st.params, st.dialog);
+        a->trigger();
+        m.clearPlayback();
+        return {};
+    }
+    CanvasView* v = currentView();
+    if (!v)
+        return "No document is open.";
+    if (st.type == "filter") {
+        if (!Filters::find(st.id))
+            return QString("The filter \"%1\" isn't installed.").arg(st.name);
+        std::unique_ptr<NormalCursor> c(st.dialog ? new NormalCursor : nullptr);
+        runFilter(st.id, st.dialog, st.params);
+    } else if (st.type == "adjust") {
+        std::unique_ptr<NormalCursor> c(st.dialog ? new NormalCursor : nullptr);
+        applyAdjustmentStep(st.id.toInt(), st.params, st.dialog);
+    } else if (st.type == "tool") {
+        if (!v->replayToolStep(ToolId(st.id.toInt()), st.params))
+            return QString("The step \"%1\" couldn't be played.").arg(st.name);
+    } else if (st.type == "if" && set) {
+        const QString next = st.params.value(ActionConditions::holds(st.params.value("cond").toString(), v->document()) ? "then" : "else").toString();
+        if (next.isEmpty())
+            return {};
+        if (depth > 20)
+            return "The actions keep calling each other in a circle.";
+        for (size_t i = 0; i < set->actions.size(); ++i)
+            if (set->actions[i].name == next)
+                return playSteps(*set, int(i), 0, depth + 1);
+        return QString("The action \"%1\" isn't in this set any more.").arg(next);
+    }
+    return {};
+}
+
+QString MainWindow::playSteps(const ActionSet& setNow, int action, int fromStep, int depth)
+{
+    const ActionSet set = setNow; // copy: steps may change the list
+    if (action < 0 || action >= int(set.actions.size()))
+        return "The action is gone.";
+    ActionManager& m = ActionManager::get();
+    const bool wasPlaying = m.playing();
+    m.setPlaying(true);
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const ActionItem& act = set.actions[size_t(action)];
+    QString why;
+    for (size_t i = size_t(std::max(0, fromStep)); i < act.steps.size() && why.isEmpty(); ++i) {
+        const ActionStep& st = act.steps[i];
+        if (!st.enabled)
+            continue;
+        if (!currentView())
+            break;
+        statusBar()->showMessage(QString("Playing \"%1\": %2").arg(act.name, st.name));
+        why = playStep(st, &set, depth);
+        QApplication::processEvents();
+    }
+    QApplication::restoreOverrideCursor();
+    m.setPlaying(wasPlaying);
+    return why;
+}
+
 void MainWindow::playAction(int set, int action, int fromStep)
 {
     ActionManager& m = ActionManager::get();
@@ -146,63 +258,26 @@ void MainWindow::playAction(int set, int action, int fromStep)
         QMessageBox::information(this, "Actions", "Open a document to play an action on.");
         return;
     }
-    const ActionItem act = m.sets[size_t(set)].actions[size_t(action)]; // copy: steps may change the list
-    m.setPlaying(true);
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    for (size_t i = size_t(std::max(0, fromStep)); i < act.steps.size(); ++i) {
-        const ActionStep& st = act.steps[i];
-        if (!st.enabled)
-            continue;
-        if (!currentView())
-            break;
-        statusBar()->showMessage(QString("Playing \"%1\": %2").arg(act.name, st.name));
-        if (st.dialog)
-            QApplication::restoreOverrideCursor();
-        if (st.type == "filter") {
-            runFilter(st.id, st.dialog, st.params);
-        } else if (st.type == "adjust") {
-            applyAdjustmentStep(st.id.toInt(), st.params, st.dialog);
-        } else if (st.type == "menu") {
-            QAction* a = nullptr;
-            for (const Shortcuts::MenuCommand& c : Shortcuts::menuCommands())
-                if (c.id == st.id)
-                    a = c.action;
-            if (!a || !a->isEnabled()) {
-                QApplication::restoreOverrideCursor();
-                QMessageBox::warning(this, "Actions", QString("The command \"%1\" isn't available now, so the action stopped.").arg(st.name));
-                m.setPlaying(false);
-                return;
-            }
-            QApplication::restoreOverrideCursor();
-            m.setPlayback(st.params, st.dialog);
-            a->trigger();
-            m.clearPlayback();
-            QApplication::setOverrideCursor(Qt::WaitCursor);
-        } else if (st.type == "tool") {
-            if (!currentView()->replayToolStep(ToolId(st.id.toInt()), st.params)) {
-                QApplication::restoreOverrideCursor();
-                QMessageBox::warning(this, "Actions", QString("The step \"%1\" couldn't be played, so the action stopped.").arg(st.name));
-                m.setPlaying(false);
-                return;
-            }
-        }
-        if (st.dialog)
-            QApplication::setOverrideCursor(Qt::WaitCursor);
-        QApplication::processEvents();
-    }
-    QApplication::restoreOverrideCursor();
-    m.setPlaying(false);
-    statusBar()->showMessage(QString("Played \"%1\"").arg(act.name), 4000);
+    const QString name = m.sets[size_t(set)].actions[size_t(action)].name;
+    const QString why = playSteps(m.sets[size_t(set)], action, fromStep);
+    if (why == kStopped)
+        statusBar()->showMessage(QString("Stopped \"%1\"").arg(name), 4000);
+    else if (!why.isEmpty())
+        QMessageBox::warning(this, "Actions", why + "\n\nThe action stopped there.");
+    else
+        statusBar()->showMessage(QString("Played \"%1\"").arg(name), 4000);
 }
 
-void MainWindow::batchDialog()
+// The settings window of Batch (source folder) and Create Droplet (name and place of the droplet).
+// The folder or the droplet's file comes back in `where`.
+static bool chooseJob(QWidget* parent, bool droplet, BatchJob* job, QString* where)
 {
     ActionManager& am = ActionManager::get();
     if (am.sets.empty())
-        return;
+        return false;
     QSettings s;
-    QDialog dlg(this);
-    dlg.setWindowTitle("Batch");
+    QDialog dlg(parent);
+    dlg.setWindowTitle(droplet ? "Create Droplet" : "Batch");
     auto* setCombo = new QComboBox(&dlg);
     auto* actCombo = new QComboBox(&dlg);
     for (const ActionSet& set : am.sets)
@@ -215,7 +290,7 @@ void MainWindow::batchDialog()
                 actCombo->addItem(a.name);
     };
     fillActions();
-    connect(setCombo, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, [&] { fillActions(); });
+    QObject::connect(setCombo, qOverload<int>(&QComboBox::currentIndexChanged), &dlg, [&] { fillActions(); });
 
     auto* srcEdit = new QLineEdit(s.value("batch/source").toString(), &dlg);
     auto* srcBtn = new QPushButton("Choose…", &dlg);
@@ -235,15 +310,23 @@ void MainWindow::batchDialog()
     suffix->setPlaceholderText("added to each file name, e.g. _edited");
     auto* errors = new QComboBox(&dlg);
     errors->addItems({"Stop for Errors", "Log Errors to File"});
-    connect(srcBtn, &QPushButton::clicked, &dlg, [&] {
+    QObject::connect(srcBtn, &QPushButton::clicked, &dlg, [&] {
         const QString d = QFileDialog::getExistingDirectory(&dlg, "Source Folder", srcEdit->text());
         if (!d.isEmpty())
             srcEdit->setText(d);
     });
-    connect(dstBtn, &QPushButton::clicked, &dlg, [&] {
+    QObject::connect(dstBtn, &QPushButton::clicked, &dlg, [&] {
         const QString d = QFileDialog::getExistingDirectory(&dlg, "Destination Folder", dstEdit->text());
         if (!d.isEmpty())
             dstEdit->setText(d);
+    });
+    auto* name = new QLineEdit(&dlg);
+    auto* place = new QLineEdit(s.value("droplet/folder", QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)).toString(), &dlg);
+    auto* placeBtn = new QPushButton("Choose…", &dlg);
+    QObject::connect(placeBtn, &QPushButton::clicked, &dlg, [&] {
+        const QString d = QFileDialog::getExistingDirectory(&dlg, "Where the Droplet Goes", place->text());
+        if (!d.isEmpty())
+            place->setText(d);
     });
     auto row = [&dlg](QWidget* a, QWidget* b) {
         auto* w = new QWidget(&dlg);
@@ -256,7 +339,22 @@ void MainWindow::batchDialog()
     auto* form = new QFormLayout;
     form->addRow("Set:", setCombo);
     form->addRow("Action:", actCombo);
-    form->addRow("Source folder:", row(srcEdit, srcBtn));
+    if (droplet) {
+        form->insertRow(0, "Droplet name:", name);
+        form->insertRow(1, "Put it in:", row(place, placeBtn));
+        name->setText(actCombo->currentText());
+        QObject::connect(actCombo, &QComboBox::currentTextChanged, name, [name](const QString& t) {
+            if (!name->isModified())
+                name->setText(t);
+        });
+        srcEdit->hide();
+        srcBtn->hide();
+    } else {
+        form->addRow("Source folder:", row(srcEdit, srcBtn));
+        name->hide();
+        place->hide();
+        placeBtn->hide();
+    }
     form->addRow("", subfolders);
     form->addRow("Destination:", dstMode);
     form->addRow("Folder:", row(dstEdit, dstBtn));
@@ -265,99 +363,229 @@ void MainWindow::batchDialog()
     form->addRow("File name suffix:", suffix);
     form->addRow("Errors:", errors);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     auto* lay = new QVBoxLayout(&dlg);
     lay->addLayout(form);
+    if (droplet) {
+        auto* tip = new QLabel("Drag pictures or folders onto the droplet and the action runs on them. For a lot of files, drop their folder.", &dlg);
+        tip->setWordWrap(true);
+        lay->addWidget(tip);
+    }
     lay->addWidget(buttons);
     dlg.setMinimumWidth(520);
-    if (dlg.exec() != QDialog::Accepted)
-        return;
-    s.setValue("batch/source", srcEdit->text());
-    s.setValue("batch/dest", dstEdit->text());
-    s.setValue("batch/destMode", dstMode->currentIndex());
-    s.setValue("batch/format", format->currentIndex());
-    s.setValue("batch/quality", quality->value());
-    s.setValue("batch/suffix", suffix->text());
+    while (dlg.exec() == QDialog::Accepted) {
+        const int set = setCombo->currentIndex();
+        const QString clean = name->text().trimmed().remove(QRegularExpression("[\\\\/:*?\"<>|]"));
+        QString bad;
+        if (actCombo->currentIndex() < 0)
+            bad = "Choose an action to run.";
+        else if (dstMode->currentIndex() == 0 && (dstEdit->text().isEmpty() || !QDir(dstEdit->text()).exists()))
+            bad = "Choose a destination folder that exists.";
+        else if (droplet && clean.isEmpty())
+            bad = "Give the droplet a name.";
+        else if (droplet && !QDir(place->text()).exists())
+            bad = "Choose a place for the droplet that exists.";
+        else if (!droplet && (srcEdit->text().isEmpty() || !QDir(srcEdit->text()).exists()))
+            bad = "Choose a source folder that exists.";
+        if (!bad.isEmpty()) {
+            QMessageBox::warning(&dlg, dlg.windowTitle(), bad);
+            continue;
+        }
+        if (droplet)
+            s.setValue("droplet/folder", place->text());
+        else
+            s.setValue("batch/source", srcEdit->text());
+        s.setValue("batch/dest", dstEdit->text());
+        s.setValue("batch/destMode", dstMode->currentIndex());
+        s.setValue("batch/format", format->currentIndex());
+        s.setValue("batch/quality", quality->value());
+        s.setValue("batch/suffix", suffix->text());
+        job->set = am.sets[size_t(set)];
+        job->action = actCombo->currentText();
+        job->destination = dstMode->currentIndex();
+        job->folder = dstEdit->text();
+        job->format = format->currentIndex();
+        job->quality = quality->value();
+        job->suffix = suffix->text();
+        job->subfolders = subfolders->isChecked();
+        job->stopOnError = errors->currentIndex() == 0;
+        *where = droplet ? QDir(place->text()).filePath(clean) : srcEdit->text();
+        return true;
+    }
+    return false;
+}
 
-    const int set = setCombo->currentIndex(), action = actCombo->currentIndex();
-    if (action < 0) {
-        QMessageBox::information(this, "Batch", "Choose an action to run.");
-        return;
-    }
-    QStringList files;
-    QStringList filters = {"*.psd", "*.psb", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.webp"};
-    for (const QString& e : ExtraFormats::readableSuffixes())
-        filters << "*." + e;
-    QDirIterator it(srcEdit->text(), filters, QDir::Files,
-                    subfolders->isChecked() ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
-    while (it.hasNext())
-        files << it.next();
-    files.sort();
-    if (files.isEmpty()) {
-        QMessageBox::information(this, "Batch", "No images were found in the source folder.");
-        return;
-    }
-    const int mode = dstMode->currentIndex();
-    const QString destDir = dstEdit->text();
-    if (mode == 0 && (destDir.isEmpty() || !QDir(destDir).exists())) {
-        QMessageBox::warning(this, "Batch", "Choose a destination folder that exists.");
-        return;
-    }
-    static const char* exts[] = {"", "psd", "png", "jpg", "tif", "webp"};
+QStringList MainWindow::runBatch(const BatchJob& job, const QStringList& files)
+{
     QStringList log;
+    const int action = job.actionIndex();
+    if (action < 0)
+        return {QString("The action \"%1\" is gone.").arg(job.action)};
     QProgressDialog progress("Processing images…", "Stop", 0, int(files.size()), this);
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(0);
-    ++m_quietOpen;
-    struct QuietGuard {
-        int& n;
-        ~QuietGuard() { --n; }
-    } quietGuard{m_quietOpen};
+    struct Guard {
+        int &a, &b;
+        Guard(int& x, int& y) : a(x), b(y) { ++a; ++b; }
+        ~Guard() { --a; --b; }
+    } guard(m_quietOpen, m_unattended);
     for (int i = 0; i < files.size(); ++i) {
         progress.setValue(i);
         progress.setLabelText(QString("Processing %1 of %2: %3").arg(i + 1).arg(files.size()).arg(QFileInfo(files[i]).fileName()));
         QApplication::processEvents();
-        if (progress.wasCanceled())
+        if (progress.wasCanceled() || (job.stopOnError && !log.isEmpty()))
             break;
         const int before = m_tabs->count();
         if (!openFile(files[i]) || m_tabs->count() == before) {
-            log << "Could not open " + files[i];
-            if (errors->currentIndex() == 0)
-                break;
+            log << QString("Could not open %1: %2").arg(files[i], m_tabs->count() == before && m_openProblem.isEmpty() ? QString("it is already open") : m_openProblem);
             continue;
         }
-        playAction(set, action, 0);
-        CanvasView* v = currentView();
-        if (!v)
-            continue;
-        Document* d = v->document();
-        if (mode == 2)
-            continue;
-        QString target;
-        if (mode == 0) {
-            const QFileInfo fi(files[i]);
-            const QString ext = format->currentIndex() == 0 ? fi.suffix() : QString(exts[format->currentIndex()]);
-            target = QDir(destDir).filePath(fi.completeBaseName() + suffix->text() + "." + ext);
-        } else {
-            target = files[i];
+        const QPointer<CanvasView> opened = currentView();
+        const QString why = playSteps(job.set, action, 0);
+        if (why == kStopped) {
+            log << QString("Stopped at %1").arg(files[i]);
+            break; // the file stays open to look at
         }
-        QString why;
-        if (!d->save(target, quality->value(), &why)) {
-            log << QString("Could not save %1: %2").arg(target, why);
-            if (errors->currentIndex() == 0) {
-                QMessageBox::warning(this, "Batch", log.last());
+        if (!why.isEmpty()) {
+            log << QString("%1: %2").arg(files[i], why);
+            if (job.stopOnError)
                 break;
+        }
+        // The action may have closed the file or made a new document: save the one it ended on.
+        const QPointer<CanvasView> v = currentView();
+        if (v && job.destination != BatchJob::LeaveOpen) {
+            Document* d = v->document();
+            QString saveWhy;
+            if (why.isEmpty() && !d->save(job.target(files[i]), job.quality, &saveWhy)) {
+                log << QString("Could not save %1: %2").arg(job.target(files[i]), saveWhy);
+                if (job.stopOnError)
+                    break;
             }
         }
-        d->setModified(false);
-        closeTab(m_tabs->indexOf(v));
+        if (job.destination != BatchJob::LeaveOpen)
+            for (const QPointer<CanvasView>& w : {v, opened})
+                if (w && m_tabs->indexOf(w) >= 0) {
+                    w->document()->setModified(false);
+                    closeTab(m_tabs->indexOf(w));
+                    QCoreApplication::sendPostedEvents(w, QEvent::DeferredDelete); // free its memory now
+                }
     }
     progress.setValue(int(files.size()));
-    if (!log.isEmpty() && errors->currentIndex() == 1 && mode == 0) {
-        QFile f(QDir(destDir).filePath("Batch errors.txt"));
+    if (!log.isEmpty() && !job.stopOnError && job.destination == BatchJob::Folder) {
+        QFile f(QDir(job.folder).filePath("Batch errors.txt"));
         if (f.open(QIODevice::WriteOnly | QIODevice::Text))
             QTextStream(&f) << log.join("\n") << "\n";
     }
+    return log;
+}
+
+void MainWindow::batchDialog()
+{
+    BatchJob job;
+    QString source;
+    if (!chooseJob(this, false, &job, &source))
+        return;
+    const QStringList files = BatchJob::collect({source}, job.subfolders);
+    if (files.isEmpty()) {
+        QMessageBox::information(this, "Batch", "No images were found in the source folder.");
+        return;
+    }
+    const QStringList log = runBatch(job, files);
+    if (!log.isEmpty() && job.stopOnError)
+        QMessageBox::warning(this, "Batch", log.first() + "\n\nThe batch stopped there.");
     statusBar()->showMessage(QString("Batch finished: %1 files%2").arg(files.size()).arg(log.isEmpty() ? "" : QString(", %1 problems").arg(log.size())), 6000);
+}
+
+// ------------------------------------------------------------------ droplets
+
+namespace {
+// A shortcut on the desktop that starts this program with the job; files dropped on it are added by Windows.
+bool makeDropletLink(const QString& link, const QString& jobFile, const QString& about)
+{
+    const QString exe = QCoreApplication::applicationFilePath();
+#ifdef Q_OS_WIN
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellLinkW* sl = nullptr;
+    bool ok = false;
+    auto w = [](const QString& s) { return reinterpret_cast<const wchar_t*>(s.utf16()); };
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&sl)))) {
+        const QString target = QDir::toNativeSeparators(exe), dir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
+        const QString args = "--droplet \"" + QDir::toNativeSeparators(jobFile) + "\"";
+        sl->SetPath(w(target));
+        sl->SetArguments(w(args));
+        sl->SetWorkingDirectory(w(dir));
+        sl->SetIconLocation(w(target), 0);
+        sl->SetDescription(w(about));
+        IPersistFile* pf = nullptr;
+        if (SUCCEEDED(sl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&pf)))) {
+            ok = SUCCEEDED(pf->Save(w(QDir::toNativeSeparators(link + ".lnk")), TRUE));
+            pf->Release();
+        }
+        sl->Release();
+    }
+    if (SUCCEEDED(init))
+        CoUninitialize();
+    return ok;
+#else
+    QFile f(link + ".desktop");
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text))
+        return false;
+    QTextStream(&f) << "[Desktop Entry]\nType=Application\nName=" << QFileInfo(link).fileName() << "\nComment=" << about << "\nExec=\"" << exe
+                    << "\" --droplet \"" << jobFile << "\" %F\nIcon=image-x-generic\n";
+    f.close();
+    return f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+#endif
+}
+} // namespace
+
+void MainWindow::createDroplet()
+{
+    BatchJob job;
+    QString link;
+    if (!chooseJob(this, true, &job, &link))
+        return;
+#ifdef Q_OS_WIN
+    const QString file = link + ".lnk";
+#else
+    const QString file = link + ".desktop";
+#endif
+    if (QFileInfo::exists(file) &&
+        QMessageBox::question(this, "Create Droplet", QString("\"%1\" is already there. Replace it?").arg(QFileInfo(link).fileName())) != QMessageBox::Yes)
+        return;
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/Droplets";
+    QDir().mkpath(dir);
+    const QString jobFile = dir + "/" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".json";
+    QFile f(jobFile);
+    const bool ok = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(job.toJson()).toJson()) > 0;
+    f.close();
+    if (!ok || !makeDropletLink(link, jobFile, "Runs the action \"" + job.action + "\" on the pictures dropped here")) {
+        QMessageBox::warning(this, "Create Droplet", "The droplet couldn't be made in " + QDir::toNativeSeparators(QFileInfo(link).absolutePath()) + ".");
+        return;
+    }
+    statusBar()->showMessage(QString("Droplet \"%1\" is ready").arg(QFileInfo(link).fileName()), 6000);
+}
+
+bool MainWindow::runDroplet(const QString& jobFile, const QStringList& paths)
+{
+    QFile f(jobFile);
+    const QJsonObject o = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    if (o.isEmpty()) {
+        QMessageBox::warning(this, "Droplet", "This droplet's settings are gone. Make it again with File > Automate > Create Droplet.");
+        return true;
+    }
+    const BatchJob job = BatchJob::fromJson(o);
+    const QStringList files = BatchJob::collect(paths, job.subfolders);
+    if (files.isEmpty()) {
+        QMessageBox::information(this, "Droplet", paths.isEmpty() ? "Drag pictures or folders onto the droplet to run it on them." : "No pictures were found in what was dropped.");
+        return true;
+    }
+    if (job.destination == BatchJob::Folder && !QDir(job.folder).exists()) {
+        QMessageBox::warning(this, "Droplet", "The folder for the results is gone: " + QDir::toNativeSeparators(job.folder));
+        return true;
+    }
+    const QStringList log = runBatch(job, files);
+    if (!log.isEmpty())
+        QMessageBox::warning(this, "Droplet", QString("%1 of %2 pictures had a problem:\n\n%3").arg(log.size()).arg(files.size()).arg(log.mid(0, 8).join("\n")));
+    return m_tabs->count() == 0;
 }

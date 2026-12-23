@@ -6,9 +6,18 @@
 #include "ToolSettings.h"
 #include "VectorPath.h"
 #include "tools/PathTools.h"
+#include "tools/PaintTool.h"
 #include "tools/Tool.h"
 
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QHBoxLayout>
+#include <QLabel>
+#include <QMenu>
+#include <QSettings>
 #include <QInputDialog>
 #include <QListWidget>
 #include <QPainter>
@@ -51,7 +60,7 @@ PathsPanel::PathsPanel(ToolSettings* settings, QWidget* parent)
     bottom->setContentsMargins(4, 2, 4, 2);
     bottom->addStretch();
     bottom->addWidget(mk("●", "Fill path with foreground color", &PathsPanel::fillPath));
-    bottom->addWidget(mk("○", "Stroke path with the foreground color (brush size)", &PathsPanel::strokePath));
+    bottom->addWidget(mk("○", "Stroke path with a painting tool…", &PathsPanel::strokePath));
     bottom->addWidget(mk("⬚", "Load path as a selection", &PathsPanel::loadAsSelection));
     bottom->addWidget(mk("⤳", "Make work path from selection", &PathsPanel::makeWorkPath));
     bottom->addWidget(mk("+", "Create new path", &PathsPanel::newPath));
@@ -163,27 +172,79 @@ void PathsPanel::strokePath()
     if (!m_doc)
         return;
     const PathList& pl = PathEdit::paths(m_doc);
-    if (pl.selected < 0)
-        return;
     auto* view = qobject_cast<CanvasView*>(m_doc->parent());
-    Layer* l = view ? ToolUtil::paintableLayer(view, m_doc) : nullptr;
-    if (!l)
+    if (!view || pl.selected < 0)
         return;
-    ToolUtil::ensureCoversCanvas(l, m_doc->size());
-    StrokeStyle st;
-    st.enabled = true;
-    st.color = m_settings->foreground;
-    st.width = std::max(1, m_settings->brush.size);
-    st.cap = 1;
-    st.join = 1;
-    // Stroke every sub-path as drawn (open ones stay open).
+    static const std::vector<ToolId> tools = {ToolId::Brush, ToolId::Pencil, ToolId::Eraser, ToolId::BgEraser, ToolId::ColorReplace,
+                                              ToolId::MixerBrush, ToolId::CloneStamp, ToolId::PatternStamp, ToolId::Heal,
+                                              ToolId::HistoryBrush, ToolId::Smudge, ToolId::Blur, ToolId::Sharpen, ToolId::Dodge,
+                                              ToolId::Burn, ToolId::Sponge};
+    QSettings st;
+    QDialog dlg(this);
+    dlg.setWindowTitle("Stroke Path");
+    auto* form = new QFormLayout(&dlg);
+    auto* tool = new QComboBox(&dlg);
+    for (ToolId id : tools)
+        tool->addItem(QIcon(toolInfo(id).iconPath), PaintTool::historyName(id));
+    tool->setCurrentIndex(std::clamp(st.value("strokePath/tool", 0).toInt(), 0, int(tools.size()) - 1));
+    auto* pressure = new QCheckBox("Simulate Pressure", &dlg);
+    pressure->setToolTip("The line starts and ends thin, as if drawn with a pen");
+    pressure->setChecked(st.value("strokePath/pressure", false).toBool());
+    form->addRow("Tool:", tool);
+    form->addRow(QString(), pressure);
+    auto* note = new QLabel("Uses that tool's size, hardness and color as they are set now.", &dlg);
+    note->setStyleSheet("color: #a8a8a8;");
+    form->addRow(note);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(buttons);
+    if (dlg.exec() != QDialog::Accepted || !m_doc)
+        return;
+    st.setValue("strokePath/tool", tool->currentIndex());
+    st.setValue("strokePath/pressure", pressure->isChecked());
+    strokePathWith(view, *m_settings, tools[size_t(tool->currentIndex())], pressure->isChecked());
+}
+
+bool PathsPanel::strokePathWith(CanvasView* view, const ToolSettings& settings, ToolId tool, bool simulatePressure)
+{
+    Document* doc = view->document();
+    const PathList& pl = PathEdit::paths(doc);
+    if (pl.selected < 0 || pl.selected >= int(pl.paths.size()))
+        return false;
+    // Every sub-path as drawn (open ones stay open).
     const VectorPath& vp = pl.paths[size_t(pl.selected)].path;
-    QPainterPath all;
-    for (int i = 0; i < int(vp.subs.size()); ++i)
-        all.addPath(vp.outline(i));
-    Shapes::strokePath(l->image, l->offset, all, st);
-    m_doc->refresh();
-    m_doc->commit("Stroke Path");
+    std::vector<QPolygonF> lines;
+    for (int i = 0; i < int(vp.subs.size()); ++i) {
+        const QPainterPath sub = vp.outline(i);
+        const double len = sub.length();
+        QPolygonF line;
+        const int n = std::clamp(int(len / 2), 1, 20000);
+        for (int k = 0; k <= n && !sub.isEmpty(); ++k)
+            line << (len > 0 ? sub.pointAtPercent(sub.percentAtLength(len * k / n)) : QPointF(sub.elementAt(0)));
+        if (!line.isEmpty())
+            lines.push_back(line);
+    }
+    if (lines.empty())
+        return false;
+    ToolSettings s = settings;
+    if (simulatePressure)
+        s.pressureSize = true;
+    PaintTool painter(view, &s, tool);
+    painter.strokeLines(lines, simulatePressure, "Stroke Path");
+    return true;
+}
+
+void PathsPanel::fillPanelMenu(QMenu* menu)
+{
+    const bool has = m_doc && PathEdit::paths(m_doc).selected >= 0;
+    menu->addAction("New Path", this, &PathsPanel::newPath)->setEnabled(m_doc);
+    menu->addAction("Delete Path", this, &PathsPanel::deletePath)->setEnabled(has);
+    menu->addSeparator();
+    menu->addAction("Make Work Path", this, &PathsPanel::makeWorkPath)->setEnabled(m_doc && m_doc->hasSelection());
+    menu->addAction("Make Selection", this, &PathsPanel::loadAsSelection)->setEnabled(has);
+    menu->addAction("Fill Path", this, &PathsPanel::fillPath)->setEnabled(has);
+    menu->addAction("Stroke Path…", this, &PathsPanel::strokePath)->setEnabled(has);
 }
 
 void PathsPanel::loadAsSelection()

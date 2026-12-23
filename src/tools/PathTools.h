@@ -3,6 +3,7 @@
 #include "tools/Tool.h"
 #include "VectorPath.h"
 
+#include <QElapsedTimer>
 #include <QPolygonF>
 #include <set>
 #include <utility>
@@ -43,6 +44,10 @@ Hit hitTest(const CanvasView* view, const VectorPath& path, const QPointF& image
 // Splits a segment at t, returning the new point's index.
 int insertPoint(VectorPath& path, int sub, int seg, double t);
 
+// Curvature Pen: sets the handles of smooth points so the curve runs evenly through them. `around` limits it to
+// the points next to that one (-1 = all).
+void autoCurve(SubPath& sub, int around = -1);
+
 void draw(QPainter& p, const CanvasView* view, const VectorPath& path, const PointSet& selected, bool anchors);
 
 } // namespace PathEdit
@@ -62,7 +67,8 @@ public:
 
 private:
     PathEdit::Target liveTarget() const;
-    enum Drag { None, NewHandles, MoveAnchor, MoveHandle, Convert, Freeform, CloseHandles };
+    enum Drag { None, NewHandles, MoveAnchor, MoveHandle, Convert, Freeform, CloseHandles, CurveMove };
+    void pressCurvature(const ToolEvent& e);
     void commitEdit(const QString& name);
 
     PathEdit::Target m_target;
@@ -74,6 +80,9 @@ private:
     bool m_moved = false;
     QPolygonF m_free;
     PathEdit::PointSet m_selected;
+    QElapsedTimer m_clickTimer;  // Curvature Pen: double-click makes a corner
+    QPointF m_lastClick;
+    bool m_curveNew = false;     // the drag started by adding a point
 };
 
 class PathSelectTool : public Tool

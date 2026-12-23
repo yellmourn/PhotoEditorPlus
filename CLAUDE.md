@@ -226,6 +226,8 @@
   stay live, artboards change their frame only). Pages are rebuilt only when `pageKey()` changes; otherwise `m_loaders` refill the
   controls. Its Character/Paragraph sections are the real panels in compact form. Checks: `tests/PropertiesChecks.cpp`
   (`PEP_ONLY=properties layerops` runs just these).
+- Color Picker (`ColorPickerDialog`): `m_color` always carries a hue, also for black/white/greys (`withHue`); Qt's own hue is -1 there.
+  Checks: `tests/PickerChecks.cpp` (`PEP_ONLY=picker layerops`).
 - Batch R+S (selections + photo work): `Matting` (hair-fine edges, focusMap/focusMask), `Cutout` (where a mask goes), `SkyReplace`,
   `dialogs/MaskCanvas` (picture + mask preview used by all these windows), `SelectAndMaskDialog`, `PhotoSelectDialogs` (Focus Area,
   Sky, Find Distractions, Content-Aware Fill), commands in `MainWindowSelect.cpp`. AI pack "t0s" = scene (DETR panoptic) + noise removal.
@@ -236,5 +238,18 @@
   whole PsdKeep, never edit it), `ExifData` = EXIF/TIFF tags, `FileInfoDialog`. `BoxFormats` = HEIC/AVIF container written by us around
   FFmpeg's x265/libaom output, JPEG XL through libjxl. OpenEXR reads everything but DWA, deep and subsampled files.
   Checks: PhotoChecks, RawChecks, FileChecks (`PEP_ONLY_PHOTO|RAW|FILES=1 layerops`), fixtures `tests/fixtures/exr`.
+- Batch T (type + shapes): `TextFlow` (type inside a shape, wraps to its outline), `Spell` (vendored Hunspell in `third_party/hunspell`,
+  dictionaries in resources/spell), `dialogs/TextSearchDialogs` (Find and Replace, Check Spelling), `MatchFont`, `MainWindowTypeExtras`
+  (text to work path/shape/frame, own custom shapes), Curvature Pen = Pen variant 5, `GradientDef` + `GradientDialog` (midpoints,
+  smoothness, noise). Checks: `tests/TypeChecks.cpp` (`PEP_ONLY_TYPE=1 layerops`).
+- Batch U (web + automation): `Slices` (on root `Layer::slices`, PSD resource 1050, web page export), `ImageAssets` (layer names like
+  "logo.png" keep files up to date, `Watcher`), `PhotoSplit`, `ArtboardTool`, `SliceTools`, commands in `MainWindowWeb.cpp`.
+  `Script` = .jsx scripts in a QJSEngine: the objects scripts see are JavaScript in `resources/scripts/dom.js` on top of the small
+  `ScriptHost` in Script.cpp; the program side is the `Script::App` callbacks (`MainWindow::runJsx`). No ScriptUI windows, no starting programs.
+  Actions: steps play through `playStep`/`playSteps` (return what went wrong, no message boxes); step types "if", "stop", "script";
+  `BatchJob` + `runBatch` serve Batch and droplets (`--droplet <job.json> files...`; jobs in AppData/Droplets, a .lnk on Windows).
+  `m_unattended` > 0 = collect problems instead of showing windows. Tool bar: `toolGroups()` is the current layout (`ToolLayout`,
+  QSettings toolbar/layout; last group may be `extra` = under the ⋯ button), `defaultToolGroups()` the standard one: tools go by name.
+  Checks: `tests/WebChecks.cpp` (`PEP_ONLY_WEB=1`), `tests/AutomationChecks.cpp` (`PEP_ONLY_AUTO=1`).
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

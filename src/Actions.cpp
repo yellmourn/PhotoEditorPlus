@@ -2,8 +2,15 @@
 #include "AtnImport.h"
 
 #include "Adjustments.h"
+#include "Channels.h"
+#include "Document.h"
+#include "ExtraFormats.h"
+#include "Layer.h"
 
+#include <QDir>
+#include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSettings>
@@ -185,4 +192,170 @@ void ActionManager::setToolRecording(bool on)
 {
     m_toolRecording = on;
     QSettings().setValue("actions/allowTools", on);
+}
+
+// ------------------------------------------------------------------ conditions
+
+namespace ActionConditions {
+
+const std::vector<Condition>& all()
+{
+    static const std::vector<Condition> list = {
+        {"landscape", "Document is landscape (wider than tall)"},
+        {"portrait", "Document is portrait (taller than wide)"},
+        {"square", "Document is square"},
+        {"unsaved", "Document has unsaved changes"},
+        {"selection", "There is a selection"},
+        {"alpha", "Document has alpha channels"},
+        {"layers", "Document has more than one layer"},
+        {"guides", "Document has guides"},
+        {"rgb", "Mode is RGB"},
+        {"cmyk", "Mode is CMYK"},
+        {"gray", "Mode is Grayscale"},
+        {"lab", "Mode is Lab"},
+        {"bits8", "Document has 8 bits per channel"},
+        {"bits16", "Document has 16 bits per channel"},
+        {"bits32", "Document has 32 bits per channel"},
+        {"background", "Active layer is the Background"},
+        {"pixels", "Active layer is a pixel layer"},
+        {"type", "Active layer is a type layer"},
+        {"shape", "Active layer is a shape"},
+        {"smart", "Active layer is a smart object"},
+        {"adjustment", "Active layer is an adjustment or fill layer"},
+        {"group", "Active layer is a group"},
+        {"mask", "Active layer has a layer mask"},
+        {"vectormask", "Active layer has a vector mask"},
+        {"effects", "Active layer has effects"},
+        {"clipped", "Active layer is clipped"},
+        {"locked", "Active layer is locked"},
+        {"visible", "Active layer is visible"},
+    };
+    return list;
+}
+
+bool holds(const QString& id, const Document* d)
+{
+    if (!d)
+        return false;
+    const Layer* l = d->activeLayer();
+    const ColorSetup& c = Channels::setup(d);
+    if (id == "landscape")
+        return d->width() > d->height();
+    if (id == "portrait")
+        return d->width() < d->height();
+    if (id == "square")
+        return d->width() == d->height();
+    if (id == "unsaved")
+        return d->isModified();
+    if (id == "selection")
+        return d->hasSelection();
+    if (id == "alpha")
+        return !Channels::list(d).list.empty();
+    if (id == "layers")
+        return d->root()->children.size() > 1 || (!d->root()->children.empty() && d->root()->children.front()->children.size() > 1);
+    if (id == "guides")
+        return !d->guides().empty();
+    if (id == "rgb")
+        return c.mode == ColorMode::RGB;
+    if (id == "cmyk")
+        return c.mode == ColorMode::CMYK;
+    if (id == "gray")
+        return c.mode == ColorMode::Grayscale;
+    if (id == "lab")
+        return c.mode == ColorMode::Lab;
+    if (id.startsWith("bits"))
+        return c.depth == id.mid(4).toInt();
+    if (!l)
+        return false;
+    if (id == "background")
+        return l->isBackground;
+    if (id == "pixels")
+        return !l->isGroup && !l->isSpecial() && !l->text && !l->shape && !l->smart;
+    if (id == "type")
+        return l->text != nullptr;
+    if (id == "shape")
+        return l->shape != nullptr;
+    if (id == "smart")
+        return l->smart != nullptr;
+    if (id == "adjustment")
+        return l->adjustment != nullptr || l->fill != nullptr;
+    if (id == "group")
+        return l->isGroup;
+    if (id == "mask")
+        return !l->mask.isNull();
+    if (id == "vectormask")
+        return l->vmask != nullptr;
+    if (id == "effects")
+        return l->style != nullptr;
+    if (id == "clipped")
+        return l->clipped;
+    if (id == "locked")
+        return l->locks != 0;
+    if (id == "visible")
+        return l->visible;
+    return false;
+}
+
+} // namespace ActionConditions
+
+// ------------------------------------------------------------------ batch jobs
+
+QJsonObject BatchJob::toJson() const
+{
+    return {{"format", "PhotoEditorPlus droplet 1"}, {"set", ActionManager::toJson(set)}, {"action", action}, {"destination", destination},
+            {"folder", folder}, {"saveAs", format}, {"quality", quality}, {"suffix", suffix}, {"subfolders", subfolders}, {"stopOnError", stopOnError}};
+}
+
+BatchJob BatchJob::fromJson(const QJsonObject& o)
+{
+    BatchJob j;
+    j.set = ActionManager::fromJson(o["set"].toObject());
+    j.action = o["action"].toString();
+    j.destination = qBound(0, o["destination"].toInt(), 2);
+    j.folder = o["folder"].toString();
+    j.format = qBound(0, o["saveAs"].toInt(), 5);
+    j.quality = qBound(1, o["quality"].toInt(90), 100);
+    j.suffix = o["suffix"].toString();
+    j.subfolders = o["subfolders"].toBool();
+    j.stopOnError = o["stopOnError"].toBool(true);
+    return j;
+}
+
+int BatchJob::actionIndex() const
+{
+    for (size_t i = 0; i < set.actions.size(); ++i)
+        if (set.actions[i].name == action)
+            return int(i);
+    return -1;
+}
+
+QString BatchJob::target(const QString& file) const
+{
+    if (destination == SaveAndClose)
+        return file;
+    static const char* exts[] = {"", "psd", "png", "jpg", "tif", "webp"};
+    const QFileInfo fi(file);
+    return QDir(folder).filePath(fi.completeBaseName() + suffix + "." + (format == 0 ? fi.suffix() : QString(exts[format])));
+}
+
+QStringList BatchJob::collect(const QStringList& paths, bool subfolders)
+{
+    QStringList filters = {"*.psd", "*.psb", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.webp"};
+    for (const QString& e : ExtraFormats::readableSuffixes())
+        filters << "*." + e;
+    QStringList files;
+    for (const QString& p : paths) {
+        if (QFileInfo(p).isFile()) {
+            files << QFileInfo(p).absoluteFilePath();
+            continue;
+        }
+        QStringList inside;
+        QDirIterator it(p, filters, QDir::Files, subfolders ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
+        while (it.hasNext())
+            inside << it.next();
+        inside.sort();
+        files += inside;
+    }
+    files.removeDuplicates();
+    return files;
 }

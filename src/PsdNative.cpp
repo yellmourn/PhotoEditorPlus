@@ -591,19 +591,30 @@ QByteArray moveTextBlock(const QByteArray& tysh, double dx, double dy)
 PsdObj gradient(const FillData& f)
 {
     std::vector<PsdObj> colors, alphas;
-    for (const auto& st : f.stops) {
-        const int at = int(std::lround(std::clamp(st.first, 0.0, 1.0) * 4096));
-        colors.push_back(PsdObj("Clrt")
-                             .rgb("Clr ", st.second.red(), st.second.green(), st.second.blue())
-                             .enumv("Type", "Clry", "UsrS")
-                             .lng("Lctn", at)
-                             .lng("Mdpn", 50));
-        alphas.push_back(PsdObj("TrnS").unit("Opct", "#Prc", st.second.alphaF() * 100).lng("Lctn", at).lng("Mdpn", 50));
+    GradientDef d = f.gradientDef();
+    if (d.noise) {
+        // The random colours as ordinary stops, so they look the same everywhere.
+        QGradientStops some;
+        const QGradientStops all = d.stops();
+        for (int i = 0; i < all.size(); i += 4)
+            some.push_back(all[i]);
+        some.push_back(all.last());
+        d = GradientDef::fromStops(some);
     }
+    auto at = [](double pos) { return int(std::lround(std::clamp(pos, 0.0, 1.0) * 4096)); };
+    auto mid = [](double m) { return int(std::lround(std::clamp(m, 0.05, 0.95) * 100)); };
+    for (const auto& st : d.colors)
+        colors.push_back(PsdObj("Clrt")
+                             .rgb("Clr ", st.color.red(), st.color.green(), st.color.blue())
+                             .enumv("Type", "Clry", "UsrS")
+                             .lng("Lctn", at(st.pos))
+                             .lng("Mdpn", mid(st.mid)));
+    for (const auto& st : d.alphas)
+        alphas.push_back(PsdObj("TrnS").unit("Opct", "#Prc", st.alpha * 100).lng("Lctn", at(st.pos)).lng("Mdpn", mid(st.mid)));
     return PsdObj("Grdn", "Gradient")
         .text("Nm  ", "Custom")
         .enumv("GrdF", "GrdF", "CstS")
-        .doub("Intr", 4096)
+        .doub("Intr", f.gradient ? d.smoothness * 4096 : 4096)
         .list("Clrs", colors)
         .list("Trns", alphas);
 }

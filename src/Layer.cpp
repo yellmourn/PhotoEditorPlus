@@ -168,6 +168,26 @@ bool Layer::isAncestorOf(const Layer* other) const
     return false;
 }
 
+void FillData::setGradient(const GradientDef& def)
+{
+    gradient = std::make_shared<GradientDef>(def);
+    stops = def.stops();
+}
+
+GradientDef FillData::gradientDef() const
+{
+    return gradient ? *gradient : GradientDef::fromStops(stops);
+}
+
+void FillData::setEndColor(bool last, const QColor& c)
+{
+    GradientDef d = gradientDef();
+    if (d.noise || d.colors.isEmpty())
+        d = GradientDef::fromStops({{0.0, Qt::black}, {1.0, Qt::white}});
+    (last ? d.colors.last() : d.colors.first()).color = c;
+    setGradient(d);
+}
+
 QRgb FillData::colorAt(double x, double y, const QSize& docSize) const
 {
     if (type == Solid)

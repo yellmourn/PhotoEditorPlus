@@ -2,13 +2,22 @@
 
 #include "Actions.h"
 
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QSettings>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -52,6 +61,11 @@ ActionsPanel::ActionsPanel(QWidget* parent)
     m_tree->setTreePosition(2);
     m_tree->setRootIsDecorated(true);
 
+    m_search = new QLineEdit(this);
+    m_search->setPlaceholderText("Search actions and steps");
+    m_search->setClearButtonEnabled(true);
+    connect(m_search, &QLineEdit::textChanged, this, &ActionsPanel::applyFilter);
+
     auto mk = [this](const QIcon& icon, const QString& tip) {
         auto* b = new QToolButton(this);
         b->setIcon(icon);
@@ -80,6 +94,17 @@ ActionsPanel::ActionsPanel(QWidget* parent)
         connect(tools, &QAction::toggled, this, [](bool on) { ActionManager::get().setToolRecording(on); });
         menu->addSeparator();
     }
+    menu->addAction("Insert Conditional…", this, [this] {
+        int s, a, st;
+        selection(s, a, st);
+        editConditional(s, a, -1);
+    });
+    menu->addAction("Insert Stop…", this, [this] {
+        int s, a, st;
+        selection(s, a, st);
+        editStop(s, a, -1);
+    });
+    menu->addSeparator();
     menu->addAction("Load Actions…", this, [this] {
         QSettings st;
         const QString path = QFileDialog::getOpenFileName(this, "Load Actions", st.value("lastDir").toString(), "Actions (*.json *.atn)");
@@ -122,6 +147,7 @@ ActionsPanel::ActionsPanel(QWidget* parent)
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 2);
     lay->setSpacing(2);
+    lay->addWidget(m_search);
     lay->addWidget(m_tree, 1);
     lay->addLayout(bottom);
 
@@ -204,7 +230,7 @@ ActionsPanel::ActionsPanel(QWidget* parent)
         if (path.size() != 3)
             return;
         ActionStep& st = ActionManager::get().sets[size_t(path[0].toInt())].actions[size_t(path[1].toInt())].steps[size_t(path[2].toInt())];
-        if (st.type == "tool" || st.type == "unsupported")
+        if (st.type == "tool" || st.type == "unsupported" || st.type == "if" || st.type == "stop" || st.type == "script")
             return;
         st.dialog = !st.dialog;
         ActionManager::get().notifyChanged();
@@ -223,7 +249,21 @@ ActionsPanel::ActionsPanel(QWidget* parent)
             auto& a = m.sets[size_t(path[0].toInt())].actions[size_t(path[1].toInt())];
             const QString n = QInputDialog::getText(this, "Action Name", "Name:", QLineEdit::Normal, a.name, &ok);
             if (ok && !n.isEmpty())
+                for (ActionItem& other : m.sets[size_t(path[0].toInt())].actions) // conditional steps follow the new name
+                    for (ActionStep& st : other.steps)
+                        for (const char* k : {"then", "else"})
+                            if (st.type == "if" && st.params[k].toString() == a.name)
+                                st.params[k] = n;
+            if (ok && !n.isEmpty())
                 a.name = n;
+        } else if (path.size() == 3) {
+            const int s = path[0].toInt(), a = path[1].toInt(), i = path[2].toInt();
+            const QString type = m.sets[size_t(s)].actions[size_t(a)].steps[size_t(i)].type;
+            if (type == "if")
+                editConditional(s, a, i);
+            else if (type == "stop")
+                editStop(s, a, i);
+            return;
         } else
             return;
         m.notifyChanged();
@@ -317,4 +357,132 @@ void ActionsPanel::rebuild()
             m_tree->setCurrentItem(si);
     }
     m_rebuilding = false;
+    applyFilter();
+}
+
+void ActionsPanel::applyFilter()
+{
+    const QString want = m_search->text().trimmed();
+    for (int s = 0; s < m_tree->topLevelItemCount(); ++s) {
+        QTreeWidgetItem* si = m_tree->topLevelItem(s);
+        const bool setHit = si->text(2).contains(want, Qt::CaseInsensitive);
+        bool any = setHit;
+        for (int a = 0; a < si->childCount(); ++a) {
+            QTreeWidgetItem* ai = si->child(a);
+            const bool hit = ai->text(2).contains(want, Qt::CaseInsensitive);
+            bool stepHit = false;
+            for (int i = 0; i < ai->childCount(); ++i) {
+                const bool h = ai->child(i)->text(2).contains(want, Qt::CaseInsensitive);
+                QFont f = m_tree->font();
+                f.setBold(h && !want.isEmpty());
+                ai->child(i)->setFont(2, f);
+                stepHit |= h;
+            }
+            ai->setHidden(!setHit && !hit && !stepHit);
+            any |= !ai->isHidden();
+            if (!want.isEmpty() && stepHit)
+                ai->setExpanded(true);
+        }
+        si->setHidden(!any);
+        if (!want.isEmpty() && any)
+            si->setExpanded(true);
+    }
+}
+
+void ActionsPanel::insertStep(const ActionStep& step)
+{
+    int s, a, st;
+    selection(s, a, st);
+    if (a < 0)
+        return;
+    auto& steps = ActionManager::get().sets[size_t(s)].actions[size_t(a)].steps;
+    steps.insert(st < 0 ? steps.end() : steps.begin() + st + 1, step);
+    ActionManager::get().notifyChanged();
+}
+
+void ActionsPanel::editConditional(int s, int a, int step)
+{
+    ActionManager& m = ActionManager::get();
+    if (a < 0) {
+        QMessageBox::information(this, "Conditional", "Select the action (or a step in it) that should get the condition.");
+        return;
+    }
+    const QJsonObject now = step < 0 ? QJsonObject() : m.sets[size_t(s)].actions[size_t(a)].steps[size_t(step)].params;
+    QDialog dlg(this);
+    dlg.setWindowTitle(step < 0 ? "Insert Conditional" : "Conditional");
+    auto* cond = new QComboBox(&dlg);
+    for (const auto& c : ActionConditions::all())
+        cond->addItem(c.text, c.id);
+    cond->setCurrentIndex(std::max(0, cond->findData(now["cond"].toString())));
+    auto pick = [&](const char* key) {
+        auto* c = new QComboBox(&dlg);
+        c->addItem("None");
+        for (size_t i = 0; i < m.sets[size_t(s)].actions.size(); ++i)
+            if (int(i) != a) // an action can't play itself
+                c->addItem(m.sets[size_t(s)].actions[i].name);
+        const int at = now[key].toString().isEmpty() ? 0 : c->findText(now[key].toString());
+        c->setCurrentIndex(std::max(0, at));
+        return c;
+    };
+    QComboBox *then = pick("then"), *other = pick("else");
+    auto* form = new QFormLayout(&dlg);
+    form->addRow("If:", cond);
+    form->addRow("Then play action:", then);
+    form->addRow("Else play action:", other);
+    auto* tip = new QLabel("Both actions come from the same set. The steps after this one play in either case.", &dlg);
+    tip->setWordWrap(true);
+    form->addRow(tip);
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(box);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const QString t = then->currentIndex() ? then->currentText() : QString(), e = other->currentIndex() ? other->currentText() : QString();
+    ActionStep st{"if", "", "If " + cond->currentText().toLower().replace("rgb", "RGB").replace("cmyk", "CMYK").replace(" lab", " Lab"),
+                  {{"cond", cond->currentData().toString()}, {"then", t}, {"else", e}}, true, false};
+    if (!t.isEmpty())
+        st.name += ": " + t;
+    if (!e.isEmpty())
+        st.name += (t.isEmpty() ? ": nothing, else " : ", else ") + e;
+    if (step < 0) {
+        insertStep(st);
+    } else {
+        st.enabled = m.sets[size_t(s)].actions[size_t(a)].steps[size_t(step)].enabled;
+        m.sets[size_t(s)].actions[size_t(a)].steps[size_t(step)] = st;
+        m.notifyChanged();
+    }
+}
+
+void ActionsPanel::editStop(int s, int a, int step)
+{
+    ActionManager& m = ActionManager::get();
+    if (a < 0) {
+        QMessageBox::information(this, "Stop", "Select the action (or a step in it) that should stop.");
+        return;
+    }
+    const QJsonObject now = step < 0 ? QJsonObject() : m.sets[size_t(s)].actions[size_t(a)].steps[size_t(step)].params;
+    QDialog dlg(this);
+    dlg.setWindowTitle(step < 0 ? "Insert Stop" : "Stop");
+    auto* text = new QPlainTextEdit(now["text"].toString(), &dlg);
+    text->setPlaceholderText("The message to show when the action gets here");
+    auto* go = new QCheckBox("Allow Continue", &dlg);
+    go->setChecked(now["continue"].toBool());
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->addWidget(new QLabel("Message:", &dlg));
+    lay->addWidget(text);
+    lay->addWidget(go);
+    lay->addWidget(box);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const ActionStep st{"stop", "", "Stop: " + text->toPlainText().simplified().left(40), {{"text", text->toPlainText()}, {"continue", go->isChecked()}}, true, false};
+    if (step < 0) {
+        insertStep(st);
+    } else {
+        m.sets[size_t(s)].actions[size_t(a)].steps[size_t(step)] = st;
+        m.notifyChanged();
+    }
 }

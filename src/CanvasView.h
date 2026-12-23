@@ -32,6 +32,9 @@ struct ViewOptions {
     bool snapBounds = true;
     bool lockGuides = false;
     bool smartGuides = true;
+    bool slices = true;      // View > Show > Slices
+    bool autoSlices = true;  // ... the automatic ones too
+    bool lockSlices = false;
     bool patternPreview = false; // View > Pattern Preview: tiles shown around the canvas, painting wraps around
 };
 
@@ -67,6 +70,9 @@ public:
 
     void setTool(ToolId tool);
     ToolId toolId() const { return m_tool; }
+    // Slice Select: ids of the chosen slices (an automatic slice counts as minus its number).
+    const QVector<int>& selectedSlices() const { return m_selectedSlices; }
+    void setSelectedSlices(const QVector<int>& ids) { m_selectedSlices = ids; viewport()->update(); }
     Tool* currentTool();
     void finishTool(); // commit/cancel anything pending in the current tool
     // Actions: plays back a recorded tool step (pointer events with the tool's settings).
@@ -184,6 +190,7 @@ private:
 
     QPointer<Document> m_doc;
     double m_zoom = 1.0;
+    QVector<int> m_selectedSlices;
     ToolId m_tool = ToolId::Hand;
     int m_sampleRadius = 0;
     // GPU canvas: a window drawn by the graphics card covers the viewport (gpu/GpuCanvas.h).

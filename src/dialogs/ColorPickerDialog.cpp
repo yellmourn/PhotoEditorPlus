@@ -57,6 +57,21 @@ QColor webSafe(const QColor& c)
     return QColor(q(c.red()), q(c.green()), q(c.blue()));
 }
 
+// Black, white and greys have no hue of their own (and black no saturation): they
+// take those from `before`, so the field and the strip always have a hue to show
+// and don't jump. The result always has a valid hsvHue().
+QColor withHue(const QColor& c, const QColor& before)
+{
+    if (c.spec() == QColor::Hsv && c.hsvHue() >= 0)
+        return c;
+    const QColor rgb = c.toRgb();
+    if (rgb.hsvSaturation() > 0)
+        return rgb;
+    const float hue = std::max(0.f, float(before.hsvHueF()));
+    const float sat = rgb.value() == 0 ? float(before.hsvSaturationF()) : 0.f;
+    return QColor::fromHsvF(hue, sat, float(rgb.valueF()));
+}
+
 } // namespace
 
 // ------------------------------------------------------------------ field and strip
@@ -93,7 +108,7 @@ public:
         default: return {c.red() / 255.0, 1 - c.green() / 255.0};
         }
     }
-    void invalidate() { m_cacheKey = -1; update(); }
+    void invalidate() { m_cache = QImage(); update(); }
 
 protected:
     void paintEvent(QPaintEvent*) override
@@ -104,7 +119,7 @@ protected:
         const int ch = m_dlg->channel();
         const int key = ch * 100000 + (ch == 0 ? c.hsvHue() : ch == 1 ? c.hsvSaturation() : ch == 2 ? c.value()
                                            : ch == 3 ? c.red() : ch == 4 ? c.green() : c.blue());
-        if (key != m_cacheKey) {
+        if (m_cache.isNull() || key != m_cacheKey) {
             m_cacheKey = key;
             m_cache = QImage(256, 256, QImage::Format_RGB32);
             for (int y = 0; y < 256; ++y) {
@@ -195,12 +210,7 @@ private:
     void pick(double y)
     {
         const double t = std::clamp(y / 255.0, 0.0, 1.0);
-        QColor c = colorAt(t);
-        if (m_dlg->channel() == 0 && m_dlg->m_color.hsvSaturation() == 0) {
-            // Keep the chosen hue even for greys.
-            c = QColor::fromHsvF(float(std::min(0.9999, 1 - t)), 0, m_dlg->m_color.valueF());
-        }
-        m_dlg->setColor(c, this);
+        m_dlg->setColor(colorAt(t), this);
     }
     ColorPickerDialog* m_dlg;
 };
@@ -208,7 +218,7 @@ private:
 // ------------------------------------------------------------------ dialog
 
 ColorPickerDialog::ColorPickerDialog(const QColor& initial, const QString& title, QWidget* parent)
-    : QDialog(parent), m_color(initial.isValid() ? initial.toRgb() : QColor(Qt::black)), m_original(m_color)
+    : QDialog(parent), m_color(withHue(initial.isValid() ? initial.toRgb() : QColor(Qt::black), QColor(Qt::black))), m_original(m_color)
 {
     setWindowTitle(title);
     m_field = new PickerField(this);
@@ -355,13 +365,9 @@ ColorPickerDialog::ColorPickerDialog(const QColor& initial, const QString& title
 
 void ColorPickerDialog::setColor(const QColor& c, QObject* source)
 {
-    QColor col = c.toRgb();
-    if (m_webOnly && m_webOnly->isChecked())
-        col = webSafe(col);
-    // Keep the hue when picking greys so the strip doesn't jump.
-    if (col.hsvSaturation() == 0 && m_color.hsvHue() >= 0 && source != m_strip)
-        col = QColor::fromHsv(m_color.hsvHue(), 0, col.value());
-    m_color = col;
+    // Snapping to a web colour can lose the hue: take it back from the picked colour.
+    const QColor picked = withHue(c, m_color);
+    m_color = m_webOnly->isChecked() ? withHue(webSafe(picked), picked) : picked;
     updateFields(source);
 }
 

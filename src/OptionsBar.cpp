@@ -10,6 +10,7 @@
 #include "Document.h"
 #include "Annotations.h"
 #include "GradientLibrary.h"
+#include "dialogs/GradientDialog.h"
 
 #include "BrushPicker.h"
 #include "ScrubField.h"
@@ -974,6 +975,20 @@ QWidget* OptionsBar::buildPenPage(bool shapeTool)
         star->setToolTip("Star ratio: 100% is a plain polygon, lower values make the points sharper");
         auto* weight = intControl(w, "Weight:", 1, 1000, " px", &m_settings->lineWeight, true, m_refreshers);
         auto* custom = comboControl(w, "Shape:", Shapes::customNames(), &m_settings->customShape, m_refreshers);
+        // The list follows the user's own shapes.
+        m_refreshers.push_back([this, box = custom->findChild<QComboBox*>()] {
+            const QStringList names = Shapes::customNames();
+            bool same = names.size() == box->count();
+            for (int i = 0; same && i < names.size(); ++i)
+                same = names[i] == box->itemText(i);
+            if (!same) {
+                QSignalBlocker b(box);
+                box->clear();
+                box->addItems(names);
+            }
+            QSignalBlocker b(box);
+            box->setCurrentIndex(m_settings->customShape);
+        });
         for (QWidget* x : {radius, sides, star, weight, custom})
             lay->addWidget(x);
         m_refreshers.push_back([this, radius, sides, star, weight, custom] {
@@ -1130,6 +1145,17 @@ QWidget* OptionsBar::buildBucketPage()
     return w;
 }
 
+void OptionsBar::editToolGradient()
+{
+    GradientDef d = GradientLibrary::definition(m_settings->gradientIndex);
+    if (GradientDialog::edit(d, this, m_settings->foreground, m_settings->background)) {
+        GradientLibrary::setCustom(d);
+        m_settings->gradientIndex = GradientLibrary::Custom;
+        refresh();
+        emit gradientEdited();
+    }
+}
+
 QWidget* OptionsBar::buildGradientPage()
 {
     auto* w = new QWidget(this);
@@ -1159,6 +1185,8 @@ QWidget* OptionsBar::buildGradientPage()
                                                                                m_settings->background))));
             });
         }
+        menu->addSeparator();
+        menu->addAction("Edit Gradient…", this, [this] { editToolGradient(); });
         menu->setStyleSheet("QMenu { icon-size: 64px; }");
     };
     connect(menu, &QMenu::aboutToShow, this, refresh);
@@ -1729,6 +1757,9 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::Count: w = buildCountPage(); break;
     case ToolId::PerspectiveCrop: w = buildPerspectiveCropPage(); break;
     case ToolId::Frame: w = buildFramePage(); break;
+    case ToolId::Slice: w = buildSlicePage(false); break;
+    case ToolId::SliceSelect: w = buildSlicePage(true); break;
+    case ToolId::Artboard: w = buildArtboardPage(); break;
     case ToolId::ArtHistoryBrush: w = buildArtHistoryPage(); break;
     case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: case ToolId::RemoveTool: w = buildMaskBrushPage(id); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
@@ -2085,6 +2116,97 @@ QWidget* OptionsBar::buildFramePage()
     lay->addWidget(iconChoice(w, {shapeIcon(false), shapeIcon(true)}, {"Rectangular frame", "Elliptical frame"},
                               &m_settings->frameShape, m_refreshers));
     lay->addWidget(hintLabel("Drag to make a frame. Paste (Ctrl+V) or File > Place while a frame is selected puts the picture inside it.", w));
+    lay->addStretch();
+    return w;
+}
+
+// A button that hands a command to the main window ("web:..." = MainWindow::webCommand).
+QPushButton* OptionsBar::commandButton(const QString& text, const QString& what, const QString& tip, QWidget* parent)
+{
+    QPushButton* b = smallButton(text, parent);
+    b->setToolTip(tip);
+    connect(b, &QPushButton::clicked, this, [this, what] { emit annotationRequested(what); });
+    return b;
+}
+
+QWidget* OptionsBar::buildSlicePage(bool select)
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    if (select) {
+        lay->addWidget(commandButton("Slice Options…", "web:sliceOptions", "Name, link, text and picture format of the chosen slice (or double-click it)", w));
+        lay->addWidget(commandButton("Promote", "web:promoteSlice", "Turn an automatic or layer based slice into one you can move and resize", w));
+        lay->addWidget(commandButton("Divide…", "web:divideSlice", "Split the chosen slice into equal parts", w));
+        lay->addWidget(commandButton("To Front", "web:sliceFront", "Put the slice on top of the ones it overlaps", w));
+        lay->addWidget(commandButton("To Back", "web:sliceBack", "Put the slice below the ones it overlaps", w));
+        lay->addWidget(commandButton("Hide / Show Auto Slices", "web:autoSlices", "The dotted slices that fill the rest of the page", w));
+    } else {
+        lay->addWidget(comboControl(w, "Style:", {"Normal", "Fixed Aspect Ratio", "Fixed Size"}, &m_settings->sliceStyle, m_refreshers));
+        lay->addWidget(intControl(w, "Width:", 1, 30000, "", &m_settings->sliceW, false, m_refreshers));
+        lay->addWidget(intControl(w, "Height:", 1, 30000, "", &m_settings->sliceH, false, m_refreshers));
+        lay->addWidget(commandButton("Slices From Guides", "web:slicesFromGuides", "One slice for every area between the guides", w));
+    }
+    lay->addWidget(vline(w));
+    lay->addWidget(commandButton("Export…", "web:exportSlices", "Save the slices as a web page with pictures", w));
+    lay->addWidget(hintLabel(select ? "Click a slice, drag it or its handles, double-click for its link and name. Delete removes it."
+                                    : "Drag over a part of the page to make a slice. Hold Ctrl to choose and move slices.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildArtboardPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    struct Size { const char* name; int w, h; };
+    static const Size sizes[] = {{"Custom", 0, 0}, {"Phone 1080 x 1920", 1080, 1920}, {"Phone 1170 x 2532", 1170, 2532},
+                                 {"Tablet 1536 x 2048", 1536, 2048}, {"Tablet 2048 x 2732", 2048, 2732}, {"Web 1280 x 800", 1280, 800},
+                                 {"Web 1440 x 1024", 1440, 1024}, {"Web 1920 x 1080", 1920, 1080}, {"Square 1080 x 1080", 1080, 1080},
+                                 {"Icon 512 x 512", 512, 512}, {"Watch 396 x 484", 396, 484}};
+    auto* preset = new QComboBox(w);
+    preset->setFocusPolicy(Qt::NoFocus);
+    for (const Size& s : sizes)
+        preset->addItem(s.name);
+    auto* width = new ScrubField("W:", 1, 30000, " px", false, w);
+    auto* height = new ScrubField("H:", 1, 30000, " px", false, w);
+    auto show = [this, preset, width, height] {
+        const QSignalBlocker b(preset);
+        width->setValue(m_settings->artboardW);
+        height->setValue(m_settings->artboardH);
+        int at = 0;
+        for (int i = 1; i < int(std::size(sizes)); ++i)
+            if ((sizes[i].w == m_settings->artboardW && sizes[i].h == m_settings->artboardH) ||
+                (sizes[i].h == m_settings->artboardW && sizes[i].w == m_settings->artboardH))
+                at = i;
+        preset->setCurrentIndex(at);
+    };
+    m_refreshers.push_back(show);
+    show();
+    auto apply = [this, show](int nw, int nh) {
+        m_settings->artboardW = nw;
+        m_settings->artboardH = nh;
+        show();
+        emit annotationRequested("web:artboardSize");
+    };
+    connect(preset, &QComboBox::activated, this, [apply](int i) {
+        if (i > 0)
+            apply(sizes[i].w, sizes[i].h);
+    });
+    connect(width, &ScrubField::editingFinished, this, [this, apply, width] { apply(width->value(), m_settings->artboardH); });
+    connect(height, &ScrubField::editingFinished, this, [this, apply, height] { apply(m_settings->artboardW, height->value()); });
+    auto* turn = smallButton("Portrait / Landscape", w);
+    turn->setToolTip("Swap width and height");
+    connect(turn, &QPushButton::clicked, this, [this, apply] { apply(m_settings->artboardH, m_settings->artboardW); });
+    lay->addWidget(new QLabel("Size:", w));
+    lay->addWidget(preset);
+    lay->addWidget(width);
+    lay->addWidget(height);
+    lay->addWidget(turn);
+    auto* color = comboControl(w, "Background:", {"White", "Black", "Transparent"}, &m_settings->artboardColor, m_refreshers);
+    connect(color->findChild<QComboBox*>(), &QComboBox::activated, this, [this] { emit annotationRequested("web:artboardColor"); });
+    lay->addWidget(color);
+    lay->addWidget(commandButton("Add Artboard", "web:artboardAdd", "A new artboard of this size, to the right of the current one", w));
+    lay->addWidget(hintLabel("Drag on an empty place for a new artboard. Drag one to move it, its handles to resize it, or click a plus sign.", w));
     lay->addStretch();
     return w;
 }

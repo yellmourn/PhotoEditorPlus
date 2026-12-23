@@ -61,6 +61,10 @@ std::vector<GradientPreset>& lib()
             const QJsonArray s = sv.toArray();
             p.stops.push_back({s.at(0).toDouble(), QColor::fromRgba(quint32(s.at(1).toDouble()))});
         }
+        if (o.contains("def")) {
+            p.def = std::make_shared<GradientDef>(GradientDef::fromJson(o.value("def").toObject()));
+            p.stops = p.def->stops();
+        }
         if (p.stops.size() >= 2)
             l.push_back(p);
     }
@@ -73,12 +77,25 @@ void save()
     for (const auto& p : lib()) {
         if (p.builtIn)
             continue;
+        if (p.def) {
+            arr.append(QJsonObject{{"name", p.name}, {"def", p.def->toJson()}});
+            continue;
+        }
         QJsonArray stops;
         for (const auto& s : p.stops)
             stops.append(QJsonArray{s.first, double(s.second.rgba())});
         arr.append(QJsonObject{{"name", p.name}, {"stops", stops}});
     }
     QSettings().setValue("gradients/user", QJsonDocument(arr).toJson(QJsonDocument::Compact));
+}
+
+GradientDef& custom()
+{
+    static GradientDef d = [] {
+        const QByteArray saved = QSettings().value("gradients/current").toByteArray();
+        return saved.isEmpty() ? GradientDef() : GradientDef::fromJson(QJsonDocument::fromJson(saved).object());
+    }();
+    return d;
 }
 
 } // namespace
@@ -89,6 +106,8 @@ const std::vector<GradientPreset>& all() { return lib(); }
 
 QGradientStops resolve(int index, const QColor& fg, const QColor& bg)
 {
+    if (index == Custom)
+        return custom().stops(fg, bg);
     const auto& l = lib();
     const GradientPreset& p = l[size_t(std::clamp(index, 0, int(l.size()) - 1))];
     if (p.kind == 0)
@@ -98,10 +117,52 @@ QGradientStops resolve(int index, const QColor& fg, const QColor& bg)
         t.setAlpha(0);
         return {{0.0, fg}, {1.0, t}};
     }
-    return p.stops;
+    return p.def ? p.def->stops(fg, bg) : p.stops;
+}
+
+void setCustom(const GradientDef& def)
+{
+    custom() = def;
+    QSettings().setValue("gradients/current", QJsonDocument(def.toJson()).toJson(QJsonDocument::Compact));
+}
+
+GradientDef definition(int index)
+{
+    if (index == Custom)
+        return custom();
+    const auto& l = lib();
+    const GradientPreset& p = l[size_t(std::clamp(index, 0, int(l.size()) - 1))];
+    if (p.def)
+        return *p.def;
+    GradientDef d;
+    if (p.kind == 0)
+        return d;
+    if (p.kind == 1) {
+        d.colors[1].source = GradientDef::Foreground;
+        d.alphas[1].alpha = 0;
+        return d;
+    }
+    return GradientDef::fromStops(p.stops);
+}
+
+int add(const QString& name, const GradientDef& def)
+{
+    GradientPreset p;
+    p.name = name;
+    p.def = std::make_shared<GradientDef>(def);
+    p.stops = def.stops();
+    p.builtIn = false;
+    lib().push_back(p);
+    save();
+    return int(lib().size()) - 1;
 }
 
 QImage swatch(int index, const QSize& size, const QColor& fg, const QColor& bg)
+{
+    return swatch(resolve(index, fg, bg), size);
+}
+
+QImage swatch(const QGradientStops& stops, const QSize& size)
 {
     QImage img(size, QImage::Format_ARGB32_Premultiplied);
     QPainter p(&img);
@@ -111,7 +172,7 @@ QImage swatch(int index, const QSize& size, const QColor& fg, const QColor& bg)
         for (int x = 0; x < size.width(); x += c)
             p.fillRect(x, y, c, c, ((x / c + y / c) % 2) ? QColor(200, 200, 200) : Qt::white);
     QLinearGradient g(0, 0, size.width(), 0);
-    g.setStops(resolve(index, fg, bg));
+    g.setStops(stops);
     p.fillRect(img.rect(), g);
     p.setPen(QColor(0, 0, 0, 120));
     p.drawRect(img.rect().adjusted(0, 0, -1, -1));

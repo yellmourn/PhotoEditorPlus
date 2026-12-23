@@ -29,6 +29,10 @@ public:
     void deactivate() override;
     bool isBusy() const override { return m_painting; }
 
+    // Paints along ready-made lines (document pixels) as one stroke and one history step (Stroke Path).
+    // With simulated pressure every line starts and ends thin.
+    void strokeLines(const std::vector<QPolygonF>& lines, bool simulatePressure, const QString& historyName);
+
     BrushParams& params() const;
     static QString historyName(ToolId kind);
     static BrushParams& paramsFor(ToolSettings* settings, ToolId kind); // with per-tool defaults
@@ -51,6 +55,7 @@ private:
     const QImage& sampledTip(int diameter) const;
 
     ToolId m_kind;
+    QString m_strokeName; // history name for strokeLines()
     bool m_painting = false;
     std::unique_ptr<class QTimer> m_airbrush;
     Layer* m_layer = nullptr;

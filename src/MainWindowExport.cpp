@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 
 #include "BoxFormats.h"
+#include "ExportFiles.h"
 #include "PhotoInfo.h"
 #include "dialogs/FileInfoDialog.h"
 
@@ -52,7 +53,7 @@
 
 #include <cmath>
 
-namespace {
+namespace ExportFiles {
 
 QString docBase(Document* d)
 {
@@ -78,7 +79,7 @@ QString safeName(QString n)
 }
 
 // Writes one image in the chosen format (PNG, JPEG, TIFF, WebP, Targa, PDF, BMP, GIF).
-bool writeImage(QImage img, const QString& path, int quality, double dpi, QString* why, const std::vector<PsdKeep::Resource>& info = {})
+bool writeImage(QImage img, const QString& path, int quality, double dpi, QString* why, const std::vector<PsdKeep::Resource>& info)
 {
     const QString suffix = QFileInfo(path).suffix().toLower();
     if (BoxFormats::handles(suffix))
@@ -118,6 +119,12 @@ bool writeImage(QImage img, const QString& path, int quality, double dpi, QStrin
     return true;
 }
 
+} // namespace ExportFiles
+
+using namespace ExportFiles;
+
+namespace {
+
 // Which of the photo's notes go along: 0 none, 1 author and copyright, 2 everything.
 std::vector<PsdKeep::Resource> infoFor(Document* d, int level)
 {
@@ -126,17 +133,38 @@ std::vector<PsdKeep::Resource> infoFor(Document* d, int level)
     return level == 1 ? PhotoInfo::copyrightOnly(d->root()->psdKeep->resources) : d->root()->psdKeep->resources;
 }
 
-QImage trimmed(const QImage& img)
+} // namespace
+
+namespace ExportFiles {
+QRect visibleRect(const QImage& img)
 {
-    QRect r;
+    int x0 = img.width(), y0 = -1, x1 = -1, y1 = -1;
     for (int y = 0; y < img.height(); ++y) {
         const QRgb* l = reinterpret_cast<const QRgb*>(img.constScanLine(y));
-        for (int x = 0; x < img.width(); ++x)
-            if (qAlpha(l[x]))
-                r |= QRect(x, y, 1, 1);
+        int a = 0, b = img.width() - 1;
+        while (a <= b && !qAlpha(l[a]))
+            ++a;
+        if (a > b)
+            continue;
+        while (!qAlpha(l[b]))
+            --b;
+        x0 = std::min(x0, a);
+        x1 = std::max(x1, b);
+        y0 = y0 < 0 ? y : y0;
+        y1 = y;
     }
+    return x1 < 0 ? QRect() : QRect(QPoint(x0, y0), QPoint(x1, y1));
+}
+
+QImage trimmed(const QImage& img)
+{
+    const QRect r = visibleRect(img);
     return r.isEmpty() ? img : img.copy(r);
 }
+
+} // namespace ExportFiles
+
+namespace {
 
 // The folder / prefix / format dialog shared by the "… to Files" commands.
 struct ToFilesOptions {
@@ -213,6 +241,9 @@ bool askToFiles(QWidget* parent, const QString& title, const QString& defaultPre
     return true;
 }
 
+} // namespace
+
+namespace ExportFiles {
 // Renders the document with only `keep` (and its parents) visible.
 QImage renderAlone(Document* d, const Layer* keep, bool forceVisible)
 {
@@ -245,6 +276,9 @@ QImage renderAlone(Document* d, const Layer* keep, bool forceVisible)
     return Compositor::render(*tree, d->size());
 }
 
+} // namespace ExportFiles
+
+namespace {
 struct WaitCursor {
     WaitCursor() { QApplication::setOverrideCursor(Qt::WaitCursor); }
     ~WaitCursor() { QApplication::restoreOverrideCursor(); }
@@ -262,6 +296,7 @@ void MainWindow::createExportMenu(QMenu* file)
     doc(exp->addAction("Artboards to Files…", this, [this] { exportToFiles(0); }));
     doc(exp->addAction("Layer Comps to Files…", this, [this] { exportToFiles(1); }));
     doc(exp->addAction("Layers to Files…", this, [this] { exportToFiles(2); }));
+    doc(exp->addAction("Slices as Web Page…", this, [this] { exportSlices(); }));
     exp->addSeparator();
     doc(exp->addAction("Save for &Web (Legacy)…", QKeySequence("Alt+Shift+Ctrl+S"), this, [this] { saveForWeb(); }));
     doc(exp->addAction("&Render Video…", this, [this] { renderVideo(); }));

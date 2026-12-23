@@ -6,6 +6,8 @@
 #include "ImageOps.h"
 #include "Layer.h"
 
+#include "tools/PathTools.h"
+
 #include <QDateTime>
 #include <QJsonObject>
 #include <QKeyEvent>
@@ -374,6 +376,18 @@ QImage FrameTool::placeholder(const QSize& size)
     return img;
 }
 
+void FrameTool::makeFrame(Layer* layer, const VectorPath& path)
+{
+    layer->text.reset();
+    layer->shape.reset();
+    layer->hi = QImage();
+    layer->image = placeholder(QSize(1, 1));
+    layer->frameShape = 3;
+    layer->frameRect = path.bounds().toAlignedRect();
+    layer->offset = layer->frameRect.topLeft();
+    layer->vmask = VectorMask::make(path, false);
+}
+
 void FrameTool::fillFrame(Layer* frame, const QImage& image)
 {
     const QRect r = frame->frameRect;
@@ -466,6 +480,10 @@ void FrameTool::paintOverlay(QPainter& p)
                 const QRectF v(m_view->imageToView(c->frameRect.topLeft()), m_view->imageToView(c->frameRect.bottomRight() + QPoint(1, 1)));
                 p.setPen(QPen(QColor(0x2d, 0x8c, 0xeb), c.get() == doc()->activeLayer() ? 2 : 1));
                 p.setBrush(Qt::NoBrush);
+                if (c->frameShape == 3 && c->vmask) {
+                    PathEdit::draw(p, m_view, c->vmask->path, {}, false);
+                    continue;
+                }
                 if (c->frameShape == 2) p.drawEllipse(v); else p.drawRect(v);
                 if (c->image.width() <= 1) {
                     // Empty frame: a cross like a placeholder.

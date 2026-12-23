@@ -63,6 +63,9 @@ enum class ToolId {
     WireBrush,       // Remove Wire brush (healing group)
     ObjectSelect,    // Object Selection (offline AI, classic colour guess without it)
     RemoveTool,      // Remove tool: paint over things to take them away (offline AI or Content-Aware)
+    Artboard,        // draws, resizes and moves artboards
+    Slice,           // cuts the page into pieces for the web
+    SliceSelect,
 };
 
 struct ToolInfo {
@@ -130,6 +133,9 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::RotateView,  "Rotate View Tool",         ":/icons/rotate-view.svg", QKeySequence("R"), false, false},
         {ToolId::SelectionBrush, "Selection Brush Tool",  ":/icons/selection-brush.svg", QKeySequence("W"), true, false},
         {ToolId::AdjustmentBrush, "Adjustment Brush Tool", ":/icons/adjustment-brush.svg", QKeySequence("B"), true, false},
+        {ToolId::Artboard,    "Artboard Tool",            ":/icons/artboard.svg",   QKeySequence("V"), true, false},
+        {ToolId::Slice,       "Slice Tool",               ":/icons/slice.svg",      QKeySequence("C"), true, false},
+        {ToolId::SliceSelect, "Slice Select Tool",        ":/icons/slice-select.svg", QKeySequence("C"), true, false},
         {ToolId::CageWarp,    "Cage Warp",                ":/icons/move.svg",       QKeySequence(), true, false},
         {ToolId::Relight,     "Relight",                  ":/icons/move.svg",       QKeySequence(), true, false},
     };
@@ -160,12 +166,17 @@ struct ToolVariant {
 struct ToolGroup {
     std::vector<ToolVariant> items;
     bool separatorBefore;
+    bool extra = false; // the tools put away under the ⋯ button (last group, when there are any)
 };
 
-inline const std::vector<ToolGroup>& toolGroups()
+// The tool bar as it is now: the standard one, or the person's own (Edit > Customize Toolbar, ToolLayout.h).
+const std::vector<ToolGroup>& toolGroups();
+
+inline const std::vector<ToolGroup>& defaultToolGroups()
 {
     static const std::vector<ToolGroup> groups = {
-        {{{"Move Tool", ":/icons/move.svg", "V", ToolId::Move, 0, true}}, false},
+        {{{"Move Tool", ":/icons/move.svg", "V", ToolId::Move, 0, true},
+          {"Artboard Tool", ":/icons/artboard.svg", "V", ToolId::Artboard, 0, true}}, false},
         {{{"Rectangular Marquee Tool", ":/icons/marquee.svg", "M", ToolId::RectMarquee, 0, true},
           {"Elliptical Marquee Tool", ":/icons/marquee-ellipse.svg", "M", ToolId::RectMarquee, 1, true},
           {"Single Row Marquee Tool", ":/icons/marquee-row.svg", "", ToolId::RectMarquee, 2, true},
@@ -179,7 +190,8 @@ inline const std::vector<ToolGroup>& toolGroups()
           {"Selection Brush Tool", ":/icons/selection-brush.svg", "W", ToolId::SelectionBrush, 0, true}}, false},
         {{{"Crop Tool", ":/icons/crop.svg", "C", ToolId::Crop, 0, true},
           {"Perspective Crop Tool", ":/icons/crop-perspective.svg", "C", ToolId::PerspectiveCrop, 0, true},
-          {"Slice Tool", ":/icons/slice.svg", "C", ToolId::Crop, 2, false}}, false},
+          {"Slice Tool", ":/icons/slice.svg", "C", ToolId::Slice, 0, true},
+          {"Slice Select Tool", ":/icons/slice-select.svg", "C", ToolId::SliceSelect, 0, true}}, false},
         {{{"Frame Tool", ":/icons/frame.svg", "K", ToolId::Frame, 0, true}}, false},
         {{{"Eyedropper Tool", ":/icons/eyedropper.svg", "I", ToolId::Eyedropper, 0, true},
           {"Color Sampler Tool", ":/icons/color-sampler.svg", "I", ToolId::ColorSampler, 0, true},
@@ -217,6 +229,7 @@ inline const std::vector<ToolGroup>& toolGroups()
           {"Vertical Type Mask Tool", ":/icons/type-vertical-mask.svg", "T", ToolId::Type, 2, true},
           {"Horizontal Type Mask Tool", ":/icons/type-mask.svg", "T", ToolId::Type, 3, true}}, true},
         {{{"Pen Tool", ":/icons/pen.svg", "P", ToolId::Pen, 0, true},
+          {"Curvature Pen Tool", ":/icons/pen-curvature.svg", "P", ToolId::Pen, 5, true},
           {"Freeform Pen Tool", ":/icons/pen-freeform.svg", "P", ToolId::Pen, 1, true},
           {"Add Anchor Point Tool", ":/icons/anchor-add.svg", "", ToolId::Pen, 2, true},
           {"Delete Anchor Point Tool", ":/icons/anchor-delete.svg", "", ToolId::Pen, 3, true},

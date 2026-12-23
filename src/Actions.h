@@ -10,7 +10,9 @@
 // played back on any document, or on a whole folder with File > Automate > Batch.
 struct ActionStep {
     QString type;        // "filter" (id = filter id), "adjust" (id = adjustment kind number), "menu" (id = menu path),
-                         // "tool" (id = tool number, params = settings + pointer events), "unsupported" (from .atn)
+                         // "tool" (id = tool number, params = settings + pointer events), "unsupported" (from .atn),
+                         // "if" (params cond/then/else: plays another action of the set), "stop" (params text/continue),
+                         // "script" (id = script file)
     QString id;
     QString name;        // shown in the panel
     QJsonObject params;
@@ -26,6 +28,37 @@ struct ActionItem {
 struct ActionSet {
     QString name;
     std::vector<ActionItem> actions;
+};
+
+class Document;
+
+// The questions a conditional step can ask about the document.
+namespace ActionConditions {
+struct Condition {
+    QString id, text; // "landscape", "Document is landscape"
+};
+const std::vector<Condition>& all();
+bool holds(const QString& id, const Document* doc);
+} // namespace ActionConditions
+
+// What File > Automate > Batch and droplets do with each file.
+struct BatchJob {
+    enum Destination { Folder, SaveAndClose, LeaveOpen };
+    ActionSet set;           // droplets carry their actions along, so later changes don't break them
+    QString action;
+    int destination = Folder;
+    QString folder;
+    int format = 0;          // 0 as the original, PSD, PNG, JPEG, TIFF, WebP
+    int quality = 90;
+    QString suffix;
+    bool subfolders = false;
+    bool stopOnError = true; // else the problems go to a text file
+
+    QJsonObject toJson() const;
+    static BatchJob fromJson(const QJsonObject& o);
+    int actionIndex() const;
+    QString target(const QString& file) const;                     // where the result of `file` goes
+    static QStringList collect(const QStringList& paths, bool subfolders); // the pictures among files and folders
 };
 
 class ActionManager : public QObject

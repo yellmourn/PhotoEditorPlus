@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent PrintSupport OpenGL OpenGLWidgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent PrintSupport Qml OpenGL OpenGLWidgets Network)
 
 # Little CMS 2 (MIT): colour profiles (ICC) and conversions.
 # LibRaw (LGPL 2.1 / CDDL), vendored in third_party/libraw: decodes camera RAW files.
@@ -35,13 +35,25 @@ else()
     target_compile_options(lcms2 PRIVATE -w)
 endif()
 
+# Hunspell (MPL 1.1 / GPL 2 / LGPL 2.1), vendored in third_party/hunspell: Check Spelling.
+file(GLOB HUNSPELL_SOURCES third_party/hunspell/src/*.cxx)
+add_library(hunspell STATIC ${HUNSPELL_SOURCES})
+target_include_directories(hunspell PUBLIC third_party/hunspell/src)
+target_compile_definitions(hunspell PUBLIC HUNSPELL_STATIC PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(hunspell PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF)
+if(MSVC)
+    target_compile_options(hunspell PRIVATE /W0)
+else()
+    target_compile_options(hunspell PRIVATE -w)
+endif()
+
 # Everything except main.cpp goes into one object library shared by the app and the dev tools.
 file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/ai.qrc)
+add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/ai.qrc resources/spell.qrc resources/script.qrc)
 target_include_directories(pepcore PUBLIC src setup)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(pepcore PUBLIC lcms2 libraw Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
+target_link_libraries(pepcore PUBLIC lcms2 libraw hunspell Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
 
 # GPU drawing (Direct3D 11/12, Vulkan, OpenGL) goes through Qt's RHI, public from Qt 6.6 on.
 # Older Qt (local Linux checks use 6.4) builds without it: the canvas then always draws with the processor.
@@ -125,7 +137,7 @@ option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
     add_executable(psdtool tests/psdtool.cpp)
     target_link_libraries(psdtool PRIVATE pepcore)
-    add_executable(layerops tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp)
+    add_executable(layerops tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp)
     target_link_libraries(layerops PRIVATE pepcore)
     target_compile_definitions(layerops PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 endif()

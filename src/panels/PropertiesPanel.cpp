@@ -1,5 +1,8 @@
 #include "panels/PropertiesPanel.h"
 
+#include "GradientLibrary.h"
+#include "dialogs/GradientDialog.h"
+
 #include "Adjustments.h"
 #include "Document.h"
 #include "Layer.h"
@@ -281,7 +284,8 @@ void PropertiesPanel::rebuild()
             buildAlign();
             const QString smart = "Layer|Smart Objects|Convert to Smart Object";
             if (l->text)
-                buildQuickActions({{"Warp Text", "Type|Warp Text…"}, {"Free Transform", "Edit|Free Transform"},
+                buildQuickActions({{"Convert to Shape", "Type|Convert to Shape"}, {"Convert to Frame", "Type|Convert to Frame"},
+                                   {"Warp Text", "Type|Warp Text…"}, {"Free Transform", "Edit|Free Transform"},
                                    {"Rasterize", "Type|Rasterize Type Layer"}, {"To Smart Object", smart}});
             else if (l->shape)
                 buildQuickActions({{"Free Transform", "Edit|Free Transform"}, {"Rasterize", "Layer|Rasterize|Shape"},
@@ -382,14 +386,37 @@ void PropertiesPanel::buildFill(Layer* l)
         form->addRow("Color:", b);
         pickColor(b, f.color, [](FillData& d, QColor c) { d.color = c; });
     } else if (f.type == FillData::Gradient) {
+        auto* bar = new QToolButton(m_body);
+        bar->setIconSize(QSize(130, 18));
+        bar->setToolTip("Change the gradient");
+        auto paint = [bar](const FillData& d) { bar->setIcon(QIcon(QPixmap::fromImage(GradientLibrary::swatch(d.stops, QSize(130, 18))))); };
+        paint(f);
+        form->addRow("Gradient:", bar);
+        connect(bar, &QToolButton::clicked, this, [this, id, apply, paint] {
+            Layer* layer = m_doc ? m_doc->findLayer(id) : nullptr;
+            if (!layer || !layer->fill)
+                return;
+            const FillData before = *layer->fill;
+            auto put = [&](const GradientDef& g) {
+                apply([&](FillData& d) { d.setGradient(g); });
+                FillData shown = before;
+                shown.setGradient(g);
+                paint(shown);
+            };
+            GradientDef g = before.gradientDef();
+            if (GradientDialog::edit(g, this, Qt::black, Qt::white, put))
+                put(g);
+            else
+                apply([&](FillData& d) { d.gradient = before.gradient; d.stops = before.stops; });
+        });
         auto* c1 = colorButton(m_body, f.stops.isEmpty() ? Qt::black : f.stops.first().second);
         auto* c2 = colorButton(m_body, f.stops.isEmpty() ? Qt::white : f.stops.last().second);
         form->addRow("Start color:", c1);
         form->addRow("End color:", c2);
         pickColor(c1, f.stops.isEmpty() ? QColor(Qt::black) : f.stops.first().second,
-                  [](FillData& d, QColor c) { if (d.stops.isEmpty()) d.stops = {{0, c}, {1, Qt::white}}; else d.stops.first().second = c; });
+                  [](FillData& d, QColor c) { d.setEndColor(false, c); });
         pickColor(c2, f.stops.isEmpty() ? QColor(Qt::white) : f.stops.last().second,
-                  [](FillData& d, QColor c) { if (d.stops.isEmpty()) d.stops = {{0, Qt::black}, {1, c}}; else d.stops.last().second = c; });
+                  [](FillData& d, QColor c) { d.setEndColor(true, c); });
         auto* style = new QComboBox(m_body);
         style->addItems({"Linear", "Radial", "Angle", "Reflected", "Diamond"});
         style->setCurrentIndex(f.gradientStyle);

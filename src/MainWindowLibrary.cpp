@@ -26,6 +26,9 @@
 #include <QClipboard>
 #include <QDockWidget>
 #include <QInputDialog>
+#include <QFileDialog>
+#include <QMenu>
+#include <QMessageBox>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QListWidget>
@@ -88,8 +91,8 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
         const QString name = QInputDialog::getText(this, "New Gradient", "Name:", QLineEdit::Normal, "Custom Gradient", &ok);
         if (!ok || name.isEmpty())
             return;
-        m_settings.gradientIndex = GradientLibrary::add(name, GradientLibrary::resolve(m_settings.gradientIndex, m_settings.foreground,
-                                                                                         m_settings.background));
+        m_settings.gradientIndex = GradientLibrary::add(
+            name, GradientLibrary::definition(m_settings.gradientIndex).fixedTo(m_settings.foreground, m_settings.background));
         grads->reload();
     });
     connect(grads, &PresetGridPanel::deleteRequested, this, [grads](int i) { GradientLibrary::remove(i); grads->reload(); });
@@ -99,6 +102,10 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
             GradientLibrary::rename(i, n);
             grads->reload();
         }
+    });
+    connect(grads, &PresetGridPanel::activated, this, [this](int i) {
+        m_settings.gradientIndex = i;
+        m_optionsBar->editToolGradient();
     });
     m_gradientsPanel = grads;
 
@@ -128,12 +135,12 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
     m_patternsPanel = pats;
 
     // Shapes
-    auto* shapes = new PresetGridPanel("Shapes come with the app", "", this);
+    auto* shapes = new PresetGridPanel("New shape from the current path, shape or type layer", "", this);
     shapes->items = [] {
         std::vector<PresetGridPanel::Item> v;
         const QStringList names = Shapes::customNames();
         for (int i = 0; i < names.size(); ++i)
-            v.push_back({names[i], shapeThumb(i), false});
+            v.push_back({names[i], shapeThumb(i), Shapes::isUserCustom(i)});
         return v;
     };
     connect(shapes, &PresetGridPanel::chosen, this, [this](int i) {
@@ -143,6 +150,35 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
         m_optionsBar->refresh();
         statusBar()->showMessage("Custom Shape tool: drag on the picture to draw the shape.", 3000);
     });
+    connect(shapes, &PresetGridPanel::newRequested, this, &MainWindow::defineCustomShape);
+    connect(shapes, &PresetGridPanel::deleteRequested, this, [this](int i) {
+        if (Shapes::isUserCustom(i))
+            Shapes::removeCustom(i);
+        refreshShapeLists();
+    });
+    connect(shapes, &PresetGridPanel::renameRequested, this, [this](int i) {
+        const QString n = QInputDialog::getText(this, "Rename Shape", "Name:", QLineEdit::Normal, Shapes::customNames().value(i)).trimmed();
+        if (!n.isEmpty()) {
+            Shapes::renameCustom(i, n);
+            refreshShapeLists();
+        }
+    });
+    shapes->menuExtras = [this](QMenu* m) {
+        m->addAction("Import Shapes…", this, [this] {
+            const QStringList files = QFileDialog::getOpenFileNames(this, "Import Shapes", QString(), "Custom shapes (*.csh)");
+            int n = 0;
+            QString why;
+            for (const QString& f : files)
+                n += Shapes::importCsh(f, &why);
+            if (files.isEmpty())
+                return;
+            refreshShapeLists();
+            if (n)
+                statusBar()->showMessage(QString("%1 shape%2 added.").arg(n).arg(n == 1 ? "" : "s"), 4000);
+            else
+                QMessageBox::information(this, "Import Shapes", "No shapes could be read from the file. " + why);
+        });
+    };
     m_shapesPanel = shapes;
 
     // Styles
@@ -415,6 +451,10 @@ void MainWindow::annotationsUpdated()
 
 void MainWindow::annotationAction(const QString& what)
 {
+    if (what.startsWith("web:")) {
+        webCommand(what.mid(4));
+        return;
+    }
     CanvasView* v = currentView();
     if (!v)
         return;

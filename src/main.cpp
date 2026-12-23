@@ -51,6 +51,16 @@ int main(int argc, char* argv[])
     // Files passed on the command line, e.g. from "Open with".
     QStringList files = QApplication::arguments();
     files.removeFirst();
+    // A droplet (File > Automate > Create Droplet): do its job on the files dropped on it, then quit.
+    if (files.size() >= 2 && files[0] == "--droplet") {
+        QTimer::singleShot(0, &window, [&window, files] {
+            if (window.runDroplet(files[1], files.mid(2)))
+                QApplication::exit(0);
+        });
+        const int code = app.exec();
+        CrashLog::markCleanExit();
+        return code;
+    }
     window.openFiles(files);
     // The Info panel's CMYK readout needs a colour converter that takes a moment to build: make it in the
     // background now, so the first brush stroke doesn't wait for it.

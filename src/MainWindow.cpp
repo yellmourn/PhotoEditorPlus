@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "tools/FillTools.h"
 
 #include "BoxFormats.h"
 #include "PsdFormat.h"
@@ -77,6 +78,7 @@
 #include "panels/InfoPanel.h"
 #include "panels/LayersPanel.h"
 #include "panels/NavigatorPanel.h"
+#include "ImageAssets.h"
 #include "ImageOps.h"
 #include "Resample.h"
 #include "dialogs/AdjustmentDialogs.h"
@@ -174,6 +176,7 @@ MainWindow::MainWindow(QWidget* parent)
     m_optionsBar = new OptionsBar(&m_settings, this);
     addToolBar(Qt::TopToolBarArea, m_optionsBar);
 
+    connect(m_toolBox, &ToolBox::customizeRequested, this, &MainWindow::customizeToolbar);
     connect(m_toolBox, &ToolBox::toolChanged, this, &MainWindow::onToolChanged);
     connect(m_toolBox, &ToolBox::variantChosen, this, [this](ToolId id, int variant) {
         if (id == ToolId::RectMarquee)
@@ -231,6 +234,13 @@ MainWindow::MainWindow(QWidget* parent)
                 v->transformTool()->setWarpPreset(w);
     });
     connect(m_optionsBar, &OptionsBar::transformCommitRequested, this, [this] { if (auto* v = currentView()) v->transformTool()->commit(); });
+    connect(m_optionsBar, &OptionsBar::gradientEdited, this, [this] {
+        if (CanvasView* v = currentView())
+            if (auto* g = dynamic_cast<GradientTool*>(v->currentTool()))
+                g->settingsChanged();
+        if (m_gradientsPanel)
+            m_gradientsPanel->reload();
+    });
     connect(m_optionsBar, &OptionsBar::selectAndMaskRequested, this, [this] { selectAndMask(); });
     connect(m_optionsBar, &OptionsBar::puppetRequested, this, [this](int what) {
         CanvasView* v = currentView();
@@ -587,11 +597,15 @@ void MainWindow::createMenus()
     docAction(file->addAction("Re&vert", QKeySequence("F12"), this, [this] { revertDocument(); }));
     file->addSeparator();
     createExportMenu(file);
+    createGenerateMenu(file);
     file->addSeparator();
     QMenu* automate = file->addMenu("A&utomate");
     automate->addAction("&Batch…", this, &MainWindow::batchDialog);
+    automate->addAction("Create &Droplet…", this, [this] { createDroplet(); });
     automate->addSeparator();
     automate->addAction("Contact Sheet…", this, [this] { contactSheet(); });
+    docAction(automate->addAction("Crop and Straighten Photos", this, [this] { cropAndStraighten(); }));
+    docAction(automate->addAction("Fit Image…", this, [this] { fitImage(); }));
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
     QMenu* scripts = file->addMenu("Scr&ipts");
@@ -602,7 +616,7 @@ void MainWindow::createMenus()
     scripts->addSeparator();
     docAction(scripts->addAction("Export Layers to Files…", this, [this] { exportToFiles(2); }));
     scripts->addSeparator();
-    scripts->addAction("Browse… (run a script file)", this, [this] { runScriptFile(QString()); });
+    scripts->addAction("Browse… (run a script file)", this, [this] { runScriptFile(QString()); })->setProperty("pepSelfRecord", true);
     m_scriptsMenu = scripts;
     file->addSeparator();
     createPrintMenu(file);
@@ -693,11 +707,16 @@ void MainWindow::createMenus()
     }));
     docAction(edit->addAction("Stro&ke…", this, &MainWindow::editStroke));
     edit->addSeparator();
+    docAction(edit->addAction("Check Spelling…", this, &MainWindow::checkSpelling));
+    docAction(edit->addAction("Find and Replace Text…", this, &MainWindow::findReplaceText));
+    edit->addSeparator();
     docAction(edit->addAction("Define Brush Preset…", this, &MainWindow::defineBrush));
     docAction(edit->addAction("Define Pattern…", this, &MainWindow::definePattern));
+    docAction(edit->addAction("Define Custom Shape…", this, &MainWindow::defineCustomShape));
     edit->addSeparator();
     createColorEditActions(edit);
     edit->addSeparator();
+    edit->addAction("Customize Toolbar…", this, [this] { customizeToolbar(); });
     edit->addAction("Keyboard Shortcuts…", QKeySequence("Alt+Shift+Ctrl+K"), this, [this] {
         ShortcutsDialog dlg(this);
         if (dlg.exec() == QDialog::Accepted && dlg.toolsChanged())
@@ -1045,6 +1064,7 @@ void MainWindow::createMenus()
         toggle(show, "&Grid", QKeySequence("Ctrl+'"), &vo.grid, {});
         toggle(show, "G&uides", QKeySequence("Ctrl+;"), &vo.guides, {});
         vo.smartGuides = st.value("view/smartGuides", true).toBool();
+        toggle(show, "&Slices", {}, &vo.slices, {});
         toggle(show, "S&mart Guides", {}, &vo.smartGuides, "view/smartGuides");
         toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");
         toggle(view, "Pattern Preview", {}, &vo.patternPreview, {})
@@ -1081,6 +1101,7 @@ void MainWindow::createMenus()
                 GuideLayoutDialog::run(v->document(), this);
             }
         }));
+        docAction(view->addAction("New Guides From Shape", this, [this] { guidesFromShape(); }));
         docAction(view->addAction("New Guide…", this, [this] {
             CanvasView* v = currentView();
             if (!v)
@@ -1106,6 +1127,7 @@ void MainWindow::createMenus()
                 v->document()->addGuide(vert->isChecked(), pos->value());
             }
         }));
+        createSliceActions(view);
         view->addSeparator();
     }
     m_pixelGridAction = view->addAction("Pixel &Grid");
@@ -1302,8 +1324,10 @@ bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
     QString error;
     Document* doc = Document::load(path, &error, this);
     QApplication::restoreOverrideCursor();
+    m_openProblem = error;
     if (!doc) {
-        QMessageBox::warning(this, "Open",
+        if (m_unattended == 0)
+            QMessageBox::warning(this, "Open",
             QString("Could not open \"%1\".\n\n%2").arg(QFileInfo(path).fileName(), error));
         return false;
     }
@@ -1361,7 +1385,7 @@ bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
             return true;
         }
     }
-    if (!doc->loadWarnings().isEmpty())
+    if (!doc->loadWarnings().isEmpty() && m_unattended == 0)
         QMessageBox::information(this, "Open", QString("\"%1\" opened with some notes:\n\n• %2")
                                      .arg(doc->displayName(), doc->loadWarnings().join("\n• ")));
     if (m_quietOpen == 0 && !ActionManager::get().playing())
@@ -1514,6 +1538,7 @@ CanvasView* MainWindow::createView(Document* doc)
     connect(view, &CanvasView::typeStateChanged, this, &MainWindow::refreshTypeUi);
     connect(doc, &Document::layersChanged, this, [this, view] { updateTabTitle(view); updateLayerActions(); });
 
+    ImageAssets::Watcher::of(doc); // File > Generate > Image Assets
     const int index = m_tabs->addTab(view, doc->displayName());
     m_tabs->setTabToolTip(index, doc->isUntitled() ? doc->displayName() : doc->filePath());
     m_tabs->setCurrentIndex(index);

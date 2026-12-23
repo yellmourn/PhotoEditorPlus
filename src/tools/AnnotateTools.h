@@ -6,6 +6,7 @@
 #include <QRectF>
 
 // Color Sampler, Ruler, Note and Count tools: they place marks kept in the document (Annotations).
+struct VectorPath;
 class ColorSamplerTool : public Tool
 {
 public:
@@ -98,6 +99,8 @@ public:
     // Makes `image` fill the frame layer (scaled to cover it, centred).
     static void fillFrame(Layer* frame, const QImage& image);
     static QImage placeholder(const QSize& size);
+    // Turns a layer into an empty frame in the form of a path (Type > Convert to Frame).
+    static void makeFrame(Layer* layer, const VectorPath& path);
 
 private:
     bool m_dragging = false;

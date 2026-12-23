@@ -75,10 +75,15 @@ ActionStep menu(const QString& path)
     return s;
 }
 
-// Turns one recorded Photoshop event into one of our steps. False = we don't have it.
+} // namespace
+
 bool mapEvent(const QString& ev, const QVariantMap& d, ActionStep& out)
 {
     const QString tc = targetClass(d);
+    if (is(ev, {"Stop", "stop"})) {
+        out = {"stop", "", "Stop", {{"text", d.value("Msge", d.value("message")).toString()}, {"continue", d.value("Cntn", d.value("continue")).toBool()}}, true, false};
+        return true;
+    }
     // Filters
     if (is(ev, {"GsnB", "gaussianBlur"}))
         out = filter("gaussianBlur", "Gaussian Blur", {{"radius", num(d, "Rds ", 4)}});
@@ -209,6 +214,7 @@ bool mapEvent(const QString& ev, const QVariantMap& d, ActionStep& out)
     return true;
 }
 
+namespace {
 struct Reader {
     const QByteArray& d;
     int pos = 0;

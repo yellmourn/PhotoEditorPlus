@@ -54,6 +54,9 @@ private:
     QToolButton* m_axesBtn;
     QToolButton* m_browse;
     QComboBox* m_aa;
+    QComboBox* m_tsume;
+    QToolButton* m_tcy;
+    QToolButton* m_rotate;
     std::vector<QWidget*> m_more; // hidden in the compact version
     CharStyle m_state;
     void showAxesPopup();
@@ -81,5 +84,7 @@ private:
     QCheckBox* m_hyphenate;
     QComboBox* m_list;
     QComboBox* m_direction;
+    QComboBox* m_kinsoku;
+    QComboBox* m_mojikumi;
     std::vector<QWidget*> m_more;
 };

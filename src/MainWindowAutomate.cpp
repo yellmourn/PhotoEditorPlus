@@ -565,6 +565,7 @@ void MainWindow::imageProcessor()
 // Runs a script file:
 //  .json  - an action set (imported into the Actions panel and its first action played)
 //  .atn   - a Photoshop action file (same)
+//  .jsx / .js - a Photoshop-style script (Script.h)
 //  .txt / .pepscript - one menu command per line, e.g. "Image/Adjustments/Invert" or
 //           "Filter/Blur/Gaussian Blur…" (lines starting with # are comments; "open <path>" and
 //           "save <path>" open and save files; "action <set>/<name>" plays an action).
@@ -574,13 +575,24 @@ void MainWindow::runScriptFile(const QString& pathIn)
     QSettings s;
     if (path.isEmpty()) {
         path = QFileDialog::getOpenFileName(this, "Run Script", s.value("scripts/dir").toString(),
-                                            "Scripts (*.pepscript *.txt *.json *.atn);;All files (*)");
+                                            "Scripts (*.jsx *.js *.pepscript *.txt *.json *.atn);;All files (*)");
         if (path.isEmpty())
             return;
         s.setValue("scripts/dir", QFileInfo(path).absolutePath());
     }
     const QString ext = QFileInfo(path).suffix().toLower();
     ActionManager& am = ActionManager::get();
+    if (ext == "jsx" || ext == "js" || ext == "jsxinc") {
+        const QString why = runJsx(path);
+        if (why.isEmpty())
+            statusBar()->showMessage("Script finished: " + QFileInfo(path).fileName(), 5000);
+        else if (why != kStopped)
+            QMessageBox::warning(this, "Run Script", why);
+        else
+            statusBar()->showMessage("Script stopped", 5000);
+        am.record({"script", path, "Script: " + QFileInfo(path).completeBaseName(), {}, true, false});
+        return;
+    }
     if (ext == "json" || ext == "atn") {
         const size_t before = am.sets.size();
         QString why;

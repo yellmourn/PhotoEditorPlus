@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QColor>
+#include "GradientDef.h"
+
 #include <QGradientStops>
 #include <QImage>
 #include <QJsonObject>
@@ -91,6 +93,7 @@ struct PathList;
 struct ChannelList;
 struct ColorSetup;
 struct PsdKeep;
+struct SliceList;
 namespace Adjustments { class Processor; }
 class Layer;
 
@@ -99,6 +102,10 @@ struct FillData {
     enum Type { Solid, Gradient, Pattern } type = Solid;
     QColor color = Qt::black;
     QGradientStops stops = {{0.0, Qt::black}, {1.0, Qt::white}};
+    std::shared_ptr<const GradientDef> gradient; // how `stops` were made (Gradient Editor); null = just the stops
+    void setGradient(const GradientDef& def);    // colours must be fixed ones
+    GradientDef gradientDef() const;             // for editing
+    void setEndColor(bool last, const QColor& c);
     int gradientStyle = 0;      // 0 linear, 1 radial, 2 angle, 3 reflected, 4 diamond
     double angle = 90;          // degrees
     double scale = 100;         // percent
@@ -140,7 +147,7 @@ public:
     quint64 cloneOf = 0;
     QPoint cloneDelta;          // offset from the source layer
     QPoint cloneSeen;           // source offset at the last sync (tells a moved clone from a moved source)
-    int frameShape = 0;         // Frame tool: 0 not a frame, 1 rectangle, 2 ellipse
+    int frameShape = 0;         // Frame tool: 0 not a frame, 1 rectangle, 2 ellipse, 3 the vector mask's path
     QRect frameRect;            // the frame's area (document coordinates)
     LayerMask mask;
     // Locks (Layers panel): bits of LockFlag.
@@ -160,6 +167,7 @@ public:
     std::shared_ptr<const ChannelList> channels;      // root layer only: alpha channels (Channels panel)
     std::shared_ptr<const ColorSetup> colorSetup;     // root layer only: colour mode / depth / profile
     std::shared_ptr<const PsdKeep> psdKeep;           // what the layer's PSD record held, for saving it back (PsdKeep.h)
+    std::shared_ptr<const SliceList> slices;          // root layer only: web page slices (Slices.h)
     std::shared_ptr<const QJsonObject> anim;          // root layer only: frame animation (Timeline panel)
     // Video timeline: how much of the layer shows at the playhead (0 hidden, <1 fading). Set by
     // Video::apply, not saved and not part of the layer's own settings.

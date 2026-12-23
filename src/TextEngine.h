@@ -43,6 +43,10 @@ struct CharStyle {
     int openType = 3;
     int stylisticSet = 0;
     QString axes;
+    // Asian type: Tsume (closes up the space around characters, 0..100 %), Tate-Chu-Yoko (a few characters side by
+    // side in a vertical column) and Latin letters lying on their side in vertical type.
+    int tsume = 0;
+    bool tcy = false, rotateRoman = false;
     QString psName;       // the font's name inside the PSD file it came from (kept for fonts that aren't installed)
 
     bool operator==(const CharStyle& o) const;
@@ -54,7 +58,7 @@ struct CharStyle {
 enum class CharField {
     Family, Style, Size, Leading, Kerning, Tracking, HScale, VScale, Baseline, Color,
     FauxBold, FauxItalic, AllCaps, SmallCaps, Superscript, Subscript, Underline, Strike,
-    OpenType, StylisticSet, Axes
+    OpenType, StylisticSet, Axes, Tsume, TateChuYoko, RotateRoman
 };
 enum OpenTypeBit {
     OtLigatures = 1, OtContextual = 2, OtDiscretionary = 4, OtSwash = 8, OtStylistic = 16, OtTitling = 32,
@@ -75,12 +79,15 @@ struct ParaStyle {
     int list = 0;    // 0 none, 1 bullets, 2 numbers (1. 2. 3. across neighbouring numbered paragraphs)
     int direction = 0; // 0 automatic (from the first letters), 1 left to right, 2 right to left (Arabic, Hebrew)
 
+    int kinsoku = 2;   // which characters may not start or end a line in Japanese and Chinese: 0 none, 1 weak, 2 strong
+    int mojikumi = 0;  // Asian punctuation: 0 full width, 1 half width
+
     bool operator==(const ParaStyle& o) const;
     QJsonObject toJson() const;
     static ParaStyle fromJson(const QJsonObject& o);
 };
 
-enum class ParaField { Align, IndentLeft, IndentRight, IndentFirst, SpaceBefore, SpaceAfter, Hyphenate, List, Direction };
+enum class ParaField { Align, IndentLeft, IndentRight, IndentFirst, SpaceBefore, SpaceAfter, Hyphenate, List, Direction, Kinsoku, Mojikumi };
 void applyParaField(ParaStyle& s, ParaField f, const QVariant& v);
 
 // Warp Text dialog.
@@ -100,6 +107,8 @@ struct TextWarp {
 };
 
 // ---------------------------------------------------------------- type layer data
+
+struct VectorPath;
 
 struct StyleRun {
     int length = 0;
@@ -126,6 +135,10 @@ struct TextData {
     double pathStart = 0;
     bool pathFlip = false;           // on the other side of the path, running the other way
 
+    // Type inside a shape: `path` is the shape (text space, its bounds are the text box). Box text only.
+    bool inShape = false;
+    QString language;                // hyphenation and spelling ("en-us"); empty = the default language
+
     int paragraphCount() const { return int(text.count('\n')) + 1; }
     int paragraphAt(int pos) const;
     std::pair<int, int> paragraphRange(int index) const; // [start, end) without the '\n'
@@ -135,6 +148,10 @@ struct TextData {
 
     void insert(int pos, const QString& s, const CharStyle& style);
     void remove(int pos, int length);
+    // Swaps a stretch of text for another, keeping the style of its first character.
+    void replace(int pos, int length, const QString& s);
+    void setShape(const QPainterPath& shape); // text space; moves the text box onto it
+    void resizeBox(const QSizeF& size);       // the shape stretches along
     void applyChar(int from, int to, const std::function<void(CharStyle&)>& f);
     void applyPara(int from, int to, const std::function<void(ParaStyle&)>& f);
     void normalize();
@@ -162,6 +179,8 @@ public:
     int lineEnd(int pos) const;
     int moveVertical(int pos, int lines) const; // up (-1) / down (+1) a line
     void paint(QPainter& p) const;              // in text space
+    // The letters as outlines (text space) with their colours, bottom to top.
+    std::vector<std::pair<QPainterPath, QColor>> outlines() const;
     double pointsToPixels(double pt) const { return pt * m_dpi / 72.0; }
 
     QFont fontFor(const CharStyle& s) const;
@@ -174,7 +193,11 @@ private:
         QColor color;
         QChar ch;
         bool outline;
+        double rot = 0;      // degrees (brackets and rotated Latin letters)
+        QPointF shift;       // from the usual place (small kana, commas)
+        bool tcy = false;    // one of several characters side by side
     };
+    std::vector<double> asianSpacing() const; // extra space after each character (pixels), empty = none
     void layoutHorizontal();
     void layoutVertical();
     void layoutPath();
@@ -206,7 +229,7 @@ private:
 
     const TextData& m_data;
     double m_dpi;
-    QImage m_device;                 // gives the layout the document's resolution
+    QImage m_device;                 // the device fonts are measured on
     std::unique_ptr<QTextDocument> m_doc;
     QPointF m_docOffset;             // where the text document sits in text space
     std::vector<VChar> m_vchars;     // vertical type: one cell per character (plus paragraph ends)
@@ -231,10 +254,16 @@ TextData expandDynamic(const TextData& data, const DynamicContext& ctx);
 QStringList dynamicCodes(); // the codes, for the Type menu
 // Renders the text (with its transform and warp) into document pixels.
 TextRaster rasterize(const TextData& data, double dpi);
+// The letters as outlines in document pixels, with the transform and warp applied.
+std::vector<std::pair<QPainterPath, QColor>> outlines(const TextData& data, double dpi);
+// The same as editable paths, one for each colour.
+std::vector<std::pair<VectorPath, QColor>> letterPaths(const TextData& data, double dpi);
 // Renders the text into a selection-shaped mask (Type Mask tools).
 QImage rasterizeMask(const TextData& data, double dpi, const QSize& docSize);
-// A paint device with the document's resolution (so font point sizes match).
-QImage makeDevice(const QSize& size, double dpi);
+// The paint device text is laid out and drawn on. Its resolution is always the same, and font sizes are scaled to
+// the document's: Qt drops letter spacing on devices coarser than the screen.
+constexpr double kDeviceDpi = 96.0;
+QImage makeDevice(const QSize& size);
 // Distorts an image with a warp style; returns the result and where its top-left lands
 // relative to the original image's top-left.
 QImage warpImage(const QImage& src, const TextWarp& warp, QPointF* offset);
