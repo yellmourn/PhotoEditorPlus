@@ -1,5 +1,7 @@
 #include "dialogs/ColorPickerDialog.h"
 
+#include "dialogs/InkLibraryDialog.h"
+
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QGridLayout>
@@ -296,6 +298,13 @@ ColorPickerDialog::ColorPickerDialog(const QColor& initial, const QString& title
     connect(addSwatch, &QPushButton::clicked, this, [this] {
         m_addToSwatches = true;
         accept();
+    });
+    auto* libraries = buttons->addButton("Color Libraries", QDialogButtonBox::ActionRole);
+    libraries->setToolTip("Pick a printing ink by its number");
+    connect(libraries, &QPushButton::clicked, this, [this] {
+        InkLibraries::Ink ink;
+        if (InkLibraryDialog::pick(this, color(), ink))
+            setColor(ink.color);
     });
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

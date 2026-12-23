@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/profiles">
+        <file alias="swop3.icc">profiles/swop3.icc</file>
+        <file alias="swop5.icc">profiles/swop5.icc</file>
+        <file alias="gracol.icc">profiles/gracol.icc</file>
+        <file alias="fogra39.icc">profiles/fogra39.icc</file>
+        <file alias="fogra29.icc">profiles/fogra29.icc</file>
+        <file alias="snap.icc">profiles/snap.icc</file>
+    </qresource>
+</RCC>

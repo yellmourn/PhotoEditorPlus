@@ -105,11 +105,13 @@ int runAiChecks();                         // AiChecks.cpp
 int runPolishChecks();
 int runStudioChecks();                     // PolishChecks.cpp
 int runCloudChecks();
+int runColorChecks();                      // ColorChecks.cpp
 int runTypeChecks();                       // TypeChecks.cpp
 
 int main(int argc, char* argv[])
 {
-    qputenv("QT_QPA_PLATFORM", "offscreen");
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
     if (qgetenv("PEP_ONLY") == "basics") // just layers, locks and the everyday commands
         return runBasicsChecks() ? 1 : 0;
@@ -127,6 +129,8 @@ int main(int argc, char* argv[])
 #endif
     if (qEnvironmentVariableIsSet("PEP_ONLY_PHOTO")) // just the photo and selection checks
         return runPhotoChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_COLOR")) // just color profiles, spot inks and ink libraries
+        return runColorChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes
         return runTypeChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_CLOUD")) // just cloud storage
@@ -1188,7 +1192,7 @@ int main(int argc, char* argv[])
                 continue;
             QImage w = img.copy();
             t.start();
-            Filters::run(def.id, w, def.id == "offset" ? QJsonObject{{"h", 5}} : def.id == "lensCorrection" ? QJsonObject{{"distortion", 40}} : def.id == "cameraRaw" ? QJsonObject{{"exposure", 0.5}, {"clarity", 30}} : QJsonObject{}, c);
+            Filters::run(def.id, w, def.id == "offset" ? QJsonObject{{"h", 5}} : def.id == "lensCorrection" ? QJsonObject{{"distortion", 40}} : def.id == "cameraRaw" ? QJsonObject{{"exposure", 0.5}, {"clarity", 30}} : def.id == "rotate360" ? QJsonObject{{"yaw", 40}} : QJsonObject{}, c);
             if (t.elapsed() > 2000)
                 QTextStream(stdout) << "slow filter " << def.id << " " << t.elapsed() << " ms\n";
             CHECK(w.size() == img.size());
@@ -3914,6 +3918,7 @@ int main(int argc, char* argv[])
     failures += runPhotoChecks();
     failures += runRawChecks();
     failures += fileChecks();
+    failures += runColorChecks();
     failures += runTypeChecks();
     failures += runWebChecks();
     failures += runAiChecks();

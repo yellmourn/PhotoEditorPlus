@@ -262,6 +262,26 @@ static QSize workSize(const QSize& s, int side)
     return QSize(snap(s.width() * k), snap(s.height() * k));
 }
 
+// The model compares every token with every other one, so memory grows with the fourth power of the side. DirectML
+// can't have a block over 4 GB: above that the side comes down (1024 becomes 864 with one reference picture).
+static int sideThatFits(int side, int otherTokens, Engine engine)
+{
+    if (engine != Engine::DirectML)
+        return side;
+    auto block = [&](int s) {
+        const double tokens = 2.0 * s * s / 256.0 + kText + otherTokens; // the new picture, the old one, the sentence
+        return tokens * tokens * 24 * 4;                                  // 24 heads, 4 bytes
+    };
+    while (side > 512 && block(side) > 4.0e9)
+        side -= 16;
+    return side;
+}
+
+static bool ranOutOfMemory(const QString& why)
+{
+    return why.contains("8007000E", Qt::CaseInsensitive) || why.contains("memory", Qt::CaseInsensitive);
+}
+
 // "edit": the whole picture (or the area in params "rect") changed as the prompt says. A second picture
 // (job.extra) can be mentioned as "the second image".
 Result Worker::edit(Job& job)
@@ -273,11 +293,19 @@ Result Worker::edit(Job& job)
         return r;
     }
     const int side = std::clamp(job.params.value("size").toInt(m->spec.value("size").toInt(1024)), 256, 1536);
-    const QSize work = workSize(job.image.size(), side);
-    QList<QImage> refs{flat(job.image, Qt::white).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
-    if (!job.extra.isNull())
-        refs << flat(job.extra, Qt::white).scaled(workSize(job.extra.size(), std::min(side, 768)), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    r.image = fluxRun(job, *m, job.params.value("prompt").toString(), work, refs, QImage(), QImage(), &r.error);
+    const QSize extra = job.extra.isNull() ? QSize() : workSize(job.extra.size(), std::min(side, 768));
+    const int extraTokens = extra.isValid() ? extra.width() * extra.height() / 256 : 0;
+    for (int now = sideThatFits(side, extraTokens, m_rt->engine());; now = std::max(512, now * 3 / 4)) {
+        const QSize work = workSize(job.image.size(), now);
+        QList<QImage> refs{flat(job.image, Qt::white).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
+        if (extra.isValid())
+            refs << flat(job.extra, Qt::white).scaled(extra, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        r.error.clear();
+        r.image = fluxRun(job, *m, job.params.value("prompt").toString(), work, refs, QImage(), QImage(), &r.error);
+        if (!r.image.isNull() || now <= 512 || !ranOutOfMemory(r.error))
+            break;
+        dropSession(AiCatalog::modelFile(*m, "transformer")); // too big for this card: once more, smaller
+    }
     if (r.image.isNull())
         return r;
     r.image = r.image.convertToFormat(QImage::Format_RGBA8888); // the editor brings it back to size
@@ -307,18 +335,6 @@ Result Worker::fluxFill(Job& job, const AiCatalog::Model& m)
     const int side = std::clamp(job.params.value("size").toInt(m.spec.value("size").toInt(1024)), 256, 1536);
     // Small areas aren't blown up more than needed: 1.5 times their pixels is plenty.
     const int natural = int(std::sqrt(double(area.width()) * area.height()) * 1.5);
-    const QSize work = workSize(area.size(), std::clamp(natural, std::min(512, side), side));
-    const QColor grey(128, 128, 128);
-    const QImage img = flat(crop, grey).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    const QImage mk = holeCrop.scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    QImage blanked = img; // what the model sees: the picture with a grey patch
-    for (int y = 0; y < blanked.height(); ++y) {
-        uchar* d = blanked.scanLine(y);
-        const uchar* a = mk.constScanLine(y);
-        for (int x = 0; x < blanked.width(); ++x)
-            if (a[x] > 8)
-                d[x * 3] = d[x * 3 + 1] = d[x * 3 + 2] = 128;
-    }
     const QString wish = job.params.value("prompt").toString().trimmed();
     QString prompt = wish.isEmpty()
                          ? QString("Fill the gray area so that it continues the surrounding scene naturally, with nothing new in it.")
@@ -326,7 +342,27 @@ Result Worker::fluxFill(Job& job, const AiCatalog::Model& m)
     const QString avoid = job.params.value("negative").toString().trimmed();
     if (!avoid.isEmpty())
         prompt += " Do not include " + avoid + ".";
-    const QImage made = fluxRun(job, m, prompt, work, {blanked}, img, mk, &r.error);
+    const int first = sideThatFits(std::clamp(natural, std::min(512, side), side), 0, m_rt->engine());
+    QImage made;
+    for (int now = first;; now = std::max(512, now * 3 / 4)) {
+        const QSize work = workSize(area.size(), now);
+        const QColor grey(128, 128, 128);
+        const QImage img = flat(crop, grey).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        const QImage mk = holeCrop.scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        QImage blanked = img; // what the model sees: the picture with a grey patch
+        for (int y = 0; y < blanked.height(); ++y) {
+            uchar* d = blanked.scanLine(y);
+            const uchar* a = mk.constScanLine(y);
+            for (int x = 0; x < blanked.width(); ++x)
+                if (a[x] > 8)
+                    d[x * 3] = d[x * 3 + 1] = d[x * 3 + 2] = 128;
+        }
+        r.error.clear();
+        made = fluxRun(job, m, prompt, work, {blanked}, img, mk, &r.error);
+        if (!made.isNull() || now <= 512 || !ranOutOfMemory(r.error))
+            break;
+        dropSession(AiCatalog::modelFile(m, "transformer")); // too big for this card: once more, smaller
+    }
     if (made.isNull())
         return r;
     const QImage filled = made.scaled(area.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);

@@ -60,6 +60,7 @@
 #include "Patterns.h"
 #include "panels/BrushPanels.h"
 #include "panels/SwatchesPanel.h"
+#include "TimeLapse.h"
 #include "tools/PaintTool.h"
 #include <algorithm>
 #include <QInputDialog>
@@ -442,6 +443,7 @@ QWidget* MainWindow::createWelcomePage()
     connect(m_home, &HomePage::openRequested, this, &MainWindow::openDialog);
     connect(m_home, &HomePage::updateRequested, this, [this] { checkForUpdates(); });
     connect(m_home, &HomePage::browseRequested, this, [this] { browsePhotos(); });
+    connect(m_home, &HomePage::lessonsRequested, this, [this] { showLessons(); });
     connect(m_home, &HomePage::cloudRequested, this, [this] { openFromCloud(); });
     connect(m_home, &HomePage::openFileRequested, this, [this](const QString& path) { openFile(path); });
     connect(m_home, &HomePage::backRequested, this, [this] { showHome(false); });
@@ -650,6 +652,7 @@ void MainWindow::createMenus()
     file->addAction("Version Histor&y…", this, [this] { versionHistory(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
     createExportMenu(file);
+    createTimeLapseUi(file);
     createGenerateMenu(file);
     file->addSeparator();
     QMenu* automate = file->addMenu("A&utomate");
@@ -1295,6 +1298,7 @@ void MainWindow::createMenus()
 
     // Help
     QMenu* help = mb->addMenu("&Help");
+    createLessonUi(help);
     help->addAction("Keyboard Shortcuts", this, [this] {
         QMessageBox::information(this, "Keyboard Shortcuts",
             "<b>Tools</b><br>V Move · M Marquee · L Lasso · W Quick Selection/Magic Wand · C Crop · I Eyedropper<br>"
@@ -1369,6 +1373,11 @@ void MainWindow::newDocument()
         ColorSetup cs;
         cs.mode = ColorMode(dlg.colorMode());
         cs.icc = cs.mode == ColorMode::RGB ? dlg.profile() : QByteArray();
+        if (cs.mode == ColorMode::CMYK)
+            cs.cmykIcc = dlg.profile();
+        if (cs.mode == ColorMode::Grayscale) // Gray Gamma 2.2 = the numbers as they are
+            if (const QByteArray g = dlg.profile(); !g.isEmpty() && !ColorProfiles::sameColors(g, ColorProfiles::builtinGray(2.2)))
+                cs.grayIcc = g;
         if (cs.mode != ColorMode::RGB || !cs.icc.isEmpty()) {
             if (cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) {
                 // Start with a grey (or black / white) background.
@@ -1520,6 +1529,7 @@ CanvasView* MainWindow::createView(Document* doc)
     if (!doc->parent() || !qobject_cast<CanvasView*>(doc->parent()))
         doc->setParent(view);
     view->setTool(m_toolBox->currentTool());
+    TimeLapse::instance().resume(view->document());
     connect(view->document(), &Document::notice, this, [this](const QString& m) { statusBar()->showMessage(m, 6000); });
     connect(view->document(), &Document::layerSelectionChanged, this, &MainWindow::updateLayerActions);
     connect(view->document(), &Document::maskEditingChanged, this, &MainWindow::updateLayerActions);

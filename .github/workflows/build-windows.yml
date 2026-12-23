@@ -150,6 +150,8 @@ jobs:
           if (-not $dll) { Write-Host "::error::PDFium missing"; exit 1 }
           Copy-Item $dll.FullName "$out\pdfium"
           Copy-Item installer\licenses\pdfium.txt "$out\pdfium\LICENSE.txt"
+          New-Item -ItemType Directory -Force -Path "$out\licenses" | Out-Null
+          Copy-Item installer\licenses\libmypaint.txt "$out\licenses"
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out
@@ -169,9 +171,11 @@ jobs:
           $env:PEP_AI_ENGINE = "cpu"
           .\build\aitool.exe --selftest | Out-Host
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::offline AI check (processor) failed"; exit 1 }
+          # Without PEP_AI_SOFTWARE the helper finds no graphics card here and quietly uses the processor.
           $env:PEP_AI_ENGINE = "dml"
+          $env:PEP_AI_SOFTWARE = "1"
           .\build\aitool.exe --selftest | Out-Host
-          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::offline AI check on DirectML (software adapter) failed" }
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::offline AI check on DirectML (software graphics card) failed"; exit 1 }
 
       - name: Installer check (install, find, uninstall)
         shell: pwsh

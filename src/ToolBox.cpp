@@ -226,6 +226,26 @@ void ToolBox::reloadGroups()
     selectTool(id);
 }
 
+bool ToolBox::selectTool(const QString& name)
+{
+    for (int g = 0; g < int(toolGroups().size()); ++g)
+        for (int i = 0; i < int(toolGroups()[g].items.size()); ++i)
+            if (toolGroups()[g].items[i].name == name) {
+                selectEntry(g, i);
+                return true;
+            }
+    return false;
+}
+
+QWidget* ToolBox::slotOf(const QString& name) const
+{
+    for (int g = 0; g < int(toolGroups().size()) && g < int(m_slots.size()); ++g)
+        for (const ToolVariant& v : toolGroups()[g].items)
+            if (v.name == name)
+                return m_slots[size_t(g)]->isHidden() ? static_cast<QWidget*>(m_moreButton) : m_slots[size_t(g)];
+    return nullptr;
+}
+
 const ToolVariant& ToolBox::currentEntry() const
 {
     return toolGroups()[m_currentGroup].items[m_chosen[m_currentGroup]];

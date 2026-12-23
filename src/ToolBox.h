@@ -51,6 +51,8 @@ public:
     void setPersona(int persona);            // Affinity style: the tools of a persona (0-3)
     void reloadGroups();                     // after Edit > Customize Toolbar
     ColorSwatches* swatches() const { return m_swatches; }
+    bool selectTool(const QString& name);    // a single tool of a group, by its name
+    QWidget* slotOf(const QString& name) const; // the button it sits under (null = none)
 
 signals:
     void toolChanged(ToolId id);

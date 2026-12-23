@@ -130,6 +130,11 @@ HomePage::HomePage(QWidget* parent)
     browseBtn->setToolTip("Look through folders, give stars and search");
     browseBtn->setStyleSheet(openBtn->styleSheet());
     connect(browseBtn, &QPushButton::clicked, this, &HomePage::browseRequested);
+    auto* lessonsBtn = new QPushButton("Lessons", side);
+    lessonsBtn->setCursor(Qt::PointingHandCursor);
+    lessonsBtn->setToolTip("Short lessons, and a walkthrough for every tool");
+    lessonsBtn->setStyleSheet(openBtn->styleSheet());
+    connect(lessonsBtn, &QPushButton::clicked, this, &HomePage::lessonsRequested);
     m_back = new QPushButton("Back to documents", side);
     m_back->setCursor(Qt::PointingHandCursor);
     m_back->setStyleSheet(openBtn->styleSheet());
@@ -141,6 +146,7 @@ HomePage::HomePage(QWidget* parent)
     sideLay->addWidget(templatesBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(openBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(browseBtn, 0, Qt::AlignLeft);
+    sideLay->addWidget(lessonsBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(cloudBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(m_back, 0, Qt::AlignLeft);
     sideLay->addSpacing(14);

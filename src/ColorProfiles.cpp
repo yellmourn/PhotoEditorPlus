@@ -113,6 +113,8 @@ QByteArray hashOf(const QByteArray& b) { return QCryptographicHash::hash(b, QCry
 
 // ------------------------------------------------------------------ built-in profiles
 
+constexpr double kGamma18 = 461.0 / 256.0, kGamma22 = 563.0 / 256.0; // as ICC files store them
+
 cmsToneCurve* srgbCurve()
 {
     const cmsFloat64Number p[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
@@ -241,16 +243,39 @@ void addBuiltins()
         g_known.push_back(k);
     };
     add("builtin:srgb", Space::Rgb, QByteArray());
-    for (const char* id : {"adobergb", "p3", "prophoto", "rec2020"})
+    for (const char* id : {"adobergb", "p3", "prophoto", "colormatch", "apple", "rec2020"})
         add(QString("builtin:") + id, Space::Rgb, builtinRgb(id));
+    for (const char* id : {"swop3", "swop5", "gracol", "fogra39", "fogra29", "snap"})
+        add(QString("builtin:") + id, Space::Cmyk, builtinPress(id));
     add("builtin:cmyk", Space::Cmyk, builtinCmyk());
     add("builtin:gray22", Space::Gray, builtinGray(2.2));
     add("builtin:gray18", Space::Gray, builtinGray(1.8));
     for (int pct : {10, 15, 20, 25, 30})
         add(QString("builtin:dotgain%1").arg(pct), Space::Gray, builtinDotGain(pct));
+    add("builtin:graylinear", Space::Gray, builtinGray(1.0));
+    add("builtin:graylab", Space::Gray, builtinGrayLab());
 }
 
-void scanFolder(const QString& folder, bool user)
+// The profiles people know from Photoshop, in the order the lists show them.
+int rankOf(const Entry& e)
+{
+    static const QStringList usual{
+        "builtin:srgb", "builtin:adobergb", "builtin:p3", "builtin:prophoto", "builtin:colormatch", "builtin:apple",
+        "profile:U.S. Web Coated (SWOP) v2", "profile:U.S. Web Uncoated v2", "profile:U.S. Sheetfed Coated v2",
+        "profile:U.S. Sheetfed Uncoated v2", "profile:Coated FOGRA39 (ISO 12647-2:2004)",
+        "profile:Uncoated FOGRA29 (ISO 12647-2:2004)", "profile:Japan Color 2001 Coated", "profile:Japan Color 2001 Uncoated",
+        "profile:Coated FOGRA27 (ISO 12647-2:2004)", "profile:Web Coated FOGRA28 (ISO 12647-2:2004)",
+        "profile:Coated GRACoL 2006 (ISO 12647-2:2004)", "profile:Web Coated SWOP 2006 Grade 3 Paper",
+        "profile:Web Coated SWOP 2006 Grade 5 Paper", "profile:US Newsprint (SNAP 2007)",
+        "builtin:dotgain10", "builtin:dotgain15", "builtin:dotgain20", "builtin:dotgain25", "builtin:dotgain30",
+        "builtin:gray18", "builtin:gray22", "builtin:graylinear", "builtin:graylab"};
+    const int i = int(usual.indexOf(e.key));
+    if (i >= 0)
+        return i;
+    return e.builtin ? 1000 : e.key.startsWith("profile:") ? 2000 : 3000;
+}
+
+void scanFolder(const QString& folder, bool user, bool photoshop = false)
 {
     QDirIterator it(folder, {"*.icc", "*.icm", "*.ICC", "*.ICM"}, QDir::Files);
     while (it.hasNext()) {
@@ -270,9 +295,14 @@ void scanFolder(const QString& folder, bool user)
             k.e.name = QFileInfo(path).completeBaseName();
         k.e.user = user;
         k.bytes = bytes;
+        if (photoshop) // the same name wherever the file is: Photoshop's folder or our copy
+            k.e.key = "profile:" + k.e.name;
         g_known.push_back(k);
     }
 }
+
+QByteArray fingerprintLocked(const QByteArray& icc);
+bool sameFingerprint(const QByteArray& a, const QByteArray& b);
 
 void ensureScanned()
 {
@@ -281,6 +311,27 @@ void ensureScanned()
     g_scanned = true;
     g_known.clear();
     addBuiltins();
+    const size_t own = g_known.size();
+    for (const QString& f : photoshopFolders())
+        scanFolder(f, false, true);
+    scanFolder(userFolder() + "/Photoshop", false, true);
+    // Photoshop's RGB files are the same colors as our built-in ones: use the originals under one entry.
+    for (size_t i = own; i < g_known.size();) {
+        bool same = false;
+        for (size_t b = 0; b < own && !same && g_known[i].e.space == Space::Rgb; ++b) {
+            Known& ours = g_known[b];
+            static const QStringList twins{"builtin:adobergb", "builtin:prophoto", "builtin:colormatch", "builtin:apple"};
+            if (!twins.contains(ours.e.key) || !sameFingerprint(fingerprintLocked(ours.bytes), fingerprintLocked(g_known[i].bytes)))
+                continue;
+            ours.bytes = g_known[i].bytes;
+            ours.e.name = g_known[i].e.name;
+            same = true;
+        }
+        if (same)
+            g_known.erase(g_known.begin() + std::ptrdiff_t(i));
+        else
+            ++i;
+    }
     for (const QString& f : systemFolders())
         scanFolder(f, false);
     scanFolder(userFolder(), true);
@@ -292,9 +343,21 @@ void ensureScanned()
         if (seen.contains(id))
             continue;
         seen << id;
+        k.e.rank = rankOf(k.e);
         unique.push_back(std::move(k));
     }
     g_known = std::move(unique);
+}
+
+// The same but for rounding (Lab values one step apart at most).
+bool sameFingerprint(const QByteArray& a, const QByteArray& b)
+{
+    if (a.size() != b.size() || a.isEmpty())
+        return false;
+    for (qsizetype i = 0; i < a.size(); ++i)
+        if (std::abs(int(a[i]) - int(b[i])) > (i ? 1 : 0))
+            return false;
+    return true;
 }
 
 // Lab values of a few colours: two profiles with the same fingerprint show the same colours.
@@ -466,7 +529,13 @@ QByteArray builtinRgb(const QString& id)
         out = makeRgb("Display P3", d65, {{0.680, 0.320, 1}, {0.265, 0.690, 1}, {0.150, 0.060, 1}}, srgbCurve());
     else if (id == "prophoto")
         out = makeRgb("ProPhoto RGB", *cmsD50_xyY(), {{0.7347, 0.2653, 1}, {0.1596, 0.8404, 1}, {0.0366, 0.0001, 1}},
-                      cmsBuildGamma(nullptr, 1.8));
+                      cmsBuildGamma(nullptr, kGamma18));
+    else if (id == "colormatch") // Radius PressView
+        out = makeRgb("ColorMatch RGB", *cmsD50_xyY(), {{0.630, 0.340, 1}, {0.295, 0.605, 1}, {0.150, 0.075, 1}},
+                      cmsBuildGamma(nullptr, kGamma18));
+    else if (id == "apple") // the first 13 inch Apple color monitor
+        out = makeRgb("Apple RGB", d65, {{0.625, 0.340, 1}, {0.280, 0.595, 1}, {0.155, 0.070, 1}},
+                      cmsBuildGamma(nullptr, kGamma18));
     else if (id == "rec2020") {
         const cmsFloat64Number p[5] = {1 / 0.45, 1 / 1.099, 0.099 / 1.099, 1 / 4.5, 0.081};
         out = makeRgb("Rec. ITU-R BT.2020", d65, {{0.708, 0.292, 1}, {0.170, 0.797, 1}, {0.131, 0.046, 1}},
@@ -486,14 +555,33 @@ QByteArray builtinCmyk()
     return cache;
 }
 
+QByteArray builtinPress(const QString& id)
+{
+    QFile f(":/profiles/" + id + ".icc");
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+QByteArray builtinGrayLab()
+{
+    std::vector<float> t(4096);
+    for (int i = 0; i < 4096; ++i) {
+        const double L = i / 4095.0 * 100.0, f = (L + 16.0) / 116.0;
+        t[size_t(i)] = float(L > 8.0 ? f * f * f : L / 903.2963);
+    }
+    cmsToneCurve* c = cmsBuildTabulatedToneCurveFloat(nullptr, 4096, t.data());
+    cmsHPROFILE h = cmsCreateGrayProfile(cmsD50_xyY(), c);
+    cmsFreeToneCurve(c);
+    return finishProfile(h, "Gray Lightness (Lab L*)");
+}
+
 QByteArray builtinGray(double gamma)
 {
     // 0 = the curve of sRGB: grays look the same as in an RGB picture
     const cmsFloat64Number srgb[5] = {2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045};
-    cmsToneCurve* c = gamma > 0 ? cmsBuildGamma(nullptr, gamma) : cmsBuildParametricToneCurve(nullptr, 4, srgb);
+    cmsToneCurve* c = gamma > 0 ? cmsBuildGamma(nullptr, gamma == 1.8 ? kGamma18 : gamma == 2.2 ? kGamma22 : gamma) : cmsBuildParametricToneCurve(nullptr, 4, srgb);
     cmsHPROFILE h = cmsCreateGrayProfile(cmsD50_xyY(), c);
     cmsFreeToneCurve(c);
-    return finishProfile(h, gamma <= 0 ? "sGray" : gamma < 2 ? "Gray Gamma 1.8" : "Gray Gamma 2.2");
+    return finishProfile(h, gamma <= 0 ? "sGray" : gamma <= 1 ? "Gray Gamma 1.0 (Linear)" : gamma < 2 ? "Gray Gamma 1.8" : "Gray Gamma 2.2");
 }
 
 QByteArray lookupProfile(const std::vector<float>& table, int size, const QString& name)
@@ -527,12 +615,11 @@ QByteArray builtinDotGain(int percent)
     QMutexLocker lock(&m);
     if (cache.contains(percent))
         return cache.value(percent);
-    // Grey number 0 = black. Ink k = 1 - value spreads on paper: k' = k + 4 g k (1 - k) (g at 50% ink).
-    const float g = percent / 100.f;
+    // Grey number 0 = black. Photoshop's curve: a power that turns 50% ink into 50 + g percent.
+    const double power = std::log2(1.0 / (0.5 - std::clamp(percent, 0, 45) / 100.0));
     std::vector<float> t(4096);
     for (int i = 0; i < 4096; ++i) {
-        const float v = i / 4095.f, k = 1.f - v;
-        t[size_t(i)] = std::clamp(1.f - (k + 4.f * g * k * (1.f - k)), 0.f, 1.f);
+        t[size_t(i)] = float(std::pow(i / 4095.0, power));
     }
     cmsToneCurve* c = cmsBuildTabulatedToneCurveFloat(nullptr, 4096, t.data());
     cmsHPROFILE h = cmsCreateGrayProfile(cmsD50_xyY(), c);
@@ -596,10 +683,10 @@ QList<Entry> list(Space space)
     for (const Known& k : g_known)
         if (k.e.space == space)
             out << k.e;
-    // Built-ins first, then by name.
+    // The usual ones first, then our other built-ins, then the rest by name.
     std::stable_sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) {
-        if (a.builtin != b.builtin)
-            return a.builtin;
+        if (a.rank != b.rank)
+            return a.rank < b.rank;
         if (a.builtin)
             return false;
         return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
@@ -619,12 +706,14 @@ QByteArray data(const QString& key)
         return QByteArray();
     if (key == "builtin:cmyk")
         return builtinCmyk();
+    if (key == "builtin:graylinear")
+        return builtinGray(1.0);
+    if (key == "builtin:graylab")
+        return builtinGrayLab();
     if (key.startsWith("builtin:gray"))
         return builtinGray(key.endsWith("18") ? 1.8 : 2.2);
     if (key.startsWith("builtin:dotgain"))
         return builtinDotGain(key.mid(15).toInt());
-    if (key.startsWith("builtin:"))
-        return builtinRgb(key.mid(8));
     {
         QMutexLocker lock(&g_mutex);
         ensureScanned();
@@ -632,6 +721,8 @@ QByteArray data(const QString& key)
             if (k.e.key == key)
                 return k.bytes;
     }
+    if (key.startsWith("builtin:"))
+        return builtinRgb(key.mid(8));
     QFile f(key);
     if (f.open(QIODevice::ReadOnly))
         return f.readAll();
@@ -649,6 +740,9 @@ QString keyFor(const QByteArray& icc)
         return QString();
     for (const Known& k : g_known)
         if (fingerprintLocked(k.bytes) == fp)
+            return k.e.key;
+    for (const Known& k : g_known)
+        if (sameFingerprint(fingerprintLocked(k.bytes), fp))
             return k.e.key;
     return QString();
 }
@@ -686,7 +780,7 @@ bool sameColors(const QByteArray& a, const QByteArray& b)
         return true;
     QMutexLocker lock(&g_mutex);
     const QByteArray fa = fingerprintLocked(a), fb = fingerprintLocked(b);
-    return !fa.isEmpty() && fa == fb;
+    return !fa.isEmpty() && sameFingerprint(fa, fb);
 }
 
 bool isSrgb(const QByteArray& icc) { return icc.isEmpty() || sameColors(icc, QByteArray()); }
@@ -705,6 +799,42 @@ QStringList systemFolders()
     out << QDir::homePath() + "/.local/share/icc";
 #endif
     return out;
+}
+
+QStringList photoshopFolders()
+{
+    QStringList roots;
+    if (qEnvironmentVariableIsSet("PEP_PS_PROFILES")) {
+        roots << qEnvironmentVariable("PEP_PS_PROFILES");
+    } else {
+        for (const char* v : {"CommonProgramFiles(x86)", "CommonProgramFiles", "CommonProgramW6432"})
+            if (const QString dir = QDir::fromNativeSeparators(qEnvironmentVariable(v)); !dir.isEmpty())
+                roots << dir + "/Adobe/Color/Profiles";
+    }
+    roots.removeDuplicates();
+    QStringList out;
+    for (const QString& r : roots)
+        for (const QString& dir : {r + "/Recommended", r})
+            if (QDir(dir).exists())
+                out << dir;
+    return out;
+}
+
+void keepPhotoshopProfiles()
+{
+    const QString to = userFolder() + "/Photoshop";
+    for (const QString& dir : photoshopFolders()) {
+        for (const QFileInfo& f : QDir(dir).entryInfoList({"*.icc", "*.icm"}, QDir::Files)) {
+            const QString dest = to + "/" + f.fileName();
+            if (QFileInfo::exists(dest) || f.size() > 64 * 1024 * 1024 || !QDir().mkpath(to))
+                continue;
+            // Under another name first, so that a copy cut short is never taken for a profile.
+            const QString part = dest + ".part";
+            QFile::remove(part);
+            if (!QFile::copy(f.absoluteFilePath(), part) || !QFile::rename(part, dest))
+                QFile::remove(part);
+        }
+    }
 }
 
 int importFiles(const QStringList& files, QStringList* errors)
@@ -751,6 +881,7 @@ Settings loadSettings()
         s.rgb = oldRgb[std::clamp(st.value(settingsKey("workingRgb"), 0).toInt(), 0, 3)];
     s.cmyk = st.value(settingsKey("workingCmykKey"), s.cmyk).toString();
     s.gray = st.value(settingsKey("workingGrayKey"), s.gray).toString();
+    s.spot = st.value(settingsKey("workingSpotKey"), s.spot).toString();
     s.rgbPolicy = std::clamp(st.value(settingsKey("rgbPolicy"), s.rgbPolicy).toInt(), 0, 2);
     s.cmykPolicy = std::clamp(st.value(settingsKey("cmykPolicy"), s.cmykPolicy).toInt(), 0, 2);
     s.askMismatchOpen = st.value(settingsKey("askMismatchOpen"), s.askMismatchOpen).toBool();
@@ -784,6 +915,7 @@ void setSettings(const Settings& s)
     st.setValue(settingsKey("workingRgbKey"), s.rgb);
     st.setValue(settingsKey("workingCmykKey"), s.cmyk);
     st.setValue(settingsKey("workingGrayKey"), s.gray);
+    st.setValue(settingsKey("workingSpotKey"), s.spot);
     st.setValue(settingsKey("rgbPolicy"), s.rgbPolicy);
     st.setValue(settingsKey("cmykPolicy"), s.cmykPolicy);
     st.setValue(settingsKey("askMismatchOpen"), s.askMismatchOpen);
@@ -825,6 +957,45 @@ QByteArray workingGray()
 {
     const QByteArray b = data(settings().gray);
     return spaceOf(b) == Space::Gray ? b : builtinGray(2.2);
+}
+
+QByteArray workingSpot()
+{
+    const QByteArray b = data(settings().spot);
+    return spaceOf(b) == Space::Gray ? b : builtinDotGain(20);
+}
+
+std::array<float, 256> spotCoverage()
+{
+    static QMutex m;
+    static QString cachedKey;
+    static std::array<float, 256> cached;
+    const QString key = settings().spot;
+    QMutexLocker lock(&m);
+    if (!cachedKey.isEmpty() && cachedKey == key)
+        return cached;
+    std::array<float, 256> out;
+    for (int i = 0; i < 256; ++i)
+        out[size_t(i)] = i / 255.f;
+    const QByteArray icc = workingSpot();
+    ProfileHandle gray(icc);
+    cmsHPROFILE xyz = cmsCreateXYZProfile();
+    if (cmsHTRANSFORM t = gray.h ? cmsCreateTransform(gray.h, TYPE_GRAY_8, xyz, TYPE_XYZ_DBL, INTENT_RELATIVE_COLORIMETRIC,
+                                                      cmsFLAGS_NOCACHE | cmsFLAGS_NOOPTIMIZE) : nullptr) {
+        uchar in[256];
+        cmsCIEXYZ px[256];
+        for (int i = 0; i < 256; ++i)
+            in[i] = uchar(255 - i); // a gray number is the paper that is left
+        cmsDoTransform(t, in, px, 256);
+        cmsDeleteTransform(t);
+        const double paper = px[0].Y, full = px[255].Y;
+        for (int i = 0; i < 256 && paper - full > 0.01; ++i)
+            out[size_t(i)] = float(std::clamp((paper - px[i].Y) / (paper - full), 0.0, 1.0));
+    }
+    cmsCloseProfile(xyz);
+    cached = out;
+    cachedKey = key;
+    return out;
 }
 
 void setMonitorProfileOverride(const QByteArray& icc)

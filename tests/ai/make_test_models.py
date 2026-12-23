@@ -42,14 +42,15 @@ for n,shape in (('jpeg',[1,3,'h','w']),('restoreface',[1,3,512,512])):
 save(h.make_graph([h.make_node('ReduceMean',['style'],['m'],axes=[1,2],keepdims=1),h.make_node('Add',['content','m'],['x']),h.make_node('Mul',['x','k'],['out'])],'style',
   [vi('content',[1,256,256,3]),vi('style',[1,256,256,3])],[vi('out',[1,256,256,3])],[cst('k',[0.5],T.FLOAT)]),'style.onnx')
 # names: 512 numbers from the picture
-save(h.make_graph([h.make_node('Reshape',['pixel_values','sh'],['x']),h.make_node('Slice',['x','s','e','ax'],['image_embeds'])],'names',
+# (allowzero=1 with a -1: DirectML trips over that, the helper has to work around it)
+save(h.make_graph([h.make_node('Reshape',['pixel_values','sh'],['x'],allowzero=1),h.make_node('Slice',['x','s','e','ax'],['image_embeds'])],'names',
   [vi('pixel_values',[1,3,32,32])],[vi('image_embeds',[1,512])],[cst('sh',[1,-1]),cst('s',[1000]),cst('e',[1512]),cst('ax',[1])]),'names.onnx')
 # FLUX.2: half precision like the real one. The text model repeats the mask, the image model steers towards the first picture it is given.
 save(h.make_graph([h.make_node('Cast',['attention_mask'],['m'],to=T.FLOAT16),h.make_node('Unsqueeze',['m','ax'],['u']),h.make_node('Tile',['u','r'],['out'])],'text',
   [vi('input_ids',[1,512],T.INT64),vi('attention_mask',[1,512],T.INT64)],[vi('out',[1,512,7680],T.FLOAT16)],[cst('ax',[2]),cst('r',[1,1,7680])]),'text.onnx')
-save(h.make_graph([h.make_node('Mul',['hidden_states','k'],['out'])],'flux',
+save(h.make_graph([h.make_node('Reshape',['hidden_states','sh'],['hs'],allowzero=1),h.make_node('Mul',['hs','k'],['out'])],'flux',
   [vi('hidden_states',[1,'n',128],T.FLOAT16),vi('encoder_hidden_states',[1,512,7680],T.FLOAT16),vi('timestep',[1],T.FLOAT16),vi('img_ids',[1,'n',4],T.INT64),
-   vi('txt_ids',[1,512,4],T.INT64)],[vi('out',[1,'n',128],T.FLOAT16)],[h.make_tensor('k',T.FLOAT16,[1],[0.5])]),'transformer.onnx')
+   vi('txt_ids',[1,512,4],T.INT64)],[vi('out',[1,'n',128],T.FLOAT16)],[h.make_tensor('k',T.FLOAT16,[1],[0.5]),cst('sh',[1,-1,128])]),'transformer.onnx')
 save(h.make_graph([h.make_node('AveragePool',['image'],['p'],kernel_shape=[16,16],strides=[16,16]),h.make_node('Tile',['p','r'],['t']),
    h.make_node('Slice',['t','s','e','ax'],['latent'])],'enc',[vi('image',[1,3,'h','w'])],[vi('latent',[1,128,'a','b'])],
    [cst('r',[1,43,1,1]),cst('s',[0]),cst('e',[128]),cst('ax',[1])]),'vae_encoder.onnx')

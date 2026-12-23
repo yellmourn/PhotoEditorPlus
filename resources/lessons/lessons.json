@@ -1,0 +1,2034 @@
+{
+ "lessons": [
+  {
+   "id": "first",
+   "title": "Find your way around",
+   "minutes": 3,
+   "about": "Look closer, move around, and take back a mistake.",
+   "picture": "scene",
+   "steps": [
+    [
+     "This is a practice picture, so you can't break anything. The tools are on the left, the panels on the right, and the settings of the current tool at the top.",
+     "tools",
+     ""
+    ],
+    [
+     "Hold Ctrl and turn the mouse wheel over the picture to look closer.",
+     "canvas",
+     "zoom"
+    ],
+    [
+     "Hold Space and drag to move around.",
+     "canvas",
+     "view"
+    ],
+    [
+     "Press {keys:View/Fit on Screen} to see the whole picture again. The command is in {menu:View/Fit on Screen}.",
+     "menu:View/Fit on Screen",
+     "zoom"
+    ],
+    [
+     "Pick the {tool:Brush Tool}{key:Brush Tool}.",
+     "tool:Brush Tool",
+     "tool:Brush Tool"
+    ],
+    [
+     "Paint something over the sky.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Take it back with {keys:Edit/Undo}.",
+     "menu:Edit/Undo",
+     "undo"
+    ],
+    [
+     "The History panel lists every step. Click one to go back to it.",
+     "panel:History",
+     ""
+    ],
+    [
+     "Can't find a command? Press {keys:Keys/Command Search} and type what you are looking for.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "layers",
+   "title": "Work with layers",
+   "minutes": 4,
+   "about": "Layers are like sheets of glass on top of each other. Almost everything else builds on them.",
+   "picture": "layers",
+   "steps": [
+    [
+     "This picture has three layers: the landscape, a cloud and a balloon. The top one in the list is in front.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Click the layer \"Cloud\" in the Layers panel. Now it is the active one.",
+     "panel:Layers",
+     "layer"
+    ],
+    [
+     "Pick the {tool:Move Tool}{key:Move Tool}.",
+     "tool:Move Tool",
+     "tool:Move Tool"
+    ],
+    [
+     "Drag the cloud. The rest stays where it is.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Click the eye in front of a layer to hide it, and again to bring it back.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Drag the slider for Opacity in the Layers panel to make the cloud see-through.",
+     "panel:Layers",
+     "history"
+    ],
+    [
+     "Add an empty layer with {menu:Layer/New/Layer}. Whatever you paint on it can be moved or deleted by itself.",
+     "menu:Layer/New/Layer",
+     "history"
+    ]
+   ]
+  },
+  {
+   "id": "pop",
+   "title": "Make a dull photo shine",
+   "minutes": 4,
+   "about": "Better light and color, without changing the original.",
+   "picture": "dull",
+   "steps": [
+    [
+     "This photo looks flat and gray. Choose {menu:Layer/New Adjustment Layer/Levels}.",
+     "menu:Layer/New Adjustment Layer/Levels",
+     "history"
+    ],
+    [
+     "In Properties, drag the black triangle on the left to where the mountain of the graph starts, and the white one to where it ends.",
+     "panel:Properties",
+     "history"
+    ],
+    [
+     "The colors could be stronger. Choose {menu:Layer/New Adjustment Layer/Vibrance}.",
+     "menu:Layer/New Adjustment Layer/Vibrance",
+     "history"
+    ],
+    [
+     "Drag Vibrance to the right.",
+     "panel:Properties",
+     "history"
+    ],
+    [
+     "Both changes are layers of their own. Click the eye in front of one to compare. Your photo itself was never touched.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "remove",
+   "title": "Remove what doesn't belong",
+   "minutes": 4,
+   "about": "Specks, a power line and a whole balloon.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Pick the {tool:Spot Healing Brush Tool}{key:Spot Healing Brush Tool}.",
+     "tool:Spot Healing Brush Tool",
+     "tool:Spot Healing Brush Tool"
+    ],
+    [
+     "Paint over a dark speck in the sky.",
+     "canvas",
+     "history"
+    ],
+    [
+     "For the power line, pick the {tool:Remove Wire Brush Tool}.",
+     "tool:Remove Wire Brush Tool",
+     "tool:Remove Wire Brush Tool"
+    ],
+    [
+     "Paint along the line.",
+     "canvas",
+     "history"
+    ],
+    [
+     "For bigger things, pick the {tool:Remove Tool}.",
+     "tool:Remove Tool",
+     "tool:Remove Tool"
+    ],
+    [
+     "Paint over the whole balloon and let go.",
+     "canvas",
+     "history"
+    ]
+   ]
+  },
+  {
+   "id": "select",
+   "title": "Change just one thing",
+   "minutes": 4,
+   "about": "Select the balloon and give it another color.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Pick the {tool:Quick Selection Tool}{key:Quick Selection Tool}.",
+     "tool:Quick Selection Tool",
+     "tool:Quick Selection Tool"
+    ],
+    [
+     "Paint over the balloon until the dotted line goes around it. Alt takes away what is too much.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Choose {menu:Layer/New Adjustment Layer/Hue/Saturation}.",
+     "menu:Layer/New Adjustment Layer/Hue/Saturation",
+     "history"
+    ],
+    [
+     "Drag Hue in Properties. Only the balloon changes, because the selection became a mask.",
+     "panel:Properties",
+     "history"
+    ],
+    [
+     "The black and white picture next to the layer is the mask. White shows the change, black hides it.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "mask",
+   "title": "Hide without deleting",
+   "minutes": 4,
+   "about": "A mask hides parts of a layer, and you can always bring them back.",
+   "picture": "layers",
+   "steps": [
+    [
+     "The balloon's layer is active. Choose {menu:Layer/Layer Mask/Reveal All}.",
+     "menu:Layer/Layer Mask/Reveal All",
+     "history"
+    ],
+    [
+     "Pick the {tool:Brush Tool}{key:Brush Tool}.",
+     "tool:Brush Tool",
+     "tool:Brush Tool"
+    ],
+    [
+     "Press D and make sure black is in front. Then paint over the balloon: it disappears.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Press X to switch to white, and paint again. It comes back.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Paint with gray to make something half visible.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "crop",
+   "title": "Crop and save a picture",
+   "minutes": 3,
+   "about": "Cut a photo to size and save it to share.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Pick the {tool:Crop Tool}{key:Crop Tool}.",
+     "tool:Crop Tool",
+     "tool:Crop Tool"
+    ],
+    [
+     "Drag the edges of the frame to what you want to keep. Drag inside to move the picture.",
+     "canvas",
+     ""
+    ],
+    [
+     "Press Enter.",
+     "option:✓ Crop",
+     "history"
+    ],
+    [
+     "{menu:Image/Image Size} shows how big the picture is, and changes it.",
+     "menu:Image/Image Size",
+     ""
+    ],
+    [
+     "{menu:File/Save As} as a .psd file keeps all your layers. That is the one to go on working with.",
+     "menu:File/Save As",
+     ""
+    ],
+    [
+     "{menu:File/Export/Export As} makes a JPEG or PNG to send or post.",
+     "menu:File/Export/Export As",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "type",
+   "title": "Put words on a picture",
+   "minutes": 4,
+   "about": "A title that is easy to read on any photo.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Pick the {tool:Horizontal Type Tool}{key:Horizontal Type Tool}.",
+     "tool:Horizontal Type Tool",
+     "tool:Horizontal Type Tool"
+    ],
+    [
+     "Choose a font and a large size.",
+     "option:0",
+     ""
+    ],
+    [
+     "Click the sky, type a title and press Ctrl+Enter.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Double-click the empty space right of the text layer's name. The Layer Style window opens.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Tick Drop Shadow and press OK. The title now stands out from the photo.",
+     "",
+     "history"
+    ],
+    [
+     "Pick the {tool:Move Tool} to move the title. It is still text: click it with the Type tool to change the words.",
+     "tool:Move Tool",
+     "tool:Move Tool"
+    ]
+   ]
+  },
+  {
+   "id": "paint",
+   "title": "Paint your first strokes",
+   "minutes": 4,
+   "about": "Brushes, sizes, colors and layers for painting.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Add a layer for your drawing with {menu:Layer/New/Layer}.",
+     "menu:Layer/New/Layer",
+     "history"
+    ],
+    [
+     "Pick the {tool:Brush Tool}{key:Brush Tool}.",
+     "tool:Brush Tool",
+     "tool:Brush Tool"
+    ],
+    [
+     "Click the front color square and choose a color you like.",
+     "swatches",
+     "color"
+    ],
+    [
+     "Paint. [ and ] change the size of the brush.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Hold Alt and click the canvas to pick up a color you already used.",
+     "canvas",
+     ""
+    ],
+    [
+     "For pencils, ink and watercolors, pick the {tool:MyPaint Brush Tool}.",
+     "tool:MyPaint Brush Tool",
+     "tool:MyPaint Brush Tool"
+    ],
+    [
+     "Click the picture of the brush to choose one, then paint.",
+     "option:0",
+     "history"
+    ],
+    [
+     "Do you want a film of your painting? Switch on {menu:File/Time-Lapse/Record While I Paint} before you start.",
+     "menu:File/Time-Lapse/Record While I Paint",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "color",
+   "title": "Color a line drawing",
+   "minutes": 4,
+   "about": "From black lines to a finished picture in a minute.",
+   "picture": "lines",
+   "steps": [
+    [
+     "Pick the {tool:Auto Color Tool}.",
+     "tool:Auto Color Tool",
+     "tool:Auto Color Tool"
+    ],
+    [
+     "Choose orange at the bottom of the tool bar.",
+     "swatches",
+     "color"
+    ],
+    [
+     "Scribble inside the fish.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Choose blue.",
+     "swatches",
+     "color"
+    ],
+    [
+     "Scribble in the water. Small gaps in the lines don't matter.",
+     "canvas",
+     "history"
+    ],
+    [
+     "If a color runs through a gap, raise Close Gaps.",
+     "option:Close Gaps:",
+     ""
+    ],
+    [
+     "Press Finish. The colors are on their own layer, under your lines.",
+     "option:Finish",
+     "history"
+    ]
+   ]
+  },
+  {
+   "id": "comic",
+   "title": "Make a comic page",
+   "minutes": 4,
+   "about": "Panels that keep your drawing inside.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Pick the {tool:Comic Panel Tool}.",
+     "tool:Comic Panel Tool",
+     "tool:Comic Panel Tool"
+    ],
+    [
+     "Choose a layout and press Make Page.",
+     "option:Make Page",
+     "history"
+    ],
+    [
+     "Drag a slanted line across one of the panels to cut it.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Drag the edge between two panels to make one bigger.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Click the \"Drawing\" layer of a panel in the Layers panel.",
+     "panel:Layers",
+     "layer"
+    ],
+    [
+     "Pick the {tool:Brush Tool} and paint past the edge of the panel. The paint stays inside.",
+     "tool:Brush Tool",
+     "history"
+    ],
+    [
+     "Need a speech bubble? The {tool:Custom Shape Tool} has one.",
+     "tool:Custom Shape Tool",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "live",
+   "title": "Filters you can change later",
+   "minutes": 3,
+   "about": "Blur and sharpen without touching the photo.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Choose {menu:Layer/New Live Filter Layer/Gaussian Blur}.",
+     "menu:Layer/New Live Filter Layer/Gaussian Blur",
+     "history"
+    ],
+    [
+     "Everything below the new layer is blurred. Change the strength in Properties.",
+     "panel:Properties",
+     "history"
+    ],
+    [
+     "The layer has a mask. Pick the {tool:Brush Tool}, press D so that black is in front, and paint over the house. It becomes sharp again.",
+     "tool:Brush Tool",
+     "history"
+    ],
+    [
+     "Click the eye to switch the blur off and on.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  }
+ ],
+ "tools": {
+  "Move Tool": {
+   "about": "Drags whatever is on the active layer to another place.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Drag anywhere on the picture. The balloon moves, because its layer is the active one in the Layers panel.",
+     "canvas",
+     "history"
+    ],
+    [
+     "With Auto-Select on, the layer under the pointer is picked for you. Switch it on, then drag the cloud.",
+     "option:Auto-Select",
+     "history"
+    ],
+    [
+     "The arrow keys move a layer by one pixel, and by ten with Shift. Hold Alt while dragging to make a copy.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Artboard Tool": {
+   "about": "Several pages side by side in one document, for example a phone and a tablet design.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Choose a size here first, such as a phone screen.",
+     "option:Add Artboard",
+     ""
+    ],
+    [
+     "Drag on the canvas to make an artboard, or press Add Artboard.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Drag an artboard to move it with everything on it. File > Export > Artboards to Files saves one picture for each.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Rectangular Marquee Tool": {
+   "about": "Selects a rectangle. After that, everything you do changes only the inside.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Drag a box around the house.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Hold Shift and drag to add a second box, or hold Alt to cut a piece away.",
+     "option:Style:",
+     ""
+    ],
+    [
+     "When you are done, choose {menu:Select/Deselect} ({keys:Select/Deselect}).",
+     "menu:Select/Deselect",
+     "noselection"
+    ]
+   ]
+  },
+  "Elliptical Marquee Tool": {
+   "about": "Selects a circle or an oval.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Drag over the sun. Hold Shift for a perfect circle and Alt to start from the middle.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "While you are still dragging, hold Space to move the whole oval.",
+     "canvas",
+     ""
+    ],
+    [
+     "A bigger Feather makes the edge soft. It counts for the next selection you draw.",
+     "option:Feather:",
+     ""
+    ]
+   ]
+  },
+  "Single Row Marquee Tool": {
+   "about": "Selects a line across the whole picture that is one pixel high.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click the picture. A thin line across it is now selected.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Fill it with {menu:Edit/Fill} to draw a hairline.",
+     "menu:Edit/Fill",
+     "history"
+    ]
+   ]
+  },
+  "Single Column Marquee Tool": {
+   "about": "Selects a line from top to bottom that is one pixel wide.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click the picture. A thin line from top to bottom is now selected.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Fill it with {menu:Edit/Fill} to draw a hairline.",
+     "menu:Edit/Fill",
+     "history"
+    ]
+   ]
+  },
+  "Lasso Tool": {
+   "about": "Selects any shape you draw by hand.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Hold the button down, draw around the balloon and let go. The ends join by themselves.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Shift adds what you draw next, Alt takes it away. That way you can tidy the edge bit by bit.",
+     "canvas",
+     ""
+    ],
+    [
+     "Select and Mask makes the edge softer or cleaner.",
+     "option:Select and Mask…",
+     ""
+    ]
+   ]
+  },
+  "Polygonal Lasso Tool": {
+   "about": "Selects shapes with straight sides, corner by corner.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click each corner of the house. Double-click, or click the first corner again, to close the shape.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Backspace takes back the last corner while you are still clicking.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Magnetic Lasso Tool": {
+   "about": "Follows the edge of something while you move along it.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click once on the edge of the balloon, then move slowly around it without pressing. Double-click to close.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "If the line jumps to the wrong edge, make Width smaller, or click to set a point yourself.",
+     "option:Width:",
+     ""
+    ]
+   ]
+  },
+  "Object Selection Tool": {
+   "about": "Finds the thing you point at and selects it.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Drag a box around the balloon, a little bigger than it is.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Shift adds another object, Alt takes one away.",
+     "canvas",
+     ""
+    ],
+    [
+     "Select Subject picks the main thing in the picture without a box.",
+     "option:Select Subject",
+     ""
+    ]
+   ]
+  },
+  "Quick Selection Tool": {
+   "about": "Selects by painting: it grows to the edges it finds.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint over the balloon. The selection spreads until it meets the sky.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Went too far? Hold Alt and paint over the part that doesn't belong.",
+     "canvas",
+     ""
+    ],
+    [
+     "[ and ] make the brush smaller and bigger.",
+     "option:Size:",
+     ""
+    ]
+   ]
+  },
+  "Magic Wand Tool": {
+   "about": "Selects everything with the color you click.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click the sky.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Tolerance says how different a color may be. Raise it and click the sky again: more of it is picked up.",
+     "option:Tolerance:",
+     ""
+    ],
+    [
+     "Without Contiguous, the color is picked everywhere in the picture, not only where it touches your click.",
+     "option:Contiguous",
+     ""
+    ]
+   ]
+  },
+  "Selection Brush Tool": {
+   "about": "Paints a selection exactly where the brush goes.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint over the roof of the house.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Hold Alt to paint parts of the selection away.",
+     "canvas",
+     ""
+    ],
+    [
+     "A low Hardness gives the selection a soft edge.",
+     "option:Hardness:",
+     ""
+    ]
+   ]
+  },
+  "Crop Tool": {
+   "about": "Cuts the edges off, or adds room around the picture.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Drag the edges of the frame inward until only the part you want is left.",
+     "canvas",
+     ""
+    ],
+    [
+     "Choose a fixed shape here, such as 1 : 1 for a square.",
+     "option:0",
+     ""
+    ],
+    [
+     "Press Enter, or this check mark, to crop.",
+     "option:✓ Crop",
+     "history"
+    ]
+   ]
+  },
+  "Perspective Crop Tool": {
+   "about": "Cuts out something photographed at an angle and makes it straight.",
+   "picture": "sign",
+   "steps": [
+    [
+     "Drag a box over the poster.",
+     "canvas",
+     ""
+    ],
+    [
+     "Drag the four corners onto the corners of the poster.",
+     "canvas",
+     ""
+    ],
+    [
+     "Press Enter. The poster is flat now.",
+     "option:✓ Crop",
+     "history"
+    ]
+   ]
+  },
+  "Slice Tool": {
+   "about": "Cuts a web design into pieces that are saved as separate pictures.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Drag a box around the balloon. The rest is divided up by itself.",
+     "canvas",
+     "meta"
+    ],
+    [
+     "Export saves all the pieces, with a web page if you want one.",
+     "option:Export…",
+     ""
+    ]
+   ]
+  },
+  "Slice Select Tool": {
+   "about": "Moves and changes slices, and gives them links and names.",
+   "picture": "layers",
+   "steps": [
+    [
+     "A slice is a piece of a web design. Pick the {tool:Slice Tool} and drag one first.",
+     "tool:Slice Tool",
+     "meta"
+    ],
+    [
+     "Now go back to the {tool:Slice Select Tool}, click the slice and drag its edges.",
+     "tool:Slice Select Tool",
+     "meta"
+    ],
+    [
+     "Slice Options holds its name and the link it opens.",
+     "option:Slice Options…",
+     ""
+    ]
+   ]
+  },
+  "Frame Tool": {
+   "about": "An empty box that a picture fits itself into.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Drag to make a frame.",
+     "canvas",
+     "history"
+    ],
+    [
+     "With the frame selected, choose {menu:File/Place Embedded} and pick a picture. It fills the frame.",
+     "menu:File/Place Embedded",
+     ""
+    ],
+    [
+     "Swap the picture any time. The frame keeps its place and size.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Comic Panel Tool": {
+   "about": "Builds a comic page out of panels.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Choose a page layout and press Make Page.",
+     "option:Make Page",
+     "history"
+    ],
+    [
+     "Drag a line across a panel to cut it in two. A slanted line gives slanted panels.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Drag the edge between two panels to move it. Alt+click the gap between two panels to join them.",
+     "canvas",
+     ""
+    ],
+    [
+     "Every panel has its own Drawing layer in the Layers panel. Whatever you paint there stays inside the panel.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  "Eyedropper Tool": {
+   "about": "Picks a color out of the picture.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click the balloon. Its red is now the color you paint with.",
+     "canvas",
+     "color"
+    ],
+    [
+     "Alt+click sets the background color instead.",
+     "canvas",
+     ""
+    ],
+    [
+     "Sample Size takes the average of a few pixels, which helps in grainy photos.",
+     "option:Sample Size:",
+     ""
+    ]
+   ]
+  },
+  "Color Sampler Tool": {
+   "about": "Keeps an eye on the colors at chosen spots.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click up to ten places in the picture.",
+     "canvas",
+     "meta"
+    ],
+    [
+     "The Info panel shows the color of each one, also while you adjust the picture.",
+     "panel:Info",
+     ""
+    ]
+   ]
+  },
+  "Ruler Tool": {
+   "about": "Measures distances and angles, and straightens crooked photos.",
+   "picture": "sign",
+   "steps": [
+    [
+     "Drag along the top edge of the poster, from corner to corner.",
+     "canvas",
+     "meta"
+    ],
+    [
+     "Straighten Layer turns the picture until that line is level.",
+     "option:Straighten Layer",
+     "history"
+    ]
+   ]
+  },
+  "Note Tool": {
+   "about": "Sticks notes onto the picture, for yourself or someone else.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click the picture and type something.",
+     "canvas",
+     "meta"
+    ],
+    [
+     "Notes are saved in the file but never show up in the finished picture. The Notes panel lists them.",
+     "option:Notes Panel",
+     ""
+    ]
+   ]
+  },
+  "Count Tool": {
+   "about": "Counts things in a picture by clicking them.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click a few things, such as the trees. Every click gets a number.",
+     "canvas",
+     "meta"
+    ],
+    [
+     "The + button starts another group with its own color.",
+     "option:Count",
+     ""
+    ]
+   ]
+  },
+  "Perspective Guide Tool": {
+   "about": "Shows the lines that help you draw buildings and streets with depth.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Choose 1 Point, 2 Points or 3 Points.",
+     "option:Vanishing points:",
+     "meta"
+    ],
+    [
+     "Drag the round handles and the horizon to where you want them.",
+     "canvas",
+     ""
+    ],
+    [
+     "Switch this on, and your brush strokes follow the lines.",
+     "option:Strokes follow the lines",
+     ""
+    ]
+   ]
+  },
+  "Drawing Guide Tool": {
+   "about": "Rulers, circles, curves and grids that guide your brush.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Choose the kind of guide you want.",
+     "option:New guide:",
+     ""
+    ],
+    [
+     "Drag on the canvas to place it. Its points can be moved afterwards.",
+     "canvas",
+     "meta"
+    ],
+    [
+     "Now pick the {tool:Brush Tool} and paint near the guide. The stroke follows it.",
+     "tool:Brush Tool",
+     "history"
+    ],
+    [
+     "{menu:View/Show/Drawing Guides} hides the guides. They never show up in the finished picture.",
+     "menu:View/Show/Drawing Guides",
+     ""
+    ]
+   ]
+  },
+  "Spot Healing Brush Tool": {
+   "about": "Removes specks, dust and pimples. This is the quickest repair tool.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint over one of the dark specks in the sky. It disappears.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Keep the brush just a little bigger than the spot. [ and ] change its size.",
+     "option:0",
+     ""
+    ]
+   ]
+  },
+  "Remove Tool": {
+   "about": "Removes bigger things, such as people or signs.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint over the whole balloon, then let go. The gap is filled to match the sky.",
+     "canvas",
+     "history"
+    ],
+    [
+     "The repair is on its own layer, so the original stays untouched.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  "Healing Brush Tool": {
+   "about": "Repairs with a piece you choose, and matches its color and light.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Hold Alt and click a clean piece of sky. That is where the repair comes from.",
+     "canvas",
+     ""
+    ],
+    [
+     "Now paint over a dark speck.",
+     "canvas",
+     "history"
+    ],
+    [
+     "It blends in at the edges. The {tool:Clone Stamp Tool} makes an exact copy instead.",
+     "tool:Clone Stamp Tool",
+     ""
+    ]
+   ]
+  },
+  "Patch Tool": {
+   "about": "Repairs a larger area by dragging it onto a clean one.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Draw around one of the clouds.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Drag the selected area onto clean sky and let go.",
+     "canvas",
+     "history"
+    ]
+   ]
+  },
+  "Content-Aware Move Tool": {
+   "about": "Moves something and fills the hole it leaves.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Draw loosely around the balloon.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Drag it to another place in the sky, then press Enter if you are asked to confirm.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Extend keeps the original and adds to it, to make a wall longer, for example.",
+     "option:Mode:",
+     ""
+    ]
+   ]
+  },
+  "Red Eye Tool": {
+   "about": "Fixes the red eyes that a flash causes.",
+   "picture": "face",
+   "steps": [
+    [
+     "Click the middle of a red eye.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Do the other one too. If too much turns dark, make Pupil Size smaller.",
+     "option:Pupil Size:",
+     ""
+    ]
+   ]
+  },
+  "Remove Wire Brush Tool": {
+   "about": "Removes power lines and cables.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint along the power line at the top. You don't need to be exact.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Lines that are brighter than the sky need Lighter here.",
+     "option:Wires Are:",
+     ""
+    ],
+    [
+     "{menu:Edit/Remove Wires and Power Lines} looks for all of them by itself.",
+     "menu:Edit/Remove Wires and Power Lines",
+     ""
+    ]
+   ]
+  },
+  "Brush Tool": {
+   "about": "Paints with the foreground color.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Drag on the canvas to paint.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Change the size and softness here, or press [ and ].",
+     "option:0",
+     ""
+    ],
+    [
+     "Pick another color at the bottom of the tool bar and paint again.",
+     "swatches",
+     "history"
+    ],
+    [
+     "Shift+click draws a straight line from where you stopped. Opacity makes the paint see-through.",
+     "option:Opacity:",
+     ""
+    ]
+   ]
+  },
+  "Pencil Tool": {
+   "about": "Paints with hard edges, pixel by pixel.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Draw something. The edges stay sharp, which is what you want for pixel art.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Use size 1 and zoom in for single pixels.",
+     "option:0",
+     ""
+    ]
+   ]
+  },
+  "Color Replacement Tool": {
+   "about": "Changes the color of something and keeps its light and shadow.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Choose a color, such as blue, at the bottom of the tool bar.",
+     "swatches",
+     "color"
+    ],
+    [
+     "Paint over the balloon, and keep the cross in the middle of the brush inside it.",
+     "canvas",
+     "history"
+    ],
+    [
+     "If the color runs into the sky, lower Tolerance.",
+     "option:Tolerance:",
+     ""
+    ]
+   ]
+  },
+  "Mixer Brush Tool": {
+   "about": "Mixes the paint already on the canvas, like a wet brush.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Drag from the grass into the sky. The colors smear into each other.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Wet says how much it picks up, Load how much paint the brush starts with.",
+     "option:Wet:",
+     ""
+    ]
+   ]
+  },
+  "MyPaint Brush Tool": {
+   "about": "Lifelike pencils, charcoal, ink and watercolors that love pen pressure.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Click the picture of the brush and choose another one.",
+     "option:0",
+     ""
+    ],
+    [
+     "Draw a few strokes. With a pen tablet, press harder and softer.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Some of these brushes only smudge or erase. If nothing shows up, draw over something.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Adjustment Brush Tool": {
+   "about": "Makes just the part you paint lighter, darker or more colorful.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Choose what you want to change.",
+     "option:Adjustment:",
+     ""
+    ],
+    [
+     "Paint over the house.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Now move the sliders in Properties. Only the painted part changes, and you can come back to it any time.",
+     "panel:Properties",
+     "history"
+    ]
+   ]
+  },
+  "Clone Stamp Tool": {
+   "about": "Paints an exact copy of another place in the picture.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Hold Alt and click the balloon. That is what gets copied.",
+     "canvas",
+     ""
+    ],
+    [
+     "Paint somewhere else in the sky. A second balloon appears.",
+     "canvas",
+     "history"
+    ],
+    [
+     "With Aligned off, every stroke starts again from the same place.",
+     "option:Aligned",
+     ""
+    ]
+   ]
+  },
+  "Pattern Stamp Tool": {
+   "about": "Paints with a repeating pattern.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Choose a pattern.",
+     "option:Pattern:",
+     ""
+    ],
+    [
+     "Paint. The pattern lines up between strokes.",
+     "canvas",
+     "history"
+    ]
+   ]
+  },
+  "History Brush Tool": {
+   "about": "Paints back how the picture looked before.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Change the whole picture first, with {menu:Image/Adjustments/Desaturate}.",
+     "menu:Image/Adjustments/Desaturate",
+     "history"
+    ],
+    [
+     "Now paint over the balloon with the {tool:History Brush Tool}. Its color comes back.",
+     "canvas",
+     "history"
+    ],
+    [
+     "In the History panel, click the box left of a step to choose the moment you paint back.",
+     "panel:History",
+     ""
+    ]
+   ]
+  },
+  "Art History Brush Tool": {
+   "about": "Turns a photo into painted strokes.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint over the picture. It dissolves into brush strokes in its own colors.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Style changes the strokes from short and tight to long and loose.",
+     "option:Style:",
+     ""
+    ]
+   ]
+  },
+  "Eraser Tool": {
+   "about": "Rubs out what is on the layer.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Paint over the balloon to rub out a piece of it. The layer below shows through.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Tip: a layer mask hides things without deleting them. The lesson \"Hide without deleting\" shows how.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  "Background Eraser Tool": {
+   "about": "Rubs out the color under the cross and keeps everything else.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint along the edge of the balloon, with the cross in the sky. The sky goes, the balloon stays.",
+     "canvas",
+     "history"
+    ],
+    [
+     "If the balloon starts to go too, lower Tolerance.",
+     "option:Tolerance:",
+     ""
+    ]
+   ]
+  },
+  "Magic Eraser Tool": {
+   "about": "Erases a whole area of one color with a click.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click the sky.",
+     "canvas",
+     "history"
+    ],
+    [
+     "A higher Tolerance takes more shades with it.",
+     "option:Tolerance:",
+     ""
+    ]
+   ]
+  },
+  "Gradient Tool": {
+   "about": "Fills with colors that flow into each other.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Drag across the canvas. The colors run along your line.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Choose other colors here.",
+     "option:0",
+     ""
+    ],
+    [
+     "The shape can also be round, or run around a point.",
+     "option:Radial Gradient",
+     ""
+    ],
+    [
+     "The line stays on the canvas. Drag its ends to change the gradient.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Paint Bucket Tool": {
+   "about": "Fills an area with one click.",
+   "picture": "lines",
+   "steps": [
+    [
+     "Choose a color at the bottom of the tool bar.",
+     "swatches",
+     ""
+    ],
+    [
+     "Click inside the fish.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Its outline has a small gap, so the paint can run out. Undo with {keys:Edit/Undo}, raise Close Gaps and click again.",
+     "option:Close Gaps:",
+     "history"
+    ],
+    [
+     "Grow pushes the paint a little under the lines, so no white rim is left.",
+     "option:Grow:",
+     ""
+    ]
+   ]
+  },
+  "Auto Color Tool": {
+   "about": "Colors a line drawing from a few rough strokes.",
+   "picture": "lines",
+   "steps": [
+    [
+     "Choose a color and scribble inside the fish. You don't need to fill it.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Choose another color and scribble in the water around it. The areas fill up to the lines.",
+     "canvas",
+     "history"
+    ],
+    [
+     "The color has a layer of its own under your lines. Finish keeps it and puts the strokes away.",
+     "option:Finish",
+     ""
+    ]
+   ]
+  },
+  "Blur Tool": {
+   "about": "Makes the places you paint softer.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint over the trees a few times.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Strength sets how quickly it gets soft.",
+     "option:Strength:",
+     ""
+    ]
+   ]
+  },
+  "Sharpen Tool": {
+   "about": "Makes the places you paint crisper.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint once over the house.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Go easy: too much makes the edges rough. A Strength around 30 is a good start.",
+     "option:Strength:",
+     ""
+    ]
+   ]
+  },
+  "Smudge Tool": {
+   "about": "Smears the picture like a finger in wet paint.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Drag from the balloon into the sky.",
+     "canvas",
+     "history"
+    ],
+    [
+     "A higher Strength drags the color further.",
+     "option:Strength:",
+     ""
+    ]
+   ]
+  },
+  "Dodge Tool": {
+   "about": "Makes the places you paint lighter.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint over the front of the house.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Range chooses what gets lighter: the dark, the middle or the bright parts.",
+     "option:Range:",
+     ""
+    ],
+    [
+     "Several strokes at a low Exposure look more natural than a single strong one.",
+     "option:Exposure:",
+     ""
+    ]
+   ]
+  },
+  "Burn Tool": {
+   "about": "Makes the places you paint darker.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Paint along the edges of the picture to draw the eye to the middle.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Range chooses what gets darker: the dark, the middle or the bright parts.",
+     "option:Range:",
+     ""
+    ]
+   ]
+  },
+  "Sponge Tool": {
+   "about": "Makes colors stronger or paler where you paint.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Choose Saturate for stronger colors.",
+     "option:Mode:",
+     ""
+    ],
+    [
+     "Paint over the grass.",
+     "canvas",
+     "history"
+    ]
+   ]
+  },
+  "Tone Brush Tool": {
+   "about": "Gives a pasted object the light of the picture behind it.",
+   "picture": "layers",
+   "steps": [
+    [
+     "The balloon is on its own layer and looks as if it was cut from another photo. Paint over it.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Light and Color matches the color too.",
+     "option:Match:",
+     ""
+    ],
+    [
+     "The change is on its own layer, so you can make it weaker with Opacity in the Layers panel.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  "Horizontal Type Tool": {
+   "about": "Writes text. It stays text, so you can change it later.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click the picture and type a few words.",
+     "canvas",
+     ""
+    ],
+    [
+     "Press Ctrl+Enter when you are done.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Choose the font and the size here.",
+     "option:0",
+     ""
+    ],
+    [
+     "Click the text again to change the words. Drag a box instead of clicking for longer text that wraps.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Vertical Type Tool": {
+   "about": "Writes text from top to bottom.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click and type, then press Ctrl+Enter.",
+     "canvas",
+     "history"
+    ],
+    [
+     "This button turns the text to run sideways again.",
+     "option:Toggle text orientation",
+     ""
+    ]
+   ]
+  },
+  "Vertical Type Mask Tool": {
+   "about": "Makes a selection in the shape of letters that run down.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click, type a word and press Ctrl+Enter. The letters become a selection.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "{menu:Layer/New/Layer via Copy} makes letters that are filled with the picture.",
+     "menu:Layer/New/Layer via Copy",
+     "history"
+    ]
+   ]
+  },
+  "Horizontal Type Mask Tool": {
+   "about": "Makes a selection in the shape of letters.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click, type a word and press Ctrl+Enter. The letters become a selection.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "{menu:Layer/New/Layer via Copy} makes letters that are filled with the picture.",
+     "menu:Layer/New/Layer via Copy",
+     "history"
+    ]
+   ]
+  },
+  "Pen Tool": {
+   "about": "Draws exact lines and curves, point by point.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Click three or four places for straight lines.",
+     "canvas",
+     "paths"
+    ],
+    [
+     "Click and drag for a curve. The longer you drag, the rounder it gets.",
+     "canvas",
+     "paths"
+    ],
+    [
+     "Click the first point to close the shape, or press Enter to stop.",
+     "canvas",
+     ""
+    ],
+    [
+     "Shape makes a colored layer, Path only the line.",
+     "option:0",
+     ""
+    ]
+   ]
+  },
+  "Curvature Pen Tool": {
+   "about": "Draws smooth curves by clicking. This is the easier pen.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Click a few places. The line bends through them by itself.",
+     "canvas",
+     "paths"
+    ],
+    [
+     "Double-click for a sharp corner. Drag a point to change the curve.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Freeform Pen Tool": {
+   "about": "Turns a line you draw by hand into a path.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Draw a shape by hand and let go.",
+     "canvas",
+     "paths"
+    ],
+    [
+     "The {tool:Direct Selection Tool} changes its points afterwards.",
+     "tool:Direct Selection Tool",
+     ""
+    ]
+   ]
+  },
+  "Add Anchor Point Tool": {
+   "about": "Adds a point to a line, so you can bend it there.",
+   "picture": "shape",
+   "steps": [
+    [
+     "Click the edge of the shape.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Drag the new point to bend the edge.",
+     "canvas",
+     "history"
+    ]
+   ]
+  },
+  "Delete Anchor Point Tool": {
+   "about": "Takes a point out of a line.",
+   "picture": "shape",
+   "steps": [
+    [
+     "Click a corner of the shape. The sides close up without it.",
+     "canvas",
+     "history"
+    ]
+   ]
+  },
+  "Convert Point Tool": {
+   "about": "Turns a corner into a curve, and back.",
+   "picture": "shape",
+   "steps": [
+    [
+     "Drag from a corner of the shape. It becomes round.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Click the point again to make it a corner.",
+     "canvas",
+     "history"
+    ]
+   ]
+  },
+  "Path Selection Tool": {
+   "about": "Picks up a whole shape and moves it.",
+   "picture": "shape",
+   "steps": [
+    [
+     "Click the shape and drag it.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Alt+drag makes a copy.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Direct Selection Tool": {
+   "about": "Changes single points of a shape.",
+   "picture": "shape",
+   "steps": [
+    [
+     "Click the shape, then drag one of its corners.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Drag a box around several points to move them together.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Rectangle Tool": {
+   "about": "Draws boxes, also with round corners.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Drag on the canvas. Hold Shift for a square.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Radius makes the corners round.",
+     "option:Radius:",
+     ""
+    ],
+    [
+     "Fill and Stroke set the inside and the outline. The shape stays sharp at any size, and you can change it later in Properties.",
+     "option:Fill:",
+     ""
+    ]
+   ]
+  },
+  "Ellipse Tool": {
+   "about": "Draws circles and ovals.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Drag on the canvas. Hold Shift for a circle and Alt to start from the middle.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Fill and Stroke set the inside and the outline. The shape stays sharp at any size, and you can change it later in Properties.",
+     "option:Fill:",
+     ""
+    ]
+   ]
+  },
+  "Triangle Tool": {
+   "about": "Draws triangles.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Drag on the canvas. Hold Shift for equal sides.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Radius makes the corners round.",
+     "option:Radius:",
+     ""
+    ],
+    [
+     "Fill and Stroke set the inside and the outline. The shape stays sharp at any size, and you can change it later in Properties.",
+     "option:Fill:",
+     ""
+    ]
+   ]
+  },
+  "Polygon Tool": {
+   "about": "Draws shapes with as many sides as you like, and stars.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Drag on the canvas.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Sides sets how many corners it has. Star pulls the sides in to make a star.",
+     "option:Sides:",
+     ""
+    ],
+    [
+     "Fill and Stroke set the inside and the outline. The shape stays sharp at any size, and you can change it later in Properties.",
+     "option:Fill:",
+     ""
+    ]
+   ]
+  },
+  "Line Tool": {
+   "about": "Draws straight lines.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Drag on the canvas. Hold Shift for a level or slanted line.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Weight sets how thick the line is.",
+     "option:Weight:",
+     ""
+    ]
+   ]
+  },
+  "Custom Shape Tool": {
+   "about": "Draws ready-made shapes such as hearts, arrows and speech bubbles.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Drag on the canvas. Hold Shift to keep the shape in proportion.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Choose another shape here. The Shapes panel has more.",
+     "option:Shape:",
+     ""
+    ],
+    [
+     "Fill and Stroke set the inside and the outline. The shape stays sharp at any size, and you can change it later in Properties.",
+     "option:Fill:",
+     ""
+    ]
+   ]
+  },
+  "Hand Tool": {
+   "about": "Moves your view of the picture, not the picture itself.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Zoom in first: click 100%, or hold Ctrl and turn the mouse wheel.",
+     "option:100%",
+     "zoom"
+    ],
+    [
+     "Drag to look around.",
+     "canvas",
+     "view"
+    ],
+    [
+     "Holding Space gives you the hand with any other tool. Fit Screen shows everything again.",
+     "option:Fit Screen",
+     ""
+    ]
+   ]
+  },
+  "Rotate View Tool": {
+   "about": "Turns the canvas like a sheet of paper, to draw more comfortably.",
+   "picture": "lines",
+   "steps": [
+    [
+     "Drag in a circle. Only your view turns, the picture stays as it is.",
+     "canvas",
+     "view"
+    ],
+    [
+     "Press Esc or Reset View to put it straight.",
+     "option:Reset View",
+     ""
+    ]
+   ]
+  },
+  "Zoom Tool": {
+   "about": "Brings you closer to the picture, or further away.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Click the house to get closer.",
+     "canvas",
+     "zoom"
+    ],
+    [
+     "Alt+click takes you back out.",
+     "canvas",
+     "zoom"
+    ],
+    [
+     "With any tool, hold Ctrl and turn the mouse wheel. Ctrl+0 shows the whole picture.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Free Transform": {
+   "about": "Resizes, turns and bends a layer.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Drag a corner of the frame to change the size. Drag outside the frame to turn it.",
+     "canvas",
+     ""
+    ],
+    [
+     "Hold Ctrl and drag a corner to pull it out of shape.",
+     "canvas",
+     ""
+    ],
+    [
+     "Press Enter to keep it, or Esc to go back.",
+     "option:✓ Apply",
+     "history"
+    ]
+   ],
+   "start": "Edit/Free Transform"
+  },
+  "Puppet Warp": {
+   "about": "Bends a picture like a puppet: pin it, then pull the pins.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Click the balloon in three places to set pins.",
+     "canvas",
+     ""
+    ],
+    [
+     "Drag one of the pins. The others hold their place.",
+     "canvas",
+     ""
+    ],
+    [
+     "Press Enter to keep it.",
+     "option:✓ Apply",
+     "history"
+    ]
+   ],
+   "start": "Edit/Puppet Warp"
+  },
+  "Cage Warp": {
+   "about": "Bends part of a picture by pulling the corners of a cage around it.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Click around the balloon to build the cage, then click the first point again to close it.",
+     "canvas",
+     ""
+    ],
+    [
+     "Drag the corners of the cage.",
+     "canvas",
+     ""
+    ],
+    [
+     "Press Enter to keep it.",
+     "option:✓ Apply",
+     "history"
+    ]
+   ],
+   "start": "Edit/Cage Warp"
+  },
+  "Relight": {
+   "about": "Shines a new light onto a picture.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Drag the light to another place.",
+     "canvas",
+     ""
+    ],
+    [
+     "Brightness makes it stronger, and Darken Rest makes the surroundings darker.",
+     "option:Brightness:",
+     ""
+    ],
+    [
+     "Press Enter to keep it.",
+     "option:✓ Apply",
+     "history"
+    ]
+   ],
+   "start": "Filter/Render/Relight"
+  }
+ }
+}
