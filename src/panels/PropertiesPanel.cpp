@@ -175,7 +175,8 @@ void PropertiesPanel::clearBody()
         if (QWidget* w = it->widget())
             drop(w);
         if (QLayout* l = it->layout()) {
-            while (QLayoutItem* c = l->takeAt(0)) {
+            while (l->count() > 0) { // (a form layout complains about takeAt(0) when it is empty)
+                QLayoutItem* c = l->takeAt(0);
                 if (c->widget())
                     drop(c->widget());
                 delete c;

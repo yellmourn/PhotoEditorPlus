@@ -55,6 +55,7 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
+    friend class MainWindowChecks; // tests/PolishChecks.cpp
     // setup
     void createMenus();
     void createDocks();

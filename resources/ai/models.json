@@ -662,6 +662,7 @@
    "label": "DETR panoptic",
    "quality": 10,
    "vramMB": 1200,
+   "engine": "cpu",
    "files": {
     "model": "detr-panoptic/model.onnx"
    },

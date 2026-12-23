@@ -1026,7 +1026,9 @@ void PanelArea::openFlyout(int col, int group)
 
     QSize size = g->flySize;
     if (!size.isValid()) {
-        const QSize hint = m_panels[g->panels.value(g->current)].floatSize;
+        QSize hint(0, 0); // roomy enough for every tab of the group
+        for (const QString& p : g->panels)
+            hint = hint.expandedTo(m_panels[p].floatSize);
         size = QSize(std::max(260, hint.width()), std::max(200, hint.height()));
     }
     if (QWidget* c = m_panels[g->panels.value(g->current)].widget)

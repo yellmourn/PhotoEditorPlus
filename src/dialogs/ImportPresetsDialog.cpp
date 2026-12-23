@@ -74,7 +74,7 @@ bool run(QWidget* parent, const QStringList& start, int only)
         auto* g = new QVBoxLayout(group);
         g->setSpacing(4);
         for (const auto& [kind, file] : installed[i].files) {
-            auto* box = new QCheckBox(QString("%1  (%2)").arg(PsPresets::kindName(kind), QLocale().formattedDataSize(QFileInfo(file).size(), 1)), group);
+            auto* box = new QCheckBox(QString("%1  (%2)").arg(PsPresets::kindName(kind), QLocale().formattedDataSize(QFileInfo(file).size(), 1, QLocale::DataSizeTraditionalFormat)), group);
             box->setChecked(start.isEmpty() && i == 0 && (!only || only == kind));
             g->addWidget(box);
             choices.push_back({box, file});

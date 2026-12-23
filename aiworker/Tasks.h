@@ -26,6 +26,7 @@ struct Job {
     QString task;          // AiCatalog task name
     QString modelId;
     QJsonObject params;
+    bool onProcessor = false; // the graphics card can't run this model on this PC
     QImage image;          // RGBA8888 (unpremultiplied) or Grayscale8 for masks
     QImage mask;           // Grayscale8, same size, when the task uses one
     QImage extra;          // RGBA8888, any size: a second picture (style, reference)
@@ -79,6 +80,7 @@ private:
 
     Runtime* m_rt;
     QString m_activeModel;
+    bool m_activeOnProcessor = false, m_onProcessor = false;
     std::unordered_map<std::string, std::unique_ptr<Session>> m_sessions; // path -> session
     std::mutex m_mutex;
     Session* m_running = nullptr;

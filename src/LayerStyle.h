@@ -165,5 +165,6 @@ bool fromDescriptor(const QVariantMap& effects, LayerStyle& out); // the same, a
 QByteArray toPsd(const LayerStyle& s, bool all = false);
 // A gradient with its angle, style, scale... from a Photoshop descriptor. False when it holds none.
 bool gradientFromPsd(const QVariantMap& m, FillData& f);
+BlendMode blendFromDescriptor(const QString& id, bool* known = nullptr); // "Mltp", "linearBurn"...
 
 } // namespace LayerStyles

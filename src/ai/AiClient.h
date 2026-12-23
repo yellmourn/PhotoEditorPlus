@@ -61,10 +61,15 @@ private:
     bool ensureWorker(QString* why);
     void onData();
     void failAll(const QString& why);
+    void send(int id);
+    bool retryOnProcessor(); // after a crash on the graphics card
 
     struct Pending {
         Callback done;
-        QByteArray message; // sent once the worker is connected
+        QJsonObject json;         // the job, kept until its answer so it can be tried again
+        QList<QByteArray> blobs;
+        QString model;
+        bool sent = false;
     };
     QLocalServer* m_server = nullptr;
     QLocalSocket* m_sock = nullptr;

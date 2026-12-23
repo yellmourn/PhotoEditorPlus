@@ -519,13 +519,14 @@ app.typeIDToStringID = app.typeIDToCharID = function (n) { return idNames[n] || 
 function Descriptor() { this._v = {}; this.typename = "ActionDescriptor"; }
 function put(f, conv) { Descriptor.prototype["put" + f] = function (k) { this._v[idNames[k]] = conv.apply(null, Array.prototype.slice.call(arguments, 1)); }; }
 put("Double", Number); put("Integer", Number); put("LargeInteger", Number); put("String", String); put("Boolean", function (b) { return !!b; });
-put("UnitDouble", function (u, v) { return Number(v); });
+Descriptor.prototype.putUnitDouble = function (k, u, v) { this._v["_u" + idNames[k]] = idNames[u]; this._v[idNames[k]] = Number(v); };
 put("Enumerated", function (t, v) { return idNames[v]; });
-put("Object", function (t, d) { return d._v; }); put("Reference", function (r) { return r._v; }); put("List", function (l) { return l._v; });
+function classed(t, d) { var o = { _class: idNames[t] }; for (var k in d._v) o[k] = d._v[k]; return o; }
+put("Object", classed); put("Reference", function (r) { return r._v; }); put("List", function (l) { return l._v; });
 put("Path", function (f) { return pathOf(f); }); put("Class", function (c) { return idNames[c]; });
 Descriptor.prototype.hasKey = function (k) { return idNames[k] in this._v; };
 ["getDouble", "getInteger", "getString", "getBoolean", "getUnitDoubleValue"].forEach(function (g) { Descriptor.prototype[g] = function (k) { if (!(idNames[k] in this._v)) throw new Error("The descriptor has no \"" + idNames[k] + "\"."); return this._v[idNames[k]]; }; });
-prop(Descriptor.prototype, "count", function () { return Object.keys(this._v).length; });
+prop(Descriptor.prototype, "count", function () { return Object.keys(this._v).filter(function (k) { return k.slice(0, 2) !== "_u"; }).length; });
 G.ActionDescriptor = Descriptor;
 G.ActionReference = function () { this._v = []; this.typename = "ActionReference"; };
 G.ActionReference.prototype = {
@@ -540,7 +541,9 @@ G.ActionReference.prototype = {
 G.ActionList = function () { this._v = []; this.typename = "ActionList"; };
 ["Double", "Integer", "String", "Boolean"].forEach(function (k) { G.ActionList.prototype["put" + k] = function (v) { this._v.push(v); }; });
 G.ActionList.prototype.putUnitDouble = function (u, v) { this._v.push(v); };
-G.ActionList.prototype.putObject = function (t, d) { this._v.push(d._v); };
+G.ActionList.prototype.putObject = function (t, d) { this._v.push(classed(t, d)); };
+G.ActionList.prototype.putReference = function (r) { this._v.push(r._v); };
+G.ActionList.prototype.putEnumerated = function (t, v) { this._v.push(idNames[v]); };
 app.executeAction = function (id, desc) { host.event(idNames[id] || "", desc ? desc._v : {}); return new Descriptor(); };
 app.executeActionGet = function () { no("Asking for details with executeActionGet"); };
 G.app = app;

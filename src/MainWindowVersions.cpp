@@ -21,7 +21,7 @@
 bool MainWindow::saveFile(Document* doc, const QString& path, int quality, QString* error)
 {
     // Contents of smart objects are edited in throw-away files.
-    const bool keep = !QFileInfo(path).absoluteFilePath().startsWith(QDir::tempPath() + "/", Qt::CaseInsensitive);
+    const bool keep = !m_smartLinks.contains(QFileInfo(path).absoluteFilePath());
     if (keep)
         Versions::instance()->beforeSave(path);
     if (!doc->save(path, quality, error))

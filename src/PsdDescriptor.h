@@ -14,6 +14,7 @@ struct PsdDescReader {
     const QByteArray& d;
     int pos = 0;
     bool ok = true;
+    bool units = false; // also keep the unit of every measured number, as "_u" + key
 
     bool need(int n)
     {
@@ -177,6 +178,8 @@ struct PsdDescReader {
         for (quint32 i = 0; i < n && ok && n < 100000; ++i) {
             const QString key = id();
             const QByteArray type = bytes(4);
+            if (units && (type == "UntF" || type == "UnFl")) // "_uWdth": "#Prc" (percent), "#Pxl", "#Rlt" (points)...
+                m.insert("_u" + key, QString::fromLatin1(d.mid(pos, 4)));
             m.insert(key, value(type));
         }
         return m;

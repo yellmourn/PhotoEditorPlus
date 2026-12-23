@@ -14,6 +14,7 @@
 #include "CrashLog.h"
 #include "Actions.h"
 #include "CanvasView.h"
+#include "Channels.h"
 #include "Document.h"
 #include "Filters.h"
 #include "ImageOps.h"
@@ -129,6 +130,7 @@ struct FilterJob {
     QPoint baseHiOffset;
     int bits = 8;
     LayerMask baseMask;
+    int alpha = -1;         // Mask: the alpha channel worked on instead of the layer mask
     std::shared_ptr<const SmartObjectData> baseSmart;
     Filters::Context ctx;
 
@@ -140,10 +142,21 @@ struct FilterJob {
             layer->hi = baseHi;
             layer->hiOffset = baseHiOffset;
         } else if (kind == Mask) {
-            layer->mask = baseMask;
+            setMask(baseMask);
         } else {
             SmartObjects::apply(layer, std::make_shared<SmartObjectData>(*baseSmart), doc->size());
         }
+    }
+
+    void setMask(const LayerMask& m)
+    {
+        if (alpha < 0) {
+            layer->mask = m;
+            return;
+        }
+        ChannelList list = Channels::list(doc);
+        list.list[size_t(alpha)].image = m.image.copy(QRect(-m.offset, doc->size()));
+        Channels::setList(doc, list);
     }
 
     // Applies the filter to the layer; returns the area that changed.
@@ -176,7 +189,7 @@ struct FilterJob {
                 for (int x = 0; x < res.width(); ++x)
                     o[x] = uchar(qGray(s[x]));
             }
-            layer->mask = m;
+            setMask(m);
             return area.united(before);
         }
         const QRect area = filterRect(doc, QRect(baseOffset, baseImage.size()), def);
@@ -342,22 +355,17 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     if (id == "relight")
         ensureDepthMap(d); // used only when the "depth" option is on
     Layer* l = d->activeLayer();
-    if (!l || l->isGroup || l->isSpecial()) {
+    const int alpha = d->editingAlpha();
+    const bool onMask = alpha >= 0 || (d->maskEditing() && l && !l->mask.isNull());
+    if (!l || (alpha < 0 && (l->isGroup || (l->isSpecial() && !onMask)))) {
         QMessageBox::information(this, "Filter", "Select a pixel layer, a layer mask or a smart object to filter.");
         return;
     }
-    if (d->editingAlpha() >= 0) {
-        QMessageBox::information(this, "Filter", "Filters can't run on an alpha channel yet. Click the RGB channel, "
-                                                 "or load the channel as a selection and filter a layer.");
-        return;
-    }
-
     FilterJob job;
     job.doc = d;
     job.ctx.docSize = d->size();
     job.ctx.foreground = m_settings.foreground;
     job.ctx.background = m_settings.background;
-    const bool onMask = d->maskEditing() && !l->mask.isNull();
     if (!onMask && (l->text || l->shape) && !l->smart) {
         QMessageBox box(QMessageBox::Question, "Filter",
                         QString("This %1 layer must be rasterized or converted to a smart object before the filter "
@@ -381,7 +389,12 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     job.layer = l;
     if (onMask) {
         job.kind = FilterJob::Mask;
+        job.alpha = alpha;
         job.baseMask = l->mask;
+        if (alpha >= 0) {
+            job.baseMask = LayerMask();
+            job.baseMask.image = Channels::list(d).list[size_t(alpha)].image;
+        }
     } else if (l->smart) {
         job.kind = FilterJob::Smart;
         job.baseSmart = l->smart;
@@ -411,14 +424,14 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     auto sourcePixels = [&](QPoint* off) {
         QImage src;
         if (job.kind == FilterJob::Mask) {
-            src = QImage(l->mask.image.size(), QImage::Format_ARGB32_Premultiplied);
+            src = QImage(job.baseMask.image.size(), QImage::Format_ARGB32_Premultiplied);
             for (int y = 0; y < src.height(); ++y) {
-                const uchar* m = l->mask.image.constScanLine(y);
+                const uchar* m = job.baseMask.image.constScanLine(y);
                 QRgb* o = reinterpret_cast<QRgb*>(src.scanLine(y));
                 for (int x = 0; x < src.width(); ++x)
                     o[x] = qRgb(m[x], m[x], m[x]);
             }
-            *off = l->mask.offset;
+            *off = job.baseMask.offset;
         } else {
             src = l->image;
             *off = l->offset;

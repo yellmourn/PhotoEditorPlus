@@ -86,6 +86,7 @@ OptionsBar::OptionsBar(ToolSettings* settings, QWidget* parent)
     setObjectName("OptionsBar");
     setMovable(false);
     setFloatable(false);
+    setMinimumHeight(43); // the same for every tool, so the picture stays put when tools change
 
     auto* home = new QToolButton(this);
     home->setIcon(QIcon(":/icons/home.svg"));

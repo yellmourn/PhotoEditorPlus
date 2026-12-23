@@ -1,12 +1,22 @@
 // Checks for presets from other programs, the brush engine, version history, templates and guides.
+#include "Actions.h"
 #include "BrushLibrary.h"
 #include "CanvasView.h"
+#include "DocArea.h"
 #include "Document.h"
+#include "MainWindow.h"
 #include "Patterns.h"
 #include "PsPresets.h"
+#include "TextEngine.h"
 #include "tools/PaintTool.h"
+#include "tools/TextTool.h"
 
+#include <QApplication>
+#include <QDialog>
 #include <QDirIterator>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTimer>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QPainter>
@@ -27,6 +37,103 @@ int s_failed = 0;
     } while (0)
 
 // Reads every preset file under a folder (PEP_PS_FILES=<folder>) and says what came out.
+// Plays every action of the .atn / Actions Palette.psp files under PEP_PS_ACTIONS=<folder> on a small picture with a
+// type layer and says what each one left behind; PEP_ACTION_SHOTS=<folder> keeps the results.
+class MainWindowChecks // (a friend of MainWindow)
+{
+public:
+    static void playActions(const QString& folder);
+};
+
+void MainWindowChecks::playActions(const QString& folder)
+{
+    QTextStream out(stdout);
+    const QString shots = qEnvironmentVariable("PEP_ACTION_SHOTS"), only = qEnvironmentVariable("PEP_ACTION");
+    MainWindow w;
+    w.resize(1300, 800);
+    w.show();
+    ++w.m_unattended;
+    ActionManager::get().setPlaying(true);
+    QTimer watch; // a window nobody would answer
+    QObject::connect(&watch, &QTimer::timeout, &w, [&] {
+        if (auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            auto* box = qobject_cast<QMessageBox*>(dlg);
+            out << "    window: " << dlg->windowTitle() << (box ? ": " + box->text().left(90) : QString()) << "\n";
+            if (box && box->defaultButton())
+                box->defaultButton()->click();
+            else
+                dlg->accept();
+        }
+    });
+    watch.start(20);
+    int fine = 0, broken = 0;
+    QDirIterator it(folder, {"*.atn", "Actions*.psp"}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString f = it.next();
+        const PsPresets::Loaded l = PsPresets::read({f});
+        for (const ActionSet& set : l.actions)
+            for (size_t a = 0; a < set.actions.size(); ++a) {
+                const ActionItem& act = set.actions[a];
+                if (!only.isEmpty() && !act.name.contains(only, Qt::CaseInsensitive))
+                    continue;
+                QImage pic(480, 360, QImage::Format_ARGB32_Premultiplied);
+                QPainter p(&pic);
+                QLinearGradient g(0, 0, 480, 360);
+                g.setColorAt(0, QColor(250, 190, 90));
+                g.setColorAt(1, QColor(40, 90, 170));
+                p.fillRect(pic.rect(), g);
+                p.setBrush(QColor(200, 50, 60));
+                p.drawEllipse(QRect(120, 80, 200, 180));
+                p.end();
+                w.addDocument(new Document(pic), true);
+                Document* d = w.currentView()->document();
+                if (act.name.contains("type", Qt::CaseInsensitive) || act.name.contains("text", Qt::CaseInsensitive)) {
+                    TextData t;
+                    CharStyle s;
+                    s.family = "DejaVu Sans";
+                    s.size = 90;
+                    t.typingStyle = s;
+                    t.paras.resize(1);
+                    t.insert(0, "Text", s);
+                    t.transform = QTransform::fromTranslate(90, 220);
+                    Layer* n = d->addLayer("Text");
+                    TextTool::renderInto(d, n, t);
+                    n->text = std::make_shared<TextData>(t);
+                    d->commit("Type");
+                }
+                QElapsedTimer time;
+                time.start();
+                QString why;
+                size_t i = 0;
+                int off = 0;
+                for (; i < act.steps.size() && why.isEmpty(); ++i) {
+                    if (!act.steps[i].enabled) {
+                        ++off;
+                        continue;
+                    }
+                    why = w.playStep(act.steps[i], &set);
+                    QApplication::processEvents();
+                }
+                (why.isEmpty() ? fine : broken)++;
+                out << (why.isEmpty() ? "ok    " : "STOPS ") << QFileInfo(f).completeBaseName() << " / " << act.name << ": " << act.steps.size() << " steps, " << off << " off, "
+                    << time.elapsed() << " ms";
+                if (!why.isEmpty())
+                    out << "  at " << i << " (" << act.steps[i - 1].name << "): " << why;
+                out << "\n";
+                out.flush();
+                if (!shots.isEmpty() && w.currentView())
+                    w.currentView()->document()->composite8().scaled(480, 480, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                        .save(shots + "/" + QString("%1").arg(fine + broken, 3, 10, QChar('0')) + ".png");
+                while (CanvasView* v = w.currentView()) {
+                    v->document()->setModified(false);
+                    w.closeTab(w.m_tabs->indexOf(v));
+                    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                }
+            }
+    }
+    out << fine << " actions play to the end, " << broken << " stop\n";
+}
+
 static void tryRealFiles(const QString& folder)
 {
     QTextStream out(stdout);
@@ -112,6 +219,8 @@ int runPolishChecks()
     s_failed = 0;
     if (qEnvironmentVariableIsSet("PEP_PS_FILES"))
         tryRealFiles(qEnvironmentVariable("PEP_PS_FILES"));
+    if (qEnvironmentVariableIsSet("PEP_PS_ACTIONS"))
+        MainWindowChecks::playActions(qEnvironmentVariable("PEP_PS_ACTIONS"));
     CHECK(BrushLibrary::instance()->presets().size() > 20);
     if (qEnvironmentVariableIsSet("PEP_STROKES"))
         paintSheet(qEnvironmentVariable("PEP_STROKES"), qEnvironmentVariable("PEP_STROKES_GROUP"));

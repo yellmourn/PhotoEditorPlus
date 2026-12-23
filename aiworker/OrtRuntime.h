@@ -56,7 +56,7 @@ public:
     int deviceId = 0;
     int threads = 0;
 
-    std::unique_ptr<Session> open(const QString& modelPath, QString* why);
+    std::unique_ptr<Session> open(const QString& modelPath, QString* why, bool onProcessor = false);
     const OrtApi* api() const { return m_api; }
     OrtEnv* env() const { return m_env; }
 

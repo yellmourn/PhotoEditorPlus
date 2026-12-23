@@ -191,7 +191,7 @@ private:
     QPointer<Document> m_doc;
     double m_zoom = 1.0;
     QVector<int> m_selectedSlices;
-    ToolId m_tool = ToolId::Hand;
+    ToolId m_tool = ToolId::Move;
     int m_sampleRadius = 0;
     // GPU canvas: a window drawn by the graphics card covers the viewport (gpu/GpuCanvas.h).
     // Everything except the image itself is painted into m_overlay, which it lays on top.

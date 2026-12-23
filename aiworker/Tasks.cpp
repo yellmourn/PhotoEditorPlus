@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 
 namespace Ai {
 
@@ -211,11 +212,15 @@ void Worker::dropSession(const QString& path)
 
 Session* Worker::session(const QString& modelId, const QString& path, QString* why)
 {
-    if (modelId != m_activeModel) {
+    // The graphics driver may be unable to run some models (their "engine" in the catalog says so, or a crash did).
+    const AiCatalog::Model* cat = AiCatalog::findModel(modelId);
+    const bool cpu = m_onProcessor || (cat && cat->spec.value("engine").toString() == "cpu");
+    if (modelId != m_activeModel || cpu != m_activeOnProcessor) {
         // One model in memory at a time (the spec's 1-model cache): drop the others first.
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.clear();
         m_activeModel = modelId;
+        m_activeOnProcessor = cpu;
         m_seenKey.clear();
         m_seen.clear();
     }
@@ -224,7 +229,7 @@ Session* Worker::session(const QString& modelId, const QString& path, QString* w
     if (it != m_sessions.end())
         return it->second.get();
     QString w;
-    std::unique_ptr<Session> s = m_rt->open(path, &w);
+    std::unique_ptr<Session> s = m_rt->open(path, &w, cpu);
     if (!s) {
         if (why)
             *why = w;
@@ -259,6 +264,9 @@ Result Worker::run(Job& job)
         for (auto& [k, s] : m_sessions)
             s->resetCancel();
     }
+    m_onProcessor = job.onProcessor;
+    if (!job.onProcessor && qEnvironmentVariable("PEP_AI_TEST_CRASH") == job.modelId)
+        std::abort(); // checks: as a graphics driver would
     if (job.task == AiCatalog::kSubject || job.task == AiCatalog::kMatting)
         return subject(job);
     if (job.task == AiCatalog::kObject)

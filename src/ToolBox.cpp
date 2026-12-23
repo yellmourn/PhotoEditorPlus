@@ -167,10 +167,10 @@ ToolBox::ToolBox(QWidget* parent)
     connect(header, &QToolButton::clicked, this, [this] { setTwoColumns(!m_twoColumns); });
     setTwoColumns(s.value("tools/twoColumns", false).toBool());
 
-    // Start on the Hand tool.
+    // Start on the Move tool.
     const auto& groups = toolGroups();
     for (int g = 0; g < int(groups.size()); ++g)
-        if (groups[g].items[0].id == ToolId::Hand) {
+        if (groups[g].items[0].id == ToolId::Move) {
             m_currentGroup = g;
             m_chosen[g] = 0;
             updateSlot(g);

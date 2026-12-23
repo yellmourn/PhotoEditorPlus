@@ -528,7 +528,7 @@ int main(int argc, char* argv[])
 
         // History is capped
         for (int i = 0; i < Document::historyLimit() + 10; ++i)
-            d->setLayerOpacity(bg, 100 + (i % 2));
+            d->setLayerOpacity(d->root()->children.front().get(), 100 + (i % 2)); // (undo made new layers)
         CHECK(int(d->history().size()) == Document::historyLimit() + 1);
         CHECK(d->history().front().name == "New");
     }

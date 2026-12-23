@@ -10,6 +10,7 @@
 #include "SystemCheck.h"
 #include "TextEngine.h"
 #include "ai/AiCatalog.h"
+#include "ai/AiClient.h"
 #include "ai/AiMake.h"
 #include "dialogs/NeuralDialog.h"
 #include "dialogs/RotateObjectDialog.h"
@@ -24,6 +25,7 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
@@ -596,6 +598,27 @@ void inApp(const QString& shots)
 
 } // namespace
 
+// The graphics card's driver brings the helper down: the job is done again on the processor, and so are later ones.
+static void crashRetry()
+{
+    QSettings().remove("ai/processorModels");
+    const AiCatalog::Model* m = AiCatalog::bestModel(AiCatalog::kSubject, 9);
+    CHECK(m);
+    if (!m)
+        return;
+    AiClient::instance()->stop();
+    qputenv("PEP_AI_TEST_CRASH", m->id.toUtf8());
+    QImage img(100, 70, QImage::Format_RGBA8888);
+    img.fill(Qt::white);
+    for (int i = 0; i < 2; ++i) {
+        const AiResult r = AiClient::runWithProgress(nullptr, "Select Subject", AiCatalog::kSubject, img);
+        CHECK(r.ok && r.image.size() == img.size());
+        CHECK(QSettings().value("ai/processorModels").toStringList() == QStringList(m->id));
+    }
+    qunsetenv("PEP_AI_TEST_CRASH");
+    AiClient::instance()->stop();
+}
+
 int runAiChecks()
 {
     change();
@@ -605,6 +628,8 @@ int runAiChecks()
     solid();
     cleanup();
     packs();
+    if (qEnvironmentVariableIsSet("PEP_AI_TEST"))
+        crashRetry();
     if (qEnvironmentVariableIsSet("PEP_AI_REAL"))
         real(qEnvironmentVariable("PEP_AI_REAL"));
     if (AiCatalog::runtimeInstalled())

@@ -105,6 +105,7 @@ pack("t0s", 0, "Tier 0 - Photo helpers (processor)",
 ])
 models += [
     {"id": "scene-detr", "pack": "t0s", "task": "scene", "label": "DETR panoptic", "quality": 10, "vramMB": 1200,
+     "engine": "cpu",  # DirectML crashes on it (seen on an RTX 4070 Ti)
      "files": {"model": "detr-panoptic/model.onnx"}, "input": dict(short=800, long=1066, **IMAGENET), "minScore": 0.8,
      "sky": 187, "things": {str(k): v for k, v in THINGS.items()}, "surroundings": {str(k): v for k, v in SURROUNDINGS.items()}},
     {"id": "denoise-scunet", "pack": "t0s", "task": "denoise", "label": "SCUNet", "quality": 10, "vramMB": 1500, "scale": 1,

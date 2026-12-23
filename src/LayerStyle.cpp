@@ -1149,6 +1149,14 @@ void readGradient(const QVariantMap& m, FillData& f)
 
 } // namespace
 
+BlendMode blendFromDescriptor(const QString& id, bool* known)
+{
+    const BlendMode a = psdBlend(id, BlendMode::Normal), b = psdBlend(id, BlendMode::Multiply);
+    if (known)
+        *known = a == b;
+    return a;
+}
+
 bool gradientFromPsd(const QVariantMap& m, FillData& f)
 {
     if (m.value("Grad").toMap().value("Clrs").toList().isEmpty())

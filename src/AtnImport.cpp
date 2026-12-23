@@ -1,8 +1,10 @@
 #include "AtnImport.h"
 
 #include "Adjustments.h"
+#include "PsEvents.h"
 #include "PsdDescriptor.h"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QVariantMap>
 
@@ -33,13 +35,6 @@ double num(const QVariantMap& d, const char* key, double def)
 }
 
 QString enumValue(const QVariantMap& d, const char* key) { return d.value(QString::fromLatin1(key)).toString(); }
-
-// The class of the first item the "null" reference points at ("Dcmn" document, "Lyr " layer ...).
-QString targetClass(const QVariantMap& d)
-{
-    const QVariantList ref = d.value("null").toList();
-    return ref.isEmpty() ? QString() : ref.front().toMap().value("class").toString();
-}
 
 ActionStep filter(const char* id, const QString& name, QJsonObject params = {})
 {
@@ -75,11 +70,94 @@ ActionStep menu(const QString& path)
     return s;
 }
 
+// The settings without file references and other raw data.
+QVariant plain(const QVariant& v)
+{
+    if (v.typeId() == QMetaType::QVariantMap) {
+        QVariantMap m;
+        const QVariantMap in = v.toMap();
+        for (auto it = in.begin(); it != in.end(); ++it)
+            if (it->typeId() != QMetaType::QByteArray)
+                m.insert(it.key(), plain(*it));
+        return m;
+    }
+    if (v.typeId() == QMetaType::QVariantList) {
+        QVariantList l;
+        for (const QVariant& x : v.toList())
+            l << plain(x);
+        return l;
+    }
+    return v;
+}
+
+// Photoshop's own actions write names as "$$$/Presets/.../Name=Shape": only the part after the "=" is meant.
+QString plainName(const QString& s) { return s.startsWith("$$$/") && s.contains('=') ? s.section('=', 1) : s; }
+
+QVariant plainNames(const QVariant& v)
+{
+    if (v.typeId() == QMetaType::QString)
+        return plainName(v.toString());
+    if (v.typeId() == QMetaType::QVariantMap) {
+        QVariantMap m = v.toMap();
+        for (auto it = m.begin(); it != m.end(); ++it)
+            *it = plainNames(*it);
+        return m;
+    }
+    if (v.typeId() == QMetaType::QVariantList) {
+        QVariantList l;
+        for (const QVariant& x : v.toList())
+            l << plainNames(x);
+        return l;
+    }
+    return v;
+}
+
+// "Set Layer Opacity", "Select Layer \"Text\""... for the Actions panel.
+QString eventName(const QString& ev, const QVariantMap& d)
+{
+    static const QHash<QString, QString> verbs{
+        {"setd", "Set"}, {"Mk  ", "Make"}, {"Dlt ", "Delete"}, {"Dplc", "Duplicate"}, {"slct", "Select"}, {"Shw ", "Show"}, {"Hd  ", "Hide"}, {"Fl  ", "Fill"}, {"Strk", "Stroke"},
+        {"Trnf", "Transform"}, {"Grdn", "Gradient"}, {"Flip", "Flip"}, {"Rtte", "Rotate"}, {"Rset", "Reset"}, {"Exch", "Swap"}, {"AddT", "Add to"}, {"SbtF", "Subtract from"},
+        {"IntW", "Intersect with"}, {"Add ", "Add to"}, {"Sbtr", "Subtract from"}, {"Intr", "Intersect with"}, {"Fthr", "Feather"}, {"Expn", "Expand"}, {"Cntc", "Contract"}, {"Brdr", "Border"},
+        {"Smth", "Smooth"}, {"Grow", "Grow"}, {"Smlr", "Similar"}, {"move", "Move"}, {"copy", "Copy"}, {"Lvls", "Levels"}, {"Crvs", "Curves"}, {"HStr", "Hue/Saturation"}, {"ClrB", "Color Balance"},
+        {"ChnM", "Channel Mixer"}, {"GrMp", "Gradient Map"}, {"SlcC", "Selective Color"}, {"Exps", "Exposure"}, {"vibrance", "Vibrance"}, {"blackAndWhite", "Black & White"}, {"photoFilter", "Photo Filter"},
+        {"CnvS", "Canvas Size"}, {"ImgS", "Image Size"}, {"3caa3434-cb67-11d1-bc43-0060b0a13dc4", "Fit Image"}, {"Crop", "Crop"}, {"Fade", "Fade"}, {"Ply ", "Play"}, {"rasterizeLayer", "Rasterize Layer"},
+        {"rasterizeTypeLayer", "Rasterize Type"}, {"GrpL", "Create Clipping Mask"}, {"Ungr", "Release Clipping Mask"}, {"cut ", "Cut"}, {"past", "Paste"}, {"PstI", "Paste Into"}, {"CpyM", "Copy Merged"},
+        {"CpTL", "Layer via Copy"}, {"CtTL", "Layer via Cut"}, {"MrgV", "Merge Visible"}, {"Rvrt", "Revert"}, {"Dfnp", "Define Pattern"}, {"newPlacedLayer", "Convert to Smart Object"}, {"Prge", "Purge"}};
+    static const QHash<QString, QString> things{{"Lyr ", "Layer"}, {"Chnl", "Channel"}, {"SnpS", "Snapshot"}, {"HstS", "History Step"}, {"layerSection", "Group"}, {"AdjL", "Adjustment Layer"},
+                                                {"contentLayer", "Fill Layer"}, {"TxLr", "Type Layer"}, {"Dcmn", "Document"}, {"Actn", "Action"}, {"Clr ", "Colors"}, {"BckL", "Background"}};
+    QString s = verbs.value(PsEvents::shortName(ev), ev);
+    QVariantList ref = d.value("null").toList();
+    if (ref.value(0).typeId() == QMetaType::QVariantList)
+        ref = ref[0].toList();
+    const QVariantMap first = ref.value(0).toMap(), to = d.value("T   ").toMap();
+    const QString key = first.value("key").toString(), cls = first.value("class").toString();
+    if (key == "fsel")
+        s += " Selection";
+    else if (key == "Lefx" || to.contains("Lefx"))
+        s += " Layer Style";
+    else if (key == "FrgC" || key == "BckC")
+        s += key == "FrgC" ? " Foreground Color" : " Background Color";
+    else if (key == "warp")
+        s += " Text Warp";
+    else if (things.contains(cls))
+        s += " " + things.value(cls);
+    if (cls == "Lyr " && s.startsWith("Set"))
+        s = to.contains("Nm  ") ? QString("Rename Layer") : to.contains("Md  ") ? QString("Set Blending Mode") : to.contains("Opct") ? QString("Set Opacity") : s;
+    if (first.value("form") == "name")
+        s += " \"" + first.value("value").toString() + "\"";
+    if (const QString n = d.value("Nm  ").toString(); !n.isEmpty())
+        s += " \"" + n + "\"";
+    return s;
+}
+
+QJsonObject settingsToJson(const QVariantMap& d) { return QJsonObject::fromVariantMap(plain(d).toMap()); }
+
 } // namespace
 
-bool mapEvent(const QString& ev, const QVariantMap& d, ActionStep& out)
+bool mapEvent(const QString& ev, const QVariantMap& given, ActionStep& out)
 {
-    const QString tc = targetClass(d);
+    const QVariantMap d = PsEvents::shortNames(given);
     if (is(ev, {"Stop", "stop"})) {
         out = {"stop", "", "Stop", {{"text", d.value("Msge", d.value("message")).toString()}, {"continue", d.value("Cntn", d.value("continue")).toBool()}}, true, false};
         return true;
@@ -103,7 +181,7 @@ bool mapEvent(const QString& ev, const QVariantMap& d, ActionStep& out)
         out = filter("despeckle", "Despeckle");
     else if (is(ev, {"AdNs", "addNoise"}))
         out = filter("addNoise", "Add Noise",
-                     {{"amount", num(d, "Nose", 12.5)},
+                     {{"amount", num(d, "Amnt", num(d, "Nose", 12.5))},
                       {"distribution", enumValue(d, "Dstr") == "Unfr" ? 0 : 1},
                       {"mono", d.value("Mnch").toBool()}});
     else if (is(ev, {"Shrp", "sharpen"}))
@@ -133,8 +211,6 @@ bool mapEvent(const QString& ev, const QVariantMap& d, ActionStep& out)
         out = filter("maximum", "Maximum", {{"radius", num(d, "Rds ", 1)}});
     else if (is(ev, {"Mnm ", "minimum"}))
         out = filter("minimum", "Minimum", {{"radius", num(d, "Rds ", 1)}});
-    else if (is(ev, {"Embs", "emboss"}))
-        out = filter("emboss", "Emboss");
     else if (is(ev, {"Dfs ", "diffuse"}))
         out = filter("diffuse", "Diffuse");
     // Adjustments
@@ -162,24 +238,7 @@ bool mapEvent(const QString& ev, const QVariantMap& d, ActionStep& out)
         out = menu("Layer/Flatten Image");
     else if (is(ev, {"Mrg2", "mergeLayersNew", "mergeLayers"}))
         out = menu("Layer/Merge Down");
-    else if (is(ev, {"Dplc", "duplicate"}) && tc == "Lyr ")
-        out = menu("Layer/Duplicate Layer");
-    else if (is(ev, {"Dlt ", "delete"}) && tc == "Lyr ")
-        out = menu("Layer/Delete Layer");
-    else if (is(ev, {"Mk  ", "make"}) && tc == "Lyr ")
-        out = menu("Layer/New/Layer");
-    else if (is(ev, {"Flip", "flip"})) {
-        const bool horiz = enumValue(d, "Axis") == "Hrzn";
-        out = tc == "Dcmn" || tc.isEmpty() ? menu(horiz ? "Image/Image Rotation/Flip Canvas Horizontal" : "Image/Image Rotation/Flip Canvas Vertical")
-                                          : menu(horiz ? "Edit/Transform/Flip Horizontal" : "Edit/Transform/Flip Vertical");
-    } else if (is(ev, {"Rtte", "rotateEventEnum"})) {
-        const double a = num(d, "Angl", 90);
-        const QString which = std::abs(std::abs(a) - 180) < 1 ? "180°" : a > 0 ? "90° Clockwise" : "90° Counter Clockwise";
-        out = tc == "Dcmn" || tc.isEmpty() ? menu("Image/Image Rotation/" + which)
-                                          : menu(std::abs(std::abs(a) - 180) < 1 ? "Edit/Transform/Rotate 180°"
-                                                 : a > 0 ? "Edit/Transform/Rotate 90° Clockwise"
-                                                         : "Edit/Transform/Rotate 90° Counter Clockwise");
-    } else if (is(ev, {"CnvM", "convertMode"})) {
+    else if (is(ev, {"CnvM", "convertMode"})) {
         const QString t = d.value("T   ").toString();
         if (t == "Grys" || t == "grayscaleMode")
             out = menu("Image/Mode/Grayscale");
@@ -191,25 +250,26 @@ bool mapEvent(const QString& ev, const QVariantMap& d, ActionStep& out)
             out = menu("Image/Mode/Lab Color");
         else
             return false;
-    } else if (is(ev, {"ImgS", "imageSize"})) {
-        out = menu("Image/Image Size");
-        out.dialog = true; // the size is chosen when it plays
-    } else if (is(ev, {"CnvS", "canvasSize"})) {
-        out = menu("Image/Canvas Size");
-        out.dialog = true;
-    } else if (is(ev, {"Crop", "crop"}))
-        out = menu("Image/Crop");
+    }
     else if (is(ev, {"Invs", "inverse"}))
         out = menu("Select/Inverse");
-    else if (is(ev, {"setd", "set"}) && tc == "Chnl" && (enumValue(d, "T   ") == "None" || d.value("T   ").toString() == "None"))
-        out = menu("Select/Deselect");
-    else if (is(ev, {"setd", "set"}) && tc == "Chnl" && d.value("T   ").toString() == "Al  ")
-        out = menu("Select/All");
     else if (is(ev, {"save"}))
         out = menu("File/Save");
     else if (is(ev, {"Cls ", "close"}))
         out = menu("File/Close");
-    else
+    else if (PsEvents::filterStep(ev, d, out))
+        return true;
+    else if (PsEvents::knows(ev, d)) {
+        // Played by PsEvents, with everything Photoshop wrote down.
+        const QString code = PsEvents::shortName(ev);
+        const bool asks = (code == "ImgS" || code == "CnvS") && !d.contains("Wdth") && !d.contains("width") && !d.contains("Hght") && !d.contains("height");
+        if (asks) {
+            out = menu(code == "ImgS" ? "Image/Image Size" : "Image/Canvas Size");
+            out.dialog = true; // the size is chosen when it plays
+            return true;
+        }
+        out = {"event", ev, eventName(ev, d), settingsToJson(d), true, false};
+    } else
         return false;
     return true;
 }
@@ -276,7 +336,7 @@ static bool readSet(Reader& r, ActionSet* out, QString* why, int* unsupported)
 {
     const QByteArray& data = r.d;
     ActionSet set;
-    set.name = r.unicode();
+    set.name = plainName(r.unicode());
     r.u8(); // expanded
     const quint32 nActions = r.u32();
     int skipped = 0;
@@ -286,7 +346,7 @@ static bool readSet(Reader& r, ActionSet* out, QString* why, int* unsupported)
         r.u8();  // shift
         r.u8();  // command
         r.u16(); // colour
-        item.name = r.unicode();
+        item.name = plainName(r.unicode());
         r.u8(); // expanded
         const quint32 nItems = r.u32();
         for (quint32 i = 0; i < nItems && r.ok && i < 100000; ++i) {
@@ -316,7 +376,8 @@ static bool readSet(Reader& r, ActionSet* out, QString* why, int* unsupported)
             QVariantMap desc;
             if (hasDesc == -1) {
                 PsdDescReader dr{data, r.pos};
-                desc = dr.descriptor();
+                dr.units = true;
+                desc = plainNames(dr.descriptor()).toMap();
                 if (!dr.ok) {
                     r.ok = false;
                     break;
