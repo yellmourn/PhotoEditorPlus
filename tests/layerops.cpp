@@ -94,6 +94,7 @@ static QRgb px(const Document& d, int x, int y) { return d.image().pixel(x, y); 
 int runPsdChecks(const QString& fixtures); // PsdChecks.cpp
 int runBasicsChecks();                     // BasicsChecks.cpp
 int runPropertiesChecks();                 // PropertiesChecks.cpp
+int runPickerChecks();                     // PickerChecks.cpp
 int runPhotoChecks();                      // PhotoChecks.cpp
 int fileChecks();                          // FileChecks.cpp
 int runRawChecks();                        // RawChecks.cpp
@@ -104,6 +105,8 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     if (qgetenv("PEP_ONLY") == "properties") // just the Properties panel, while working on it
         return runPropertiesChecks() ? 1 : 0;
+    if (qgetenv("PEP_ONLY") == "picker") // just the Color Picker
+        return runPickerChecks() ? 1 : 0;
     Filters::installSmartFilterRunner();
     CanvasView::viewOptions().smartGuides = false; // exact positions in these checks
     if (qEnvironmentVariableIsSet("PEP_ONLY_PHOTO")) // just the photo and selection checks
@@ -3877,6 +3880,7 @@ int main(int argc, char* argv[])
 #endif
     failures += runBasicsChecks();
     failures += runPropertiesChecks();
+    failures += runPickerChecks();
     failures += runPhotoChecks();
     failures += runRawChecks();
     failures += fileChecks();

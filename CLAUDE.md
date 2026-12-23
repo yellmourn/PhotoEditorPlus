@@ -226,6 +226,8 @@
   stay live, artboards change their frame only). Pages are rebuilt only when `pageKey()` changes; otherwise `m_loaders` refill the
   controls. Its Character/Paragraph sections are the real panels in compact form. Checks: `tests/PropertiesChecks.cpp`
   (`PEP_ONLY=properties layerops` runs just these).
+- Color Picker (`ColorPickerDialog`): `m_color` always carries a hue, also for black/white/greys (`withHue`); Qt's own hue is -1 there.
+  Checks: `tests/PickerChecks.cpp` (`PEP_ONLY=picker layerops`).
 - Batch R+S (selections + photo work): `Matting` (hair-fine edges, focusMap/focusMask), `Cutout` (where a mask goes), `SkyReplace`,
   `dialogs/MaskCanvas` (picture + mask preview used by all these windows), `SelectAndMaskDialog`, `PhotoSelectDialogs` (Focus Area,
   Sky, Find Distractions, Content-Aware Fill), commands in `MainWindowSelect.cpp`. AI pack "t0s" = scene (DETR panoptic) + noise removal.

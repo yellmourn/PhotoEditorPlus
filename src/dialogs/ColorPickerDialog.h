@@ -16,7 +16,7 @@ class ColorPickerDialog : public QDialog
     Q_OBJECT
 public:
     ColorPickerDialog(const QColor& initial, const QString& title, QWidget* parent = nullptr);
-    QColor color() const { return m_color; }
+    QColor color() const { return m_color.toRgb(); }
 
     // Shows the picker; returns an invalid colour if cancelled.
     // `addToSwatches` is set when the user pressed "Add to Swatches".
@@ -33,7 +33,7 @@ private:
     // The channel the field/strip are built around: 0 H, 1 S, 2 B, 3 R, 4 G, 5 B.
     int channel() const { return m_channel; }
 
-    QColor m_color;
+    QColor m_color; // always has a hue, also for black, white and greys
     QColor m_original;
     int m_channel = 0;
     bool m_updating = false;
