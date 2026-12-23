@@ -104,9 +104,9 @@ CloudDialog::CloudDialog(Mode mode, const QStringList& openable, QWidget* parent
     m_services = new QListWidget(this);
     m_services->setFixedWidth(190);
     m_services->setIconSize(QSize(22, 22));
-    m_services->setStyleSheet("QListWidget::item { padding: 8px 6px; }");
     for (CloudService* s : CloudService::all())
-        new QListWidgetItem(QIcon(":/icons/cloud.svg"), s->title(), m_services);
+        (new QListWidgetItem(QIcon(":/icons/cloud.svg"), s->title(), m_services))
+            ->setSizeHint(QSize(0, 48)); // (padding from a style sheet makes Qt draw the icons twice)
 
     m_pages = new QStackedWidget(this);
 
