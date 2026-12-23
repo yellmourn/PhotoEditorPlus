@@ -770,6 +770,7 @@ void addMoreFilters(std::vector<Def>& v)
             }
             const double fw = count == 1 ? width : std::max(width / count * 2, 4.0);
             const double baseY = type == 2 ? H * 0.75 : H;
+            img.detach(); // (its own copy before several threads write into it)
             parallelRows(img.height(), [&](int y) {
                 QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
                 const double dy = y + c.offset.y();
