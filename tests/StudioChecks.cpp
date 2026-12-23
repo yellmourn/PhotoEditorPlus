@@ -28,6 +28,19 @@
 #include "Comic.h"
 #include "DrawGuides.h"
 #include "LineArt.h"
+#include "LessonCoach.h"
+#include "Lessons.h"
+#include "OptionsBar.h"
+#include "PanelArea.h"
+#include "Shortcuts.h"
+#include "dialogs/LessonsDialog.h"
+#include <QStackedWidget>
+#include <QRegularExpression>
+#include "TimeLapse.h"
+#include "Theme.h"
+#include <QScreen>
+#include "VideoFFmpeg.h"
+#include "dialogs/TimeLapseDialog.h"
 #include "MyPaint.h"
 #include "LayerStyle.h"
 #include "tools/AutoColorTool.h"
@@ -120,6 +133,7 @@ public:
     static void home();
     static void panels();
     static void pdf();
+    static void lessons();
 };
 
 void StudioChecks::liveFilters()
@@ -909,6 +923,170 @@ static void myPaintChecks()
     CHECK(qAlpha(d.image().pixel(200, 200)) == 0);
 }
 
+static void timeLapseChecks()
+{
+    TimeLapse::Options o;
+    o.seconds = 2, o.hold = 1, o.fps = 10;
+    QImage blank800(800, 600, QImage::Format_ARGB32_Premultiplied);
+    blank800.fill(Qt::white);
+    const auto plan = TimeLapse::plan(100, o);
+    CHECK(plan.size() == 30 && plan[0] == 0 && plan[19] == 99 && plan[29] == 99);
+    CHECK(TimeLapse::plan(3, o).size() == 30 && TimeLapse::plan(0, o).empty());
+    Document d(blank800);
+    TimeLapse& t = TimeLapse::instance();
+    CHECK(!t.recording(&d));
+    t.start(&d);
+    CHECK(t.recording(&d));
+    for (int i = 0; i < 4; ++i) {
+        QPainter p(&d.activeLayer()->image);
+        p.fillRect(i * 150, 100, 120, 300, QColor(200, 40 * i, 60));
+        p.end();
+        d.commit("Paint");
+        QTest::qWait(420);
+    }
+    d.commit("Nothing"); // looks the same: doesn't count
+    QTest::qWait(420);
+    t.finish();
+    const QStringList files = TimeLapse::frames(&d);
+    CHECK(files.size() == 5);
+    // Goes on after closing and opening.
+    QString why;
+    CHECK(Psd::write(d, "/tmp/lapse.psd", &why));
+    std::unique_ptr<Document> back(Psd::read("/tmp/lapse.psd", &why));
+    CHECK(back);
+    t.resume(back.get());
+    CHECK(t.recording(back.get()) && TimeLapse::folder(back.get()) == TimeLapse::folder(&d));
+    CHECK(TimeLapse::filmSize(files, 401) == QSize(400, 300));
+    o.side = 400;
+    for (const char* kind : {"gif", "h264"}) {
+        if (qstrcmp(kind, "gif") && !VideoFFmpeg::available()) {
+            QTextStream(stdout) << "  (no FFmpeg here: video not tried)\n";
+            continue;
+        }
+        o.format = kind;
+        const QString path = qstrcmp(kind, "gif") ? "/tmp/lapse.mp4" : "/tmp/lapse.gif";
+        QFile::remove(path);
+        CHECK(TimeLapse::save(files, path, o, [](int) { return true; }, &why) && QFileInfo(path).size() > 1000);
+        if (!why.isEmpty()) QTextStream(stdout) << "  " << kind << ": " << why << "\n";
+        CHECK(!TimeLapse::save(files, path + "x", o, [](int p) { return p < 40; }, &why) && !QFile::exists(path + "x"));
+    }
+    TimeLapseDialog dlg(files);
+    s_shot(dlg.grab().toImage(), "timelapse");
+    const QString dir = TimeLapse::folder(&d);
+    t.stop(back.get());
+    t.discard(&d);
+    CHECK(!QFile::exists(dir) && !t.recording(&d) && TimeLapse::folder(&d).isEmpty());
+}
+
+void StudioChecks::lessons()
+{
+    // Every tool of the tool bar has a walkthrough, and all the words lead somewhere.
+    for (const ToolGroup& g : defaultToolGroups())
+        for (const ToolVariant& v : g.items)
+            if (!Lessons::forTool(v.name)) {
+                QTextStream(stdout) << "  no walkthrough: " << v.name << "\n";
+                CHECK(false);
+            }
+    CHECK(Lessons::lessons().size() >= 12);
+    if (QGuiApplication::platformName() == "xcb")
+        Theme::apply(*qApp);
+    MainWindow w;
+    w.resize(1500, 950);
+    w.show();
+    for (const QString& p : Lessons::pictures()) {
+        std::unique_ptr<Document> d = Lessons::practice(p);
+        CHECK(d && d->size() == QSize(1200, 800));
+        s_shot(d->composite8(), qPrintable("lesson-" + p));
+    }
+    w.startLesson(*Lessons::find("first"), true);
+    QTest::qWait(50);
+    LessonCoach* c = w.m_coach;
+    CHECK(c && c->running() && c->step() == 0);
+    auto* bar = w.m_optionsBar;
+    int missing = 0;
+    auto word = [&](const QString& what, const QString& where) {
+        QTextStream(stdout) << "  not found: " << what << " (" << where << ")\n";
+        ++missing;
+    };
+    const QRegularExpression re("\\{(\\w+):([^}]*)\\}");
+    for (const QList<Lesson>* list : {&Lessons::lessons(), &Lessons::tools()})
+        for (const Lesson& l : *list) {
+            CHECK(!l.title.isEmpty() && !l.about.isEmpty() && l.steps.size() >= 2 && Lessons::pictures().contains(l.picture));
+            if (!l.tool.isEmpty() && !w.m_toolBox->selectTool(l.tool))
+                for (const ToolInfo& t : allTools())
+                    if (t.name == l.tool)
+                        bar->setTool(t.id);
+            for (const LessonStep& s : l.steps) {
+                if (s.spot.startsWith("tool:") && l.tool.isEmpty())
+                    w.m_toolBox->selectTool(s.spot.mid(5));
+                QStringList refs;
+                for (auto it = re.globalMatch(s.text); it.hasNext();) {
+                    const auto m = it.next();
+                    refs << m.captured(1) + ":" + m.captured(2);
+                }
+                if (s.spot.contains(':'))
+                    refs << s.spot;
+                for (const QString& r : refs) {
+                    const QString kind = r.section(':', 0, 0), what = r.section(':', 1);
+                    if (((kind == "menu" || kind == "keys") && !Shortcuts::findCommand(what)) || ((kind == "tool" || kind == "key") && !w.m_toolBox->slotOf(what))
+                        || (kind == "panel" && !w.m_panelArea->panelNames().contains(what)))
+                        word(r, l.title);
+                    if (kind == "option" && l.tool != "Free Transform" && l.tool != "Relight") {
+                        bool found = what == "0";
+                        for (QWidget* o : bar->findChild<QStackedWidget*>()->currentWidget()->findChildren<QWidget*>()) {
+                            if (auto* lab = qobject_cast<QLabel*>(o))
+                                found |= lab->text().startsWith(what);
+                            if (auto* b = qobject_cast<QAbstractButton*>(o))
+                                found |= b->text().startsWith(what) || b->toolTip().startsWith(what);
+                        }
+                        if (!found)
+                            word(r, l.title);
+                    }
+                }
+            }
+        }
+    CHECK(missing == 0);
+
+    // It notices what the person does and goes on.
+    CanvasView* v = w.currentView();
+    c->go(1);
+    v->setZoom(v->zoom() * 2, QPointF(200, 200));
+    c->look();
+    QTest::qWait(1200);
+    CHECK(c->step() == 2);
+    c->go(4);
+    CHECK(c->text(c->lesson().steps[4].text).contains("(its key is B)"));
+    w.m_toolBox->selectTool(ToolId::Brush);
+    QTest::qWait(1500);
+    CHECK(c->step() == 5);
+    v->document()->commit("Paint");
+    QTest::qWait(1500);
+    CHECK(c->step() == 6);
+    s_shot(c->grab().toImage(), "lesson-card");
+    if (QGuiApplication::platformName() == "xcb") // (a real screen: the card and the ring on the program)
+        s_shot(w.screen()->grabWindow(0).toImage(), "lesson-screen");
+    v->document()->undo();
+    QTest::qWait(1500);
+    CHECK(c->step() == 7);
+    c->go(int(c->lesson().steps.size()));
+    CHECK(Lessons::isDone("first"));
+    c->stop();
+    CHECK(!c->running());
+    // Show Me opens a menu that lies deeper.
+    w.startLesson(*Lessons::find("pop"), true);
+    QTest::qWait(50);
+    CHECK(c->running() && c->text(c->lesson().steps[0].text).contains("Layer &gt; New Adjustment Layer &gt; Levels"));
+    c->stop();
+    LessonsDialog dlg(true, "tool:Clone Stamp Tool");
+    CHECK(dlg.chosen() && dlg.chosen()->tool == "Clone Stamp Tool");
+    dlg.show();
+    s_shot(dlg.grab().toImage(), "lessons");
+    dlg.findChild<QLineEdit*>()->setText("comic");
+    CHECK(dlg.chosen() && dlg.chosen()->id == "comic");
+    dlg.findChild<QLineEdit*>()->setText("qqqq");
+    CHECK(!dlg.chosen());
+}
+
 static void comicChecks()
 {
     QImage paper(1000, 1400, QImage::Format_ARGB32_Premultiplied);
@@ -1100,6 +1278,8 @@ int runStudioChecks()
     part("pdf", StudioChecks::pdf);
     part("color", colorChecks);
     part("mypaint", myPaintChecks);
+    part("lapse", timeLapseChecks);
+    part("lessons", StudioChecks::lessons);
     part("comic", comicChecks);
     part("guides", guideChecks);
     return s_failed;

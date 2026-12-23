@@ -315,6 +315,12 @@ private:
     void browsePhotos(const QString& folder = {});
     QPointer<QWidget> m_browser;
     void createUpdateUi(QMenu* help);
+    void createTimeLapseUi(QMenu* file); // MainWindowDraw.cpp
+    void createLessonUi(QMenu* help);    // MainWindowLessons.cpp
+    void showLessons();
+    void startLesson(const struct Lesson& lesson, bool practice);
+    class LessonCoach* m_coach = nullptr;
+    void saveTimeLapse();
     bool openPdf(const QString& path);
     void checkForUpdates();
     bool putViewBack(Document* flat); // false = not a view of a 360-degree photo

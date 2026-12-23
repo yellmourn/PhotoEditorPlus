@@ -31,6 +31,7 @@ signals:
     void openRequested();
     void cloudRequested();
     void browseRequested();
+    void lessonsRequested();
     void updateRequested();
     void openFileRequested(const QString& path);
     void backRequested();
