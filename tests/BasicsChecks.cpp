@@ -314,6 +314,112 @@ void locks()
     CHECK(named(d->root(), "A")->locks == 0);
 }
 
+// "Lock all" means nothing can change the layer, the Background included.
+void lockedCompletely()
+{
+    auto d = sample();
+    ToolSettings settings;
+    settings.foreground = Qt::black;
+    CanvasView view(d.get(), &settings);
+    QString said;
+    QObject::connect(d.get(), &Document::notice, [&](const QString& m) { said = m; });
+    auto stroke = [&](ToolId id) {
+        view.setTool(id);
+        ToolEvent e;
+        e.button = Qt::LeftButton;
+        e.buttons = Qt::LeftButton;
+        e.pos = {25, 25};
+        view.currentTool()->press(e);
+        e.pos = {90, 60};
+        view.currentTool()->move(e);
+        view.currentTool()->release(e);
+    };
+    for (const QString& name : {QString("Background"), QString("A")}) {
+        Layer* l = named(d->root(), name);
+        d->setActiveLayer(l);
+        // Unlocked, the brush paints (also on the Background).
+        const QImage clean = l->image.copy();
+        const QPoint at = l->offset;
+        stroke(ToolId::Brush);
+        CHECK(l->image != clean);
+        d->undo();
+        l = named(d->root(), name);
+        d->setActiveLayer(l);
+        d->setSelectedLocks(Layer::LockAll, true);
+        CHECK(l->isLocked(Layer::LockAll));
+        const int steps = d->historyIndex();
+        for (ToolId id : {ToolId::Brush, ToolId::Pencil, ToolId::Eraser, ToolId::Smudge, ToolId::PaintBucket, ToolId::Gradient, ToolId::Move,
+                          ToolId::MagicEraser}) {
+            said.clear();
+            stroke(id);
+            CHECK(l->image == clean && l->offset == at && !said.isEmpty());
+        }
+        CHECK(d->historyIndex() == steps);
+        CHECK(!ImageOps::fillSelection(d.get(), Qt::blue, 1.0, "Fill"));
+        CHECK(!view.transformTool()->begin(TransformTool::Mode::Free, false));
+        // Whatever slips past the tools is put back when it is recorded.
+        said.clear();
+        l->image.fill(Qt::green);
+        l->opacity = 100;
+        l->offset += QPoint(5, 5);
+        l->style = std::make_shared<LayerStyle>();
+        d->commit("Some command");
+        CHECK(l->image == clean && l->opacity == 255 && l->offset == at && !l->style && !said.isEmpty());
+        // Other layers can still be changed, and hiding a locked layer is fine.
+        Layer* b = named(d->root(), "B");
+        b->opacity = 90;
+        l->visible = false;
+        said.clear();
+        d->commit("Other layer");
+        CHECK(b->opacity == 90 && !l->visible && said.isEmpty());
+        l->visible = true;
+        d->commit("Show");
+        d->undo();
+        d->undo();
+        d->redo();
+        d->redo();
+        l = named(d->root(), name);
+        CHECK(l->isLocked(Layer::LockAll) && l->image == clean);
+        // Unlocking brings the brush back.
+        d->setActiveLayer(l);
+        d->setSelectedLocks(Layer::LockAll, false);
+        stroke(ToolId::Brush);
+        CHECK(l->image != clean);
+    }
+    // Merging onto a locked layer is refused; a mask on it can't be painted.
+    Layer* a = named(d->root(), "A");
+    a->mask.image = QImage(d->size(), QImage::Format_Grayscale8);
+    a->mask.image.fill(255);
+    d->commit("Mask");
+    d->setActiveLayer(a);
+    d->setSelectedLocks(Layer::LockAll, true);
+    d->setMaskEditing(true);
+    const QImage mask = a->mask.image.copy();
+    stroke(ToolId::Brush);
+    CHECK(a->mask.image == mask);
+    d->setMaskEditing(false);
+    CHECK(!d->mergeDown(named(d->root(), "B")) && !d->mergeDown(a));
+    // Turning the whole picture also turns locked layers.
+    const QImage before = a->image.copy();
+    ImageOps::flipCanvas(d.get(), true);
+    a = named(d->root(), "A");
+    CHECK(a->image == before.mirrored(true, false) && a->isLocked(Layer::LockAll));
+    ImageOps::rotateCanvas(d.get(), 180);
+    CHECK(named(d->root(), "A")->image == before.mirrored(false, true));
+    // A locked group protects what is inside it.
+    Layer* c = named(d->root(), "C");
+    d->setActiveLayer(c);
+    Layer* g = d->groupLayers(c);
+    d->setSelectedLocks(Layer::LockAll, true);
+    d->setActiveLayer(c);
+    const QImage was = c->image.copy();
+    stroke(ToolId::Brush);
+    CHECK(c->image == was && said.contains(g->name));
+    c->image.fill(Qt::red);
+    d->commit("Some command");
+    CHECK(c->image == was);
+}
+
 void imageSize()
 {
     // A flat colour stays exact with every method, up and down, at every depth.
@@ -518,6 +624,7 @@ int runBasicsChecks()
     severalLayers();
     transforms();
     locks();
+    lockedCompletely();
     imageSize();
     smallCommands();
     panels();

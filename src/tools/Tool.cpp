@@ -24,6 +24,8 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
         emit view->statusMessage("Select a layer first.");
         return nullptr;
     }
+    if (doc->refusesEdit(l))
+        return nullptr;
     if (l->isGroup) {
         emit view->statusMessage("This tool can't be used on a group. Select a pixel layer inside it.");
         return nullptr;

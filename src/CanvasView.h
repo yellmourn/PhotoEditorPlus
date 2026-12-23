@@ -195,6 +195,8 @@ private:
     QPointF scrollBase() const;
     QSizeF scaledSize() const;
     void updateScrollBars();
+    bool lockedForTool();
+    bool m_lockedCursor = false;
     void updateCursor();
     void updateQuickMaskOverlay(const QRect& rect);
     void layoutRulers();

@@ -399,6 +399,13 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     connect(doc, &Document::pathsChanged, this, repaint);
     connect(doc, &Document::channelsChanged, this, repaint);
     connect(doc, &Document::activeLayerChanged, this, repaint);
+    // The "not allowed" cursor over a locked layer comes and goes with the lock.
+    auto lockCursor = [this] {
+        if (lockedForTool() != m_lockedCursor)
+            updateCursor();
+    };
+    connect(doc, &Document::activeLayerChanged, this, lockCursor);
+    connect(doc, &Document::layersChanged, this, lockCursor);
     connect(Gpu::Notifier::instance(), &Gpu::Notifier::changed, this, [this] {
         m_gpuFailed = false;
         applyGpuSetting(true);
@@ -1052,8 +1059,22 @@ ToolId CanvasView::effectiveTool() const
     return m_tool;
 }
 
+// The tool in hand changes the active layer, and that layer is locked completely.
+bool CanvasView::lockedForTool()
+{
+    const Layer* l = m_doc ? m_doc->activeLayer() : nullptr;
+    if (!l || !l->isLocked(Layer::LockAll))
+        return false;
+    Tool* t = currentTool();
+    if (dynamic_cast<MoveTool*>(t))
+        return true;
+    return !m_doc->quickMask() && m_doc->editingAlpha() < 0 &&
+           (dynamic_cast<PaintTool*>(t) || dynamic_cast<BucketTool*>(t) || dynamic_cast<GradientTool*>(t));
+}
+
 void CanvasView::updateCursor()
 {
+    m_lockedCursor = false;
     switch (effectiveTool()) {
     case ToolId::Hand:
         viewport()->setCursor(m_panning ? Qt::ClosedHandCursor : Qt::OpenHandCursor);
@@ -1066,7 +1087,9 @@ void CanvasView::updateCursor()
         viewport()->setCursor(Qt::CrossCursor);
         break;
     default:
-        if (Tool* t = const_cast<CanvasView*>(this)->currentTool())
+        if (Tool* t = const_cast<CanvasView*>(this)->currentTool(); t && (m_lockedCursor = lockedForTool()))
+            viewport()->setCursor(Qt::ForbiddenCursor);
+        else if (t)
             viewport()->setCursor(t->hidesCursor() ? QCursor(Qt::BlankCursor) : t->cursor());
         else
             viewport()->setCursor(Qt::ArrowCursor);

@@ -361,6 +361,8 @@ void PaintTool::beginStroke(const ToolEvent& e)
         // Work on a private copy of the channel list (undo keeps the old one).
         doc()->root()->channels = std::make_shared<const ChannelList>(Channels::list(d));
     } else if (m_maskTarget) {
+        if (d->refusesEdit(m_maskTarget))
+            return;
         if (!m_maskTarget->visible) {
             status("The selected layer is hidden. Show it first to edit it.");
             return;

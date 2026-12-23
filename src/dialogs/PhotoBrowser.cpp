@@ -6,7 +6,6 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
-#include <QCollator>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QThread>
@@ -57,6 +56,35 @@ using PhotoLibrary::Marks;
 namespace {
 const QColor kLabels[6] = {QColor(), QColor(214, 70, 70), QColor(226, 184, 60), QColor(90, 170, 90), QColor(80, 130, 220), QColor(150, 100, 200)};
 constexpr int kThumb = 320;
+
+// "photo 2" before "photo 10"
+int natural(const QString& a, const QString& b)
+{
+    int i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i].isDigit() && b[j].isDigit()) {
+            while (i < a.size() && a[i] == '0')
+                ++i;
+            while (j < b.size() && b[j] == '0')
+                ++j;
+            int x = i, y = j;
+            while (x < a.size() && a[x].isDigit())
+                ++x;
+            while (y < b.size() && b[y].isDigit())
+                ++y;
+            if (x - i != y - j)
+                return x - i < y - j ? -1 : 1;
+            for (; i < x; ++i, ++j)
+                if (a[i] != b[j])
+                    return a[i] < b[j] ? -1 : 1;
+            continue;
+        }
+        const QChar p = a[i++].toLower(), q = b[j++].toLower();
+        if (p != q)
+            return QString::localeAwareCompare(QString(p), QString(q)) < 0 ? -1 : 1;
+    }
+    return a.size() - i < b.size() - j ? -1 : a.size() - i > b.size() - j ? 1 : a.compare(b);
+}
 
 void drawStars(QPainter& p, const QRectF& r, int stars, const QColor& on, const QColor& off)
 {
@@ -360,14 +388,7 @@ bool PhotoFilter::lessThan(const QModelIndex& a, const QModelIndex& b) const
     case Kind: if (const int c = QFileInfo(x.name).suffix().compare(QFileInfo(y.name).suffix(), Qt::CaseInsensitive)) return c < 0; break;
     default: break;
     }
-    // "photo 2" before "photo 10"
-    static const QCollator order = [] {
-        QCollator c;
-        c.setNumericMode(true);
-        c.setCaseSensitivity(Qt::CaseInsensitive);
-        return c;
-    }();
-    return order.compare(x.name, y.name) < 0;
+    return natural(x.name, y.name) < 0;
 }
 
 // ------------------------------------------------------------------ the window

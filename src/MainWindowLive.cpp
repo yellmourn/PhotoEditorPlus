@@ -106,6 +106,8 @@ void MainWindow::editLiveMask(const LiveMask* start)
         statusBar()->showMessage("The Background layer can't have a mask. Double-click it in the Layers panel to make it a normal layer first.", 5000);
         return;
     }
+    if (d->refusesEdit(l))
+        return;
     const LiveMaskPtr before = l->liveMask;
     LiveMask m = start ? *start : before ? *before : LiveMask::highlights();
     if (start && before)
@@ -132,6 +134,8 @@ void MainWindow::liveMaskQuick(int what)
         statusBar()->showMessage("This layer has no live mask. Add one with Layer \u203A Live Mask.", 4000);
         return;
     }
+    if (v->document()->refusesEdit(l))
+        return;
     v->finishTool();
     Document* d = v->document();
     if (what == 0) {
@@ -157,7 +161,7 @@ void MainWindow::frequencySeparation()
     v->finishTool();
     Document* d = v->document();
     Layer* l = d->activeLayer();
-    if (!l || l == d->root())
+    if (!l || l == d->root() || d->refusesEdit(l))
         return;
     // Anything but plain pixels is used as it looks (the original stays below, untouched).
     LayerPtr src;

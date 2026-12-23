@@ -112,7 +112,7 @@ void TextTool::renderInto(Document* doc, Layer* l, TextData& data)
 
 void TextTool::modifyLayer(Document* doc, Layer* l, const std::function<void(TextData&)>& f, const QString& historyName)
 {
-    if (!doc || !l || !l->text)
+    if (!doc || !l || !l->text || doc->refusesEdit(l))
         return;
     TextData d = currentData(l);
     const QString oldName = d.layerName();
@@ -366,7 +366,7 @@ void TextTool::beginNew(const QPointF& docPos, const QSizeF& box)
 void TextTool::startEditing(Layer* l, int cursorPos)
 {
     Document* d = doc();
-    if (!d || !l || !l->text)
+    if (!d || !l || !l->text || d->refusesEdit(l))
         return;
     if (m_editing)
         commit();
@@ -582,8 +582,8 @@ Layer* TextTool::textLayerAt(const QPointF& docPos) const
         return nullptr;
     Layer* found = nullptr;
     auto test = [&](Layer* l) {
-        if (!l->text || !l->visible)
-            return false;
+        if (!l->text || !l->visible || (l->isLocked(Layer::LockAll) && l != d->activeLayer()))
+            return false; // (new type can be placed on top of locked type)
         const TextData data = currentData(l);
         TextLayout lay(data, d->dpi());
         const QPolygonF poly = data.transform.map(QPolygonF(lay.frame().adjusted(-4, -4, 4, 4)));
@@ -669,6 +669,8 @@ void TextTool::press(const ToolEvent& e)
     }
     if (!isMask()) {
         if (Layer* l = textLayerAt(e.pos)) {
+            if (doc()->refusesEdit(l))
+                return;
             const TextData data = currentData(l);
             TextLayout lay(data, doc()->dpi());
             startEditing(l, lay.hitTest(data.transform.inverted().map(e.pos)));

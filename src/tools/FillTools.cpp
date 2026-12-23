@@ -188,7 +188,7 @@ void GradientTool::press(const ToolEvent& e)
         return;
     }
     m_live = false; // a new gradient; the last one is final
-    if (!ToolUtil::maskTarget(doc()) && !ToolUtil::paintableLayer(m_view, doc()))
+    if (const Layer* mask = ToolUtil::maskTarget(doc()); mask ? doc()->refusesEdit(mask) : !ToolUtil::paintableLayer(m_view, doc()))
         return;
     m_dragging = true;
     m_start = m_end = e.pos;
@@ -270,7 +270,7 @@ bool GradientTool::draw(bool record)
     } else {
         // Redraw: put the saved pixels back first.
         Layer* target = d->findLayer(m_layerId);
-        if (!target)
+        if (!target || d->refusesEdit(target))
             return false;
         if (m_onMask) {
             ToolUtil::grayToMask(target, m_base, m_base.rect());

@@ -432,9 +432,15 @@ QWidget* MainWindow::createWelcomePage()
     connect(m_home, &HomePage::openFileRequested, this, [this](const QString& path) { openFile(path); });
     connect(m_home, &HomePage::backRequested, this, [this] { showHome(false); });
     connect(m_home, &HomePage::versionsRequested, this, [this](const QString& path) { versionHistory(path); });
-    connect(m_home, &HomePage::clearRecentRequested, this, [this] {
-        QSettings().remove("recentFiles");
-        rebuildRecentMenus();
+    connect(m_home, &HomePage::clearRecentRequested, this, &MainWindow::clearRecent);
+    connect(m_home, &HomePage::removeRecentRequested, this, [this](const QString& path) {
+        QSettings s;
+        QStringList recent = s.value("recentFiles").toStringList();
+        recent.removeAll(path);
+        s.setValue("recentFiles", recent);
+        // Later: the list this came from is rebuilt.
+        QTimer::singleShot(0, this, [this] { rebuildRecentMenus(); });
+        statusBar()->showMessage("Removed from Recent. The file itself is still there.", 4000);
     });
     return m_home;
 }
@@ -2201,6 +2207,7 @@ void MainWindow::updateActions()
     const bool hasDoc = currentView() != nullptr;
     for (QAction* a : m_docActions)
         a->setEnabled(hasDoc);
+    m_layerLocked = false;
     m_pixelsLocked = false; // (looked at again below)
     if (m_quickMaskAction)
         m_quickMaskAction->setChecked(hasDoc && currentView()->document()->quickMask());
@@ -2232,12 +2239,14 @@ void MainWindow::updateLayerActions()
     const bool hasLayer = l != nullptr;
     const bool hasBelow = hasLayer && l->indexInParent() > 0 && !l->parent->children[size_t(l->indexInParent() - 1)]->isGroup;
     m_layerActions.duplicate->setEnabled(hasLayer);
-    m_layerActions.remove->setEnabled(hasLayer && d->layerCount() > 1);
     const auto selected = d->selectedLayers();
+    const bool allLocked = hasLayer && l->isLocked(Layer::LockAll);
+    const bool anyLocked = std::any_of(selected.begin(), selected.end(), [](const Layer* x) { return x->isLocked(Layer::LockAll); });
+    m_layerActions.remove->setEnabled(hasLayer && d->layerCount() > 1 && !anyLocked);
     m_layerActions.group->setEnabled(hasLayer && (!l->isBackground || selected.size() > 1));
     m_layerActions.ungroup->setEnabled(std::any_of(selected.begin(), selected.end(), [](const Layer* x) { return x->isGroup; }));
-    m_layerActions.clip->setEnabled(hasLayer && !l->isBackground && l->indexInParent() > 0);
-    m_layerActions.mergeDown->setEnabled(hasBelow || selected.size() > 1);
+    m_layerActions.clip->setEnabled(hasLayer && !allLocked && !l->isBackground && l->indexInParent() > 0);
+    m_layerActions.mergeDown->setEnabled((hasBelow || selected.size() > 1) && !anyLocked);
     // Commands that change pixels rest while the layer's pixels are locked (its mask can still be edited).
     if (m_pixelActions.isEmpty()) {
         QStringList ids = {"Edit/Cut", "Edit/Fill", "Edit/Content-Aware Fill", "Edit/Clear", "Edit/Remove Selected Area",
@@ -2257,6 +2266,17 @@ void MainWindow::updateLayerActions()
             a->setEnabled(!locked && (a != m_lastFilterAction || !m_lastFilterId.isEmpty()));
         m_pixelsLocked = locked;
     }
+    // "Lock all" also rests everything that changes the layer in other ways.
+    if (m_lockedActions.isEmpty())
+        for (const char* group : {"Layer/Layer Style/", "Layer/Layer Mask/", "Layer/Vector Mask/", "Layer/Rasterize/"})
+            for (QAction* a : Shortcuts::commandsUnder(group))
+                if (a != Shortcuts::findCommand("Layer/Layer Style/Copy Layer Style") && !m_pixelActions.contains(a))
+                    m_lockedActions << a;
+    if (allLocked != m_layerLocked) {
+        for (QAction* a : m_lockedActions)
+            a->setEnabled(!allLocked);
+        m_layerLocked = allLocked;
+    }
 }
 
 void MainWindow::addRecentFile(const QString& path)
@@ -2273,6 +2293,14 @@ void MainWindow::addRecentFile(const QString& path)
     for (auto it = times.begin(); it != times.end();)
         it = recent.contains(it.key()) ? std::next(it) : times.erase(it);
     s.setValue("recentTimes", times);
+    rebuildRecentMenus();
+}
+
+void MainWindow::clearRecent()
+{
+    if (QMessageBox::question(this, "Clear All Recent", "Empty the list of recent files?\n\nThe files themselves stay where they are.") != QMessageBox::Yes)
+        return;
+    QSettings().remove("recentFiles");
     rebuildRecentMenus();
 }
 
@@ -2295,10 +2323,7 @@ void MainWindow::rebuildRecentMenus()
         m_recentMenu->addAction("(none)")->setEnabled(false);
     } else {
         m_recentMenu->addSeparator();
-        m_recentMenu->addAction("Clear Recent File List", this, [this] {
-            QSettings().remove("recentFiles");
-            rebuildRecentMenus();
-        });
+        m_recentMenu->addAction("Clear All Recent…", this, &MainWindow::clearRecent);
     }
 }
 

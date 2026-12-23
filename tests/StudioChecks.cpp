@@ -8,6 +8,7 @@
 #include "Filters.h"
 #include "FrequencySplit.h"
 #include "HighBit.h"
+#include "HomePage.h"
 #include "Layer.h"
 #include "LiveFilter.h"
 #include "MainWindow.h"
@@ -28,8 +29,12 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QLabel>
 #include <QLineEdit>
+#include <QSettings>
+#include <QToolButton>
 #include <QListView>
+#include <QListWidget>
 #include <QThread>
 #include <QtTest/QTest>
 #include <QElapsedTimer>
@@ -93,6 +98,7 @@ public:
     static void sphere();
     static void browser();
     static void updates();
+    static void home();
 };
 
 void StudioChecks::liveFilters()
@@ -628,6 +634,28 @@ void StudioChecks::updates()
     CHECK(waitFor([&] { return u.state() == Updates::Failed; }));
 }
 
+void StudioChecks::home()
+{
+    QTemporaryDir dir;
+    const QString a = dir.filePath("one.png"), b = dir.filePath("two.png");
+    scene(80, 60).save(a);
+    scene(80, 60).save(b);
+    const QStringList before = QSettings().value("recentFiles").toStringList();
+    QSettings().setValue("recentFiles", QStringList{a, b});
+    MainWindow w;
+    w.rebuildRecentMenus();
+    CHECK(w.m_home->m_list->count() == 2);
+    w.m_home->showRemove(w.m_home->m_list->item(0));
+    const QString gone = w.m_home->m_list->item(0)->data(Qt::UserRole).toString();
+    w.m_home->m_remove->click();
+    CHECK(waitFor([&] { return w.m_home->m_list->count() == 1; }) && QFile::exists(gone));
+    CHECK(!QSettings().value("recentFiles").toStringList().contains(gone) && !w.m_home->m_removeItem);
+    w.m_home->m_list->setCurrentRow(0);
+    QTest::keyClick(w.m_home->m_list, Qt::Key_Delete);
+    CHECK(waitFor([&] { return w.m_home->m_list->count() == 0; }) && QFile::exists(a) && QFile::exists(b));
+    QSettings().setValue("recentFiles", before);
+}
+
 int runStudioChecks()
 {
     s_failed = 0;
@@ -647,5 +675,6 @@ int runStudioChecks()
     part("sphere", StudioChecks::sphere);
     part("browser", StudioChecks::browser);
     part("updates", StudioChecks::updates);
+    part("home", StudioChecks::home);
     return s_failed;
 }

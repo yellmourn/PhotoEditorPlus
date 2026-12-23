@@ -108,6 +108,21 @@ public:
     void ungroupSelected();
     void setSelectedVisible(bool visible);
     void setSelectedLocks(int flags, bool on);
+    // True (and a notice says why) when the layer, or a group around it, is locked with "lock all".
+    bool refusesEdit(const Layer* layer);
+    // Changes to the whole document (turn, flip, crop, layer comps, updated linked files...) also reach locked
+    // layers. Every other commit puts a fully locked layer back as it was: see keepLockedLayers().
+    class WholeDocument
+    {
+    public:
+        explicit WholeDocument(Document* doc) : m_doc(doc) { ++m_doc->m_wholeDocument; }
+        ~WholeDocument() { --m_doc->m_wholeDocument; }
+        WholeDocument(const WholeDocument&) = delete;
+        WholeDocument& operator=(const WholeDocument&) = delete;
+
+    private:
+        Document* m_doc;
+    };
     // Throws away changes made since the last history step.
     void revertToCurrentState();
     // Takes over another document's layers, size and settings as one history step (File > Revert).
@@ -255,6 +270,8 @@ private:
     std::vector<quint64> m_extraSelected;
     quint64 m_extraFor = 0;
     void structureChanged(const QString& historyName);
+    bool keepLockedLayers(); // true when something had to be put back
+    int m_wholeDocument = 0;
     HistoryEntry captureState(const QString& name) const;
     void restoreState(const HistoryEntry& e);
     Layer* findBelow(Layer* layer) const;

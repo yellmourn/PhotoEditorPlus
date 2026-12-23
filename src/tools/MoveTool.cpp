@@ -46,8 +46,10 @@ bool MoveTool::begin()
     m_layer = d->activeLayer();
     if (!m_layer)
         return false;
+    if (d->refusesEdit(m_layer))
+        return false;
     if (m_layer->isBackground && !d->hasSelection()) {
-        status("The Background layer is locked. Duplicate it (Ctrl+J) or rename it to move it.");
+        status("The Background layer always stays in place. Double-click it in the Layers panel to make it a normal layer first.");
         return false;
     }
     if (d->hasSelection() && !m_layer->isGroup && m_layer->isLocked(Layer::LockPixels | Layer::LockTransparency)) {

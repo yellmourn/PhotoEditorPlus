@@ -96,6 +96,11 @@ Target selectedPath(Document* doc)
 
 void store(Document* doc, const Target& t, const VectorPath& path, const QString& historyName)
 {
+    if ((t.kind == 1 || t.kind == 3) && t.layer && t.layer->isLocked(Layer::LockAll)) {
+        if (!historyName.isEmpty())
+            doc->refusesEdit(t.layer);
+        return;
+    }
     if (t.kind == 1 && t.layer) {
         ShapeData d = Shapes::current(*t.layer);
         const QRect before = t.layer->bounds();
@@ -850,6 +855,8 @@ void PathSelectTool::press(const ToolEvent& e)
         status("Select a shape layer, or a path in the Paths panel, to edit it.");
         return;
     }
+    if ((m_target.kind == 1 || m_target.kind == 3) && d->refusesEdit(m_target.layer))
+        return;
     m_before = m_target.path;
     const bool add = e.modifiers & Qt::ShiftModifier;
     if (!direct()) {
@@ -1172,6 +1179,8 @@ void ShapeTool::release(const ToolEvent& e)
         path.subs.push_back(sp);
     }
     if (t.kind == 1) {
+        if (d->refusesEdit(t.layer))
+            return;
         ShapeData sd = Shapes::current(*t.layer);
         const bool fresh = sd.path.isEmpty();
         sd.path = path;

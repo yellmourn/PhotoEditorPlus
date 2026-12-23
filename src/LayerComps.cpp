@@ -142,6 +142,7 @@ bool apply(Document* doc, int index)
     const QJsonArray a = comps(doc);
     if (index < 0 || index >= a.size())
         return false;
+    const Document::WholeDocument whole(doc);
     applyTo(doc->root(), a[index].toObject());
     doc->meta()["lastComp"] = index;
     doc->refresh();

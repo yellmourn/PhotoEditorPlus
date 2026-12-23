@@ -340,7 +340,9 @@ void MainWindow::updateDynamicText()
         }
     };
     walk(d->root());
-    if (n)
+    if (n) {
+        const Document::WholeDocument whole(d);
         d->commit("Update Dynamic Text");
+    }
     statusBar()->showMessage(n ? QString("Updated %1 type layer(s).").arg(n) : QString("No dynamic text in this document."), 3000);
 }
