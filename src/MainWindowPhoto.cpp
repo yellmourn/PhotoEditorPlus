@@ -1,5 +1,12 @@
 // Photo workflow: Auto-Align / Auto-Blend Layers, Photomerge, Merge to HDR, Load Files into Stack, Stack Modes.
 #include "MainWindow.h"
+#include "dialogs/CameraRawDialog.h"
+#include "RawDecode.h"
+#include "HighBit.h"
+#include "ExtraFormats.h"
+#include "CameraRawPresets.h"
+#include "CameraRawPrep.h"
+#include "CameraRaw.h"
 
 #include "CanvasView.h"
 #include "Document.h"
@@ -7,6 +14,8 @@
 #include "Layer.h"
 #include "PhotoMerge.h"
 
+#include <memory>
+#include <QFile>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -484,4 +493,40 @@ void MainWindow::stackMode(int mode)
         s->visible = false;
     d->setActiveLayer(l.get());
     d->commit(QString("Stack Mode: %1").arg(names[mode]));
+}
+
+void MainWindow::openInCameraRaw(const QStringList& paths)
+{
+    if (paths.isEmpty())
+        return;
+    const auto load = [this](const QString& path, QString* info, QString* why) {
+        std::unique_ptr<Document> d(Document::load(path, why, this));
+        if (!d)
+            return QImage();
+        if (ExtraFormats::isRaw(QFileInfo(path).suffix())) {
+            QFile f(path);
+            if (f.open(QIODevice::ReadOnly))
+                if (const QString cam = RawDecode::cameraName(f.readAll()); !cam.isEmpty())
+                    *info = QFileInfo(path).fileName() + "  (" + cam + ")";
+        }
+        // The same pixels the opened document will have, so that work done in the window can be used again.
+        const Layer* l = d->activeLayer();
+        if (l && l->image.size() == d->size())
+            return HighBit::has(*l) ? HighBit::merged16(*l) : l->image;
+        return d->composite8();
+    };
+    std::unique_ptr<CameraRawDialog> cr(CameraRawDialog::forFiles(paths, load, this));
+    if (!cr || cr->exec() != QDialog::Accepted) {
+        CameraRaw::clearPrepCache();
+        return;
+    }
+    const QList<CameraRawDialog::Photo> open = cr->chosen();
+    for (const CameraRawDialog::Photo& p : cr->photos())
+        if (p.seen)
+            CameraRawPresets::remember(p.path, p.params);
+    cr.reset();
+    for (const CameraRawDialog::Photo& p : open) {
+        CameraRawPresets::remember(p.path, p.params);
+        openFile(p.path, &p.params);
+    }
 }

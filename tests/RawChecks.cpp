@@ -2,12 +2,16 @@
 // noise removal, subject masks. PEP_RAW_LAB=<folder of photos> also writes pictures to PEP_PHOTO_OUT.
 #include "CameraRaw.h"
 #include "CameraRawPrep.h"
+#include "CameraRawPresets.h"
+#include "dialogs/CameraRawDialog.h"
 
+#include <QApplication>
 #include <QBuffer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QJsonArray>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QTextStream>
 
@@ -248,6 +252,69 @@ void pictureMasks()
     CHECK(o.pixel(300, 100) == im.pixel(300, 100));
 }
 
+void presets()
+{
+    const QByteArray xmp = R"(<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+      <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="+0.50" crs:Contrast2012="-10"
+       crs:HueAdjustmentRed="12" crs:ConvertToGrayscale="False" crs:Temperature="5500">
+       <crs:Name><rdf:Alt><rdf:li xml:lang="x-default">Test Look</rdf:li></rdf:Alt></crs:Name></rdf:Description></rdf:RDF></x:xmpmeta>)";
+    QString name;
+    const QJsonObject p = CameraRawPresets::fromXmp(xmp, &name);
+    CHECK(name == "Test Look" && p.size() == 3 && p.value("exposure").toDouble() == 0.5 && p.value("hue_red").toDouble() == 12);
+    CHECK(CameraRawPresets::builtIn().size() > 15);
+    for (const auto& b : CameraRawPresets::builtIn())
+        CHECK(!CameraRaw::isIdentity(b.params));
+    const QJsonObject a{{"exposure", 1}, {"temp", 20}, {"sharpen", 40}}, b{{"exposure", 2}, {"contrast", 5}, {"temp", 5}};
+    const QJsonObject c = CameraRawPresets::copyInto(a, b, {"basic", "detail"});
+    CHECK(c.value("exposure").toInt() == 2 && c.value("contrast").toInt() == 5 && c.value("temp").toInt() == 20 && !c.contains("sharpen"));
+    // Every slider of the window belongs to a group, so nothing is left out when settings are copied.
+    CameraRawPresets::remember("/tmp/pep raw check.cr2", b);
+    CHECK(CameraRawPresets::recall("/tmp/pep raw check.cr2") == b);
+}
+
+void window()
+{
+    QImage im = gradient(400, 300);
+    {
+        QPainter p(&im);
+        p.setBrush(Qt::black);
+        p.drawEllipse(QPoint(200, 150), 6, 6);
+    }
+    CameraRawDialog d(im, {}, im.size(), QJsonObject{}, "x");
+    d.resize(1200, 800);
+    d.show();
+    d.waitForTest();
+    CHECK(CameraRaw::isIdentity(d.params()));
+    for (const QString& k : d.settingKeys())
+        if (CameraRawPresets::groupOf(k).isEmpty()) {
+            QTextStream(stdout) << "no group: " << k << "\n";
+            CHECK(false);
+        }
+    d.showPageForTest(3);
+    QWidget* v = d.pictureWidget();
+    auto mouse = [&](QEvent::Type t, QPointF at, Qt::MouseButtons b) {
+        QMouseEvent e(t, at, v->mapToGlobal(at), t == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, b, Qt::NoModifier);
+        QApplication::sendEvent(v, &e);
+    };
+    const QPointF mid(v->width() / 2.0, v->height() / 2.0);
+    mouse(QEvent::MouseButtonPress, mid, Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, mid, Qt::NoButton);
+    d.waitForTest();
+    QJsonArray sp = d.params().value("spots").toArray();
+    CHECK(sp.size() == 1 && std::fabs(sp.at(0).toObject().value("x").toDouble() - 0.5) < 0.02);
+    CHECK(!CameraRaw::isIdentity(d.params()));
+    // Drag it a little: the source follows.
+    const double sx = sp.at(0).toObject().value("sx").toDouble();
+    mouse(QEvent::MouseButtonPress, mid, Qt::LeftButton);
+    mouse(QEvent::MouseMove, mid + QPointF(40, 0), Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, mid + QPointF(40, 0), Qt::NoButton);
+    sp = d.params().value("spots").toArray();
+    CHECK(sp.size() == 1 && sp.at(0).toObject().value("x").toDouble() > 0.52 && sp.at(0).toObject().value("sx").toDouble() > sx + 0.02);
+    QKeyEvent del(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(&d, &del);
+    CHECK(d.params().value("spots").toArray().isEmpty());
+}
+
 void lab(const QString& in, const QString& out)
 {
     QDir().mkpath(out);
@@ -286,6 +353,8 @@ int runRawChecks()
     colours();
     noise();
     pictureMasks();
+    presets();
+    window();
     QTextStream(stdout) << "raw checks done, " << failures << " failures\n";
     return failures;
 }

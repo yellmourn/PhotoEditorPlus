@@ -15,6 +15,10 @@ namespace AiEdit {
 
 // Document-sized Grayscale8 mask of the main subject (null + *why when it can't).
 QImage subjectMask(Document* d, QWidget* parent, QString* why);
+// The same for any picture; picture-sized.
+QImage subjectMask(const QImage& picture, QWidget* parent, QString* why);
+// The picture without its noise (same size and format; 16-bit pictures keep their fine steps).
+QImage denoise(const QImage& picture, QWidget* parent, QString* why);
 // Document-sized mask of the object in `box` and/or at the points (label 1 = include, 0 = exclude).
 // Without the AI model a colour-based guess inside the box is used.
 QImage objectMask(Document* d, const QRect& box, const QList<QPointF>& points, const QList<int>& labels, QWidget* parent,

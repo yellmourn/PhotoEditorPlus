@@ -19,6 +19,9 @@ QStringList rawSuffixes();
 // Reads the file. On failure returns a null image and sets *why. *format gets a short description.
 QImage read(const QString& path, QString* why, QString* format = nullptr);
 
+// A small picture for lists, quickly (null when there is none to be had quickly).
+QImage thumbnail(const QString& path, QSize box);
+
 // Windows only: decodes with Windows Imaging Component (JPEG XR, HEIF/AVIF/RAW/WebP extensions when
 // installed). Returns a null image elsewhere.
 QImage readWic(const QString& path, QString* why);

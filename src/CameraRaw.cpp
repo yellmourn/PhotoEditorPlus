@@ -511,10 +511,12 @@ float pointWeight(const PointColor& c, float h, float s, float v)
     return 1 - smooth01((q - 0.45f) / 0.55f);
 }
 
-void applyPoints(const std::vector<PointColor>& pts, float& r, float& g, float& b)
+// r0, g0, b0: the colour as it came in, which decides how strongly each pick applies (so a pick keeps
+// hitting the same places while other sliders move).
+void applyPoints(const std::vector<PointColor>& pts, float r0, float g0, float b0, float& r, float& g, float& b)
 {
     float h, s, v;
-    rgbToHsv(std::max(r, 0.f), std::max(g, 0.f), std::max(b, 0.f), h, s, v);
+    rgbToHsv(std::max(r0, 0.f), std::max(g0, 0.f), std::max(b0, 0.f), h, s, v);
     float dh = 0, ds = 1, dv = 1;
     bool any = false;
     for (const PointColor& c : pts) {
@@ -528,6 +530,7 @@ void applyPoints(const std::vector<PointColor>& pts, float& r, float& g, float& 
     }
     if (!any)
         return;
+    rgbToHsv(std::max(r, 0.f), std::max(g, 0.f), std::max(b, 0.f), h, s, v);
     h = std::fmod(h + dh + 720.f, 360.f);
     hsvToRgb(h, std::clamp(s * ds, 0.f, 1.f), std::max(0.f, v * dv), r, g, b);
 }
@@ -1104,7 +1107,7 @@ QImage develop(const QImage& src, const QJsonObject& p, double scale, QPoint off
                 }
             }
             if (!points.empty())
-                applyPoints(points, r, g, b);
+                applyPoints(points, f.r[i], f.g[i], f.b[i], r, g, b);
             if (vib != 0 || sat != 0)
                 RawMath::vibranceSaturation(r, g, b, vib, sat);
             if (grading) {

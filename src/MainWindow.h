@@ -37,6 +37,7 @@ class MainWindow : public QMainWindow
 {
     Q_OBJECT
 public:
+    void runFilterForTest(const QString& id, const QJsonObject& p) { runFilter(id, false, p); }
     void recoverDocuments();
     CanvasView* createView(Document* doc); // offer auto-saved copies left by a crash
     explicit MainWindow(QWidget* parent = nullptr);
@@ -95,7 +96,8 @@ private:
     // documents
     void newDocument();
     void openDialog();
-    bool openFile(const QString& path);
+    // develop: Camera Raw settings to open the photo with (no window); null = show the window for RAW files.
+    bool openFile(const QString& path, const QJsonObject* develop = nullptr);
     void addDocument(Document* doc, bool isNew);
     bool saveDocument(CanvasView* view);
     int askAboutLosses(Document* doc);
@@ -317,6 +319,7 @@ private:
     bool m_filterAccepted = false;      // set when runFilter finished (not cancelled)
     QString m_rawInfo;                  // camera name for the Camera Raw window of a RAW file being opened
     QPointer<class Document> m_rawInfoDoc;
+    void openInCameraRaw(const QStringList& paths); // several photos in one Camera Raw window (MainWindowPhoto.cpp)
     QJsonObject m_rawCrop;              // Crop & Rotate chosen in the Camera Raw window of that file
     void manageSmartFilters();
     void smartFilterQuick(int what); // 0 toggle all, 1 clear

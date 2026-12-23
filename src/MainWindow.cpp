@@ -3,6 +3,7 @@
 #include "dialogs/MissingFontsDialog.h"
 #include "Animation.h"
 #include "CameraRaw.h"
+#include "CameraRawPresets.h"
 #include "PanelArea.h"
 #include "CrashLog.h"
 #include "ExtraFormats.h"
@@ -561,6 +562,12 @@ void MainWindow::createMenus()
     QMenu* file = mb->addMenu("&File");
     file->addAction("&New…", QKeySequence::New, this, &MainWindow::newDocument);
     file->addAction("&Open…", QKeySequence::Open, this, &MainWindow::openDialog);
+    file->addAction("Open in Camera Raw…", this, [this] {
+        QStringList pats{"*.jpg", "*.jpeg", "*.png", "*.tif", "*.tiff", "*.webp", "*.heic", "*.heif", "*.avif", "*.jxl"};
+        for (const QString& s : ExtraFormats::rawSuffixes())
+            pats << "*." + s;
+        openInCameraRaw(QFileDialog::getOpenFileNames(this, "Open in Camera Raw", {}, "Photos (" + pats.join(' ') + ")"));
+    });
     m_recentMenu = file->addMenu("Open &Recent");
     file->addSeparator();
     docAction(file->addAction("Place Em&bedded…", this, [this] { placeEmbedded(); }));
@@ -1262,11 +1269,21 @@ void MainWindow::openDialog()
 
 void MainWindow::openFiles(const QStringList& paths)
 {
+    // Two or more RAW photos share one Camera Raw window.
+    QStringList raws, others;
     for (const QString& p : paths)
+        (ExtraFormats::isRaw(QFileInfo(p).suffix()) ? raws : others) << p;
+    if (raws.size() < 2 || m_quietOpen > 0 || ActionManager::get().playing()) {
+        for (const QString& p : paths)
+            openFile(p);
+        return;
+    }
+    for (const QString& p : std::as_const(others))
         openFile(p);
+    openInCameraRaw(raws);
 }
 
-bool MainWindow::openFile(const QString& path)
+bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
 {
     CrashLog::note("Open: " + QFileInfo(path).fileName());
     const QString abs = QFileInfo(path).absoluteFilePath();
@@ -1291,9 +1308,23 @@ bool MainWindow::openFile(const QString& path)
     addDocument(doc, false);
     addRecentFile(abs);
     askAboutProfile(doc);
-    if (ExtraFormats::isRaw(QFileInfo(path).suffix()) && m_quietOpen == 0 && !ActionManager::get().playing()) {
+    if (develop) {
+        QJsonObject p = *develop, crop;
+        for (const char* k : {"cropL", "cropT", "cropR", "cropB", "cropAngle"})
+            if (p.contains(k)) {
+                crop[k] = p.value(k);
+                p.remove(k);
+            }
+        if (!CameraRaw::isIdentity(p))
+            runFilter("cameraRaw", false, p);
+        if (CameraRaw::hasCrop(crop)) {
+            QSize size;
+            const QPolygonF quad = CameraRaw::cropQuad(crop, doc->size(), &size);
+            ImageOps::perspectiveCrop(doc, quad, size, "Crop");
+        }
+    } else if (ExtraFormats::isRaw(QFileInfo(path).suffix()) && m_quietOpen == 0 && !ActionManager::get().playing()) {
         // Camera RAW files open in the Camera Raw window first, like the reference app.
-        // Each RAW file starts from the default settings; Cancel leaves the file closed.
+        // A photo opened before carries on from its last settings; Cancel leaves the file closed.
         QFile f(path);
         m_rawInfo = QFileInfo(path).fileName();
         if (f.open(QIODevice::ReadOnly)) {
@@ -1303,8 +1334,16 @@ bool MainWindow::openFile(const QString& path)
         }
         m_rawInfoDoc = doc;
         m_rawCrop = QJsonObject();
-        runFilter("cameraRaw", true, QJsonObject{{"seed", 7}});
+        QJsonObject start = CameraRawPresets::recall(path);
+        start["seed"] = 7;
+        runFilter("cameraRaw", true, start);
         m_rawInfoDoc = nullptr;
+        if (m_filterAccepted) {
+            QJsonObject used = m_lastFilterParams;
+            for (auto it = m_rawCrop.begin(); it != m_rawCrop.end(); ++it)
+                used[it.key()] = it.value();
+            CameraRawPresets::remember(path, used);
+        }
         if (m_filterAccepted && CameraRaw::hasCrop(m_rawCrop)) {
             QSize size;
             const QPolygonF quad = CameraRaw::cropQuad(m_rawCrop, doc->size(), &size);

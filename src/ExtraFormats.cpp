@@ -1755,4 +1755,23 @@ QImage read(const QString& path, QString* why, QString* format)
     return img;
 }
 
+QImage thumbnail(const QString& path, QSize box)
+{
+    const QString ext = QFileInfo(path).suffix().toLower();
+    QImage img;
+    if (isRaw(ext)) {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly))
+            img = rawPreview(f.readAll(), ext, nullptr);
+    } else {
+        QImageReader r(path);
+        r.setAutoTransform(true);
+        QSize s = r.size();
+        if (s.isValid())
+            r.setScaledSize(s.scaled(s.width() < s.height() ? box.transposed() : box, Qt::KeepAspectRatio));
+        img = r.read();
+    }
+    return img.isNull() ? img : img.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
 } // namespace ExtraFormats

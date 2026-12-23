@@ -48,18 +48,55 @@ QImage placed(const QImage& part, const QRect& rect, const QSize& size)
 
 } // namespace
 
-QImage subjectMask(Document* d, QWidget* parent, QString* why)
+QImage subjectMask(Document* d, QWidget* parent, QString* why) { return subjectMask(d->composite8(), parent, why); }
+
+QImage denoise(const QImage& picture, QWidget* parent, QString* why)
+{
+    if (!AiClient::hasTask(AiCatalog::kDenoise)) {
+        *why = "AI noise removal needs the offline AI add-on (Preferences > Local Models).";
+        return QImage();
+    }
+    const QImage p8 = picture.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const AiResult r = AiClient::runWithProgress(parent, "Removing noise", AiCatalog::kDenoise, p8);
+    if (!r.ok) {
+        *why = r.error;
+        return QImage();
+    }
+    const QImage clean = r.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (clean.size() != picture.size()) {
+        *why = "The AI returned a picture of another size.";
+        return QImage();
+    }
+    if (picture.depth() != 64)
+        return clean.convertToFormat(picture.format());
+    // The AI works on 8 bits; what it changed is applied to the 16-bit picture.
+    QImage out = picture.convertToFormat(QImage::Format_RGBA64_Premultiplied);
+    for (int y = 0; y < out.height(); ++y) {
+        QRgba64* o = reinterpret_cast<QRgba64*>(out.scanLine(y));
+        const QRgb* a = reinterpret_cast<const QRgb*>(p8.constScanLine(y));
+        const QRgb* b = reinterpret_cast<const QRgb*>(clean.constScanLine(y));
+        for (int x = 0; x < out.width(); ++x) {
+            const int al = o[x].alpha();
+            auto c = [al](int v, int from, int to) { return quint16(std::clamp(v + (to - from) * 257, 0, al)); };
+            o[x] = qRgba64(c(o[x].red(), qRed(a[x]), qRed(b[x])), c(o[x].green(), qGreen(a[x]), qGreen(b[x])), c(o[x].blue(), qBlue(a[x]), qBlue(b[x])),
+                           quint16(al));
+        }
+    }
+    return out.convertToFormat(picture.format());
+}
+
+QImage subjectMask(const QImage& picture, QWidget* parent, QString* why)
 {
     if (!AiClient::hasTask(AiCatalog::kSubject)) {
         *why = "Select Subject needs the offline AI add-on (Preferences > Local Models).";
         return QImage();
     }
-    const AiResult r = AiClient::runWithProgress(parent, "Select Subject", AiCatalog::kSubject, d->composite8());
+    const AiResult r = AiClient::runWithProgress(parent, "Select Subject", AiCatalog::kSubject, picture);
     if (!r.ok) {
         *why = r.error;
         return QImage();
     }
-    return placed(r.image, r.rect, d->size());
+    return placed(r.image, r.rect, picture.size());
 }
 
 QImage classicObjectMask(const QImage& src, const QRect& boxIn)
