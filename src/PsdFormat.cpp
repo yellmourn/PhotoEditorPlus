@@ -3000,9 +3000,9 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                     AlphaChannel c;
                     const int space = r.u16();
                     const int c1 = r.u16(), c2 = r.u16(), c3 = r.u16();
-                    r.u16();
-                    if (space == 0)
-                        c.color = QColor(c1 >> 8, c2 >> 8, c3 >> 8);
+                    const int c4 = r.u16();
+                    if (const QColor ink = Channels::photoshopColor(space, c1, c2, c3, c4); ink.isValid())
+                        c.color = ink;
                     c.opacity = std::clamp(int(r.u16()), 0, 100);
                     const int kind = r.u8();
                     c.colorMasked = kind == 1;
@@ -3015,9 +3015,9 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                     AlphaChannel c;
                     const int space = r.u16();
                     const int c1 = r.u16(), c2 = r.u16(), c3 = r.u16();
-                    r.u16();
-                    if (space == 0)
-                        c.color = QColor(c1 >> 8, c2 >> 8, c3 >> 8);
+                    const int c4 = r.u16();
+                    if (const QColor ink = Channels::photoshopColor(space, c1, c2, c3, c4); ink.isValid())
+                        c.color = ink;
                     c.opacity = std::clamp(int(r.u16()), 0, 100);
                     const int kind = r.u8();
                     r.u8();

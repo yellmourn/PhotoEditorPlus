@@ -366,8 +366,18 @@ void MainWindow::profileCommand(bool convert)
     if (!convert) {
         QByteArray chosen;
         if (s.mode == ColorMode::CMYK) {
-            QMessageBox::information(this, "Assign Profile", "CMYK documents use their CMYK profile. Use Convert to Profile "
-                                                             "to change it.");
+            // The ink amounts stay, another press prints them: the pixels show the new result.
+            const QByteArray old = s.cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : s.cmykIcc;
+            if (!ColorDialogs::assignProfile(this, old, chosen, nullptr) || chosen.isEmpty() || chosen == old)
+                return;
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            Channels::reprint(d, old, chosen);
+            QApplication::restoreOverrideCursor();
+            s.cmykIcc = chosen;
+            d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
+            d->refresh();
+            d->commit("Assign Profile");
+            statusBar()->showMessage(QString("Profile: %1").arg(ColorProfiles::describe(chosen)), 4000);
             return;
         }
         if (!ColorDialogs::assignProfile(this, s.icc, chosen, nullptr))
@@ -409,7 +419,7 @@ void MainWindow::profileCommand(bool convert)
                     }
                 }
             });
-            s.cmykIcc = c.destination == ColorProfiles::builtinCmyk() ? QByteArray() : c.destination;
+            s.cmykIcc = c.destination == ColorProfiles::workingCmyk() && c.destination == ColorProfiles::builtinCmyk() ? QByteArray() : c.destination;
             d->root()->colorSetup = std::make_shared<const ColorSetup>(s);
             d->refresh();
             d->commit("Convert to Profile");

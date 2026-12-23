@@ -1,6 +1,7 @@
 #include "panels/ChannelsPanel.h"
 
 #include "Channels.h"
+#include "ColorProfiles.h"
 #include "Document.h"
 #include "Layer.h"
 #include "dialogs/ColorPickerDialog.h"
@@ -17,6 +18,8 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include "dialogs/InkLibraryDialog.h"
+
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -90,6 +93,7 @@ bool editOptions(QWidget* parent, AlphaChannel& c, const QString& title)
     box->addWidget(selected);
     box->addWidget(spot);
     form->addRow("Color Indicates:", box);
+    const bool isNew = c.image.isNull();
     QColor color = c.color;
     auto* swatch = new QPushButton(&dlg);
     swatch->setFixedSize(40, 22);
@@ -108,10 +112,44 @@ bool editOptions(QWidget* parent, AlphaChannel& c, const QString& title)
     opacity->setValue(c.opacity);
     auto* row = new QHBoxLayout;
     row->addWidget(swatch);
-    row->addWidget(new QLabel("Opacity:", &dlg));
+    auto* strength = new QLabel(&dlg);
+    row->addWidget(strength);
     row->addWidget(opacity);
+    auto* libraries = new QPushButton("Color Libraries…", &dlg);
+    libraries->setToolTip("Pick a printing ink by its number (HKS, DIC, Pantone books and others)");
+    row->addWidget(libraries);
     row->addStretch();
     form->addRow("Color:", row);
+    QObject::connect(libraries, &QPushButton::clicked, &dlg, [&dlg, &color, paintSwatch, name] {
+        InkLibraries::Ink ink;
+        if (!InkLibraryDialog::pick(&dlg, color, ink))
+            return;
+        color = ink.color;
+        paintSwatch();
+        name->setText(ink.name); // the print shop goes by the name
+    });
+    auto* printed = new QLabel(QString("Printed with %1 (Edit > Color Settings > Spot).")
+                                   .arg(ColorProfiles::describe(ColorProfiles::workingSpot())), &dlg);
+    printed->setStyleSheet("color: #9a9a9a;");
+    form->addRow(QString(), printed);
+    auto kindChanged = [=] {
+        const bool on = spot->isChecked();
+        strength->setText(on ? "Solidity:" : "Opacity:");
+        opacity->setToolTip(on ? "How much the ink hides what is printed below it: 0% = clear ink, 100% = covers completely"
+                               : "How strongly the color shows on screen");
+        libraries->setVisible(on);
+        printed->setVisible(on);
+    };
+    kindChanged();
+    QObject::connect(spot, &QRadioButton::toggled, &dlg, [=](bool on) {
+        if (isNew) {
+            opacity->setValue(on ? 0 : 50); // inks are clear unless told otherwise
+            const QString was = on ? "Alpha " : "Spot Color ", now = on ? "Spot Color " : "Alpha ";
+            if (name->text().startsWith(was))
+                name->setText(now + name->text().mid(was.size()));
+        }
+        kindChanged();
+    });
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     QObject::connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);

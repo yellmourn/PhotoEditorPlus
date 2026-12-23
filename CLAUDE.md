@@ -303,5 +303,25 @@
   `Document::refusesEdit(layer)` first (it explains why in the status bar); `Document::keepLockedLayers` puts a locked layer back at
   every commit as a safety net. Commands that change the whole document (turn, crop, layer comps) commit inside a `Document::WholeDocument`.
   Checks: `PEP_ONLY=basics layerops`.
+- Color profiles: `ColorProfiles` lists built-ins, Photoshop's own (`photoshopFolders`, keys "profile:<name>", copied to AppData/Profiles/Photoshop by
+  `keepPhotoshopProfiles`; its RGB files replace our twins) and Windows' folder, ordered by `Entry::rank`. Adobe's .icc files must never be committed or
+  shipped (license). resources/profiles = presses from public FOGRA/CGATS measurements (`tools/make_press_profiles.sh`). Dot Gain N% = gray^log2(1/(0.5-N)),
+  Photoshop's own curve. Spot: `Settings::spot`, `spotCoverage()`, `SpotInk` in Channels.cpp (solidity 0 = clear ink). `InkLibraries` reads .acb/.ase/named
+  ICC books (Photoshop's folder + AppData/Color Books), `dialogs/InkLibraryDialog`. Checks: `tests/ColorChecks.cpp` (`PEP_ONLY_COLOR=1`,
+  `PEP_REAL_PROFILES`/`PEP_REAL_BOOKS=<folder>` with real files, `PEP_COLOR_SHOTS=<dir>`; env PEP_PS_PROFILES/PEP_PS_BOOKS stand in for Photoshop's folders).
+- Batch X (photo work, everyday, drawing; checks `tests/StudioChecks.cpp`: `PEP_ONLY_STUDIO=1 layerops`, one part with `PEP_STUDIO=<part>`, pictures with
+  `PEP_STUDIO_SHOTS=<dir>`, `PEP_PDFIUM=<libpdfium.so>`; with `QT_QPA_PLATFORM=xcb` the lessons part shoots the whole screen):
+  `LiveFilter` (adjustment layers that run a filter on everything below, live masks), `FrequencySplit`, `tools/ToneBrushTool`, `MainWindowLive.cpp`;
+  `StarStack`, `Panorama360` + `dialogs/SkyDialogs`, commands in `MainWindowStudio.cpp` (a 360° view is a document whose Save goes into the photo:
+  `putViewBack`). `PhotoLibrary` + `dialogs/PhotoBrowser` (stars/labels/keywords go into the photo's own notes), `Updates` + `UpdateDialog` (GitHub
+  releases; what's new = `installer/whats-new.md`: rewrite it for every release), `Scopes`/`ColorHarmony` + `panels/ScopePanels`, `Pdf` (PDFium loaded at
+  run time, downloaded by CI).
+  Drawing: `LineArt` (areas between lines with gap closing; bucket and `tools/AutoColorTool`), `Comic` + `tools/ComicPanelTool` (a panel = group with a
+  vector mask + "Border" shape layer), `DrawGuides` (doc meta "drawGuides", `Follower` bends strokes) + `tools/DrawGuideTool`, `MyPaint` (vendored engine
+  `third_party/libmypaint`; CC0 brushes packed by `tools/mypaint/pack_brushes.py`), `TimeLapse` (pictures in AppLocalData/TimeLapse/<id>, meta
+  "timeLapse"), commands in `MainWindowDraw.cpp`.
+  `Lessons` (resources/lessons/lessons.json, format in Lessons.h; practice pictures drawn in Lessons.cpp) + `LessonCoach` (card + ring, windows of their
+  own because of the GPU canvas) + `MainWindowLessons.cpp`. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
+  text names a menu, panel or option that doesn't exist.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
