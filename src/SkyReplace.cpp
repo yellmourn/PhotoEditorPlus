@@ -186,6 +186,21 @@ inline float luma(C3 c) { return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b; }
 
 } // namespace
 
+// Feathers without letting the picture's own border fade: the mask is carried on past it first.
+static QImage featherInside(const QImage& m, double radius)
+{
+    const int pad = int(std::ceil(radius * 3)) + 2, w = m.width(), h = m.height();
+    QImage big(w + 2 * pad, h + 2 * pad, QImage::Format_Grayscale8);
+    for (int y = 0; y < big.height(); ++y) {
+        const uchar* s = m.constScanLine(std::clamp(y - pad, 0, h - 1));
+        uchar* d = big.scanLine(y);
+        std::fill_n(d, pad, s[0]);
+        std::copy_n(s, w, d + pad);
+        std::fill_n(d + pad + w, pad, s[w - 1]);
+    }
+    return SelectOps::feather(big, radius).copy(pad, pad, w, h);
+}
+
 QList<Sky> skies()
 {
     QList<Sky> out;
@@ -286,7 +301,7 @@ bool apply(Document* d, const QImage& maskIn, const QImage& skyIn, const Setting
             }
     }
     if (s.fadeEdge > 0)
-        mask = SelectOps::feather(mask, s.fadeEdge / 100.0 * 6 * unit);
+        mask = featherInside(mask, s.fadeEdge / 100.0 * 6 * unit);
 
     // ---- The sky picture, placed; its edges repeat where it doesn't reach.
     QImage sky = (s.flip ? skyIn.mirrored(true, false) : skyIn).convertToFormat(QImage::Format_ARGB32_Premultiplied);

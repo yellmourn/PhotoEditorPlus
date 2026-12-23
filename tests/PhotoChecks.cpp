@@ -194,6 +194,7 @@ void sky()
     CHECK(top.red() > top.blue());               // sunset near the horizon
     CHECK(ground.green() < 110);                  // darker light on the ground
     CHECK(d.activeLayer()->isGroup && d.activeLayer()->children.size() >= 4);
+    CHECK(out.pixelColor(300, 0).blue() < 200 && out.pixelColor(0, 200).red() > out.pixelColor(0, 200).blue()); // right up to the border
     // No rim of the old blue around the tower.
     for (int x = 277; x < 283; ++x)
         CHECK(out.pixelColor(x, 150).blue() < 190);

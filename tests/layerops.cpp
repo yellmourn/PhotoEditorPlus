@@ -3764,7 +3764,7 @@ int main(int argc, char* argv[])
                                     QString(AiCatalog::kUpscale)})
             CHECK(std::any_of(AiCatalog::models().begin(), AiCatalog::models().end(),
                               [&task](const AiCatalog::Model& m) { return m.task == task && AiCatalog::findPack(m.pack)->tier == 0; }));
-        CHECK(Setup::aiTiers().size() == 4 && Setup::aiTiers()[3].packs.size() == 4 && !Setup::aiTiers()[0].needsGpu);
+        CHECK(Setup::aiTiers().size() == 4 && Setup::aiTiers()[3].packs.size() == 5 && !Setup::aiTiers()[0].needsGpu);
         Setup::SystemInfo weak;
         weak.ramMB = 4096;
         CHECK(!Setup::tierFits(weak, Setup::aiTiers()[0]));

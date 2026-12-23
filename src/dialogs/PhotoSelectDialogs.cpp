@@ -568,6 +568,8 @@ DistractionsDialog::DistractionsDialog(Document* doc, const AiEdit::Scene& scene
     auto* right = twoColumns(this, left, buttons, 300);
     right->addWidget(hint("Ticked things are taken out and filled in. Click something in the picture to tick or untick it.", this));
     m_list = new QListWidget(this);
+    m_list->setStyleSheet("QListWidget::indicator { width: 13px; height: 13px; border: 1px solid #8a8a8a; border-radius: 2px; background: #1f1f1f; }"
+                          "QListWidget::indicator:checked { background: #eb28aa; border-color: #ff8ad6; }");
     right->addWidget(m_list, 1);
     auto* wires = new QPushButton("Find Wires and Cables", this);
     right->addWidget(wires);
@@ -728,7 +730,7 @@ void DistractionsDialog::redraw()
         const Piece& p = m_pieces[i];
         on += p.on;
         const bool hot = int(i) == m_hover;
-        const int a = p.on ? (hot ? 170 : 130) : (hot ? 110 : 50);
+        const int a = p.on ? (hot ? 170 : 130) : (hot ? 130 : 75);
         const QRgb c = p.on ? qRgba(235 * a / 255, 40 * a / 255, 170 * a / 255, a) : qRgba(40 * a / 255, 140 * a / 255, 235 * a / 255, a);
         for (int y = 0; y < m_overlay.height(); ++y) {
             const uchar* s = p.small.constScanLine(y);
