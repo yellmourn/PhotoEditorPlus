@@ -1,4 +1,5 @@
 // Checks for presets from other programs, the brush engine, version history, templates and guides.
+#include "Adjustments.h"
 #include "Actions.h"
 #include "BrushLibrary.h"
 #include "CanvasView.h"
@@ -29,6 +30,7 @@
 #include <QDoubleSpinBox>
 #include <QJsonArray>
 #include <QDirIterator>
+#include <QFileDialog>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -89,6 +91,8 @@ void MainWindowChecks::playActions(const QString& folder)
             out << "    window: " << dlg->windowTitle() << (box ? ": " + box->text().left(90) : QString()) << "\n";
             if (box && box->defaultButton())
                 box->defaultButton()->click();
+            else if (qobject_cast<QFileDialog*>(dlg))
+                dlg->reject(); // (a file left by an earlier run would lead to "replace it?" again and again)
             else
                 dlg->accept();
         }
@@ -327,6 +331,20 @@ static void templates()
 }
 
 // Rotate View, Flip View and fingers: what lands where.
+// Black & White must leave greys alone (their three channels are equal, so none is the strongest).
+static void greysStayGrey()
+{
+    AdjustmentData d;
+    d.kind = AdjKind::BlackWhite;
+    d.params = QJsonObject{{"reds", 55}, {"blues", 12}};
+    const Adjustments::Processor proc(d);
+    for (const float grey : {0.0f, 0.25f, 0.5f, 1.0f}) {
+        float r = grey, g = grey, b = grey;
+        proc.apply(r, g, b);
+        CHECK(qAbs(r - grey) < 0.002f && qAbs(g - grey) < 0.002f && qAbs(b - grey) < 0.002f);
+    }
+}
+
 static void turnedView()
 {
     QImage white(600, 400, QImage::Format_ARGB32_Premultiplied);
@@ -716,6 +734,7 @@ int runPolishChecks()
     if (qEnvironmentVariableIsSet("PEP_PS_ACTIONS"))
         MainWindowChecks::playActions(qEnvironmentVariable("PEP_PS_ACTIONS"));
     CHECK(BrushLibrary::instance()->presets().size() > 20);
+    greysStayGrey();
     templates();
     turnedView();
     perspective();

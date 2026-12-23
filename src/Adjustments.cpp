@@ -992,9 +992,9 @@ void Processor::applyOwn(float& r, float& g, float& b) const
         int mx = 0, mn = 0;
         for (int i = 1; i < 3; ++i) {
             if (v[i] > v[mx]) mx = i;
-            if (v[i] < v[mn]) mn = i;
+            if (v[i] <= v[mn]) mn = i; // (<=: for greys the three must still be different channels)
         }
-        const int md = 3 - mx - mn == mx ? (mx + 1) % 3 : 3 - mx - mn;
+        const int md = 3 - mx - mn;
         static const int primary[3] = {0, 2, 4};  // reds, greens, blues
         // secondary for the pair (mx, md): R+G yellow(1), G+B cyan(3), R+B magenta(5)
         const int pair = (mx == 0 && md == 1) || (mx == 1 && md == 0) ? 1 : (mx == 1 && md == 2) || (mx == 2 && md == 1) ? 3 : 5;
