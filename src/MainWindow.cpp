@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+
+#include "BoxFormats.h"
 #include "PsdFormat.h"
 #include "dialogs/MissingFontsDialog.h"
 #include "Animation.h"
@@ -1546,6 +1548,12 @@ int MainWindow::askAboutLosses(Document* doc)
     return 0;
 }
 
+// Formats whose quality is asked for when saving.
+static bool askQuality(const QString& suffix)
+{
+    return suffix == "jpg" || suffix == "jpeg" || suffix == "webp" || BoxFormats::handles(suffix);
+}
+
 bool MainWindow::saveDocument(CanvasView* view)
 {
     if (!view)
@@ -1566,7 +1574,7 @@ bool MainWindow::saveDocument(CanvasView* view)
             return false;
     }
     int quality = 92;
-    if (suffix == "jpg" || suffix == "jpeg")
+    if (askQuality(suffix))
         quality = QSettings().value("jpegQuality", 92).toInt();
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
@@ -1635,11 +1643,13 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
             return false;
     }
     int quality = s.value("jpegQuality", 92).toInt();
-    if (suffix == "jpg" || suffix == "jpeg") {
+    if (askQuality(suffix)) {
         bool ok = false;
-        quality = QInputDialog::getInt(this, "JPEG Options",
-            doc->hasAlpha() ? "Quality (0 to 100). Transparent areas will become white."
-                            : "Quality (0 to 100):",
+        const bool jpeg = suffix.startsWith("jp");
+        quality = QInputDialog::getInt(this, FileFormats::bySuffix(suffix)->name + " Options",
+            jpeg && doc->hasAlpha() ? "Quality (0 to 100). Transparent areas will become white."
+            : suffix == "jxl"       ? "Quality (0 to 100; 100 keeps every pixel exactly):"
+                                    : "Quality (0 to 100):",
             quality, 0, 100, 1, &ok);
         if (!ok)
             return false;

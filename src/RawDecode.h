@@ -24,6 +24,8 @@ QString cameraName(const QByteArray& data);
 struct LensInfo {
     QString make, model, lens;
     double focal = 0, aperture = 0, distance = 0, focal35 = 0;
+    double iso = 0, exposure = 0; // exposure in seconds
+    QString taken, artist;        // taken: "2024:05:01 12:30:00"
 };
 LensInfo lensInfo(const QByteArray& data);
 

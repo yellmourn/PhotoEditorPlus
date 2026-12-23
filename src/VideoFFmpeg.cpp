@@ -101,6 +101,16 @@ bool probe(const QString& path, Info* info, QString* error)
     return true;
 }
 
+std::pair<QString, QString> colorNames(const QString& path)
+{
+    QProcess p;
+    p.start(tool("ffprobe"), {"-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_primaries,color_transfer", "-of", "json", path});
+    if (!p.waitForFinished(30000))
+        return {};
+    const QJsonObject s = QJsonDocument::fromJson(p.readAllStandardOutput()).object().value("streams").toArray().first().toObject();
+    return {s.value("color_primaries").toString(), s.value("color_transfer").toString()};
+}
+
 bool read(const QString& path, int maxFrames, int maxSide, std::vector<QImage>* frames, double* fps, QString* error)
 {
     Info info;

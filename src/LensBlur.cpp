@@ -315,7 +315,9 @@ static void runPart(FImg& img, const QJsonObject& p, QPoint offset, QSize docSiz
             const float a = s[3], ia = a > 1e-5f ? 1 / a : 0;
             const float l = (0.299f * s[0] + 0.587f * s[1] + 0.114f * s[2]) * ia;
             // Bright spots gain strength gradually from the threshold up.
-            const float gain = bright > 0 && l >= thr ? 1 + bright * std::min(1.f, (l - thr) * 10 + 0.3f) : 1;
+            // Only what is out of focus glows.
+            const float out = bright > 0 ? std::clamp((std::fabs(coc[size_t(y) * W + x]) - 0.7f) / 3, 0.f, 1.f) : 0;
+            const float gain = out > 0 && l >= thr ? 1 + out * bright * std::min(1.f, (l - thr) * 10 + 0.3f) : 1;
             for (int c = 0; c < 3; ++c)
                 o[c] = std::pow(std::max(0.f, s[c] * ia), 2.2f) * gain * a;
             o[3] = a;

@@ -1,5 +1,7 @@
 #include "RawDecode.h"
 
+#include <QDateTime>
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -121,6 +123,11 @@ LensInfo lensInfo(const QByteArray& data)
         li.lens = QString::fromLatin1(lens.makernotes.Lens).trimmed();
     li.focal = raw->imgdata.other.focal_len;
     li.aperture = raw->imgdata.other.aperture;
+    li.iso = raw->imgdata.other.iso_speed;
+    li.exposure = raw->imgdata.other.shutter;
+    if (raw->imgdata.other.timestamp > 0)
+        li.taken = QDateTime::fromSecsSinceEpoch(raw->imgdata.other.timestamp).toString("yyyy:MM:dd HH:mm:ss");
+    li.artist = QString::fromUtf8(raw->imgdata.other.artist).trimmed();
     li.focal35 = lens.FocalLengthIn35mmFormat > 0 ? double(lens.FocalLengthIn35mmFormat)
                                                   : double(lens.makernotes.FocalLengthIn35mmFormat);
     return li;

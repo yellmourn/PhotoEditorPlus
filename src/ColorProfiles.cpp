@@ -1,4 +1,6 @@
 #include "ColorProfiles.h"
+
+#include "BoxFormats.h"
 #include <QMap>
 
 #include "Channels.h"
@@ -1040,6 +1042,10 @@ QByteArray readEmbedded(const QString& path)
             }
         }
         return QByteArray();
+    }
+    if (head.mid(4, 4) == "ftyp") {
+        const QByteArray icc = BoxFormats::readExtras(f.readAll()).icc; // HEIC, AVIF
+        return isValid(icc) ? icc : QByteArray();
     }
     if (head.startsWith("\xff\xd8")) {
         const QByteArray all = f.readAll();

@@ -332,6 +332,7 @@ private:
     void batchDialog();
     void createExportMenu(QMenu* file);
     void createPrintMenu(QMenu* file);
+    void fileInfo();
     void quickExport();
     void openReferenceImage();
     void exportAs();
