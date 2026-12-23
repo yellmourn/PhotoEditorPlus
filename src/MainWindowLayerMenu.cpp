@@ -4,6 +4,7 @@
 #include "Shortcuts.h"
 #include "CanvasView.h"
 #include "Document.h"
+#include "ImageAssets.h"
 #include "Layer.h"
 #include "LayerStyle.h"
 #include "TextEngine.h"
@@ -296,43 +297,10 @@ void MainWindow::copyLayerSvg()
         return;
     Document* d = v->document();
     Layer* l = d->activeLayer();
-    const QSize sz = d->size();
-    QString body;
-    if (l->shape) {
-        const ShapeData s = Shapes::current(*l);
-        const QPainterPath path = s.path.toPainterPath();
-        QString dstr;
-        for (int i = 0; i < path.elementCount(); ++i) {
-            const QPainterPath::Element e = path.elementAt(i);
-            if (e.isMoveTo())
-                dstr += QString("M%1 %2 ").arg(e.x, 0, 'f', 2).arg(e.y, 0, 'f', 2);
-            else if (e.isLineTo())
-                dstr += QString("L%1 %2 ").arg(e.x, 0, 'f', 2).arg(e.y, 0, 'f', 2);
-            else if (e.isCurveTo() && i + 2 < path.elementCount()) {
-                const auto c2 = path.elementAt(i + 1), p = path.elementAt(i + 2);
-                dstr += QString("C%1 %2 %3 %4 %5 %6 ").arg(e.x, 0, 'f', 2).arg(e.y, 0, 'f', 2).arg(c2.x, 0, 'f', 2)
-                            .arg(c2.y, 0, 'f', 2).arg(p.x, 0, 'f', 2).arg(p.y, 0, 'f', 2);
-                i += 2;
-            }
-        }
-        const QString fill = s.fillEnabled && s.fill.type == FillData::Solid ? s.fill.color.name() : QString("none");
-        const QString stroke = s.stroke.enabled ? QString(" stroke=\"%1\" stroke-width=\"%2\"").arg(s.stroke.color.name()).arg(s.stroke.width) : QString();
-        body = QString("  <path d=\"%1\" fill=\"%2\"%3/>\n").arg(dstr.trimmed(), fill, stroke);
-    } else {
-        // Pixels: an embedded PNG of the layer.
-        const QRect r = l->contentBounds();
-        if (r.isEmpty() || l->image.isNull())
-            return;
-        QByteArray png;
-        QBuffer buf(&png);
-        buf.open(QIODevice::WriteOnly);
-        l->image.copy(r.translated(-l->offset)).save(&buf, "PNG");
-        body = QString("  <image x=\"%1\" y=\"%2\" width=\"%3\" height=\"%4\" href=\"data:image/png;base64,%5\"/>\n")
-                   .arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()).arg(QString::fromLatin1(png.toBase64()));
-    }
-    const QString svg = QString("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%1\" height=\"%2\" viewBox=\"0 0 %1 %2\">\n%3</svg>\n")
-                            .arg(sz.width()).arg(sz.height()).arg(body);
-    QApplication::clipboard()->setText(svg);
+    const QByteArray svg = ImageAssets::svg(d, l, true);
+    if (svg.isEmpty())
+        return;
+    QApplication::clipboard()->setText(QString::fromUtf8(svg));
     statusBar()->showMessage("SVG copied to the clipboard.", 3000);
 }
 

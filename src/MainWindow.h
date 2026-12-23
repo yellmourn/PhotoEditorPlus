@@ -173,6 +173,18 @@ private:
     void toggleTypeOrientation();
     void setTypeOrientation(bool vertical);
     void convertTypeKind();
+    // MainWindowWeb.cpp
+    void createGenerateMenu(QMenu* file);
+    void createSliceActions(QMenu* view);
+    void webCommand(const QString& what); // slices and artboards: options bar buttons and menus
+    void exportSlices();
+    void cropAndStraighten();
+    void fitImage();
+    void guidesFromShape();
+    // MainWindowScript.cpp
+    void createDroplet();
+    bool runJsx(const QString& path);
+    void customizeToolbar();
     // MainWindowTypeExtras.cpp
     void typeToOutlines(int kind);       // 0 Work Path, 1 shape layer, 2 frame
     TextSearch textSearch();

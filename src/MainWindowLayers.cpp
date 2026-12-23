@@ -390,6 +390,9 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     }
     layer->insertMenu(before, fill);
     layer->insertMenu(before, adjLayer);
+    auto* slice = new QAction("New Layer Based Slice", layer);
+    connect(slice, &QAction::triggered, this, [this] { webCommand("layerSlice"); });
+    layer->insertAction(before, doc(slice));
     m_layers->setAdjustmentMenus(fill, adjLayer);
 
     // Layer Style

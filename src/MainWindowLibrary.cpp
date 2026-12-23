@@ -451,6 +451,10 @@ void MainWindow::annotationsUpdated()
 
 void MainWindow::annotationAction(const QString& what)
 {
+    if (what.startsWith("web:")) {
+        webCommand(what.mid(4));
+        return;
+    }
     CanvasView* v = currentView();
     if (!v)
         return;

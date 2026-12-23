@@ -22,6 +22,8 @@
 #include "tools/CageTool.h"
 #include "tools/RelightTool.h"
 #include "tools/BlurGalleryTool.h"
+#include "tools/SliceTools.h"
+#include "tools/ArtboardTool.h"
 #include "tools/TextTool.h"
 #include "tools/PathTools.h"
 #include "tools/CropTool.h"
@@ -494,6 +496,9 @@ Tool* CanvasView::currentTool()
     case ToolId::ArtHistoryBrush: t = std::make_unique<ArtHistoryBrushTool>(this, m_settings); break;
     case ToolId::SelectionBrush: t = std::make_unique<SelectionBrushTool>(this, m_settings); break;
     case ToolId::AdjustmentBrush: t = std::make_unique<AdjustmentBrushTool>(this, m_settings); break;
+    case ToolId::Slice: t = std::make_unique<SliceTool>(this, m_settings); break;
+    case ToolId::SliceSelect: t = std::make_unique<SliceSelectTool>(this, m_settings); break;
+    case ToolId::Artboard: t = std::make_unique<ArtboardTool>(this, m_settings); break;
     default: return nullptr;
     }
     Tool* raw = t.get();
@@ -807,6 +812,7 @@ bool recordableTool(ToolId t)
     case ToolId::Hand: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform: case ToolId::PuppetWarp: case ToolId::BlurGallery: case ToolId::CageWarp: case ToolId::Relight:
     case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop: case ToolId::ColorSampler: case ToolId::Ruler:
     case ToolId::Note: case ToolId::Count: case ToolId::PerspectiveCrop: case ToolId::Frame:
+    case ToolId::Slice: case ToolId::SliceSelect: case ToolId::Artboard:
         return false;
     default:
         return true;
@@ -1286,6 +1292,9 @@ void CanvasView::paintScene(QPainter& p, const QRect& rect, bool imageOnGpu)
     if (viewOptions().extras || m_tool == ToolId::Ruler || m_tool == ToolId::Count || m_tool == ToolId::Note ||
         m_tool == ToolId::ColorSampler)
         Annotations::draw(p, this, Annotations::load(m_doc), m_tool == ToolId::Ruler);
+
+    if (m_tool == ToolId::Slice || m_tool == ToolId::SliceSelect || (viewOptions().extras && viewOptions().slices))
+        SliceSelectTool::draw(p, this);
 
     if (Tool* tool = const_cast<CanvasView*>(this)->currentTool()) {
         p.save();

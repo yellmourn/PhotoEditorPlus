@@ -98,6 +98,7 @@ int runPhotoChecks();                      // PhotoChecks.cpp
 int fileChecks();                          // FileChecks.cpp
 int runRawChecks();                        // RawChecks.cpp
 
+int runWebChecks();                        // WebChecks.cpp
 int runTypeChecks();                       // TypeChecks.cpp
 
 int main(int argc, char* argv[])
@@ -112,6 +113,8 @@ int main(int argc, char* argv[])
         return runPhotoChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes
         return runTypeChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_WEB"))
+        return runWebChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_FILES")) // just photo information and the newer file kinds
         return fileChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_RAW")) // just the Camera Raw checks
@@ -3885,6 +3888,7 @@ int main(int argc, char* argv[])
     failures += runRawChecks();
     failures += fileChecks();
     failures += runTypeChecks();
+    failures += runWebChecks();
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;

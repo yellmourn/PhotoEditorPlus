@@ -99,6 +99,9 @@ private:
     QWidget* buildCountPage();
     QWidget* buildPerspectiveCropPage();
     QWidget* buildFramePage();
+    QWidget* buildSlicePage(bool select);
+    QWidget* buildArtboardPage();
+    class QPushButton* commandButton(const QString& text, const QString& what, const QString& tip, QWidget* parent);
     QWidget* buildArtHistoryPage();
     QWidget* buildMaskBrushPage(ToolId id);
     struct TypeControls {

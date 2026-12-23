@@ -2,6 +2,7 @@
 #include "HighBit.h"
 #include "Channels.h"
 #include "ColorProfiles.h"
+#include "Slices.h"
 #include "SmartObject.h"
 #include "VectorPath.h"
 #include <QHash>
@@ -3138,7 +3139,17 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 doc->root()->anim = std::make_shared<const QJsonObject>(doc->meta().value("anim").toObject());
                 doc->meta().remove("anim");
             }
+            if (doc->meta().contains("slices")) {
+                doc->root()->slices = std::make_shared<const SliceList>(SliceList::fromJson(doc->meta().value("slices").toObject()));
+                doc->meta().remove("slices");
+            }
         }
+        if (!doc->root()->slices && t_fileKeep)
+            for (const PsdKeep::Resource& k : t_fileKeep->resources) {
+                SliceList sl;
+                if (k.id == 1050 && Slices::fromPsd(k.data, doc->size(), &sl) && !sl.items.empty())
+                    doc->root()->slices = std::make_shared<const SliceList>(sl);
+            }
         if (!doc->root()->anim && !pluginRes.isEmpty() && !animLinks.empty())
         {
             importPsdFrames(doc, pluginRes, animLinks); // Photoshop frame animation
@@ -3360,6 +3371,15 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             meta["duotone"] = Channels::duotoneToJson(cs); // saved as Grayscale; our inks come back on open
         if (doc.root()->anim)
             meta["anim"] = *doc.root()->anim;
+        if (doc.root()->slices) {
+            SliceList sl = Slices::list(&doc);
+            for (Slice& s : sl.items)
+                if (s.layer)
+                    s.rect = Slices::rect(&doc, s);
+            meta["slices"] = sl.toJson();
+            resource(1050, Slices::toPsd(doc));
+            written << 1050;
+        }
         if (doc.root()->paths && !doc.root()->paths->paths.empty()) {
             const PathList& pl = *doc.root()->paths;
             meta["paths"] = pl.toJson();

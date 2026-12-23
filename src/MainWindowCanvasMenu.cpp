@@ -81,6 +81,27 @@ void MainWindow::showCanvasMenu(CanvasView* view, const QPoint& global, const QP
         return;
     }
 
+    if (tool == ToolId::Slice || tool == ToolId::SliceSelect) {
+        QMenu menu(this);
+        const bool chosen = !view->selectedSlices().isEmpty();
+        auto add = [&](const QString& text, const QString& what, bool on) {
+            menu.addAction(text, this, [this, what] { webCommand(what); })->setEnabled(on);
+        };
+        add("Slice Options…", "sliceOptions", chosen);
+        add("Divide Slice…", "divideSlice", chosen);
+        add("Promote to User Slice", "promoteSlice", chosen);
+        add("Delete Slice", "deleteSlice", chosen);
+        menu.addSeparator();
+        add("Bring to Front", "sliceFront", chosen);
+        add("Send to Back", "sliceBack", chosen);
+        menu.addSeparator();
+        add("Slices From Guides", "slicesFromGuides", !d->guides().empty());
+        add("Clear Slices", "clearSlices", true);
+        add("Export Slices as Web Page…", "exportSlices", true);
+        menu.exec(global);
+        return;
+    }
+
     if (isBrushTool(tool)) {
         // The brush picker (size, hardness, tips) at the pointer.
         BrushParams& bp = PaintTool::paramsFor(&m_settings, tool);

@@ -44,7 +44,7 @@ MatchFontDialog::MatchFontDialog(const QImage& picture, const QRect& area, QWidg
     m_find = new QPushButton("Find Fonts", this);
     m_find->setAutoDefault(false);
     m_list = new QListWidget(this);
-    m_list->setIconSize(QSize(300, 40));
+    m_list->setIconSize(QSize(290, 52));
     m_list->setMinimumWidth(330);
     m_list->setSpacing(2);
     m_progress = new QProgressBar(this);
@@ -144,11 +144,14 @@ void MatchFontDialog::search()
         f.setPixelSize(26);
         p.setFont(f);
         p.setPen(QColor(0xe6, 0xe6, 0xe6));
-        p.drawText(QRectF(4, 0, m_list->iconSize().width() - 8, m_list->iconSize().height()), Qt::AlignVCenter | Qt::AlignLeft, text);
+        p.drawText(QRectF(4, 0, m_list->iconSize().width() - 8, 34), Qt::AlignVCenter | Qt::AlignLeft, text);
+        p.setFont(font());
+        p.setPen(QColor(0xb4, 0xb4, 0xb4));
+        p.drawText(QRectF(4, 34, m_list->iconSize().width() - 8, 16), Qt::AlignVCenter | Qt::AlignLeft,
+                   QString("%1 %2").arg(m.family, m.style));
         p.end();
         auto* it = new QListWidgetItem(QIcon(QPixmap::fromImage(img)), QString(), m_list);
         it->setToolTip(QString("%1 %2 (%3% alike)").arg(m.family, m.style).arg(qRound(m.score)));
-        it->setText(QString("%1 %2").arg(m.family, m.style));
         it->setData(Qt::UserRole, m.family);
         it->setData(Qt::UserRole + 1, m.style);
     }

@@ -78,6 +78,7 @@
 #include "panels/InfoPanel.h"
 #include "panels/LayersPanel.h"
 #include "panels/NavigatorPanel.h"
+#include "ImageAssets.h"
 #include "ImageOps.h"
 #include "Resample.h"
 #include "dialogs/AdjustmentDialogs.h"
@@ -595,11 +596,15 @@ void MainWindow::createMenus()
     docAction(file->addAction("Re&vert", QKeySequence("F12"), this, [this] { revertDocument(); }));
     file->addSeparator();
     createExportMenu(file);
+    createGenerateMenu(file);
     file->addSeparator();
     QMenu* automate = file->addMenu("A&utomate");
     automate->addAction("&Batch…", this, &MainWindow::batchDialog);
+    automate->addAction("Create &Droplet…", this, [this] { createDroplet(); });
     automate->addSeparator();
     automate->addAction("Contact Sheet…", this, [this] { contactSheet(); });
+    docAction(automate->addAction("Crop and Straighten Photos", this, [this] { cropAndStraighten(); }));
+    docAction(automate->addAction("Fit Image…", this, [this] { fitImage(); }));
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
     QMenu* scripts = file->addMenu("Scr&ipts");
@@ -1057,6 +1062,7 @@ void MainWindow::createMenus()
         toggle(show, "&Grid", QKeySequence("Ctrl+'"), &vo.grid, {});
         toggle(show, "G&uides", QKeySequence("Ctrl+;"), &vo.guides, {});
         vo.smartGuides = st.value("view/smartGuides", true).toBool();
+        toggle(show, "&Slices", {}, &vo.slices, {});
         toggle(show, "S&mart Guides", {}, &vo.smartGuides, "view/smartGuides");
         toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");
         toggle(view, "Pattern Preview", {}, &vo.patternPreview, {})
@@ -1093,6 +1099,7 @@ void MainWindow::createMenus()
                 GuideLayoutDialog::run(v->document(), this);
             }
         }));
+        docAction(view->addAction("New Guides From Shape", this, [this] { guidesFromShape(); }));
         docAction(view->addAction("New Guide…", this, [this] {
             CanvasView* v = currentView();
             if (!v)
@@ -1118,6 +1125,7 @@ void MainWindow::createMenus()
                 v->document()->addGuide(vert->isChecked(), pos->value());
             }
         }));
+        createSliceActions(view);
         view->addSeparator();
     }
     m_pixelGridAction = view->addAction("Pixel &Grid");
@@ -1526,6 +1534,7 @@ CanvasView* MainWindow::createView(Document* doc)
     connect(view, &CanvasView::typeStateChanged, this, &MainWindow::refreshTypeUi);
     connect(doc, &Document::layersChanged, this, [this, view] { updateTabTitle(view); updateLayerActions(); });
 
+    ImageAssets::Watcher::of(doc); // File > Generate > Image Assets
     const int index = m_tabs->addTab(view, doc->displayName());
     m_tabs->setTabToolTip(index, doc->isUntitled() ? doc->displayName() : doc->filePath());
     m_tabs->setCurrentIndex(index);
