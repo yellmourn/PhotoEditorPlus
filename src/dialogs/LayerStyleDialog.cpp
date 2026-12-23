@@ -1268,7 +1268,7 @@ void LayerStyleDialog::gradientRow(QGridLayout* g, const QString& label, const G
     bar->setPopupMode(QToolButton::InstantPopup);
     bar->setFixedSize(190, 24);
     bar->setIconSize(QSize(184, 18));
-    bar->setToolTip("Click to pick a gradient or change its end colors");
+    bar->setToolTip("Click to pick or edit the gradient");
     auto* menu = new QMenu(bar);
     auto paint = [bar, fill] { bar->setIcon(gradientPixmap(fill()->stops, fill()->reverse, QSize(184, 18))); };
     connect(menu, &QMenu::aboutToShow, this, [this, menu, fill, paint] {

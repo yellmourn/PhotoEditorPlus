@@ -84,6 +84,6 @@ private:
     bool m_twoColumns = false;
 
 public:
-    void setTwoColumns(bool two);
+    void setTwoColumns(bool two, bool remember = true);
     bool twoColumns() const { return m_twoColumns; }
 };

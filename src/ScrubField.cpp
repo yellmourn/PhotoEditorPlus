@@ -45,7 +45,7 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     auto* box = new QFrame(this);
     box->setObjectName("scrubBox");
     box->setStyleSheet("#scrubBox { background: #1e1e1e; border: 1px solid #4a4a4a; border-radius: 2px; }"
-                       "#scrubBox QLineEdit { background: transparent; border: none; padding: 0 3px; }"
+                       "#scrubBox QLineEdit { background: transparent; border: none; padding: 0 3px; min-height: 0; }"
                        "#scrubBox QToolButton { border: none; border-left: 1px solid #3a3a3a; padding: 0; }"
                        "#scrubBox QToolButton:hover { background: #3a3a3a; }");
     auto* boxLay = new QHBoxLayout(box);
@@ -53,7 +53,7 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     boxLay->setSpacing(0);
     m_edit = new QLineEdit(box);
     m_edit->setFixedWidth(suffix.size() > 1 ? 50 : 42);
-    m_edit->setFixedHeight(20);
+    m_edit->setFixedHeight(Theme::touch(20));
     m_edit->installEventFilter(this);
     m_edit->setToolTip("Type a value or a sum (100+20, *2). Up/Down or the mouse wheel step it; Shift steps by 10.");
     boxLay->addWidget(m_edit);

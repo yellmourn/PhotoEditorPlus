@@ -132,6 +132,7 @@ ToolbarDialog::ToolbarDialog(QWidget* parent)
     auto* tip = new QLabel("Drag tools up, down or across. Tools between two dividers share one slot in the tool bar. "
                            "Tools that are put away still work with their keys.", this);
     tip->setWordWrap(true);
+    tip->setMinimumHeight(tip->fontMetrics().lineSpacing() * 2 + 4);
     auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(box, &QDialogButtonBox::accepted, this, [this] {

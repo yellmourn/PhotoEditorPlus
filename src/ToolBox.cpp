@@ -8,10 +8,13 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QSettings>
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
+#include "Preferences.h"
 #include "Theme.h"
 
 #include <QGridLayout>
@@ -167,7 +170,10 @@ ToolBox::ToolBox(QWidget* parent)
     outer->addStretch(1);
     addWidget(body);
     connect(header, &QToolButton::clicked, this, [this] { setTwoColumns(!m_twoColumns); });
-    setTwoColumns(s.value("tools/twoColumns", false).toBool());
+    // Larger buttons don't fit in one column on a tablet's screen.
+    const QScreen* display = QGuiApplication::primaryScreen();
+    const bool tight = Preferences::get().touchUi && display && display->availableGeometry().height() < 1200;
+    setTwoColumns(tight || s.value("tools/twoColumns", false).toBool(), false);
 
     // Start on the Move tool.
     const auto& groups = toolGroups();
@@ -383,10 +389,11 @@ void ToolBox::rebuildShortcuts()
 }
 
 // One column (the tools in their groups with thin lines between groups) or two (paired up).
-void ToolBox::setTwoColumns(bool two)
+void ToolBox::setTwoColumns(bool two, bool remember)
 {
     m_twoColumns = two;
-    QSettings().setValue("tools/twoColumns", two);
+    if (remember)
+        QSettings().setValue("tools/twoColumns", two);
     while (QLayoutItem* it = m_grid->takeAt(0)) {
         if (it->widget() && it->widget()->objectName() == "ToolGroupLine")
             delete it->widget();

@@ -268,7 +268,7 @@ void apply(QApplication& app)
         QTabBar#PanelTabs::tab { padding: 9px 11px; }
         QTabBar::tab { padding: 9px 16px; }
         QTabWidget#DocumentTabs > QTabBar::tab { padding: 10px 14px 10px 16px; }
-        QToolButton#PanelIconButton { padding: 9px; }
+        QToolButton#PanelIconButton { padding: 5px; }
         QToolButton#BarIconButton { padding: 8px; }
         QToolBar#OptionsBar QToolButton { padding: 6px; }
         QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { min-height: 28px; }
