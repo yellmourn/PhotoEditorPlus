@@ -901,7 +901,19 @@ void TextLayout::layoutHorizontal()
         m_docOffset = QPointF(0, 0);
     } else if (m_data.boxText) {
         m_doc->setTextWidth(std::max(1.0, m_data.box.width()));
-        m_docOffset = QPointF(0, 0);
+        // The tall letters of the first line touch the top of the box (as in Photoshop), without the line's extra room.
+        double y = 0;
+        const QTextBlock b = m_doc->begin();
+        if (b.layout() && b.layout()->lineCount() > 0) {
+            const QTextLine line = b.layout()->lineAt(0);
+            const int from = b.position() + line.textStart();
+            double tall = 0;
+            for (int i = from; i < from + std::max(1, line.textLength()); ++i)
+                tall = std::max(tall, -QFontMetricsF(fontFor(m_data.styleAt(i + 1)), &m_device).tightBoundingRect("d").top());
+            if (tall > 0)
+                y = tall - (b.layout()->position().y() + line.y() + line.ascent());
+        }
+        m_docOffset = QPointF(0, std::min(0.0, y));
     } else {
         m_doc->setTextWidth(-1);
         const double w = m_doc->idealWidth();
@@ -2069,6 +2081,10 @@ void applyStyleSheet(const QVariantMap& m, const QStringList& fonts, double dpi,
         s.superscript = m["FontBaseline"].toInt() == 1;
         s.subscript = m["FontBaseline"].toInt() == 2;
     }
+    if (m.contains("BaselineDirection")) { // vertical type: 1 upright, 2 lying on its side, 3 across the line
+        s.rotateRoman = m["BaselineDirection"].toInt() == 2;
+        s.tcy = m["BaselineDirection"].toInt() == 3;
+    }
     const QVariantList c = path(m, {"FillColor", "Values"}).toList();
     if (c.size() == 4)
         s.color = QColor::fromRgbF(float(c[1].toDouble()), float(c[2].toDouble()), float(c[3].toDouble()),
@@ -2176,6 +2192,9 @@ bool parsePsdText(const QByteArray& tysh, TextData& out, double dpi)
             d.box = QSizeF(box[2].toDouble() - box[0].toDouble(), box[3].toDouble() - box[1].toDouble());
             d.transform = QTransform::fromTranslate(box[0].toDouble(), box[1].toDouble()) * d.transform;
         }
+        if (!d.vertical)
+            for (StyleRun& r : d.runs)
+                r.style.rotateRoman = r.style.tcy = false;
         if (!d.runs.empty())
             d.typingStyle = d.runs.front().style;
     } else {

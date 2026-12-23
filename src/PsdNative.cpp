@@ -16,6 +16,7 @@
 #include <QRawFont>
 #include <QUuid>
 
+#include <array>
 #include <cmath>
 
 QByteArray PsdKeep::checksum(const QImage& img)
@@ -148,7 +149,7 @@ void paragraphProperties(Engine& e, const ParaStyle& p, double toPx, bool hyphen
     e.close();
 }
 
-void styleSheetData(Engine& e, const CharStyle& s, int font, double toPx)
+void styleSheetData(Engine& e, const CharStyle& s, int font, double toPx, bool upright = false)
 {
     e.open("StyleSheetData");
     e.whole("Font", font);
@@ -169,7 +170,7 @@ void styleSheetData(Engine& e, const CharStyle& s, int font, double toPx)
     e.yes("Strikethrough", s.strike);
     e.yes("Ligatures", s.openType & OtLigatures);
     e.yes("DLigatures", s.openType & OtDiscretionary);
-    e.whole("BaselineDirection", 2);
+    e.whole("BaselineDirection", s.tcy ? 3 : upright && !s.rotateRoman ? 1 : 2); // (1 = Latin letters upright in vertical type)
     e.num("Tsume", 0);
     e.whole("StyleRunAlignment", 2);
     e.whole("Language", 0);
@@ -326,7 +327,7 @@ QByteArray engineData(const TextData& d, double dpi)
         lengths.push_back(d.runs[i].length + (i + 1 == d.runs.size() ? 1 : 0));
         e.open();
         e.open("StyleSheet");
-        styleSheetData(e, d.runs[i].style, fontOf[i], toPx);
+        styleSheetData(e, d.runs[i].style, fontOf[i], toPx, d.vertical);
         e.close();
         e.close();
     }
@@ -508,6 +509,15 @@ QString postScriptName(const CharStyle& s)
     }
     if (!s.psName.isEmpty())
         return s.psName;
+    // Fonts every Windows PC has, for when they aren't installed here.
+    static const std::pair<const char*, std::array<const char*, 4>> known[] = {
+        {"Arial", {"ArialMT", "Arial-BoldMT", "Arial-ItalicMT", "Arial-BoldItalicMT"}},
+        {"Times New Roman", {"TimesNewRomanPSMT", "TimesNewRomanPS-BoldMT", "TimesNewRomanPS-ItalicMT", "TimesNewRomanPS-BoldItalicMT"}},
+        {"Courier New", {"CourierNewPSMT", "CourierNewPS-BoldMT", "CourierNewPS-ItalicMT", "CourierNewPS-BoldItalicMT"}},
+    };
+    for (const auto& [family, names] : known)
+        if (s.family == family)
+            return names[size_t(s.style.contains("Bold") + 2 * (s.style.contains("Italic") || s.style.contains("Oblique")))];
     QString f = s.family, st = s.style;
     f.remove(' ');
     st.remove(' ');
@@ -627,6 +637,7 @@ std::pair<QByteArray, PsdObj> fillContent(const FillData& f)
                             .unit("Angl", "#Ang", f.angle)
                             .enumv("Type", "GrdT", types[std::clamp(f.gradientStyle, 0, 4)])
                             .boolean("Rvrs", f.reverse)
+                            .boolean("Algn", f.alignLayer)
                             .unit("Scl ", "#Prc", f.scale)
                             .obj("Grad", gradient(f))};
     }

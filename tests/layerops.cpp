@@ -116,6 +116,12 @@ int main(int argc, char* argv[])
         return runPickerChecks() ? 1 : 0;
     Filters::installSmartFilterRunner();
     CanvasView::viewOptions().smartGuides = false; // exact positions in these checks
+    if (qEnvironmentVariableIsSet("PEP_ONLY_PSD")) // just the Photoshop file checks
+#ifdef PEP_FIXTURES
+        return runPsdChecks(PEP_FIXTURES);
+#else
+        return runPsdChecks(QString());
+#endif
     if (qEnvironmentVariableIsSet("PEP_ONLY_PHOTO")) // just the photo and selection checks
         return runPhotoChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes

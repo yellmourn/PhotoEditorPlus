@@ -128,12 +128,13 @@ void MainWindow::convertTypeKind()
             // The box goes around the current lines.
             d.boxText = true;
             d.box = f.size() + QSizeF(4, 4);
-            d.transform = QTransform::fromTranslate(f.left() - 2, f.top() - 2) * d.transform;
+            d.transform = QTransform::fromTranslate(f.left() - 2, f.top() - 2 + TextLayout(d, doc->dpi()).boxLift()) * d.transform;
         } else {
             // Each wrapped line becomes its own line of point text.
+            const double lift = lay.boxLift();
             d.boxText = false;
             const QPointF origin = TextLayout(d, doc->dpi()).frame().topLeft();
-            d.transform = QTransform::fromTranslate(f.left() - origin.x(), f.top() - origin.y()) * d.transform;
+            d.transform = QTransform::fromTranslate(f.left() - origin.x(), f.top() - origin.y() - lift) * d.transform;
         }
     }, toBox ? "Convert to Paragraph Text" : "Convert to Point Text");
     refreshTypeUi();

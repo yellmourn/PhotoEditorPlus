@@ -110,13 +110,8 @@ QGradientStops resolve(int index, const QColor& fg, const QColor& bg)
         return custom().stops(fg, bg);
     const auto& l = lib();
     const GradientPreset& p = l[size_t(std::clamp(index, 0, int(l.size()) - 1))];
-    if (p.kind == 0)
-        return {{0.0, fg}, {1.0, bg}};
-    if (p.kind == 1) {
-        QColor t = fg;
-        t.setAlpha(0);
-        return {{0.0, fg}, {1.0, t}};
-    }
+    if (p.kind == 0 || p.kind == 1)
+        return definition(index).stops(fg, bg);
     return p.def ? p.def->stops(fg, bg) : p.stops;
 }
 

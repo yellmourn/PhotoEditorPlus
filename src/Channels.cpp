@@ -663,7 +663,8 @@ void mapGray(Document* doc, const QByteArray& grayIcc, bool toDisplay)
 void applyGrayOpen(Document* doc, const QByteArray& grayIcc)
 {
     ColorSetup s = setup(doc);
-    if (s.mode != ColorMode::Grayscale || ColorProfiles::spaceOf(grayIcc) != ColorProfiles::Space::Gray)
+    if (s.mode != ColorMode::Grayscale || ColorProfiles::spaceOf(grayIcc) != ColorProfiles::Space::Gray
+        || ColorProfiles::sameColors(grayIcc, ColorProfiles::builtinGray(0))) // (our own: the numbers as they are)
         return;
     mapGray(doc, grayIcc, true);
     s.grayIcc = grayIcc;

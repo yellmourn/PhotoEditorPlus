@@ -160,6 +160,10 @@ QImage contourIcon(int index, int size);
 
 // Photoshop "lfx2" block (or "lmfx", which lists effects used more than once).
 bool fromPsd(const QByteArray& lfx2, LayerStyle& out);
+// Patterns in effects start at the layer's top left corner here and are counted from the canvas' corner in PSD files.
+QPoint shapeOrigin(const Layer& layer);
+LayerStyle withPatternsAt(const LayerStyle& s, const QPointF& move);
+void movePatterns(Layer& layer, bool toCanvas);
 bool fromDescriptor(const QVariantMap& effects, LayerStyle& out); // the same, already taken apart (styles files, actions)
 // `all` = with the extra copies of effects (the "lmfx" block); otherwise the first of each.
 QByteArray toPsd(const LayerStyle& s, bool all = false);

@@ -326,10 +326,11 @@ void MainWindow::rasterizeLayer(int what)
         return;
     if ((what == 0 || what == 3) && l->fill) {
         QImage img(d->size(), QImage::Format_ARGB32_Premultiplied);
+        const QRectF area = l->fillArea(d->size());
         for (int y = 0; y < img.height(); ++y) {
             QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
             for (int x = 0; x < img.width(); ++x)
-                line[x] = qPremultiply(l->fill->colorAt(x + 0.5, y + 0.5, d->size()));
+                line[x] = qPremultiply(l->fill->colorAt(x + 0.5, y + 0.5, area));
         }
         l->image = img;
         l->offset = QPoint();

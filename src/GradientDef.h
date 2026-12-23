@@ -42,4 +42,6 @@ struct GradientDef {
     QJsonObject toJson() const;
     static GradientDef fromJson(const QJsonObject& o);
     static GradientDef fromStops(const QGradientStops& stops); // drawn exactly the same
+    // Smooth value between stops a and b at 0..1, given the stops next to them (Photoshop's curve; can overshoot).
+    static double curve(double before, double a, double b, double after, double at);
 };

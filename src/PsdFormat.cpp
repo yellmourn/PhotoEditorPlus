@@ -264,6 +264,7 @@ struct ChannelInfo {
     qint64 length;
 };
 
+thread_local bool t_savedElsewhere = false; // another program saved the file last
 bool s_ignoreOwn = false; // see Psd::setIgnoreOwnData
 
 struct LayerRecord {
@@ -726,7 +727,11 @@ void parseLinkedBlock(const QByteArray& blockKey, const QByteArray& block)
 }
 
 constexpr int kOwnResourceId = 4097; // PhotoEditorPlus document data (JSON)
+// Our own settings of every layer, by layer number: records of number, kind ('L' or 'T'), length, JSON. (They used to
+// be blocks inside the layers, "pepL" and "pepT"; Photoshop asks about blocks it doesn't know each time it opens a file.)
+constexpr int kOwnLayersId = 4098;
 thread_local QHash<qint64, Layer*> t_pidMap; // saved layer id -> loaded layer
+thread_local std::vector<Layer*> t_canvasPatterns; // effects with patterns counted from the canvas' corner so far
 thread_local QSize t_docSize;                  // for Photoshop path coordinates (fractions of the canvas)
 thread_local QHash<QString, QImage> t_patterns; // patterns of the file being read, by id and by name
 thread_local int t_lightAngle = 120, t_lightAltitude = 30; // the light shared by all layer effects of the file
@@ -1182,6 +1187,11 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
             if (it.value().toString() != sectionSum(L.blocks, it.key()))
                 own.remove(it.key());
     }
+    if (t_savedElsewhere) {
+        // Things with nothing to compare against: what the other program shows is what counts.
+        own.remove("label");
+        own.remove("cloneOf"); // (a clone would lose what was painted there)
+    }
     layer->locks = int(L.locks & 7) | ((L.locks & 0x80000000u) ? int(Layer::LockAll) : 0);
     if (L.colorLabel > 0 && L.colorLabel < 8)
         layer->colorLabel = L.colorLabel;
@@ -1332,6 +1342,9 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
             findPatterns(st);
             layer->style = std::make_shared<LayerStyle>(st);
             left.removeAll("layer effects");
+            const LayerStyle& now = *layer->style;
+            if (now.patternOverlay.on || now.stroke.fill.type == FillData::Pattern)
+                t_canvasPatterns.push_back(layer);
         }
     }
     return left;
@@ -2028,10 +2041,11 @@ void nativeBlocks(const Layer& l, OutLayer& o, QJsonObject& own)
     if (l.style) {
         const QJsonObject now = l.style->toJson();
         own["style"] = now;
-        if (k && k->styleAs && !k->style.empty() && k->styleAs->toJson() == now) {
+        if (k && k->styleAs && !k->style.empty() && k->styleAs->toJson() == now
+            && (k->styleAt == LayerStyles::shapeOrigin(l) || !(l.style->patternOverlay.on || l.style->stroke.fill.type == FillData::Pattern))) {
             addAll(k->style);
         } else {
-            const LayerStyle& st = *l.style;
+            const LayerStyle st = LayerStyles::withPatternsAt(*l.style, LayerStyles::shapeOrigin(l));
             useFill(st.patternOverlay.fill);
             useFill(st.stroke.fill);
             for (const StrokeFx& s : st.moreStrokes)
@@ -2040,8 +2054,9 @@ void nativeBlocks(const Layer& l, OutLayer& o, QJsonObject& own)
                 usePattern(st.bevel.texture, st.bevel.textureName);
             if (!st.moreDropShadows.empty() || !st.moreInnerShadows.empty() || !st.moreColorOverlays.empty()
                 || !st.moreGradientOverlays.empty() || !st.moreStrokes.empty())
-                add("lmfx", LayerStyles::toPsd(st, true));
-            add("lfx2", LayerStyles::toPsd(st));
+                add("lmfx", LayerStyles::toPsd(st, true)); // (with both blocks there, Photoshop only looks at the older one)
+            else
+                add("lfx2", LayerStyles::toPsd(st));
         }
     } else if (k && !k->style.empty() && !k->styleAs) {
         addAll(k->style);
@@ -2680,7 +2695,7 @@ void importPsdFrames(Document* doc, const QList<QByteArray>& plugins,
 bool keepResource(int id)
 {
     static const QSet<int> ours{1005, 1006, 1007, 1024, 1025, 1026, 1032, 1033, 1036, 1039, 1045, 1046, 1047, 1053, 1057,
-                                1069, 1072, 1077, 1092, 3000, kOwnResourceId};
+                                1069, 1072, 1077, 1092, 3000, kOwnResourceId, kOwnLayersId};
     return !ours.contains(id) && !(id >= 2000 && id <= 2998);
 }
 
@@ -2744,6 +2759,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         QHash<QString, QByteArray> savedPatternRaw;
         std::shared_ptr<PsdKeep> savedKeep;
         QSize savedSize;
+        std::vector<Layer*> savedCanvasPatterns = t_canvasPatterns;
+        bool savedElsewhere = t_savedElsewhere;
         LinkedScope(const QString& folder)
             : saved(t_linked), savedFolder(t_psdFolder), savedPids(t_pidMap), savedPatterns(t_patterns),
               savedPatternRaw(t_patternRaw), savedKeep(t_fileKeep), savedSize(t_docSize)
@@ -2763,6 +2780,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             t_patternRaw = savedPatternRaw;
             t_fileKeep = savedKeep;
             t_docSize = savedSize;
+            t_canvasPatterns = savedCanvasPatterns;
+            t_savedElsewhere = savedElsewhere;
         }
     } linkedScope(QFileInfo(path).absolutePath());
     QFile file(path);
@@ -2826,6 +2845,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         // Image resources (the resolution, and our own document data)
         double dpi = 72.0;
         QJsonObject ownMeta;
+        QHash<std::pair<int, int>, QByteArray> ownLayers; // layer number and kind -> JSON
+        t_savedElsewhere = false;
         std::vector<Guide> guides;
         t_lightAngle = 120;
         t_lightAltitude = 30;
@@ -2870,6 +2891,24 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 psdPaths.push_back({id, {resName, r.bytes(size)}});
             } else if (id == kOwnResourceId && size > 4 && !s_ignoreOwn) {
                 ownMeta = QJsonDocument::fromJson(r.bytes(size)).object();
+            } else if (id == kOwnLayersId && !s_ignoreOwn) {
+                const qint64 end = r.pos() + size;
+                while (r.pos() + 12 <= end) {
+                    const int layerId = int(r.u32());
+                    const quint32 kind = r.u32();
+                    const qint64 n = r.u32();
+                    if (r.pos() + n > end)
+                        break;
+                    ownLayers.insert({layerId, int(kind)}, r.bytes(int(n)));
+                }
+            } else if (id == 1057 && size >= 9) {
+                // The program that saved the file last.
+                r.skip(5);
+                const quint32 n = std::min<quint32>(r.u32(), quint32(size - 9) / 2);
+                QString writer;
+                for (quint32 k = 0; k < n; ++k)
+                    writer += QChar(ushort(r.u16()));
+                t_savedElsewhere = !writer.startsWith("PhotoEditorPlus");
             } else if (id >= 4000 && id < 5000 && size > 8 && size < (64u << 20)) {
                 pluginRes << r.bytes(int(size));
             } else if (id == 1039 && size > 0) {
@@ -2980,10 +3019,21 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             }
         }
         r.seek(lmEnd);
+        if (!ownLayers.isEmpty())
+            for (LayerRecord& L : records)
+                for (const PsdKeep::Block& b : L.blocks)
+                    if (b.key == "lyid" && b.data.size() >= 4) {
+                        const int layerId = int(qFromBigEndian<quint32>(b.data.constData()));
+                        if (ownLayers.contains({layerId, 'L'}))
+                            L.ownLayerJson = ownLayers.value({layerId, 'L'});
+                        if (ownLayers.contains({layerId, 'T'}))
+                            L.ownTypeData = ownLayers.value({layerId, 'T'});
+                    }
 
         auto* doc = new Document(QSize(h.width, h.height), parent);
         doc->setDpi(dpi);
         t_pidMap.clear();
+        t_canvasPatterns.clear();
         t_docSize = QSize(h.width, h.height);
         doc->setGuides(guides);
         for (auto it = t_linked.cbegin(); it != t_linked.cend(); ++it)
@@ -3117,6 +3167,15 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                 Channels::applyOpenPolicy(doc, iccProfile);
             else if (cs.mode == ColorMode::CMYK)
                 Channels::applyOpenPolicyCmyk(doc, iccProfile);
+        }
+        for (Layer* l : t_canvasPatterns) { // from the canvas' corner to the layer's (groups are complete now)
+            LayerStyles::movePatterns(*l, false);
+            if (l->psdKeep) {
+                auto k = std::make_shared<PsdKeep>(*l->psdKeep);
+                k->styleAs = l->style;
+                k->styleAt = LayerStyles::shapeOrigin(*l);
+                l->psdKeep = k;
+            }
         }
         {
             // Clone layers: saved source ids -> loaded layers.
@@ -3331,6 +3390,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     const bool sameAnim = kept && anim && kept->animAs && *kept->animAs == *anim;
 
     // Image resources: resolution
+    int resourcesAt = 0;
     {
         Writer res;
         res.raw("8BIM", 4);
@@ -3354,13 +3414,11 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             resource(4000, psdAnimResource(*doc.root()->anim)); // so Photoshop sees the frame animation
         if (mode == RGB && !cs.icc.isEmpty())
             resource(1039, cs.icc);
-        if (mode == Grayscale && t_grayLut)
-            resource(1039, cs.grayIcc);
-        else if (mode == CMYK) {
-            const QByteArray ci = cs.cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : cs.cmykIcc;
-            if (ci != ColorProfiles::builtinCmyk()) // the built-in press needs no profile in the file
-                resource(1039, ci);
-        }
+        // Always with a profile: without one Photoshop reads the numbers with its own.
+        if (mode == Grayscale && t_writeBits < 32)
+            resource(1039, t_grayLut ? cs.grayIcc : ColorProfiles::builtinGray(0));
+        else if (mode == CMYK)
+            resource(1039, cs.cmykIcc.isEmpty() ? ColorProfiles::workingCmyk() : cs.cmykIcc);
         if (!alphaChannels.empty()) {
             Writer names, uni, info;
             info.u32(1);
@@ -3489,6 +3547,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
                     res.u8(0);
             }
         }
+        resourcesAt = w.pos();
         w.u32(quint32(res.data.size()));
         w.raw(res.data);
     }
@@ -3529,6 +3588,29 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
                 o.shmd = k->states.front().data;
             else if (ownFrames)
                 o.shmd = psdLayerStatesBlock(*doc.root()->anim, *o.src, o.psdId, k && !k->states.empty() ? k->states.front().data : QByteArray());
+        }
+    }
+
+    {
+        // Our own settings of the layers: one more image resource, now that every layer has its number.
+        Writer mine;
+        for (const OutLayer& o : layers)
+            for (const auto& [kind, json] : {std::pair<int, const QByteArray*>{'L', &o.ownJson}, {'T', &o.typeJson}})
+                if (o.psdId > 0 && !json->isEmpty()) {
+                    mine.u32(quint32(o.psdId));
+                    mine.u32(quint32(kind));
+                    mine.u32(quint32(json->size()));
+                    mine.raw(*json);
+                }
+        if (!mine.data.isEmpty()) {
+            w.raw("8BIM", 4);
+            w.u16(kOwnLayersId);
+            w.u16(0);
+            w.u32(quint32(mine.data.size()));
+            w.raw(mine.data);
+            if (mine.data.size() % 2)
+                w.u8(0);
+            w.patch32(resourcesAt, quint32(w.pos() - resourcesAt - 4));
         }
     }
 
@@ -3623,12 +3705,6 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             f.u8(L.fillOpacity);
             writeTaggedBlock(extra, "iOpa", f.data);
         }
-        if (!L.typeJson.isEmpty()) {
-            QByteArray payload = L.typeJson;
-            while (payload.size() % 4)
-                payload.append(' ');
-            writeTaggedBlock(extra, "pepT", payload);
-        }
         for (const PsdKeep::Block& b : L.blocks)
             writeTaggedBlock(extra, b.key.constData(), b.data);
         if (L.locks) {
@@ -3643,12 +3719,6 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             f.u16(0);
             f.u16(0);
             writeTaggedBlock(extra, "lclr", f.data);
-        }
-        if (!L.ownJson.isEmpty()) {
-            QByteArray payload = L.ownJson;
-            while (payload.size() % 4)
-                payload.append(' ');
-            writeTaggedBlock(extra, "pepL", payload);
         }
         w.u32(quint32(extra.data.size()));
         w.raw(extra.data);

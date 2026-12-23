@@ -55,6 +55,7 @@ FillData fillOf(const QJsonValue& v)
     }
     const QJsonArray a = v.toArray();
     f.type = FillData::Gradient;
+    f.alignLayer = false; // (the designs are drawn for gradients across the canvas)
     f.stops = {{0.0, colorOf(a.at(0))}, {1.0, colorOf(a.at(1))}};
     if (a.at(2).isString())
         f.gradientStyle = 1;
@@ -276,6 +277,7 @@ struct Maker {
         d.normalize();
         const QPointF c(b.width() / 2, b.height() / 2);
         d.transform = QTransform().translate(b.x() + c.x(), b.y() + c.y()).rotate(o["rot"].toDouble()).translate(-c.x(), -c.y());
+        d.transform = QTransform::fromTranslate(0, TextLayout(d, dpi).boxLift()) * d.transform; // (designs count from the line's top)
         const TextRaster r = TextEngine::rasterize(d, dpi);
         d.rasterOffset = r.offset;
         auto l = Layer::createPixelLayer(d.layerName(), r.image, r.offset);

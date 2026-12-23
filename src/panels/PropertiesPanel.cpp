@@ -439,6 +439,11 @@ void PropertiesPanel::buildFill(Layer* l)
         rev->setChecked(f.reverse);
         form->addRow(rev);
         connect(rev, &QCheckBox::toggled, this, [apply](bool on) { apply([on](FillData& d) { d.reverse = on; }); });
+        auto* align = new QCheckBox("Align with layer", m_body);
+        align->setToolTip("On: the gradient stretches across the shape or the part the mask shows.\nOff: it stretches across the whole canvas.");
+        align->setChecked(f.alignLayer);
+        form->addRow(align);
+        connect(align, &QCheckBox::toggled, this, [apply](bool on) { apply([on](FillData& d) { d.alignLayer = on; }); });
     } else {
         auto* pat = new QComboBox(m_body);
         pat->setIconSize(QSize(24, 24));

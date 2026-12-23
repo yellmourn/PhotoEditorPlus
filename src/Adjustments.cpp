@@ -1,4 +1,5 @@
 #include "Adjustments.h"
+#include "GradientDef.h"
 #include "Channels.h"
 #include "ColorProfiles.h"
 #include "HighBit.h"
@@ -162,6 +163,106 @@ std::vector<float> curve(const QJsonArray& flat)
     return out;
 }
 
+// v to the power g. Brightening curves (g below 1) would start straight up from black: Photoshop limits the slope there.
+double gammaCurve(double v, double g)
+{
+    if (v <= 0.0)
+        return 0.0;
+    const double y = std::pow(v, g);
+    if (g >= 1.0)
+        return y;
+    const double line = std::max(1.0, 6.1 - 4.83 * g) * v;
+    return std::pow(std::pow(line, -8.0) + std::pow(y, -8.0), -1.0 / 8.0);
+}
+
+// A curve through values at 0, 15, 30 ... 255.
+double through(const std::array<double, 18>& y, double x)
+{
+    const double f = std::clamp(x, 0.0, 255.0) / 15.0;
+    const int i = std::min(int(f), 16);
+    const double t = f - i, a = y[size_t(i)], b = y[size_t(i) + 1];
+    const double before = i > 0 ? y[size_t(i) - 1] : 2 * a - b, after = i < 16 ? y[size_t(i) + 2] : 2 * b - a;
+    const double m1 = (b - before) / 2, m2 = (after - a) / 2;
+    return ((2 * t - 3) * t * t + 1) * a + ((t - 2) * t + 1) * t * m1 + (3 - 2 * t) * t * t * b + (t - 1) * t * t * m2;
+}
+
+// Brightness and Contrast (not the legacy kind): the curves Photoshop draws, measured at some amounts and blended
+// for the ones between.
+double measured(const std::vector<std::pair<double, std::array<double, 18>>>& t, double amount, double x)
+{
+    amount = std::clamp(amount, t.front().first, t.back().first);
+    size_t i = 0;
+    while (i + 2 < t.size() && amount > t[i + 1].first)
+        ++i;
+    // A parabola through three neighbouring curves.
+    const size_t k = std::min(i, t.size() - 3);
+    const double x0 = t[k].first, x1 = t[k + 1].first, x2 = t[k + 2].first;
+    const double y0 = through(t[k].second, x), y1 = through(t[k + 1].second, x), y2 = through(t[k + 2].second, x);
+    return std::clamp(y0 * (amount - x1) * (amount - x2) / ((x0 - x1) * (x0 - x2)) +
+                          y1 * (amount - x0) * (amount - x2) / ((x1 - x0) * (x1 - x2)) +
+                          y2 * (amount - x0) * (amount - x1) / ((x2 - x0) * (x2 - x1)),
+                      0.0, 255.0);
+}
+
+double brightnessContrast(double v, double brightness, double contrast)
+{
+    static const std::vector<std::pair<double, std::array<double, 18>>> bright = {
+        {-150, {0, 6, 12, 17, 23, 29, 35, 41, 47, 53, 59, 65, 73, 81, 92, 107, 131, 255}},
+        {-100, {0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 81, 90, 101, 114, 129, 148, 177, 255}},
+        {-50, {0, 11, 22, 33, 44, 55, 66, 77, 88, 99, 110, 123, 136, 151, 168, 187, 212, 255}},
+        {-20, {0, 13, 26, 40, 53, 66, 79, 93, 106, 119, 132, 146, 159, 174, 189, 206, 227, 255}},
+        {0, {0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240, 255}},
+        {20, {0, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 186, 201, 215, 228, 239, 248, 255}},
+        {50, {0, 21, 41, 62, 82, 103, 123, 143, 162, 179, 194, 208, 220, 230, 239, 246, 251, 255}},
+        {100, {0, 28, 56, 85, 113, 140, 164, 185, 202, 215, 226, 235, 241, 246, 249, 252, 253, 255}},
+        {150, {0, 39, 77, 116, 153, 184, 207, 223, 234, 242, 247, 250, 252, 253, 254, 254, 255, 255}}};
+    static const std::vector<std::pair<double, std::array<double, 18>>> contra = {
+        {-50, {0, 20, 39, 56, 72, 87, 100, 112, 123, 132, 143, 155, 168, 183, 199, 216, 235, 255}},
+        {-25, {0, 18, 34, 51, 66, 81, 95, 109, 121, 134, 146, 160, 174, 189, 204, 221, 237, 255}},
+        {0, {0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240, 255}},
+        {20, {0, 13, 27, 41, 55, 70, 86, 102, 119, 136, 153, 169, 185, 200, 214, 228, 242, 255}},
+        {50, {0, 10, 21, 34, 48, 63, 80, 98, 117, 138, 157, 175, 192, 207, 221, 234, 245, 255}},
+        {75, {0, 7, 17, 28, 42, 57, 75, 94, 116, 139, 161, 180, 198, 213, 227, 238, 248, 255}},
+        {100, {0, 5, 13, 23, 36, 52, 70, 91, 115, 140, 164, 185, 203, 219, 232, 242, 250, 255}}};
+    double x = v * 255.0;
+    if (brightness != 0)
+        x = measured(bright, brightness, x);
+    if (contrast != 0)
+        x = measured(contra, contrast, x);
+    return x / 255.0;
+}
+
+// sRGB values 0..1 to linear light and back, from tables.
+float toLinear(float v)
+{
+    static const std::vector<float> t = [] {
+        std::vector<float> l(2050);
+        for (size_t i = 0; i < l.size(); ++i) {
+            const double x = std::min(1.0, i / 2048.0);
+            l[i] = float(x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4));
+        }
+        return l;
+    }();
+    const float f = clamp01(v) * 2048.f;
+    const int i = int(f);
+    return t[size_t(i)] + (t[size_t(i) + 1] - t[size_t(i)]) * (f - i);
+}
+
+float fromLinear(float v)
+{
+    static const std::vector<float> t = [] { // (by square root, for fine steps in the darks)
+        std::vector<float> l(4098);
+        for (size_t i = 0; i < l.size(); ++i) {
+            const double r = std::min(1.0, i / 4096.0), x = r * r;
+            l[i] = float(x <= 0.0031308 ? x * 12.92 : 1.055 * std::pow(x, 1 / 2.4) - 0.055);
+        }
+        return l;
+    }();
+    const float f = std::sqrt(clamp01(v)) * 4096.f;
+    const int i = int(f);
+    return t[size_t(i)] + (t[size_t(i) + 1] - t[size_t(i)]) * (f - i);
+}
+
 std::vector<float> levels(const QJsonArray& a)
 {
     const double inB = a.size() > 0 ? a[0].toDouble() : 0, inW = a.size() > 1 ? a[1].toDouble() : 255;
@@ -171,7 +272,7 @@ std::vector<float> levels(const QJsonArray& a)
     for (int i = 0; i < kLut; ++i) {
         const double x = i * 255.0 / (kLut - 1);
         double v = std::clamp((x - inB) / std::max(1.0, inW - inB), 0.0, 1.0);
-        v = std::pow(v, 1.0 / std::max(0.01, gamma));
+        v = gammaCurve(v, 1.0 / std::max(0.01, gamma));
         out[size_t(i)] = float(std::clamp((outB + v * (outW - outB)) / 255.0, 0.0, 1.0));
     }
     return out;
@@ -652,12 +753,10 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
             double x = v;
             if (legacy) {
                 x += br / 255.0;
-                x = (x - 0.5) * (1.0 + ct / 100.0) + 0.5;
-            } else {
-                if (br != 0)
-                    x = std::pow(std::max(0.0, x), std::pow(2.0, -br / 100.0));
-                const double c = ct >= 0 ? 1.0 + ct / 100.0 * 2.0 : 1.0 + ct / 100.0;
+                const double c = ct <= 0 ? 1.0 + ct / 100.0 : 1.0 / std::max(0.004, 1.0 - ct / 100.0);
                 x = (x - 0.5) * c + 0.5;
+            } else {
+                x = brightnessContrast(x, br, ct);
             }
             return float(x);
         });
@@ -687,13 +786,9 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
     case AdjKind::Exposure: {
         const double ex = num(p, "exposure"), off = num(p, "offset"), ga = std::max(0.01, num(p, "gamma", 1));
         const auto l = fromFn([ex, off, ga](float v) {
-            // Work in linear light like a camera exposure change.
-            double lin = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
-            lin = lin * std::pow(2.0, ex) + off;
-            lin = std::max(0.0, lin);
-            lin = std::pow(lin, 1.0 / ga);
-            const double s = lin <= 0.0031308 ? lin * 12.92 : 1.055 * std::pow(lin, 1 / 2.4) - 0.055;
-            return float(s);
+            // In linear light (gamma 2.2), like a camera exposure change.
+            const double lin = std::max(0.0, std::pow(std::max(0.f, v), 2.2) * std::pow(2.0, ex) + off);
+            return float(std::pow(lin, 1.0 / ga / 2.2));
         });
         setLuts(l, l, l);
         break;
@@ -705,7 +800,10 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
     }
     case AdjKind::Posterize: {
         const int n = std::clamp(int(num(p, "levels", 4)), 2, 255);
-        const auto l = fromFn([n](float v) { return std::round(v * (n - 1)) / float(n - 1); });
+        const auto l = fromFn([n](float v) {
+            const int bin = std::min(n - 1, int(std::floor(v * 255.f + 0.5f) * n / 256.f));
+            return float(std::floor(255.0 * bin / (n - 1)) / 255.0);
+        });
         setLuts(l, l, l);
         break;
     }
@@ -727,10 +825,12 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
             size_t k = 1;
             while (k + 1 < st.size() && t > st[k].first)
                 ++k;
-            const QColor &c0 = st[k - 1].second, &c1 = st[k].second;
+            const QColor &c1 = st[k - 1].second, &c2 = st[k].second, &c0 = st[k > 1 ? k - 2 : 0].second,
+                         &c3 = st[std::min(k + 1, st.size() - 1)].second;
             const double u = std::clamp((t - st[k - 1].first) / std::max(1e-6, st[k].first - st[k - 1].first), 0.0, 1.0);
-            m_gradient[size_t(i)] = qRgb(int(c0.red() + (c1.red() - c0.red()) * u), int(c0.green() + (c1.green() - c0.green()) * u),
-                                         int(c0.blue() + (c1.blue() - c0.blue()) * u));
+            auto mix = [u](int a, int b, int c, int d) { return std::clamp(int(std::lround(GradientDef::curve(a, b, c, d, u))), 0, 255); };
+            m_gradient[size_t(i)] = qRgb(mix(c0.red(), c1.red(), c2.red(), c3.red()), mix(c0.green(), c1.green(), c2.green(), c3.green()),
+                                         mix(c0.blue(), c1.blue(), c2.blue(), c3.blue()));
         }
         break;
     }
@@ -751,9 +851,27 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
         m_a[5] = num(p, "magentas", 80) / 100.0;
         m_c1 = color(p, "tintColor", QColor(225, 211, 179));
         break;
+    case AdjKind::Vibrance:
+        m_a[0] = num(p, "vibrance") / 100.0;
+        m_a[1] = num(p, "saturation") / 100.0;
+        break;
     case AdjKind::PhotoFilter:
         m_c1 = color(p, "color", QColor(236, 138, 0));
-        m_a[0] = num(p, "density", 25) / 100.0;
+        {
+            // The light passes a colored glass: a product in CIE XYZ (D50), written out as one matrix for linear RGB.
+            static const double m[3][3] = {{0.4360747, 0.3850649, 0.1430804}, {0.2225045, 0.7168786, 0.0606169}, {0.0139322, 0.0971045, 0.7141733}};
+            static const double inv[3][3] = {{3.1338561, -1.6168667, -0.4906146}, {-0.9787684, 1.9161415, 0.0334540}, {0.0719453, -0.2289914, 1.4052427}};
+            const double c[3] = {toLinear(m_c1.redF()), toLinear(m_c1.greenF()), toLinear(m_c1.blueF())}, d = num(p, "density", 25) / 100.0;
+            double pass[3];
+            for (int k = 0; k < 3; ++k)
+                pass[k] = 1 - d + d * (m[k][0] * c[0] + m[k][1] * c[1] + m[k][2] * c[2]) / (m[k][0] + m[k][1] + m[k][2]);
+            for (int o = 0; o < 3; ++o)
+                for (int i = 0; i < 3; ++i) {
+                    m_a[o * 3 + i] = 0;
+                    for (int k = 0; k < 3; ++k)
+                        m_a[o * 3 + i] += inv[o][k] * pass[k] * m[k][i];
+                }
+        }
         break;
     case AdjKind::ChannelMixer: {
         const char* rows[3] = {"red", "green", "blue"};
@@ -765,12 +883,32 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
         break;
     }
     case AdjKind::ColorBalance: {
+        // Every channel gets its own curve: the shadows move the black point, the highlights the white point and the
+        // midtones bend it. "Preserve Luminosity" spreads the change so the colors move against each other instead.
         const char* ranges[3] = {"shadows", "midtones", "highlights"};
+        double v[3][3];
         for (int r = 0; r < 3; ++r) {
             const QJsonArray a = p.value(ranges[r]).toArray();
             for (int c = 0; c < 3; ++c)
-                m_a[r * 3 + c] = (c < a.size() ? a[c].toDouble() : 0) / 100.0;
+                v[r][c] = c < a.size() ? std::clamp(a[c].toDouble(), -100.0, 100.0) : 0;
         }
+        const bool keep = p.value("preserveLuminosity").toBool(true);
+        if (keep) {
+            const double top = std::max({v[0][0], v[0][1], v[0][2]}), low = std::min({v[2][0], v[2][1], v[2][2]});
+            const double mid = (std::max({v[1][0], v[1][1], v[1][2]}) + std::min({v[1][0], v[1][1], v[1][2]})) / 2;
+            for (int c = 0; c < 3; ++c) {
+                v[0][c] -= top;
+                v[1][c] -= mid;
+                v[2][c] -= low;
+            }
+        }
+        std::vector<float> ch[3];
+        for (int c = 0; c < 3; ++c) {
+            const double black = std::max(0.0, -v[0][c]), white = std::max(black + 1, 255 - std::max(0.0, v[2][c]));
+            const double g = std::pow(2.0, -(v[1][c] + (keep ? 0.0 : (v[0][c] + v[2][c]) / 2)) / 100.0);
+            ch[c] = fromFn([=](float x) { return float(gammaCurve(std::clamp((x * 255.0 - black) / (white - black), 0.0, 1.0), g)); });
+        }
+        setLuts(ch[0], ch[1], ch[2]);
         break;
     }
     case AdjKind::ColorLookup: {
@@ -930,15 +1068,34 @@ void Processor::applyOwn(float& r, float& g, float& b) const
         return;
     }
     case AdjKind::Vibrance: {
-        const float vib = float(num(p, "vibrance") / 100.0), sa = float(num(p, "saturation") / 100.0);
-        const float l = lum(r, g, b);
-        const float s = std::max({r, g, b}) - std::min({r, g, b});
-        // Vibrance boosts dull colours more than strong ones (and protects skin a little).
-        float k = 1.f + vib * (1.f - s) * (vib > 0 ? 1.f : 1.f);
-        k *= 1.f + sa;
-        r = clamp01(l + (r - l) * k);
-        g = clamp01(l + (g - l) * k);
-        b = clamp01(l + (b - l) * k);
+        const float vib = float(m_a[0]), sa = float(m_a[1]);
+        float v[3] = {toLinear(r), toLinear(g), toLinear(b)};
+        const float mx = std::max({v[0], v[1], v[2]}), mn = std::min({v[0], v[1], v[2]});
+        if (mx - mn < 1e-7f)
+            break; // greys stay
+        if (vib != 0) {
+            // Dull colors change more than strong ones, dark ones more than light ones.
+            const float s = (mx - mn) / mx, q = 1.f - s, top = std::max({r, g, b});
+            float s2, top2;
+            if (vib < 0) {
+                s2 = s * (1.f + vib * (1.f - s * (0.40f + 0.35f * s)));
+                top2 = top * (1.f + 1.49f * vib * (1.f - top) * q * s);
+            } else {
+                s2 = s * (1.f + vib * q * (0.39f + 0.45f * s) * (1.f + 0.19f * (1.f - top)));
+                top2 = top * (1.f + 0.335f * vib * (1.f - top) * q * s);
+            }
+            const float hi = toLinear(top2), lo = hi * (1.f - std::min(1.f, s2));
+            for (float& c : v)
+                c = lo + (c - mn) / (mx - mn) * (hi - lo);
+        }
+        if (sa != 0) {
+            const float gray = 0.2880f * v[0] + 0.7119f * v[1] + 0.0001f * v[2];
+            for (float& c : v)
+                c = gray + (c - gray) * (1.f + sa);
+        }
+        r = fromLinear(v[0]);
+        g = fromLinear(v[1]);
+        b = fromLinear(v[2]);
         break;
     }
     case AdjKind::HueSaturation: {
@@ -954,7 +1111,7 @@ void Processor::applyOwn(float& r, float& g, float& b) const
                 const float w = hueRangeWeight(h * 360.f, m[3], m[4], m[5], m[6]);
                 hue += m[0] * w;
                 sat += m[1] * w;
-                light += m[2] * w * chroma;
+                light += m[2] * w * chroma / std::max(1e-6f, m[2] > 0 ? 1.f - std::min({r, g, b}) : std::max({r, g, b}));
             }
             sat = std::clamp(sat, -100.f, 100.f);
             light = std::clamp(light, -100.f, 100.f);
@@ -965,24 +1122,14 @@ void Processor::applyOwn(float& r, float& g, float& b) const
         } else {
             h = std::fmod(h + hue / 360.f + 4.f, 1.f);
             const float sf = sat / 100.f;
-            s = clamp01(sf >= 0 ? s + (1 - s) * sf * s : s * (1 + sf));
+            // More: distances from the middle grey grow by the same factor for all three (until the color is full).
+            s = clamp01(sf >= 0 ? s / std::max({1e-6f, 1.f - sf, s}) : s * (1 + sf));
         }
-        const float lf = light / 100.f;
-        l = clamp01(lf >= 0 ? l + (1 - l) * lf : l * (1 + lf));
         hslToRgb(h, s, l, r, g, b);
-        break;
-    }
-    case AdjKind::ColorBalance: {
-        const float l0 = lum(r, g, b);
-        const float L = (std::max({r, g, b}) + std::min({r, g, b})) / 2.f;
-        const float ws = clamp01((0.333f - L) / 0.25f + 0.5f) * 0.7f;
-        const float wh = clamp01((L - 0.667f) / 0.25f + 0.5f) * 0.7f;
-        const float wm = clamp01((L - 0.333f) / 0.25f + 0.5f) * clamp01((0.667f - L) / 0.25f + 0.5f) * 0.7f;
-        float* ch[3] = {&r, &g, &b};
-        for (int c = 0; c < 3; ++c)
-            *ch[c] = clamp01(*ch[c] + float(m_a[c] * ws + m_a[3 + c] * wm + m_a[6 + c] * wh));
-        if (p.value("preserveLuminosity").toBool(true))
-            setLum(r, g, b, l0);
+        // Lighter and darker: mixed with white or black.
+        const float lf = light / 100.f;
+        for (float* c : {&r, &g, &b})
+            *c = lf >= 0 ? *c + (1 - *c) * lf : *c * (1 + lf);
         break;
     }
     case AdjKind::BlackWhite: {
@@ -1012,11 +1159,11 @@ void Processor::applyOwn(float& r, float& g, float& b) const
         break;
     }
     case AdjKind::PhotoFilter: {
-        const float d = float(m_a[0]);
         const float l0 = lum(r, g, b);
-        r = r + (r * m_c1.redF() * 1.3f - r) * d;
-        g = g + (g * m_c1.greenF() * 1.3f - g) * d;
-        b = b + (b * m_c1.blueF() * 1.3f - b) * d;
+        const double v[3] = {toLinear(r), toLinear(g), toLinear(b)};
+        r = fromLinear(float(m_a[0] * v[0] + m_a[1] * v[1] + m_a[2] * v[2]));
+        g = fromLinear(float(m_a[3] * v[0] + m_a[4] * v[1] + m_a[5] * v[2]));
+        b = fromLinear(float(m_a[6] * v[0] + m_a[7] * v[1] + m_a[8] * v[2]));
         if (p.value("preserveLuminosity").toBool(true))
             setLum(r, g, b, l0);
         r = clamp01(r);
@@ -1040,7 +1187,7 @@ void Processor::applyOwn(float& r, float& g, float& b) const
     }
     case AdjKind::Threshold: {
         const float t = float(num(p, "level", 128) / 255.0);
-        r = g = b = lum(r, g, b) >= t ? 1.f : 0.f;
+        r = g = b = lum(r, g, b) + 0.5f / 255.f > t ? 1.f : 0.f; // (compares whole 8-bit steps)
         break;
     }
     case AdjKind::GradientMap: {
@@ -1074,7 +1221,8 @@ void Processor::applyOwn(float& r, float& g, float& b) const
     }
     case AdjKind::SelectiveColor: {
         const bool absolute = p.value("absolute").toBool();
-        float v[3] = {r, g, b};
+        const float in[3] = {r, g, b};
+        float v[3], change[3] = {0, 0, 0};
         const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
         const float md = r + g + b - mx - mn;
         float w[9] = {};
@@ -1094,12 +1242,12 @@ void Processor::applyOwn(float& r, float& g, float& b) const
             const float k = float(m_a[rg * 4 + 3]);
             for (int c = 0; c < 3; ++c) {
                 const float ink = float(m_a[rg * 4 + c]); // cyan affects red, magenta green, yellow blue
-                const float amount = absolute ? 1.f : (1.f - v[c]);
-                float delta = -(ink * amount);
-                delta -= k * (absolute ? 1.f : v[c]);
-                v[c] = clamp01(v[c] + delta * w[rg]);
+                const float amount = absolute ? 1.f : 1.f - in[c];
+                change[c] += std::clamp((-(1.f + ink) * k - ink) * amount, -in[c], 1.f - in[c]) * w[rg];
             }
         }
+        for (int c = 0; c < 3; ++c)
+            v[c] = clamp01(in[c] + change[c]);
         r = v[0];
         g = v[1];
         b = v[2];
@@ -1878,6 +2026,49 @@ QByteArray toPsd(const AdjustmentData& d, QByteArray* key)
             o[it.key()] = it.value();
         return o;
     }();
+    // A 3D table of colors ("Color Lookup"), from its .cube text or the numbers themselves (red fastest).
+    auto lookup = [&](const std::vector<float>& t, int n, const QString& name, QByteArray text) {
+        *key = "clrL";
+        if (text.isEmpty() || !text.contains("LUT_3D_SIZE")) {
+            text = "TITLE \"" + name.toUtf8() + "\"\nLUT_3D_SIZE " + QByteArray::number(n) + "\n";
+            for (size_t i = 0; i + 2 < t.size(); i += 3)
+                text += QByteArray::number(t[i], 'f', 6) + ' ' + QByteArray::number(t[i + 1], 'f', 6) + ' '
+                        + QByteArray::number(t[i + 2], 'f', 6) + '\n';
+        }
+        QString file = name.isEmpty() ? QString("Lookup") : name;
+        if (!file.endsWith(".cube", Qt::CaseInsensitive))
+            file += ".cube";
+        w.u16(1);
+        w.d += PsdObj()
+                   .enumv("lookupType", "colorLookupType", "3DLUT")
+                   .text("Nm  ", file)
+                   .boolean("Dthr", true)
+                   .data("profile", ColorProfiles::lookupProfile(t, n, file))
+                   .enumv("LUTFormat", "LUTFormatType", "LUTFormatCUBE")
+                   .enumv("dataOrder", "colorLookupOrder", "rgbOrder")
+                   .enumv("tableOrder", "colorLookupOrder", "bgrOrder")
+                   .data("LUT3DFileData", text)
+                   .text("LUT3DFileName", file)
+                   .versioned();
+        return w.d;
+    };
+    // Adjustments only this app has (and several in one layer): other programs get the same colors as a table.
+    const bool stacked = !p.value("stack").toArray().isEmpty() && d.kind != AdjKind::Grain;
+    if (stacked || d.kind == AdjKind::Light || d.kind == AdjKind::ColorVibrance
+        || (d.kind == AdjKind::ClarityDehaze && num(p, "dehaze") != 0)) {
+        const Processor proc(d);
+        const int n = 33;
+        std::vector<float> t;
+        t.reserve(size_t(n) * n * n * 3);
+        for (int b = 0; b < n; ++b)
+            for (int g = 0; g < n; ++g)
+                for (int r = 0; r < n; ++r) {
+                    float c[3] = {r / float(n - 1), g / float(n - 1), b / float(n - 1)};
+                    proc.apply(c[0], c[1], c[2]);
+                    t.insert(t.end(), c, c + 3);
+                }
+        return lookup(t, n, name(d.kind), {});
+    }
     switch (d.kind) {
     case AdjKind::Invert:
         *key = "nvrt";
@@ -2079,34 +2270,10 @@ QByteArray toPsd(const AdjustmentData& d, QByteArray* key)
         return w.d;
     }
     case AdjKind::ColorLookup: {
-        *key = "clrL";
         const Processor proc(d);
-        const int n = proc.lookupSize();
         const QString name = p.value("cube").toString().isEmpty() ? p.value("look").toString() : p.value("cubeName").toString();
-        QByteArray text = qUncompress(QByteArray::fromBase64(p.value("cube").toString().toLatin1()));
-        if (text.isEmpty() || !text.contains("LUT_3D_SIZE")) {
-            text = "TITLE \"" + name.toUtf8() + "\"\nLUT_3D_SIZE " + QByteArray::number(n) + "\n";
-            const std::vector<float>& t = proc.lookupTable();
-            for (size_t i = 0; i + 2 < t.size(); i += 3)
-                text += QByteArray::number(t[i], 'f', 6) + ' ' + QByteArray::number(t[i + 1], 'f', 6) + ' '
-                        + QByteArray::number(t[i + 2], 'f', 6) + '\n';
-        }
-        QString file = name.isEmpty() ? QString("Lookup") : name;
-        if (!file.endsWith(".cube", Qt::CaseInsensitive))
-            file += ".cube";
-        w.u16(1);
-        w.d += PsdObj()
-                   .enumv("lookupType", "colorLookupType", "3DLUT")
-                   .text("Nm  ", file)
-                   .boolean("Dthr", true)
-                   .data("profile", ColorProfiles::lookupProfile(proc.lookupTable(), n, file))
-                   .enumv("LUTFormat", "LUTFormatType", "LUTFormatCUBE")
-                   .enumv("dataOrder", "colorLookupOrder", "rgbOrder")
-                   .enumv("tableOrder", "colorLookupOrder", "bgrOrder")
-                   .data("LUT3DFileData", text)
-                   .text("LUT3DFileName", file)
-                   .versioned();
-        return w.d;
+        return lookup(proc.lookupTable(), proc.lookupSize(), name,
+                      qUncompress(QByteArray::fromBase64(p.value("cube").toString().toLatin1())));
     }
     default:
         key->clear();

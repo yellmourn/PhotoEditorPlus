@@ -411,7 +411,7 @@ QJsonObject ShapeData::toJson() const
         stops.append(QJsonArray{st.first, st.second.name(QColor::HexArgb)});
     o["fill"] = QJsonObject{{"type", int(fill.type)}, {"color", fill.color.name(QColor::HexArgb)}, {"stops", stops},
                             {"style", fill.gradientStyle}, {"angle", fill.angle}, {"scale", fill.scale},
-                            {"reverse", fill.reverse}, {"pattern", fill.patternName}, {"patternId", fill.patternId}};
+                            {"reverse", fill.reverse}, {"align", fill.alignLayer}, {"pattern", fill.patternName}, {"patternId", fill.patternId}};
     if (fill.gradient) {
         QJsonObject f = o["fill"].toObject();
         f["gradient"] = fill.gradient->toJson();
@@ -449,6 +449,7 @@ ShapeData ShapeData::fromJson(const QJsonObject& o)
     d.fill.angle = f.value("angle").toDouble(90);
     d.fill.scale = f.value("scale").toDouble(100);
     d.fill.reverse = f.value("reverse").toBool();
+    d.fill.alignLayer = f.value("align").toBool(false); // (files from before this setting: across the canvas)
     d.fill.patternName = f.value("pattern").toString();
     d.fill.patternId = f.value("patternId").toString();
     d.stroke = StrokeStyle::fromJson(o.value("stroke").toObject());
@@ -877,6 +878,7 @@ void render(Layer* layer, ShapeData d, const QSize& docSize)
             QImage cover(out.size(), QImage::Format_ARGB32_Premultiplied);
             cover.fill(Qt::transparent);
             fillPath(cover, out.topLeft(), path, Qt::white);
+            const QRectF area = d.fill.alignLayer ? path.boundingRect() : QRectF(QPointF(0, 0), QSizeF(docSize));
             for (int y = 0; y < img.height(); ++y) {
                 QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
                 const QRgb* c = reinterpret_cast<const QRgb*>(cover.constScanLine(y));
@@ -884,7 +886,7 @@ void render(Layer* layer, ShapeData d, const QSize& docSize)
                     const int a = qAlpha(c[x]);
                     if (!a)
                         continue;
-                    const QRgb f = d.fill.colorAt(x + out.left() + 0.5, y + out.top() + 0.5, docSize);
+                    const QRgb f = d.fill.colorAt(x + out.left() + 0.5, y + out.top() + 0.5, area);
                     const int fa = qAlpha(f) * a / 255;
                     o[x] = qRgba(qRed(f) * fa / 255, qGreen(f) * fa / 255, qBlue(f) * fa / 255, fa);
                 }

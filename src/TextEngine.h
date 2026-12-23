@@ -171,6 +171,8 @@ public:
     ~TextLayout();
 
     QRectF frame() const;          // point text: the lines' box; box text: the box (text space)
+    // Paragraph type: how far the lines sit above the usual place, so the first tall letters touch the box.
+    double boxLift() const { return m_data.boxText && !m_data.vertical ? -m_docOffset.y() : 0; }
     QRectF paintBounds() const;    // area the drawing can touch (text space)
     QLineF caret(int pos) const;   // from top to bottom of the line (text space)
     int hitTest(const QPointF& p) const;
