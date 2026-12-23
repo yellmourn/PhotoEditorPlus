@@ -1,4 +1,7 @@
 #include "ScrubField.h"
+#include "UiStyle.h"
+#include "looks/Look.h"
+#include "looks/ValueBar.h"
 
 #include "Theme.h"
 #include "MathExpr.h"
@@ -43,6 +46,8 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
 
     // The box and its arrow sit together like one control.
     auto* box = new QFrame(this);
+    m_box = box;
+    m_barLabel = label;
     box->setObjectName("scrubBox");
     box->setStyleSheet("#scrubBox { background: #1e1e1e; border: 1px solid #4a4a4a; border-radius: 2px; }"
                        "#scrubBox QLineEdit { background: transparent; border: none; padding: 0 3px; min-height: 0; }"
@@ -89,6 +94,55 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     }
     lay->addWidget(box);
     updateText();
+    applyLook();
+    connect(Look::notifier(), &Look::Notifier::changed, this, &ScrubField::applyLook);
+}
+
+// The bar of the workspace style in use, or the box again.
+void ScrubField::applyLook()
+{
+    const bool wanted = ValueBar::usedBy(Look::style());
+    if (!wanted && !m_bar)
+        return;
+    if (wanted && !m_bar) {
+        m_bar = new ValueBar(this);
+        layout()->addWidget(m_bar);
+    }
+    if (!wanted) {
+        m_bar->deleteLater();
+        m_bar = nullptr;
+    }
+    if (m_label)
+        m_label->setVisible(!wanted);
+    m_box->setVisible(!wanted);
+    layoutBar();
+    updateGeometry();
+}
+
+void ScrubField::layoutBar()
+{
+    setSizePolicy(m_bar && m_barWidth < 0 ? QSizePolicy::Expanding : QSizePolicy::Fixed, QSizePolicy::Fixed);
+    if (m_bar)
+        m_bar->updateSize();
+}
+
+void ScrubField::setBarWidth(int w)
+{
+    m_barWidth = w;
+    layoutBar();
+}
+
+void ScrubField::setBarLabel(const QString& label)
+{
+    m_barLabel = label;
+    layoutBar();
+}
+
+void ScrubField::changeEvent(QEvent* e)
+{
+    QWidget::changeEvent(e);
+    if (m_bar && (e->type() == QEvent::FontChange || e->type() == QEvent::EnabledChange))
+        layoutBar();
 }
 
 void ScrubField::resetToDefault()
@@ -139,6 +193,8 @@ void ScrubField::setSliderMax(int max)
 void ScrubField::updateText()
 {
     m_edit->setText(QString::number(m_value) + m_suffix);
+    if (m_bar)
+        m_bar->update();
 }
 
 void ScrubField::applyValue(int v, bool finished)

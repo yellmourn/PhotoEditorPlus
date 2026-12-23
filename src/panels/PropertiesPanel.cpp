@@ -1,4 +1,6 @@
 #include "panels/PropertiesPanel.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 
 #include "GradientLibrary.h"
 #include "dialogs/GradientDialog.h"
@@ -222,7 +224,7 @@ void PropertiesPanel::rebuild()
         clearBody();
         m_shownKind = DocShown;
         m_layerId = 0;
-        m_icon->setPixmap(QIcon(":/icons/props-document.svg").pixmap(18, 18));
+        m_icon->setPixmap(Icons::get(":/icons/props-document.svg").pixmap(18, 18));
         buildDocument();
         guardWheel();
         m_bodyLayout->addStretch();
@@ -264,7 +266,7 @@ void PropertiesPanel::rebuild()
     m_before.clear();
     const char* icon = kind == SeveralShown ? "panel-layers" : l->adjustment ? "adjustments" : l->fill ? "bucket"
                        : l->shape ? "shape-rect" : l->text ? "type" : l->isGroup ? "folder" : l->smart ? "duplicate" : "layer-new";
-    m_icon->setPixmap(QIcon(QString(":/icons/%1.svg").arg(icon)).pixmap(18, 18));
+    m_icon->setPixmap(Icons::get(QString(":/icons/%1.svg").arg(icon)).pixmap(18, 18));
     if (kind == SeveralShown)
         buildSeveral();
     else if (l->adjustment)

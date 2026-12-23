@@ -1,6 +1,7 @@
 // Workspaces (Essentials and friends), the panel columns (PanelArea), the Adjustments panel,
 // command search (Ctrl+F) and screen modes.
 #include "ai/AiEdit.h"
+#include "looks/Icons.h"
 #include "MainWindow.h"
 
 #include "Adjustments.h"
@@ -73,7 +74,14 @@ void MainWindow::createWorkspaceDocks(const std::function<QDockWidget*(const QSt
     m_panelAreaDock->setWidget(m_panelArea);
     m_panelAreaDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
     m_panelAreaDock->setTitleBarWidget(new QWidget(m_panelAreaDock));
+    // The other end of the window: only some workspace styles have panels there.
+    m_leftDock = new QDockWidget("Panels on the Left", this);
+    m_leftDock->setObjectName("LeftPanelAreaDock");
+    m_leftDock->setWidget(m_panelArea->leftHost());
+    m_leftDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
+    m_leftDock->setTitleBarWidget(new QWidget(m_leftDock));
     connect(m_panelArea, &PanelArea::layoutChanged, this, [this] {
+        m_leftDock->setVisible(m_panelArea->hasLeft());
         if (!m_applyingLayout)
             QSettings().setValue("panels/layout", QJsonDocument(m_panelArea->layoutJson()).toJson(QJsonDocument::Compact));
     });
@@ -109,7 +117,7 @@ void MainWindow::registerPanels()
         else if (d == m_paragraphDock)
             size = QSize(300, 240);
         d->setWidget(nullptr);
-        m_panelArea->addPanel(d->windowTitle(), QIcon(":/icons/" + icon + ".svg"), w, size);
+        m_panelArea->addPanel(d->windowTitle(), Icons::get(":/icons/" + icon + ".svg"), w, size);
         d->hide();
     };
     for (const auto& [d, icon] : icons)
@@ -216,20 +224,22 @@ QJsonObject workspaceLayout(int which)
 
 void MainWindow::resetWorkspace()
 {
-    for (QDockWidget* d : {m_panelAreaDock, m_timelineDock}) {
+    for (QDockWidget* d : {m_panelAreaDock, m_leftDock, m_timelineDock}) {
         removeDockWidget(d);
         d->setFloating(false);
     }
     addDockWidget(Qt::RightDockWidgetArea, m_panelAreaDock);
     m_panelAreaDock->show();
+    addDockWidget(Qt::LeftDockWidgetArea, m_leftDock);
     addDockWidget(Qt::BottomDockWidgetArea, m_timelineDock);
     m_timelineDock->hide(); // Window > Timeline
     // While the window is being built this is only the starting point: the saved layout comes next.
     m_applyingLayout = !isVisible();
     m_panelArea->setLayoutJson(workspaceLayout(0));
     m_applyingLayout = false;
+    m_leftDock->setVisible(m_panelArea->hasLeft());
     m_toolBox->show();
-    m_optionsBar->show();
+    m_optionsBar->setVisible(Look::standard() || Look::light() || Look::style() == UiStyle::Affinity);
 }
 
 void MainWindow::applyWorkspace(int which)
@@ -238,7 +248,6 @@ void MainWindow::applyWorkspace(int which)
     QSettings().setValue("workspace/current", names[std::clamp(which, 0, 3)]);
     resetWorkspace();
     if (which == 0 && m_appliedStyle > 0) {
-        m_toolBox->setTwoColumns(UiStyle::twoColumnTools(m_appliedStyle));
         m_panelArea->setLayoutJson(UiStyle::panelLayout(m_appliedStyle, geometry())); // the style's own layout
     } else {
         m_panelArea->setLayoutJson(workspaceLayout(which));
@@ -681,17 +690,17 @@ void MainWindow::setScreenMode(int mode)
     m_screenMode = ((mode % 3) + 3) % 3;
     switch (m_screenMode) {
     case 0:
-        menuBar()->show();
+        m_topBar->show();
         if (isFullScreen())
             showNormal();
         break;
     case 1: // full screen with menu bar
-        menuBar()->show();
+        m_topBar->show();
         showFullScreen();
         break;
     case 2: // full screen: the image only (Tab, F or Esc brings the panels back)
         showFullScreen();
-        menuBar()->hide();
+        m_topBar->hide();
         statusBar()->showMessage("Full Screen Mode: press F to switch back", 4000);
         break;
     }

@@ -16,6 +16,8 @@
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
+#include "looks/Look.h"
+#include "looks/TopBar.h"
 #include "Video.h"
 #include "ContextTaskBar.h"
 #include <QJsonArray>
@@ -167,6 +169,8 @@ MainWindow::MainWindow(QWidget* parent)
     setDockOptions(AnimatedDocks | AllowTabbedDocks | AllowNestedDocks | GroupedDragging);
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
     setDocumentMode(true);
+    m_topBar = new TopBar(this);
+    setMenuWidget(m_topBar);
 
     m_tabs = new DocArea(this);
     m_tabs->setShortcutSource(this);
@@ -324,7 +328,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     createDocks();
     createMenus();
-    WindowFrame::install(this);
+    WindowFrame::install(this, m_topBar);
     createStatusBar();
     setupCloud();
     connect(m_layers, &LayersPanel::contextMenuRequested, this, &MainWindow::showLayerContextMenu);
@@ -370,6 +374,8 @@ MainWindow::MainWindow(QWidget* parent)
     createStyleActions(sw); // X, D, Ctrl+F, F (keys change with the workspace style)
 
     registerPanels();
+    createLooks();
+    prepareLook(Preferences::get().uiStyle);
     resetWorkspace();
     restoreSettings();
     connect(m_optionsBar, &OptionsBar::searchRequested, this, &MainWindow::showCommandSearch);
@@ -386,7 +392,10 @@ MainWindow::MainWindow(QWidget* parent)
     {
         // The workspace style: laid out afresh only when it changed (e.g. picked in the installer).
         const int style = Preferences::get().uiStyle;
-        applyUiStyle(style, QSettings().value("ui/appliedStyle", 0).toInt() != style);
+        // The other styles were drawn anew once (looks/): lay them out afresh then too.
+        const bool newLook = style != UiStyle::Standard && QSettings().value("ui/lookVersion", 0).toInt() < 2;
+        QSettings().setValue("ui/lookVersion", 2);
+        applyUiStyle(style, newLook || QSettings().value("ui/appliedStyle", 0).toInt() != style);
     }
     if (qEnvironmentVariableIsSet("PEP_DUMP_MENUS")) {
         // Developer aid: every menu command id with its keys (used to write the style shortcut tables).
@@ -1272,9 +1281,17 @@ void MainWindow::createMenus()
     QAction* opts = m_optionsBar->toggleViewAction();
     opts->setText("Options");
     window->addAction(opts);
-    QAction* tools = m_toolBox->toggleViewAction();
-    tools->setText("Tools");
-    window->addAction(tools);
+    m_toolsAction = window->addAction("Tools", this, [this] {
+        if (toolsInPanel())
+            m_panelArea->togglePanel("Tools");
+        else
+            m_toolBox->setVisible(m_toolBox->isHidden());
+    });
+    m_toolsAction->setCheckable(true);
+    connect(window, &QMenu::aboutToShow, m_toolsAction, [this, opts] {
+        m_toolsAction->setChecked(toolsInPanel() ? m_panelArea->isPanelOpen("Tools") : !m_toolBox->isHidden());
+        opts->setVisible(m_appliedStyle != UiStyle::Gimp && m_appliedStyle != UiStyle::Krita); // a panel there
+    });
 
     // Help
     QMenu* help = mb->addMenu("&Help");
@@ -2520,7 +2537,7 @@ void MainWindow::updateBrushTargets(ToolId id)
 
 bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr* result)
 {
-    if (WindowFrame::nativeEvent(this, eventType, message, result))
+    if (WindowFrame::nativeEvent(this, m_topBar, eventType, message, result))
         return true;
     return QMainWindow::nativeEvent(eventType, message, result);
 }

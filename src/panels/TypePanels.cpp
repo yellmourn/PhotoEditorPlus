@@ -1,4 +1,6 @@
 #include "panels/TypePanels.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 
 #include "dialogs/ColorPickerDialog.h"
 #include "dialogs/FontBrowserDialog.h"
@@ -74,7 +76,7 @@ QIcon colorIcon(const QColor& c, const QSize& size)
     QPixmap pm(size);
     pm.fill(c);
     QPainter p(&pm);
-    p.setPen(QColor(20, 20, 20));
+    p.setPen(Look::ui(QColor(20, 20, 20)));
     p.drawRect(pm.rect().adjusted(0, 0, -1, -1));
     return QIcon(pm);
 }
@@ -482,7 +484,7 @@ ParagraphPanel::ParagraphPanel(QWidget* parent) : QWidget(parent)
     alignRow->setSpacing(2);
     for (int i = 0; i < 7; ++i) {
         auto* b = flatButton(this);
-        b->setIcon(QIcon(QString(":/icons/%1.svg").arg(icons[i])));
+        b->setIcon(Icons::get(QString(":/icons/%1.svg").arg(icons[i])));
         b->setIconSize(QSize(18, 18));
         b->setToolTip(tips[i]);
         group->addButton(b, i);

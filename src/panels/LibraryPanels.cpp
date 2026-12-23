@@ -1,4 +1,5 @@
 #include "panels/LibraryPanels.h"
+#include "looks/Icons.h"
 
 #include "Annotations.h"
 #include "Document.h"
@@ -37,7 +38,7 @@ namespace {
 QToolButton* footButton(const QString& icon, const QString& tip, QWidget* parent)
 {
     auto* b = new QToolButton(parent);
-    b->setIcon(QIcon(icon));
+    b->setIcon(Icons::get(icon));
     b->setIconSize(QSize(16, 16));
     b->setAutoRaise(true);
     b->setToolTip(tip);
@@ -423,7 +424,7 @@ CloneSourcePanel::CloneSourcePanel(ToolSettings* settings, QWidget* parent)
     auto* group = new QButtonGroup(this);
     for (int i = 0; i < 5; ++i) {
         auto* b = new QToolButton(this);
-        b->setIcon(QIcon(":/icons/clone-stamp.svg"));
+        b->setIcon(Icons::get(":/icons/clone-stamp.svg"));
         b->setText(QString::number(i + 1));
         b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         b->setCheckable(true);

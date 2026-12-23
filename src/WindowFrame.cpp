@@ -1,9 +1,11 @@
 #include "WindowFrame.h"
+#include "UiStyle.h"
+#include "looks/Look.h"
+#include "looks/TopBar.h"
 
 #include <QApplication>
 #include <QEvent>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QMouseEvent>
@@ -53,8 +55,11 @@ protected:
         QPainter p(this);
         const bool hot = underMouse();
         if (hot || isDown())
-            p.fillRect(rect(), m_kind == Close ? QColor(isDown() ? 0xf1707a : 0xe81123) : QColor(255, 255, 255, isDown() ? 40 : 24));
-        p.setPen(QPen(hot && m_kind == Close ? Qt::white : QColor(0xd8, 0xd8, 0xd8), 1));
+            p.fillRect(rect(), m_kind == Close ? QColor(isDown() ? 0xf1707a : 0xe81123)
+                               : Look::style() == UiStyle::Krita || Look::style() == UiStyle::PaintNet ? QColor(0, 0, 0, isDown() ? 40 : 24)
+                                                                                                        : QColor(255, 255, 255, isDown() ? 40 : 24));
+        const bool whiteTitle = Look::style() == UiStyle::Krita || Look::style() == UiStyle::PaintNet;
+        p.setPen(QPen(hot && m_kind == Close ? QColor(Qt::white) : whiteTitle ? QColor(Qt::black) : Look::text(), 1));
         p.setRenderHint(QPainter::Antialiasing, m_kind == Close);
         const QPointF c(width() / 2.0, height() / 2.0);
         switch (m_kind) {
@@ -89,52 +94,39 @@ private:
     bool m_maximized = false;
 };
 
-// Drags the window from the empty part of the menu bar (used where there is no native caption).
-class MenuBarDrag : public QObject
+// Drags the window from the empty parts of the top bar (used where there is no native caption).
+class TopBarDrag : public QObject
 {
 public:
-    explicit MenuBarDrag(QMainWindow* w) : QObject(w), m_window(w) {}
+    TopBarDrag(QMainWindow* w, TopBar* top) : QObject(w), m_window(w), m_top(top) {}
     bool eventFilter(QObject* o, QEvent* e) override
     {
-        auto* bar = qobject_cast<QMenuBar*>(o);
-        if (!bar)
+        if (e->type() != QEvent::MouseButtonPress && e->type() != QEvent::MouseButtonDblClick)
             return false;
-        if (e->type() == QEvent::MouseButtonPress) {
-            auto* me = static_cast<QMouseEvent*>(e);
-            if (me->button() == Qt::LeftButton && !bar->actionAt(me->position().toPoint())) {
-                if (QWindow* wh = m_window->windowHandle())
-                    wh->startSystemMove();
-                return true;
-            }
-        } else if (e->type() == QEvent::MouseButtonDblClick) {
-            auto* me = static_cast<QMouseEvent*>(e);
-            if (!bar->actionAt(me->position().toPoint())) {
-                m_window->isMaximized() ? m_window->showNormal() : m_window->showMaximized();
-                return true;
-            }
-        }
-        return false;
+        auto* w = qobject_cast<QWidget*>(o);
+        auto* me = static_cast<QMouseEvent*>(e);
+        if (!w || me->button() != Qt::LeftButton || !m_top->isCaption(w->mapTo(m_top, me->position().toPoint())))
+            return false;
+        if (e->type() == QEvent::MouseButtonDblClick)
+            m_window->isMaximized() ? m_window->showNormal() : m_window->showMaximized();
+        else if (QWindow* wh = m_window->windowHandle())
+            wh->startSystemMove();
+        return true;
     }
 
 private:
     QMainWindow* m_window;
+    TopBar* m_top;
 };
 
 } // namespace
 
-void install(QMainWindow* window)
+void install(QMainWindow* window, TopBar* top)
 {
-    QMenuBar* bar = window->menuBar();
-    // App icon left of File.
-    auto* icon = new QLabel(bar);
-    icon->setPixmap(QApplication::windowIcon().pixmap(18, 18));
-    icon->setContentsMargins(8, 0, 6, 0);
-    icon->setObjectName("TitleIcon");
-    bar->setCornerWidget(icon, Qt::TopLeftCorner);
     if (!customFrame())
         return;
 
-    auto* buttons = new QWidget(bar);
+    auto* buttons = new QWidget(top);
     buttons->setObjectName("CaptionButtons");
     auto* lay = new QHBoxLayout(buttons);
     lay->setContentsMargins(0, 0, 0, 0);
@@ -146,13 +138,12 @@ void install(QMainWindow* window)
     lay->addWidget(minimize);
     lay->addWidget(maximize);
     lay->addWidget(close);
-    bar->setCornerWidget(buttons, Qt::TopRightCorner);
+    top->setWindowButtons(buttons);
     QObject::connect(minimize, &QToolButton::clicked, window, &QWidget::showMinimized);
     QObject::connect(maximize, &QToolButton::clicked, window, [window] {
         window->isMaximized() ? window->showNormal() : window->showMaximized();
     });
     QObject::connect(close, &QToolButton::clicked, window, &QWidget::close);
-    bar->setMinimumHeight(30);
 
 #ifdef Q_OS_WIN
     // Keep the native frame (resize, snap, shadow, animations) but make the caption client area.
@@ -160,17 +151,19 @@ void install(QMainWindow* window)
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 #else
     window->setWindowFlag(Qt::FramelessWindowHint, true);
-    bar->installEventFilter(new MenuBarDrag(window));
+    auto* drag = new TopBarDrag(window, top);
+    top->installEventFilter(drag);
+    top->menus()->installEventFilter(drag);
 #endif
 }
 
 void stateChanged(QMainWindow* window)
 {
-    if (auto* m = dynamic_cast<CaptionButton*>(window->menuBar()->findChild<QToolButton*>("CaptionMaximize")))
+    if (auto* m = dynamic_cast<CaptionButton*>(window->findChild<QToolButton*>("CaptionMaximize")))
         m->setMaximized(window->isMaximized());
 }
 
-bool nativeEvent(QMainWindow* window, const QByteArray& eventType, void* message, qintptr* result)
+bool nativeEvent(QMainWindow* window, TopBar* top, const QByteArray& eventType, void* message, qintptr* result)
 {
 #ifdef Q_OS_WIN
     if (!customFrame() || eventType != "windows_generic_MSG")
@@ -208,17 +201,12 @@ bool nativeEvent(QMainWindow* window, const QByteArray& eventType, void* message
             *result = HTTOP; // the top resize edge sits inside the client area now
             return true;
         }
-        // Empty part of the menu bar: caption (drag, double-click to maximize, snap).
-        QMenuBar* bar = window->menuBar();
-        if (!bar->isVisible())
+        // Empty part of the top bar: caption (drag, double-click to maximize, snap).
+        if (!top || !top->isVisible())
             return false;
         const qreal scale = window->devicePixelRatioF();
-        const QPoint local = bar->mapFrom(window, QPoint(qRound(pt.x / scale), qRound(pt.y / scale)));
-        if (!bar->rect().contains(local) || bar->actionAt(local))
+        if (!top->isCaption(top->mapFrom(window, QPoint(qRound(pt.x / scale), qRound(pt.y / scale)))))
             return false;
-        for (QWidget* corner : {bar->cornerWidget(Qt::TopRightCorner)})
-            if (corner && corner->geometry().contains(local))
-                return false;
         *result = HTCAPTION;
         return true;
     }
@@ -227,6 +215,7 @@ bool nativeEvent(QMainWindow* window, const QByteArray& eventType, void* message
     }
 #else
     Q_UNUSED(window);
+    Q_UNUSED(top);
     Q_UNUSED(eventType);
     Q_UNUSED(message);
     Q_UNUSED(result);

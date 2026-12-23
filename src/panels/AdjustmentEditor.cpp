@@ -1,4 +1,5 @@
 #include "panels/AdjustmentEditor.h"
+#include "looks/Look.h"
 #include <QMessageBox>
 #include <QFileInfo>
 #include <QFile>
@@ -401,7 +402,7 @@ void AdjustmentEditor::build()
             for (int i = 0; i + 1 < a.size(); i += 2)
                 m_curvePoints.push_back(QPointF(a[i].toDouble(), a[i + 1].toDouble()));
             const int ch = std::max(0, int(m_channelKeys.indexOf(m_channelKey)));
-            const QColor colors[4] = {QColor(0xe0, 0xe0, 0xe0), QColor(0xff, 0x50, 0x50), QColor(0x50, 0xe0, 0x50),
+            const QColor colors[4] = {Look::ui(QColor(0xe0, 0xe0, 0xe0)), QColor(0xff, 0x50, 0x50), QColor(0x50, 0xe0, 0x50),
                                       QColor(0x50, 0x90, 0xff)};
             m_curve->color = colors[ch];
             m_curve->hist = ImageOps::histogram(m_histSource, ch);

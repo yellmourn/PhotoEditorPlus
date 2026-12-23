@@ -1,4 +1,6 @@
 #include "Theme.h"
+#include "looks/Icons.h"
+#include "looks/Look.h"
 
 #include "Preferences.h"
 
@@ -33,8 +35,11 @@ int themeOffset()
 }
 
 // Shift the dark grays (backgrounds, borders) of the UI; light grays (text) stay as they are.
+// The other workspace styles bring their own colors (Look), which know the theme already.
 QColor shade(const QColor& c)
 {
+    if (!Look::standard())
+        return Look::ui(c);
     if (c.red() != c.green() || c.green() != c.blue() || c.red() >= 0x70)
         return c;
     const int v = std::clamp(c.red() + themeOffset(), 0, 255);
@@ -68,6 +73,11 @@ public:
             if (w && w->isWindow())
                 darkTitleBar(w);
         }
+        // Widgets with a style sheet of their own: in the colors of the workspace style.
+        if (e->type() == QEvent::Polish || e->type() == QEvent::StyleChange) {
+            if (auto* w = qobject_cast<QWidget*>(o))
+                Look::adoptSheet(w);
+        }
         return false;
     }
 };
@@ -79,10 +89,10 @@ public:
     QIcon standardIcon(StandardPixmap which, const QStyleOption* option, const QWidget* widget) const override
     {
         switch (which) {
-        case SP_MessageBoxInformation: return QIcon(":/icons/msg-info.svg");
-        case SP_MessageBoxQuestion: return QIcon(":/icons/msg-question.svg");
-        case SP_MessageBoxWarning: return QIcon(":/icons/msg-warning.svg");
-        case SP_MessageBoxCritical: return QIcon(":/icons/msg-critical.svg");
+        case SP_MessageBoxInformation: return Icons::get(":/icons/msg-info.svg");
+        case SP_MessageBoxQuestion: return Icons::get(":/icons/msg-question.svg");
+        case SP_MessageBoxWarning: return Icons::get(":/icons/msg-warning.svg");
+        case SP_MessageBoxCritical: return Icons::get(":/icons/msg-critical.svg");
         default: return QProxyStyle::standardIcon(which, option, widget);
         }
     }
@@ -98,14 +108,16 @@ public:
 void darkTitleBar(QWidget* w)
 {
 #ifdef Q_OS_WIN
-    if (!w || !w->testAttribute(Qt::WA_WState_Created) || w->property("pepDarkTitle").toBool())
+    // The light theme and the light workspace style keep a light title bar.
+    const BOOL on = !Look::light() && Preferences::get().theme < 3 ? TRUE : FALSE;
+    const int state = on ? 1 : 2;
+    if (!w || !w->testAttribute(Qt::WA_WState_Created) || w->property("pepDarkTitle").toInt() == state)
         return;
     const HWND hwnd = reinterpret_cast<HWND>(w->winId());
-    const BOOL on = Preferences::get().theme < 3 ? TRUE : FALSE; // the light theme keeps a light title bar
     // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (19 on Windows 10 before 20H1).
     if (FAILED(DwmSetWindowAttribute(hwnd, 20, &on, sizeof(on))))
         DwmSetWindowAttribute(hwnd, 19, &on, sizeof(on));
-    w->setProperty("pepDarkTitle", true);
+    w->setProperty("pepDarkTitle", state);
 #else
     Q_UNUSED(w);
 #endif
@@ -132,26 +144,26 @@ void apply(QApplication& app)
     const QColor window(0x32, 0x32, 0x32);
     const QColor base(0x26, 0x26, 0x26);
     const QColor alternate(0x2c, 0x2c, 0x2c);
-    const QColor text(0xd8, 0xd8, 0xd8);
-    const QColor disabledText(0x78, 0x78, 0x78);
+    const QColor text = Look::text();
+    const QColor disabledText = Look::light() ? QColor(0x90, 0x90, 0x90) : QColor(0x78, 0x78, 0x78);
     const QColor button(0x3a, 0x3a, 0x3a);
-    const QColor highlight(0x2d, 0x7d, 0xe0);
+    const QColor highlight = Look::accent();
 
     QPalette p;
     p.setColor(QPalette::Window, shade(window));
     p.setColor(QPalette::WindowText, text);
     p.setColor(QPalette::Base, shade(base));
     p.setColor(QPalette::AlternateBase, shade(alternate));
-    p.setColor(QPalette::ToolTipBase, QColor(0x1e, 0x1e, 0x1e));
+    p.setColor(QPalette::ToolTipBase, Look::light() ? QColor(Qt::white) : QColor(0x1e, 0x1e, 0x1e));
     p.setColor(QPalette::ToolTipText, text);
     p.setColor(QPalette::PlaceholderText, disabledText);
     p.setColor(QPalette::Text, text);
     p.setColor(QPalette::Button, shade(button));
     p.setColor(QPalette::ButtonText, text);
-    p.setColor(QPalette::BrightText, Qt::white);
+    p.setColor(QPalette::BrightText, Look::light() ? Qt::black : Qt::white);
     p.setColor(QPalette::Highlight, highlight);
-    p.setColor(QPalette::HighlightedText, Qt::white);
-    p.setColor(QPalette::Link, highlight.lighter(130));
+    p.setColor(QPalette::HighlightedText, Look::accentText());
+    p.setColor(QPalette::Link, Look::light() ? highlight : Look::standard() ? highlight.lighter(130) : QColor(0x57, 0x97, 0xe6));
     p.setColor(QPalette::Light, shade(QColor(0x48, 0x48, 0x48)));
     p.setColor(QPalette::Midlight, shade(QColor(0x40, 0x40, 0x40)));
     p.setColor(QPalette::Mid, shade(QColor(0x2a, 0x2a, 0x2a)));
@@ -284,7 +296,12 @@ void apply(QApplication& app)
         QSlider::handle:horizontal { width: 20px; margin: -8px 0; border-radius: 10px; }
         QAbstractItemView::item { min-height: 28px; }
         )";
-    app.setStyleSheet(shadeSheet(sheet));
+    if (Look::standard()) {
+        app.setStyleSheet(shadeSheet(sheet));
+    } else {
+        app.setStyleSheet(Look::sheet(sheet) + Look::extraSheet());
+    }
+    Look::adoptAll();
 }
 
 } // namespace Theme

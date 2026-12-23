@@ -1,4 +1,5 @@
 #include "ContextTaskBar.h"
+#include "looks/Look.h"
 
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
@@ -233,7 +234,7 @@ void ContextTaskBar::paintEvent(QPaintEvent* e)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(140, 140, 140));
+    p.setBrush(Look::ui(QColor(140, 140, 140)));
     for (int row = 0; row < 3; ++row)
         for (int col = 0; col < 2; ++col)
             p.drawEllipse(QPointF(5 + col * 4, height() / 2.0 - 4 + row * 4), 1.1, 1.1);

@@ -1,4 +1,6 @@
 #include "panels/PathsPanel.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 
 #include "CanvasView.h"
 #include "Document.h"
@@ -143,7 +145,7 @@ void PathsPanel::rebuild()
             f.setItalic(true);
             it->setFont(f);
             it->setFlags(Qt::ItemIsEnabled);
-            it->setBackground(QColor(0x4a, 0x4a, 0x4a));
+            it->setBackground(Look::ui(QColor(0x4a, 0x4a, 0x4a)));
             it->setToolTip("The path of the selected shape layer. Edit it with the Pen and Direct Selection tools.");
         }
     }
@@ -185,7 +187,7 @@ void PathsPanel::strokePath()
     auto* form = new QFormLayout(&dlg);
     auto* tool = new QComboBox(&dlg);
     for (ToolId id : tools)
-        tool->addItem(QIcon(toolInfo(id).iconPath), PaintTool::historyName(id));
+        tool->addItem(Icons::get(toolInfo(id).iconPath), PaintTool::historyName(id));
     tool->setCurrentIndex(std::clamp(st.value("strokePath/tool", 0).toInt(), 0, int(tools.size()) - 1));
     auto* pressure = new QCheckBox("Simulate Pressure", &dlg);
     pressure->setToolTip("The line starts and ends thin, as if drawn with a pen");

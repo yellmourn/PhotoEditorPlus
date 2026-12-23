@@ -1,4 +1,5 @@
 #include "panels/ChannelsPanel.h"
+#include "looks/Look.h"
 
 #include "Channels.h"
 #include "Document.h"
@@ -50,7 +51,7 @@ QIcon eyeIcon(bool on)
         p.setBrush(QColor(0x2a, 0x2a, 0x2a));
         p.drawEllipse(c, 2.6, 2.6);
     } else {
-        p.setPen(QPen(QColor(0x6a, 0x6a, 0x6a), 1.0));
+        p.setPen(QPen(Look::ui(QColor(0x6a, 0x6a, 0x6a)), 1.0));
         p.drawRect(QRectF(c.x() - 5.5, c.y() - 5.5, 11, 11));
     }
     p.end();
@@ -93,7 +94,7 @@ bool editOptions(QWidget* parent, AlphaChannel& c, const QString& title)
     QColor color = c.color;
     auto* swatch = new QPushButton(&dlg);
     swatch->setFixedSize(40, 22);
-    auto paintSwatch = [swatch, &color] { swatch->setStyleSheet(QString("background: %1; border: 1px solid #111;").arg(color.name())); };
+    auto paintSwatch = [swatch, &color] { swatch->setStyleSheet(QString("/*color*/background: %1; border: 1px solid #111;").arg(color.name())); };
     paintSwatch();
     QObject::connect(swatch, &QPushButton::clicked, &dlg, [&dlg, &color, paintSwatch] {
         const QColor n = ColorPickerDialog::getColor(color, &dlg, "Channel Color");
@@ -276,7 +277,7 @@ void ChannelsPanel::rebuild()
             it->setData(0, kChannelRole, c);
             it->setText(1, name);
             it->setText(2, key);
-            it->setForeground(2, QColor(0x90, 0x90, 0x90));
+            it->setForeground(2, Look::ui(QColor(0x90, 0x90, 0x90)));
             it->setIcon(0, eyeIcon(c == Channels::kComposite ? !m_doc->showsSingleChannels() || [this] {
                 const int n = Channels::colorChannelNames(Channels::setup(m_doc).mode).size();
                 for (int i = 0; i < n; ++i)

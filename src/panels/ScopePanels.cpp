@@ -1,4 +1,5 @@
 #include "panels/ScopePanels.h"
+#include "looks/Look.h"
 
 #include "ColorHarmony.h"
 #include "Document.h"
@@ -141,7 +142,7 @@ void HistogramPanel::numbers(int level)
 
 void HistogramPanel::paintGraph(QPainter& p, const QRect& r)
 {
-    p.fillRect(r, QColor(28, 28, 28));
+    p.fillRect(r, Look::ui(QColor(28, 28, 28)));
     const int s = m_show->currentIndex();
     if (s > 4) {
         if (!m_scope.isNull())
@@ -151,7 +152,7 @@ void HistogramPanel::paintGraph(QPainter& p, const QRect& r)
             p.setRenderHint(QPainter::Antialiasing);
             const QPointF m(r.width() / 2.0, r.height() / 2.0);
             const double k = std::min(r.width(), r.height()) / 2.0 - 2;
-            p.setPen(QColor(90, 90, 90));
+            p.setPen(Look::ui(QColor(90, 90, 90)));
             p.setBrush(Qt::NoBrush);
             p.drawEllipse(m, k, k);
             const std::pair<const char*, QColor> marks[] = {{"R", Qt::red}, {"Y", Qt::yellow}, {"G", Qt::green}, {"C", Qt::cyan}, {"B", Qt::blue}, {"M", Qt::magenta}};
@@ -182,7 +183,7 @@ void HistogramPanel::paintGraph(QPainter& p, const QRect& r)
         p.setBrush(color);
         p.drawPath(path);
     };
-    p.setPen(QColor(55, 55, 55));
+    p.setPen(Look::ui(QColor(55, 55, 55)));
     for (int i = 1; i < 4; ++i)
         p.drawLine(r.left() + r.width() * i / 4, r.top(), r.left() + r.width() * i / 4, r.bottom());
     if (m_h.count > 0) {
@@ -195,7 +196,7 @@ void HistogramPanel::paintGraph(QPainter& p, const QRect& r)
             p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         } else {
             const auto& c = s == 2 ? m_h.r : s == 3 ? m_h.g : s == 4 ? m_h.b : m_h.l;
-            curve(c, top(c), s == 2 ? QColor(205, 70, 70) : s == 3 ? QColor(75, 175, 80) : s == 4 ? QColor(80, 115, 225) : QColor(185, 185, 185));
+            curve(c, top(c), s == 2 ? QColor(205, 70, 70) : s == 3 ? QColor(75, 175, 80) : s == 4 ? QColor(80, 115, 225) : Look::ui(QColor(185, 185, 185)));
         }
     }
     if (m_level >= 0) {
@@ -336,7 +337,7 @@ protected:
         for (int i = 0; i < c.size(); ++i) {
             const QRect r(width() * i / int(c.size()), 0, width() * (i + 1) / int(c.size()) - width() * i / int(c.size()) - 2, height());
             p.fillRect(r, c[i]);
-            p.setPen(QColor(20, 20, 20));
+            p.setPen(Look::ui(QColor(20, 20, 20)));
             p.drawRect(r.adjusted(0, 0, -1, -1));
         }
     }

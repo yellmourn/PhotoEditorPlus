@@ -28,4 +28,18 @@ QHash<QString, QString> toolKeys(int style); // empty for Standard (uses the too
 QJsonObject panelLayout(int style, const QRect& window);
 bool twoColumnTools(int style);
 
+// How a style's tool box looks and what stands where. A cell is one of
+//   "Brush Tool|Eraser Tool"            a tool (with others behind it: hold, or right-click)
+//   "cmd:Edit/Free Transform|icon|tip"  a menu command
+//   "-"                                 a line across, starting a new row
+//   ""                                  an empty place
+// Tools it doesn't name are under the "more" button. Standard has none: it uses defaultToolGroups().
+struct ToolCells {
+    int columns = 1;
+    QSize cell;
+    int icon = 18;
+    QStringList cells;
+};
+const ToolCells& toolCells(int style, int persona = 0);
+
 } // namespace UiStyle

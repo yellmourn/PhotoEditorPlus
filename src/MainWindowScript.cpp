@@ -122,7 +122,7 @@ void MainWindow::customizeToolbar()
     if (dlg.exec() != QDialog::Accepted)
         return;
     const auto groups = dlg.groups();
-    if (ToolLayout::toJson(groups) == ToolLayout::toJson(defaultToolGroups()))
+    if (ToolLayout::toJson(groups) == ToolLayout::toJson(ToolLayout::standard()))
         ToolLayout::reset();
     else
         ToolLayout::set(groups);

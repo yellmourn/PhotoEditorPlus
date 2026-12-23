@@ -1,10 +1,14 @@
 // Panel columns, tab groups, icon columns with flyouts, floating groups and tab drag and drop.
 #include "PanelArea.h"
+#include "UiStyle.h"
+#include "looks/Icons.h"
+#include "looks/Look.h"
 
 #include "Theme.h"
 
 #include <QApplication>
 #include <QBoxLayout>
+#include <QLabel>
 #include <QJsonArray>
 #include <QMainWindow>
 #include <QMenu>
@@ -25,9 +29,27 @@
 
 namespace {
 
-constexpr int kEdge = 4;       // column resize edge
+int look() { return Look::style(); }
+int edgeW() // column resize edge
+{
+    switch (look()) {
+    case UiStyle::Krita: case UiStyle::Gimp: return 6;
+    case UiStyle::Affinity: return 2;
+    default: return 4;
+    }
+}
 int headerH() { return Theme::touch(14); } // column header strip
-int tabRowH() { return Theme::touch(26); } // a group's tab row
+int tabRowH() // a group's tab row
+{
+    switch (look()) {
+    case UiStyle::Gimp: return Theme::touch(34);
+    case UiStyle::Affinity: return Theme::touch(30);
+    default: return Theme::touch(26);
+    }
+}
+int splitterH() { return look() == UiStyle::Affinity ? 3 : look() == UiStyle::Krita ? 9 : look() == UiStyle::Gimp ? 8 : 6; }
+// The Standard look folds columns with the « » strip; the others do it from the panel menu.
+bool columnStrip(bool iconic) { return look() == UiStyle::Standard || iconic; }
 // Room for the wider scroll bars and tabs of "Larger buttons for touch screens" (the saved width stays the same).
 int shownWidth(int width) { return width + Theme::touch(50) - 50; }
 const char* kBlue = "#2d7de0";
@@ -35,7 +57,7 @@ const char* kBlue = "#2d7de0";
 void drawDots(QPainter& p, const QRect& r, bool horizontal)
 {
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(110, 110, 110));
+    p.setBrush(Look::ui(QColor(110, 110, 110)));
     const QPoint c = r.center();
     for (int i = -3; i <= 3; ++i) {
         const QPoint at = horizontal ? QPoint(c.x() + i * 3, c.y()) : QPoint(c.x(), c.y() + i * 3);
@@ -112,6 +134,15 @@ public:
     QSize minimumSizeHint() const override { return QSize(40, tabRowH()); }
 
 protected:
+    QSize tabSizeHint(int i) const override
+    {
+        if (look() == UiStyle::Gimp)
+            return QSize(Theme::touch(38), tabRowH());
+        QSize s = QTabBar::tabSizeHint(i);
+        if (look() == UiStyle::Affinity)
+            s.setHeight(tabRowH());
+        return s;
+    }
     void mousePressEvent(QMouseEvent* e) override
     {
         m_drag.press(e);
@@ -148,10 +179,15 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override
     {
-        if (!m_dots)
-            return;
         QPainter p(this);
-        drawDots(p, rect(), true);
+        if (look() == UiStyle::Affinity && !m_dots && width() < 24) {
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(QColor(0x4c, 0x4c, 0x4c), 3, Qt::SolidLine, Qt::RoundCap));
+            const double x = width() / 2.0 - 1;
+            p.drawLine(QPointF(x, height() / 2.0 - 7), QPointF(x, height() / 2.0 + 7));
+        }
+        if (m_dots)
+            drawDots(p, rect(), true);
     }
     void mousePressEvent(QMouseEvent* e) override { m_drag.press(e); }
     void mouseMoveEvent(QMouseEvent* e) override { m_drag.move(e); }
@@ -202,6 +238,22 @@ private:
     DragSource m_drag;
 };
 
+// The strip between the picture and a column, with the grip of the Krita and GIMP styles.
+void paintEdge(QWidget* w)
+{
+    if (look() != UiStyle::Krita && look() != UiStyle::Gimp)
+        return;
+    QPainter p(w);
+    p.fillRect(w->rect(), Look::window());
+    if (look() == UiStyle::Krita)
+        return drawDots(p, w->rect(), false);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0xc8, 0xc8, 0xc8));
+    for (int i = -1; i <= 1; ++i)
+        p.drawEllipse(QRectF(w->rect()).center() + QPointF(0, i * 5), 1.6, 1.6);
+}
+
 // A thin strip that reports drags (column widths, flyout size).
 class EdgeGrip : public QWidget
 {
@@ -211,6 +263,12 @@ public:
     EdgeGrip(Qt::CursorShape cursor, QWidget* parent) : QWidget(parent) { setCursor(cursor); }
 
 protected:
+    void paintEvent(QPaintEvent* e) override
+    {
+        QWidget::paintEvent(e);
+        if (objectName() == "PanelColumnEdge")
+            paintEdge(this);
+    }
     void mousePressEvent(QMouseEvent* e) override { m_last = e->globalPosition().toPoint(); }
     void mouseMoveEvent(QMouseEvent* e) override
     {
@@ -240,7 +298,20 @@ protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
-        p.fillRect(rect(), QColor(30, 30, 30));
+        switch (look()) {
+        case UiStyle::Affinity: p.fillRect(rect(), QColor(0x0d, 0x0d, 0x0d)); return;
+        case UiStyle::Krita: p.fillRect(rect(), Look::window()); break;
+        case UiStyle::Gimp: {
+            p.fillRect(rect(), Look::window());
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0xc8, 0xc8, 0xc8));
+            for (int i = -1; i <= 1; ++i)
+                p.drawEllipse(QRectF(rect()).center() + QPointF(i * 5, 0), 1.6, 1.6);
+            return;
+        }
+        default: p.fillRect(rect(), Look::ui(QColor(30, 30, 30))); break;
+        }
         drawDots(p, rect(), orientation() == Qt::Vertical);
     }
 };
@@ -265,8 +336,24 @@ public:
         setAttribute(Qt::WA_DeleteOnClose, false);
     }
     void ready() { m_ready = true; }
+    // Paint.NET style: a little see-through while the pointer is elsewhere, so the picture shows below.
+    void setFading(bool on)
+    {
+        m_fading = on;
+        setWindowOpacity(on ? 0.9 : 1.0);
+    }
 
 protected:
+    void enterEvent(QEnterEvent*) override
+    {
+        if (m_fading)
+            setWindowOpacity(1.0);
+    }
+    void leaveEvent(QEvent*) override
+    {
+        if (m_fading && !rect().contains(mapFromGlobal(QCursor::pos())))
+            setWindowOpacity(0.9);
+    }
     void moveEvent(QMoveEvent* e) override
     {
         QWidget::moveEvent(e);
@@ -282,8 +369,8 @@ protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
-        p.fillRect(rect(), QColor(43, 43, 43));
-        p.setPen(QColor(20, 20, 20));
+        p.fillRect(rect(), Look::ui(QColor(43, 43, 43)));
+        p.setPen(Look::ui(QColor(20, 20, 20)));
         p.drawRect(rect().adjusted(0, 0, -1, -1));
     }
 
@@ -291,6 +378,35 @@ private:
     PanelArea* m_area;
     int m_index;
     bool m_ready = false;
+    bool m_fading = false;
+};
+
+// Sizes a floating group by its lower right corner, over the panel's own edge.
+class CornerGrip : public QSizeGrip
+{
+public:
+    explicit CornerGrip(QWidget* window) : QSizeGrip(window)
+    {
+        setFixedSize(12, 12);
+        window->installEventFilter(this);
+        place(window);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {}
+    bool eventFilter(QObject* o, QEvent* e) override
+    {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show)
+            place(static_cast<QWidget*>(o));
+        return QSizeGrip::eventFilter(o, e);
+    }
+
+private:
+    void place(QWidget* w)
+    {
+        move(w->width() - width(), w->height() - height());
+        raise();
+    }
 };
 
 // Title strip of a floating group: drags the window itself.
@@ -299,15 +415,25 @@ class FloatTitle : public QWidget
 public:
     FloatTitle(PanelArea* area, PanelArea::Addr addr, QWidget* parent) : QWidget(parent), m_area(area), m_addr(addr)
     {
-        setFixedHeight(12);
-        setCursor(Qt::SizeAllCursor);
+        setFixedHeight(Look::light() ? Theme::touch(29) : 12);
+        if (!Look::light())
+            setCursor(Qt::SizeAllCursor);
     }
 
 protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
-        p.fillRect(rect(), QColor(37, 37, 37));
+        if (Look::light()) {
+            p.fillRect(rect(), QColor(0xf3, 0xf3, 0xf3));
+            const PanelArea::Group* g = m_area->groupAt_const(m_addr);
+            p.setPen(Look::text());
+            // Several panels in one window have tabs with their names below.
+            const QString name = g ? g->panels.value(g->current) : QString();
+            p.drawText(rect().adjusted(8, 0, -26, 0), Qt::AlignVCenter | Qt::AlignLeft, fontMetrics().elidedText(name == "Color" ? QString("Colors") : name, Qt::ElideRight, width() - 34));
+            return;
+        }
+        p.fillRect(rect(), Look::ui(QColor(37, 37, 37)));
         drawDots(p, rect(), true);
     }
     void mousePressEvent(QMouseEvent* e) override
@@ -326,6 +452,7 @@ protected:
     {
         if (m_down) {
             m_down = false;
+            m_area->keepFloat(m_addr.col);
             m_area->dragEnd(e->globalPosition().toPoint());
         }
     }
@@ -417,6 +544,78 @@ private:
     bool m_placing = false;
 };
 
+// A header button drawn by code: 1 lock, 2 float, 3 close (Krita), 4 menu (GIMP), 5 menu (Affinity), 6 close (Paint.NET).
+class HeaderButton : public QToolButton
+{
+public:
+    HeaderButton(int kind, const QString& tip, QWidget* parent) : QToolButton(parent), m_kind(kind)
+    {
+        setToolTip(tip);
+        setFocusPolicy(Qt::NoFocus);
+        const int s = Theme::touch(kind == 6 ? 19 : kind == 4 ? 22 : kind == 5 ? 20 : 18);
+        setFixedSize(s, s);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const bool hot = underMouse();
+        const QColor line = hot ? QColor(Qt::white) : QColor(0xc8, 0xc8, 0xc8);
+        const QPointF c(width() / 2.0, height() / 2.0);
+        p.setPen(QPen(line, 1.3));
+        switch (m_kind) {
+        case 1: {
+            p.drawEllipse(c, 6.6, 6.6);
+            p.setPen(Qt::NoPen);
+            p.setBrush(line);
+            p.drawRect(QRectF(c.x() - 3, c.y() - 0.5, 6, 4));
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(line, 1.1));
+            p.drawArc(QRectF(c.x() - (isChecked() ? 2 : 3), c.y() - 4, 4, 6), 0, 180 * 16);
+            break;
+        }
+        case 2:
+            p.setRenderHint(QPainter::Antialiasing, false);
+            p.setPen(QPen(line, 1));
+            p.drawRect(int(c.x()) - 6, int(c.y()) - 1, 8, 6);
+            p.drawLine(int(c.x()) - 6, int(c.y()), int(c.x()) + 2, int(c.y()));
+            p.drawPolyline(QPolygon({QPoint(int(c.x()) - 2, int(c.y()) - 3), QPoint(int(c.x()) - 2, int(c.y()) - 6), QPoint(int(c.x()) + 6, int(c.y()) - 6),
+                                     QPoint(int(c.x()) + 6, int(c.y()) + 1), QPoint(int(c.x()) + 4, int(c.y()) + 1)}));
+            break;
+        case 3:
+            p.setPen(QPen(line, 1.7, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(c + QPointF(-4.5, -4.5), c + QPointF(4.5, 4.5));
+            p.drawLine(c + QPointF(-4.5, 4.5), c + QPointF(4.5, -4.5));
+            break;
+        case 4:
+            p.setPen(QPen(line, 1.2));
+            p.drawRoundedRect(QRectF(c.x() - 5, c.y() - 5, 10, 10), 1, 1);
+            p.setBrush(line);
+            p.drawPolygon(QPolygonF({c + QPointF(-2.5, 0), c + QPointF(2, -3), c + QPointF(2, 3)}));
+            break;
+        case 5:
+            p.setPen(QPen(hot ? line : QColor(0xa8, 0xa8, 0xa8), 1.1));
+            p.drawEllipse(c, 7, 7);
+            p.setPen(QPen(line, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPolyline(QPolygonF({c + QPointF(-3, -1.2), c + QPointF(0, 1.9), c + QPointF(3, -1.2)}));
+            break;
+        case 6:
+            p.fillRect(rect(), hot ? QColor(0xe0, 0x43, 0x43) : QColor(0xc8, 0x50, 0x4f));
+            p.setPen(QPen(Qt::white, 1.6));
+            p.drawLine(c + QPointF(-3, -3), c + QPointF(3, 3));
+            p.drawLine(c + QPointF(-3, 3), c + QPointF(3, -3));
+            break;
+        }
+    }
+    void enterEvent(QEnterEvent* e) override { QToolButton::enterEvent(e); update(); }
+    void leaveEvent(QEvent* e) override { QToolButton::leaveEvent(e); update(); }
+
+private:
+    int m_kind;
+};
+
 QToolButton* smallButton(const QString& text, const QString& tip, QWidget* parent)
 {
     auto* b = new QToolButton(parent);
@@ -446,6 +645,11 @@ PanelArea::PanelArea(QMainWindow* win) : QWidget(win), m_win(win)
     auto* lay = new QHBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);
+    m_leftHost = new QWidget;
+    m_leftHost->setObjectName("PanelAreaLeft");
+    auto* leftLay = new QHBoxLayout(m_leftHost);
+    leftLay->setContentsMargins(0, 0, 0, 0);
+    leftLay->setSpacing(0);
     qApp->installEventFilter(this);
 
     m_highlight = new QWidget(nullptr, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
@@ -470,7 +674,7 @@ PanelArea::~PanelArea()
 
 void PanelArea::addPanel(const QString& name, const QIcon& icon, QWidget* content, QSize floatSize)
 {
-    m_panels[name] = Panel{icon, content, floatSize};
+    m_panels[name] = Panel{icon, content, floatSize, true};
     m_order << name;
     content->setParent(m_holder);
 }
@@ -487,6 +691,37 @@ QWidget* PanelArea::content(const QString& name) const
 {
     auto it = m_panels.find(name);
     return it == m_panels.end() ? nullptr : it->second.widget.data();
+}
+
+bool PanelArea::hasLeft() const
+{
+    return std::any_of(m_cols.begin(), m_cols.end(), [](const Column& c) { return c.left; });
+}
+
+void PanelArea::setPanelAvailable(const QString& name, bool on)
+{
+    auto it = m_panels.find(name);
+    if (it == m_panels.end() || it->second.available == on)
+        return;
+    it->second.available = on;
+    if (!on)
+        closePanel(name);
+}
+
+void PanelArea::applyLook()
+{
+    rebuild();
+}
+
+void PanelArea::floatPanel(const QString& name)
+{
+    Addr a;
+    int tab = 0;
+    if (!locate(name, &a, &tab) || a.kind == 1)
+        return;
+    removeFromModel(name);
+    cleanup();
+    showPanel(name);
 }
 
 // ---------------------------------------------------------------- model
@@ -565,6 +800,8 @@ QJsonObject PanelArea::layoutJson() const
         o["panels"] = QJsonArray::fromStringList(g.panels);
         o["current"] = g.current;
         o["height"] = g.height;
+        if (g.bare)
+            o["bare"] = true;
         if (g.flySize.isValid()) {
             o["flyW"] = g.flySize.width();
             o["flyH"] = g.flySize.height();
@@ -575,6 +812,8 @@ QJsonObject PanelArea::layoutJson() const
     for (const Column& c : m_cols) {
         QJsonObject o;
         o["iconic"] = c.iconic;
+        if (c.left)
+            o["left"] = true;
         o["width"] = c.width;
         o["iconWidth"] = c.iconWidth;
         QJsonArray groups;
@@ -590,6 +829,11 @@ QJsonObject PanelArea::layoutJson() const
         o["y"] = f.geom.y();
         o["w"] = f.geom.width();
         o["h"] = f.geom.height();
+        if (f.corner) {
+            o["corner"] = f.corner;
+            o["dx"] = f.off.x();
+            o["dy"] = f.off.y();
+        }
         floats.append(o);
     }
     QJsonObject out;
@@ -606,13 +850,14 @@ void PanelArea::setLayoutJson(const QJsonObject& o)
         Group g;
         for (const QJsonValue& v : j["panels"].toArray()) {
             const QString n = v.toString();
-            if (m_panels.count(n) && !used.contains(n)) {
+            if (m_panels.count(n) && m_panels[n].available && !used.contains(n)) {
                 g.panels << n;
                 used.insert(n);
             }
         }
         g.current = j["current"].toInt(0);
         g.height = j["height"].toInt(0);
+        g.bare = j["bare"].toBool();
         if (j.contains("flyW"))
             g.flySize = QSize(j["flyW"].toInt(), j["flyH"].toInt());
         return g;
@@ -623,6 +868,7 @@ void PanelArea::setLayoutJson(const QJsonObject& o)
         const QJsonObject c = cv.toObject();
         Column col;
         col.iconic = c["iconic"].toBool();
+        col.left = c["left"].toBool();
         col.width = std::clamp(c["width"].toInt(290), 180, 900);
         col.iconWidth = std::clamp(c["iconWidth"].toInt(40), Theme::touch(36), 240);
         for (const QJsonValue& gv : c["groups"].toArray())
@@ -633,7 +879,9 @@ void PanelArea::setLayoutJson(const QJsonObject& o)
         const QJsonObject f = fv.toObject();
         Floater fl;
         fl.group = readGroup(f);
-        fl.geom = QRect(f["x"].toInt(), f["y"].toInt(), std::max(160, f["w"].toInt(280)), std::max(120, f["h"].toInt(340)));
+        fl.corner = std::clamp(f["corner"].toInt(), 0, 4);
+        fl.off = QPoint(f["dx"].toInt(), f["dy"].toInt());
+        fl.geom = QRect(f["x"].toInt(), f["y"].toInt(), std::max(fl.corner ? 40 : 160, f["w"].toInt(280)), std::max(120, f["h"].toInt(340)));
         m_floats.push_back(fl);
     }
     cleanup();
@@ -672,6 +920,12 @@ void PanelArea::rebuild()
         m_body->deleteLater();
         m_body = nullptr;
     }
+    if (m_leftBody) {
+        m_leftHost->layout()->removeWidget(m_leftBody);
+        m_leftBody->hide();
+        m_leftBody->deleteLater();
+        m_leftBody = nullptr;
+    }
     for (auto& w : m_floatWindows)
         if (w) {
             w->hide();
@@ -682,41 +936,49 @@ void PanelArea::rebuild()
     m_colViews.clear();
 
     m_body = new QWidget(this);
-    auto* row = new QHBoxLayout(m_body);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(0);
+    m_leftBody = new QWidget(m_leftHost);
+    for (QWidget* body : {m_body, m_leftBody}) {
+        auto* row = new QHBoxLayout(body);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(0);
+    }
     for (size_t ci = 0; ci < m_cols.size(); ++ci) {
         const int col = int(ci);
         Column& c = m_cols[ci];
-        auto* edge = new EdgeGrip(Qt::SizeHorCursor, m_body);
+        QWidget* body = c.left ? m_leftBody : m_body;
+        auto* row = static_cast<QHBoxLayout*>(body->layout());
+        auto* edge = new EdgeGrip(Qt::SizeHorCursor, body);
         edge->setObjectName("PanelColumnEdge");
-        edge->setFixedWidth(kEdge);
+        edge->setFixedWidth(edgeW());
         edge->moved = [this, col](const QPoint& d) { resizeColumn(col, d.x()); };
         edge->done = [this] { changed(); };
-        row->addWidget(edge);
+        if (!c.left)
+            row->addWidget(edge); // (left columns: on the other side)
 
-        auto* cw = new QWidget(m_body);
+        auto* cw = new QWidget(body);
         cw->setObjectName(c.iconic ? "PanelIconColumn" : "PanelColumn");
         cw->setFixedWidth(c.iconic ? c.iconWidth : shownWidth(c.width));
         auto* v = new QVBoxLayout(cw);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(0);
-        auto* header = new QWidget(cw);
-        header->setObjectName("PanelStripHeader");
-        header->setFixedHeight(headerH());
-        auto* hl = new QHBoxLayout(header);
-        hl->setContentsMargins(0, 0, 0, 0);
-        hl->addStretch();
-        auto* arrow = new QToolButton(header);
-        arrow->setObjectName("PanelStripArrow");
-        arrow->setAutoRaise(true);
-        arrow->setFocusPolicy(Qt::NoFocus);
-        arrow->setFixedSize(18, headerH());
-        arrow->setText(c.iconic ? QString::fromUtf8("«") : QString::fromUtf8("»"));
-        arrow->setToolTip(c.iconic ? "Expand Panels" : "Collapse to Icons");
-        connect(arrow, &QToolButton::clicked, this, [this, col] { toggleColumn(col); });
-        hl->addWidget(arrow);
-        v->addWidget(header);
+        if (columnStrip(c.iconic)) {
+            auto* header = new QWidget(cw);
+            header->setObjectName("PanelStripHeader");
+            header->setFixedHeight(headerH());
+            auto* hl = new QHBoxLayout(header);
+            hl->setContentsMargins(0, 0, 0, 0);
+            hl->addStretch();
+            auto* arrow = new QToolButton(header);
+            arrow->setObjectName("PanelStripArrow");
+            arrow->setAutoRaise(true);
+            arrow->setFocusPolicy(Qt::NoFocus);
+            arrow->setFixedSize(18, headerH());
+            arrow->setText(c.iconic != c.left ? QString::fromUtf8("«") : QString::fromUtf8("»"));
+            arrow->setToolTip(c.iconic ? "Expand Panels" : "Collapse to Icons");
+            connect(arrow, &QToolButton::clicked, this, [this, col] { toggleColumn(col); });
+            hl->addWidget(arrow);
+            v->addWidget(header);
+        }
         ColumnView view;
         view.w = cw;
         if (c.iconic) {
@@ -757,25 +1019,32 @@ void PanelArea::rebuild()
             auto* split = new GripSplitter(Qt::Vertical, cw);
             split->setObjectName("PanelColumnSplit");
             split->setChildrenCollapsible(false);
-            split->setHandleWidth(6);
+            split->setHandleWidth(splitterH());
             QList<int> sizes;
             bool allSized = true;
-            for (size_t gi = 0; gi < c.groups.size(); ++gi) {
+            size_t first = 0; // groups without a header stand above the others
+            for (; first < c.groups.size() && c.groups[first].bare; ++first)
+                v->addWidget(buildGroup(Addr{0, col, int(first)}, cw, false));
+            for (size_t gi = first; gi < c.groups.size(); ++gi) {
                 split->addWidget(buildGroup(Addr{0, col, int(gi)}, split, false));
                 sizes << c.groups[gi].height;
                 allSized = allSized && c.groups[gi].height > 0;
             }
             if (allSized)
                 split->setSizes(sizes);
-            connect(split, &QSplitter::splitterMoved, this, [this, col, split] {
-                storeSplitter(col, split->sizes());
+            connect(split, &QSplitter::splitterMoved, this, [this, col, split, first] {
+                storeSplitter(col, QList<int>(qsizetype(first), 0) + split->sizes());
             });
             v->addWidget(split, 1);
         }
         row->addWidget(cw);
+        if (c.left)
+            row->addWidget(edge);
         m_colViews.push_back(view);
     }
     layout()->addWidget(m_body);
+    m_leftHost->layout()->addWidget(m_leftBody);
+    m_leftBody->show();
     updateWidth();
 
     // Floating groups.
@@ -785,19 +1054,48 @@ void PanelArea::rebuild()
         auto* v = new QVBoxLayout(fw);
         v->setContentsMargins(1, 1, 1, 1);
         v->setSpacing(0);
-        v->addWidget(new FloatTitle(this, a, fw));
+        auto* title = new FloatTitle(this, a, fw);
+        v->addWidget(title);
+        const bool bare = m_floats[fi].group.bare;
+        if (Look::light()) {
+            auto* th = new QHBoxLayout(title);
+            th->setContentsMargins(0, 0, 1, 0);
+            th->addStretch();
+            auto* close = new HeaderButton(6, "Close", title);
+            connect(close, &QToolButton::clicked, this, [this, a] {
+                if (const Group* g = groupAt_const(a))
+                    for (const QString& n : QStringList(g->panels))
+                        removeFromModel(n);
+                cleanup();
+                scheduleRebuild();
+                changed();
+            });
+            th->addWidget(close);
+        }
         v->addWidget(buildGroup(a, fw, false), 1);
-        auto* bottom = new QHBoxLayout;
-        bottom->setContentsMargins(0, 0, 0, 0);
-        bottom->addStretch();
-        bottom->addWidget(new QSizeGrip(fw));
-        v->addLayout(bottom);
+        if (Look::light() && !bare) {
+            // The corner sizes the window without taking a row of its own.
+            auto* grip = new CornerGrip(fw);
+            grip->show();
+        } else if (!Look::light()) {
+            auto* bottom = new QHBoxLayout;
+            bottom->setContentsMargins(0, 0, 0, 0);
+            bottom->addStretch();
+            bottom->addWidget(new QSizeGrip(fw));
+            v->addLayout(bottom);
+        }
+        if (bare) {
+            fw->adjustSize();
+            m_floats[fi].geom.setSize(fw->sizeHint());
+        }
+        fw->setFading(Look::light());
         fw->setGeometry(m_floats[fi].geom);
         fw->ready();
         if (!m_suspended)
             fw->show();
         m_floatWindows.push_back(fw);
     }
+    placeFloats();
 
     if (flyCol >= 0 && flyCol < int(m_cols.size()) && m_cols[size_t(flyCol)].iconic &&
         flyGroup < int(m_cols[size_t(flyCol)].groups.size()))
@@ -806,13 +1104,76 @@ void PanelArea::rebuild()
 
 void PanelArea::updateWidth()
 {
-    int total = 0;
+    int total[2] = {0, 0};
     for (const Column& c : m_cols)
-        total += kEdge + (c.iconic ? c.iconWidth : shownWidth(c.width));
-    setFixedWidth(std::max(1, total));
+        total[c.left ? 1 : 0] += edgeW() + (c.iconic ? c.iconWidth : shownWidth(c.width));
+    setFixedWidth(std::max(1, total[0]));
+    m_leftHost->setFixedWidth(std::max(1, total[1]));
     updateGeometry();
 }
 
+// ---------------------------------------------------------------- floating windows that keep to a corner
+
+QRect PanelArea::workRect() const
+{
+    const QWidget* c = m_win->centralWidget();
+    return c ? QRect(c->mapToGlobal(QPoint(0, 0)), c->size()) : m_win->geometry();
+}
+
+void PanelArea::placeFloats()
+{
+    const QRect w = workRect();
+    for (size_t i = 0; i < m_floats.size(); ++i) {
+        Floater& f = m_floats[i];
+        if (!f.corner)
+            continue;
+        QRect g = f.geom;
+        const bool right = f.corner == 2 || f.corner == 4, bottom = f.corner >= 3;
+        g.moveTo(right ? w.right() + 1 - f.off.x() - g.width() : w.left() + f.off.x(),
+                 bottom ? w.bottom() + 1 - f.off.y() - g.height() : w.top() + f.off.y());
+        f.geom = g;
+        if (i < m_floatWindows.size() && m_floatWindows[i] && m_floatWindows[i]->geometry() != g)
+            m_floatWindows[i]->setGeometry(g);
+    }
+}
+
+void PanelArea::keepFloat(int index)
+{
+    if (index < 0 || index >= int(m_floats.size()) || !m_floats[size_t(index)].corner)
+        return;
+    Floater& f = m_floats[size_t(index)];
+    const QRect w = workRect(), g = f.geom;
+    const bool right = g.center().x() > w.center().x(), bottom = g.center().y() > w.center().y();
+    f.corner = (bottom ? 3 : 1) + (right ? 1 : 0);
+    f.off = QPoint(right ? w.right() - g.right() : g.left() - w.left(), bottom ? w.bottom() - g.bottom() : g.top() - w.top());
+}
+
+// Krita style: lock, name, float and close.
+void PanelArea::addTitleButtons(QHBoxLayout* row, const Addr& a, QWidget* parent)
+{
+    auto current = [this, a] {
+        const Group* g = groupAt_const(a);
+        return g ? g->panels.value(g->current) : QString();
+    };
+    auto* lock = new HeaderButton(1, "Lock Workspace: panels stay where they are", parent);
+    lock->setCheckable(true);
+    lock->setChecked(m_locked);
+    connect(lock, &QToolButton::toggled, this, [this](bool on) { setLocked(on); });
+    row->addWidget(lock);
+    auto* name = new QLabel(current(), parent);
+    name->setObjectName("PanelTitleName");
+    name->setAttribute(Qt::WA_TransparentForMouseEvents);
+    row->addWidget(name);
+    row->addWidget(new GroupGrip(this, a, false, parent), 1);
+    if (a.kind == 0) {
+        auto* flt = new HeaderButton(2, "Float", parent);
+        connect(flt, &QToolButton::clicked, this, [this, current] { floatPanel(current()); });
+        row->addWidget(flt);
+    }
+    auto* close = new HeaderButton(3, "Close", parent);
+    connect(close, &QToolButton::clicked, this, [this, current] { closePanel(current()); });
+    row->addWidget(close);
+}
 
 // A group: tab row (tabs, empty grip area, optional », ≡) over the current panel, which sits in a
 // scroll area so a short column never forces the window taller.
@@ -831,9 +1192,23 @@ QWidget* PanelArea::buildGroup(const Addr& a, QWidget* parent, bool flyout)
     h->setContentsMargins(0, 0, 2, 0);
     h->setSpacing(0);
     auto* tabs = new PanelTabBar(this, a, header);
-    for (const QString& n : g->panels)
-        tabs->addTab(n);
+    for (const QString& n : g->panels) {
+        if (look() == UiStyle::Gimp) {
+            const int i = tabs->addTab(m_panels[n].icon, QString());
+            tabs->setTabToolTip(i, n);
+        } else {
+            tabs->addTab(n);
+        }
+    }
+    tabs->setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
     tabs->setCurrentIndex(g->current);
+    if (look() == UiStyle::Affinity) {
+        auto* grip = new GroupGrip(this, a, false, header);
+        grip->setFixedWidth(20);
+        grip->setCursor(Qt::SizeAllCursor);
+        h->addWidget(grip);
+        h->setContentsMargins(0, 0, 3, 0);
+    }
     h->addWidget(tabs, 0);
     h->addWidget(new GroupGrip(this, a, false, header), 1);
     if (flyout) {
@@ -841,10 +1216,36 @@ QWidget* PanelArea::buildGroup(const Addr& a, QWidget* parent, bool flyout)
         connect(fold, &QToolButton::clicked, this, [this] { closeFlyout(); });
         h->addWidget(fold);
     }
-    auto* menu = smallButton(QString::fromUtf8("\u2261"), "Panel menu", header);
+    QToolButton* menu = look() == UiStyle::Gimp ? new HeaderButton(4, "Panel menu", header)
+                        : look() == UiStyle::Affinity ? new HeaderButton(5, "Panel menu", header)
+                                                      : smallButton(QString::fromUtf8("\u2261"), "Panel menu", header);
     connect(menu, &QToolButton::clicked, this, [this, a, menu] { groupMenu(a, menu->mapToGlobal(QPoint(0, menu->height()))); });
     h->addWidget(menu);
     v->addWidget(header);
+    const bool single = g->panels.size() < 2;
+    if (g->bare || (look() == UiStyle::Krita && single) || (Look::light() && a.kind == 1 && single))
+        header->hide();
+    if (look() == UiStyle::Krita && !g->bare) {
+        auto* title = new QWidget(w);
+        title->setObjectName("PanelTitleRow");
+        title->setFixedHeight(Theme::touch(21));
+        auto* th = new QHBoxLayout(title);
+        th->setContentsMargins(1, 0, 1, 0);
+        th->setSpacing(4);
+        addTitleButtons(th, a, title);
+        title->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(title, &QWidget::customContextMenuRequested, this, [this, a, title](const QPoint& p) { groupMenu(a, title->mapToGlobal(p)); });
+        v->addWidget(title);
+    }
+    if (g->bare) {
+        // Always as tall as its panel.
+        if (QWidget* content = m_panels[g->panels.value(0)].widget) {
+            v->addWidget(content);
+            content->show();
+        }
+        m_groupViews.push_back({a, w, header});
+        return w;
+    }
     auto* scroll = new PanelClip(w);
     if (QWidget* content = m_panels[g->panels.value(g->current)].widget)
         scroll->setContent(content);
@@ -876,6 +1277,10 @@ void PanelArea::setCurrent(const Addr& a, int tab)
                 old->setParent(m_holder);
             scroll->setContent(want);
         }
+        if (auto* name = gv.w->findChild<QLabel*>("PanelTitleName"))
+            name->setText(g->panels[tab]);
+        if (a.kind == 1 && gv.w->parentWidget())
+            gv.w->parentWidget()->update(); // the floating window's title
         if (auto* tabs = gv.header ? gv.header->findChild<QTabBar*>() : nullptr) {
             QSignalBlocker b(tabs);
             tabs->setCurrentIndex(tab);
@@ -943,7 +1348,9 @@ void PanelArea::resizeColumn(int col, int dx)
     if (col < 0 || col >= int(m_cols.size()) || col >= int(m_colViews.size()))
         return;
     Column& c = m_cols[size_t(col)];
-    // The edge is on the column's left: dragging left makes it wider.
+    // The edge is on the column's left: dragging left makes it wider. (Columns on the window's left: the other way.)
+    if (c.left)
+        dx = -dx;
     if (c.iconic) {
         c.iconWidth = std::clamp(c.iconWidth - dx, Theme::touch(36), 240);
         const bool names = c.iconWidth >= 80;
@@ -974,8 +1381,13 @@ void PanelArea::storeSplitter(int col, const QList<int>& sizes)
 
 void PanelArea::storeFloatGeometry(int index, const QRect& r)
 {
-    if (index >= 0 && index < int(m_floats.size()))
-        m_floats[size_t(index)].geom = r;
+    if (index < 0 || index >= int(m_floats.size()))
+        return;
+    Floater& f = m_floats[size_t(index)];
+    const bool sized = f.geom.size() != r.size();
+    f.geom = r;
+    if (sized)
+        keepFloat(index); // (its distance to the corner)
 }
 
 void PanelArea::storeFlySize(const QSize& s)
@@ -1063,7 +1475,8 @@ void PanelArea::positionFlyout()
         return;
     const QPoint colTopLeft = cv.w->mapToGlobal(QPoint(0, 0));
     const QPoint blockTop = cv.blocks[size_t(m_flyGroup)]->mapToGlobal(QPoint(0, 0));
-    QPoint at = m_win->mapFromGlobal(QPoint(colTopLeft.x() - kEdge - m_flyout->width() - 1, blockTop.y()));
+    const bool left = m_cols[size_t(m_flyCol)].left;
+    QPoint at = m_win->mapFromGlobal(QPoint(left ? colTopLeft.x() + cv.w->width() + edgeW() + 1 : colTopLeft.x() - edgeW() - m_flyout->width() - 1, blockTop.y()));
     const int maxY = m_win->height() - m_flyout->height() - 24;
     at.setY(std::clamp(at.y(), 40, std::max(40, maxY)));
     m_flyout->move(at);
@@ -1272,6 +1685,8 @@ void PanelArea::dragEnd(const QPoint& global)
         Column c;
         c.groups.push_back(moved);
         c.width = std::max(220, std::min(400, drag.size.width()));
+        if (!m_cols.empty()) // beside the column it was dropped at
+            c.left = m_cols[size_t(std::clamp(d.column, 0, int(m_cols.size()) - 1))].left;
         m_cols.insert(m_cols.begin() + std::clamp(d.column, 0, int(m_cols.size())), c);
         break;
     }
@@ -1307,6 +1722,8 @@ PanelArea::Drop PanelArea::dropAt(const QPoint& p) const
             continue;
         if (movingWindow && gv.addr == m_drag.from)
             continue;
+        if (const Group* target = groupAt_const(gv.addr); target && target->bare)
+            continue;
         const QRect r = globalRect(gv.w);
         if (!r.contains(p))
             continue;
@@ -1325,10 +1742,10 @@ PanelArea::Drop PanelArea::dropAt(const QPoint& p) const
         if (p.y() < cr.top() || p.y() > cr.bottom())
             continue;
         // Left edge (and right edge of the last column): a new column.
-        if (p.x() >= cr.left() - kEdge - 6 && p.x() <= cr.left() + 6) {
+        if (p.x() >= cr.left() - edgeW() - 6 && p.x() <= cr.left() + 6) {
             d.kind = DropKind::NewColumn;
             d.column = int(ci);
-            d.highlight = QRect(cr.left() - kEdge, cr.top(), 4, cr.height());
+            d.highlight = QRect(cr.left() - edgeW(), cr.top(), 4, cr.height());
             return d;
         }
         if (ci + 1 == m_colViews.size() && p.x() >= cr.right() - 6 && p.x() <= cr.right() + 6) {
@@ -1367,6 +1784,8 @@ PanelArea::Drop PanelArea::dropAt(const QPoint& p) const
             const QRect r = globalRect(gv.w);
             if (!r.contains(p))
                 continue;
+            if (col.groups[size_t(gv.addr.group)].bare)
+                return d; // the tool box keeps its place to itself
             const bool self = gv.addr == m_drag.from;
             const bool selfOnly = self && (wholeGroup || col.groups[size_t(gv.addr.group)].panels.size() == 1);
             const int topZone = std::max(tabRowH() + 16, r.height() / 4);
@@ -1402,7 +1821,7 @@ PanelArea::Drop PanelArea::dropAt(const QPoint& p) const
         d.highlight = QRect(cr.left(), cr.bottom() - 4, cr.width(), 4);
         return d;
     }
-    if (globalRect(this).contains(p))
+    if (globalRect(this).contains(p) || (m_leftHost->isVisible() && globalRect(m_leftHost).contains(p)))
         return d;
     d.kind = DropKind::Float;
     return d;
@@ -1428,14 +1847,17 @@ void PanelArea::showHighlight(const QRect& r)
 bool PanelArea::eventFilter(QObject* o, QEvent* e)
 {
     if (o == m_win && (e->type() == QEvent::Resize || e->type() == QEvent::Move)) {
-        QTimer::singleShot(0, this, [this] { positionFlyout(); });
+        QTimer::singleShot(0, this, [this] {
+            positionFlyout();
+            placeFloats();
+        });
         return false;
     }
     if (e->type() == QEvent::MouseButtonPress && m_flyout && !m_drag.active) {
         auto* w = qobject_cast<QWidget*>(o);
         if (!w || w->window() != m_win)
             return false; // popups, dialogs, floating panels
-        if (w == m_flyout || m_flyout->isAncestorOf(w) || w == this || isAncestorOf(w))
+        if (w == m_flyout || m_flyout->isAncestorOf(w) || w == this || isAncestorOf(w) || m_leftHost->isAncestorOf(w))
             return false;
         // A click anywhere else in the window folds the flyout away, like the reference app.
         QTimer::singleShot(0, this, [this] { closeFlyout(); });

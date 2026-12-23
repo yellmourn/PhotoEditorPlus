@@ -212,7 +212,7 @@ bool duotone(QWidget* parent, std::vector<DuotoneInk>& inks)
                                static_cast<QWidget*>(name[i]), static_cast<QWidget*>(label[i])})
                 w->setEnabled(on);
             curveBtn[i]->setIcon(curveIcon(work[size_t(i)], 22));
-            swatch[i]->setStyleSheet(QString("background: %1; border: 1px solid #111;").arg(work[size_t(i)].color.name()));
+            swatch[i]->setStyleSheet(QString("/*color*/background: %1; border: 1px solid #111;").arg(work[size_t(i)].color.name()));
         }
         rampLabel->setPixmap(ramp(used, 320, 18));
     };
@@ -266,7 +266,7 @@ bool colorTable(QWidget* parent, std::vector<QRgb>& palette)
     for (int i = 0; i < int(pal.size()); ++i) {
         auto* b = new QToolButton(&dlg);
         b->setFixedSize(16, 16);
-        auto paint = [b, &pal, i] { b->setStyleSheet(QString("background: %1; border: none;").arg(QColor(pal[size_t(i)]).name())); };
+        auto paint = [b, &pal, i] { b->setStyleSheet(QString("/*color*/background: %1; border: none;").arg(QColor(pal[size_t(i)]).name())); };
         paint();
         QObject::connect(b, &QToolButton::clicked, &dlg, [&dlg, &pal, i, paint] {
             const QColor n = ColorPickerDialog::getColor(QColor(pal[size_t(i)]), &dlg, "Color Table");

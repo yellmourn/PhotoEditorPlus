@@ -1,6 +1,7 @@
 // The Properties panel's pages for ordinary layers: size, position and angle, type, smart objects, groups and
 // artboards, several layers at once, aligning and quick actions.
 #include "panels/PropertiesPanel.h"
+#include "looks/Icons.h"
 
 #include "Document.h"
 #include "Layer.h"
@@ -39,7 +40,7 @@
 QToolButton* PropertiesPanel::iconButton(const QString& icon, const QString& tip, bool checkable)
 {
     auto* b = new QToolButton(m_body);
-    b->setIcon(QIcon(icon));
+    b->setIcon(Icons::get(icon));
     b->setIconSize(QSize(20, 20));
     b->setToolTip(tip);
     b->setCheckable(checkable);
@@ -217,7 +218,7 @@ void PropertiesPanel::buildTransform(Layer* l)
     auto* turn = new QHBoxLayout;
     turn->setSpacing(4);
     auto* mark = new QLabel(m_body);
-    mark->setPixmap(QIcon(":/icons/props-angle.svg").pixmap(20, 20));
+    mark->setPixmap(Icons::get(":/icons/props-angle.svg").pixmap(20, 20));
     mark->setFixedWidth(30);
     mark->setAlignment(Qt::AlignCenter);
     auto* angle = new QDoubleSpinBox(m_body);

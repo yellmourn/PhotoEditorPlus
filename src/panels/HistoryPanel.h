@@ -36,6 +36,13 @@ signals:
 
 private:
     void rebuild();
+    void applyLook();                  // the workspace style: slider or undo and redo buttons
+    QWidget* m_foot = nullptr;
+    QWidget* m_position = nullptr;     // Affinity style: a slider through the steps
+    class QSlider* m_slider = nullptr;
+    QWidget* m_undoRow = nullptr;      // Paint.NET style
+    QToolButton* m_undoBtn = nullptr;
+    QToolButton* m_redoBtn = nullptr;
     void contextMenu(const QPoint& pos);
     void activate(QListWidgetItem* item);
     void renameSnapshot(int index);

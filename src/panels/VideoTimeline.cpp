@@ -1,4 +1,5 @@
 #include "panels/VideoTimeline.h"
+#include "looks/Look.h"
 
 #include "Document.h"
 #include "Layer.h"
@@ -125,15 +126,15 @@ double VideoTimeline::snap(double t, double px) const
 void VideoTimeline::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
-    p.fillRect(rect(), QColor(38, 38, 38));
+    p.fillRect(rect(), Look::ui(QColor(38, 38, 38)));
     if (!m_doc || !Video::has(m_doc))
         return;
     const double fps = Video::fps(m_doc), dur = Video::duration(m_doc);
     const double pps = pxPerSec();
 
     // Ruler: a tick every frame when there is room, labels at a readable spacing.
-    p.fillRect(QRect(0, 0, width(), kRulerH), QColor(46, 46, 46));
-    p.setPen(QColor(150, 150, 150));
+    p.fillRect(QRect(0, 0, width(), kRulerH), Look::ui(QColor(46, 46, 46)));
+    p.setPen(Look::ui(QColor(150, 150, 150)));
     QFont f = font();
     f.setPointSizeF(f.pointSizeF() * 0.85);
     p.setFont(f);
@@ -164,7 +165,7 @@ void VideoTimeline::paintEvent(QPaintEvent*)
     // Past the end of the timeline.
     const double endX = timeToX(dur);
     if (endX < width())
-        p.fillRect(QRectF(endX, kRulerH, width() - endX, height()), QColor(30, 30, 30));
+        p.fillRect(QRectF(endX, kRulerH, width() - endX, height()), Look::ui(QColor(30, 30, 30)));
     p.restore();
 
     const std::vector<Layer*> tr = tracks();
@@ -172,10 +173,10 @@ void VideoTimeline::paintEvent(QPaintEvent*)
         Layer* l = tr[size_t(i)];
         const QRect row(0, kRulerH + i * kTrackH, width(), kTrackH);
         const bool active = m_doc->activeLayer() == l;
-        p.fillRect(row, active ? QColor(50, 56, 66) : (i % 2 ? QColor(40, 40, 40) : QColor(43, 43, 43)));
-        p.setPen(QColor(30, 30, 30));
+        p.fillRect(row, active ? QColor(50, 56, 66) : (i % 2 ? Look::ui(QColor(40, 40, 40)) : Look::ui(QColor(43, 43, 43))));
+        p.setPen(Look::ui(QColor(30, 30, 30)));
         p.drawLine(row.bottomLeft(), row.bottomRight());
-        p.setPen(l->visible ? QColor(220, 220, 220) : QColor(120, 120, 120));
+        p.setPen(l->visible ? Look::ui(QColor(220, 220, 220)) : Look::ui(QColor(120, 120, 120)));
         p.drawText(QRect(8, row.top(), kNameW - 12, kTrackH), Qt::AlignVCenter | Qt::AlignLeft,
                    p.fontMetrics().elidedText(l->name, Qt::ElideRight, kNameW - 12));
 
@@ -193,7 +194,7 @@ void VideoTimeline::paintEvent(QPaintEvent*)
         path.addRoundedRect(r, 4, 4);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.fillPath(path, active ? base.lighter(125) : base);
-        p.setPen(QPen(active ? QColor(235, 235, 235) : base.lighter(150), 1));
+        p.setPen(QPen(active ? Look::ui(QColor(235, 235, 235)) : base.lighter(150), 1));
         p.drawPath(path);
         // Fades: a dark wedge at the start / end.
         // Transitions: a wedge at the start / end, coloured by kind.
@@ -233,7 +234,7 @@ void VideoTimeline::paintEvent(QPaintEvent*)
         if (c.fadeOut > 0)
             wedge(r.right() - c.fadeOut * pps, r.right(), false, c.outType);
         p.setRenderHint(QPainter::Antialiasing, false);
-        p.setPen(QColor(240, 240, 240));
+        p.setPen(Look::ui(QColor(240, 240, 240)));
         // The name starts after a labelled start transition, so the two don't overlap.
         const double nameLeft = c.fadeIn > 0 && c.inType != Video::Transition::Fade && c.fadeIn * pps > 40 ? c.fadeIn * pps + 4 : 6;
         p.drawText(r.adjusted(nameLeft, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
@@ -247,7 +248,7 @@ void VideoTimeline::paintEvent(QPaintEvent*)
         for (int i = 0; i < audioRowCount(); ++i) {
             const QRect row(0, kRulerH + (base + i) * kTrackH, width(), kTrackH);
             p.fillRect(row, (base + i) % 2 ? QColor(36, 42, 38) : QColor(39, 45, 41));
-            p.setPen(QColor(30, 30, 30));
+            p.setPen(Look::ui(QColor(30, 30, 30)));
             p.drawLine(row.bottomLeft(), row.bottomRight());
             if (i >= int(audio.size())) {
                 p.setPen(QColor(130, 150, 135));
@@ -259,7 +260,7 @@ void VideoTimeline::paintEvent(QPaintEvent*)
             Audio::Clip c = audio[size_t(i)];
             if (m_dragAudio == i && m_drag != None && m_drag != Scrub)
                 c = m_audioDrag;
-            p.setPen(c.mute ? QColor(120, 120, 120) : QColor(210, 225, 212));
+            p.setPen(c.mute ? Look::ui(QColor(120, 120, 120)) : QColor(210, 225, 212));
             p.drawText(QRect(8, row.top(), kNameW - 12, kTrackH), Qt::AlignVCenter | Qt::AlignLeft,
                        p.fontMetrics().elidedText("♪ " + c.name, Qt::ElideRight, kNameW - 12));
             p.save();
@@ -301,7 +302,7 @@ void VideoTimeline::paintEvent(QPaintEvent*)
                 w << QPointF(r.right() - c.fadeOut * pps, r.top()) << r.topRight() << r.bottomRight();
                 p.drawPolygon(w);
             }
-            p.setPen(QColor(240, 240, 240));
+            p.setPen(Look::ui(QColor(240, 240, 240)));
             QString label = c.name;
             if (!smp)
                 label += "  (file missing)";
@@ -321,9 +322,9 @@ void VideoTimeline::paintEvent(QPaintEvent*)
     }
 
     // Name column edge.
-    p.setPen(QColor(25, 25, 25));
+    p.setPen(Look::ui(QColor(25, 25, 25)));
     p.drawLine(kNameW, 0, kNameW, height());
-    p.setPen(QColor(170, 170, 170));
+    p.setPen(Look::ui(QColor(170, 170, 170)));
     p.drawText(QRect(8, 0, kNameW - 12, kRulerH), Qt::AlignVCenter | Qt::AlignLeft,
                timeText(Video::time(m_doc), fps) + QString("  (%1 fps)").arg(fps, 0, 'g', 4));
 

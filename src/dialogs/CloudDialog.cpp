@@ -1,4 +1,5 @@
 #include "dialogs/CloudDialog.h"
+#include "looks/Icons.h"
 
 #include "FileFormats.h"
 #include "cloud/CloudProviders.h"
@@ -42,7 +43,7 @@ QIcon tile(const QImage& thumb, bool folder, const QString& ext, qreal dpr)
     QPainter p(&pm);
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     if (folder) {
-        QIcon(":/icons/folder.svg").paint(&p, QRect(16, 16, kIcon - 32, kIcon - 32));
+        Icons::get(":/icons/folder.svg").paint(&p, QRect(16, 16, kIcon - 32, kIcon - 32));
     } else if (!thumb.isNull()) {
         const QSizeF s = QSizeF(thumb.size()).scaled(kIcon - 10, kIcon - 10, Qt::KeepAspectRatio);
         p.drawImage(QRectF(QPointF((kIcon - s.width()) / 2, (kIcon - s.height()) / 2), s), thumb);
@@ -105,7 +106,7 @@ CloudDialog::CloudDialog(Mode mode, const QStringList& openable, QWidget* parent
     m_services->setFixedWidth(190);
     m_services->setIconSize(QSize(22, 22));
     for (CloudService* s : CloudService::all())
-        (new QListWidgetItem(QIcon(":/icons/cloud.svg"), s->title(), m_services))
+        (new QListWidgetItem(Icons::get(":/icons/cloud.svg"), s->title(), m_services))
             ->setSizeHint(QSize(0, 48)); // (padding from a style sheet makes Qt draw the icons twice)
 
     m_pages = new QStackedWidget(this);

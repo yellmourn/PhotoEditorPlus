@@ -1,4 +1,5 @@
 #include "CanvasView.h"
+#include "looks/Look.h"
 #include "CrashLog.h"
 #include <cstring>
 #include <QSettings>
@@ -60,7 +61,6 @@
 
 namespace {
 constexpr int kMargin = 120;                 // pasteboard around the image when zoomed in
-const QColor kPasteboard(0x28, 0x28, 0x28);
 
 const std::vector<double>& zoomSteps()
 {
@@ -1206,7 +1206,7 @@ void CanvasView::paintGpu(const QRect& rectIn)
     f.overlay = &m_overlay;
     f.overlayDirty = QRectF(QPointF(rect.topLeft()) * dpr, QSizeF(rect.size()) * dpr).toAlignedRect().adjusted(-1, -1, 1, 1) &
                      m_overlay.rect();
-    f.pasteboard = kPasteboard;
+    f.pasteboard = Look::canvas();
     {
         const Prefs& pr = Preferences::get();
         static const int cells[] = {8, 4, 8, 16};
@@ -1241,7 +1241,7 @@ void CanvasView::paintGpu(const QRect& rectIn)
 void CanvasView::paintScene(QPainter& p, const QRect& screenRect, bool imageOnGpu)
 {
     if (!imageOnGpu)
-        p.fillRect(screenRect, kPasteboard);
+        p.fillRect(screenRect, Look::canvas());
     if (!m_doc)
         return;
     QRectF rect(screenRect);
@@ -1317,7 +1317,7 @@ void CanvasView::paintScene(QPainter& p, const QRect& screenRect, bool imageOnGp
                 if (m_doc->hasAlpha())
                     p.fillRect(left, QBrush(checkerTile()));
                 else
-                    p.fillRect(left, kPasteboard);
+                    p.fillRect(left, Look::canvas());
                 p.drawImage(left, before, bs);
             }
         }

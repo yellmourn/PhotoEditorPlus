@@ -21,6 +21,9 @@ class QMainWindow;
 // - groups are separated by grip bars; each tab row ends with a ≡ menu;
 // - tabs (or a whole group, by its empty tab-row area) can be dragged to another group, between groups,
 //   to a new column, or out to float.
+// The other workspace styles (looks/Look.h) draw the same thing their way: icon tabs (GIMP), title rows
+// (Krita), pills (Affinity), small windows that keep to the corners of the main window (Paint.NET). Columns
+// marked "left" stand in a second area on the window's left side (leftHost()).
 class PanelArea : public QWidget
 {
     Q_OBJECT
@@ -32,8 +35,16 @@ public:
     QStringList panelNames() const;
     QIcon panelIcon(const QString& name) const;
 
-    // {"columns":[{"iconic","width","iconWidth","groups":[{"panels":[..],"current","height"}]}],
-    //  "floaters":[{"panels":[..],"current","x","y","w","h"}]}
+    QWidget* leftHost() const { return m_leftHost; } // the columns on the window's left side
+    bool hasLeft() const;
+    // Panels that only some workspace styles have.
+    void setPanelAvailable(const QString& name, bool on);
+    void setPanelIcon(const QString& name, const QIcon& icon) { m_panels[name].icon = icon; }
+    void applyLook();                                // after the workspace style changed
+    void floatPanel(const QString& name);
+
+    // {"columns":[{"iconic","left","width","iconWidth","groups":[{"panels":[..],"current","height","bare"}]}],
+    //  "floaters":[{"panels":[..],"current","x","y","w","h","corner","dx","dy"}]}
     QJsonObject layoutJson() const;
     void setLayoutJson(const QJsonObject& o);
 
@@ -59,6 +70,7 @@ public:
         QStringList panels;
         int current = 0;
         int height = 0;
+        bool bare = false; // no header, always as tall as its panel (the GIMP style's tool box)
         QSize flySize;
     };
     Group* groupAt(const Addr& a);
@@ -70,6 +82,7 @@ public:
     void resizeColumn(int col, int dx);
     void storeSplitter(int col, const QList<int>& sizes);
     void storeFloatGeometry(int index, const QRect& r);
+    void keepFloat(int index);  // moved by hand: it belongs to the nearest corner from now on
     void storeFlySize(const QSize& s);
     void startDrag(const Addr& from, int tab, const QPoint& global, const QPoint& hotSpot);
     void dragMove(const QPoint& global);
@@ -87,17 +100,21 @@ private:
     struct Column {
         std::vector<Group> groups;
         bool iconic = false;
+        bool left = false;
         int width = 290;
         int iconWidth = 40;
     };
     struct Floater {
         Group group;
         QRect geom;
+        int corner = 0; // 1 top left, 2 top right, 3 bottom left, 4 bottom right: keeps its distance (off) to it
+        QPoint off;
     };
     struct Panel {
         QIcon icon;
         QPointer<QWidget> widget;
         QSize floatSize;
+        bool available = true;
     };
     enum class DropKind { None, Into, NewGroup, NewColumn, Float };
     struct Drop {
@@ -120,8 +137,13 @@ private:
     void showHighlight(const QRect& r);
     void updateWidth();
     void changed();
+    QRect workRect() const;     // global: where the picture is
+    void placeFloats();
+    void addTitleButtons(class QHBoxLayout* row, const Addr& a, QWidget* parent);
 
     QMainWindow* m_win;
+    QWidget* m_leftHost;
+    QWidget* m_leftBody = nullptr;
     QWidget* m_holder;  // parks panel contents that aren't on screen
     std::map<QString, Panel> m_panels;
     QStringList m_order; // registration order (for menus)

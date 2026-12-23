@@ -1,6 +1,7 @@
 // Batch D panels: Gradients, Patterns, Shapes, Styles, Glyphs, Character/Paragraph Styles, Tool Presets,
 // Clone Source, Notes and Measurement Log, plus the measuring tools' options-bar buttons.
 #include "MainWindow.h"
+#include "looks/Icons.h"
 #include "DocArea.h"
 #include "StyleLibrary.h"
 
@@ -315,7 +316,7 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
             list->clear();
             const auto all = onlyCurrent->isChecked() ? ToolPresets::forTool(m_toolBox->currentTool()) : ToolPresets::all();
             for (const auto& p : all) {
-                auto* it = new QListWidgetItem(QIcon(toolInfo(p.tool).iconPath), p.name, list);
+                auto* it = new QListWidgetItem(Icons::get(toolInfo(p.tool).iconPath), p.name, list);
                 it->setData(Qt::UserRole, int(p.tool));
             }
         };
@@ -328,7 +329,7 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
             m_optionsBar->applyToolPreset(it->text(), tool);
         });
         auto* add = new QToolButton(presets);
-        add->setIcon(QIcon(":/icons/layer-new.svg"));
+        add->setIcon(Icons::get(":/icons/layer-new.svg"));
         add->setToolTip("New tool preset from the current options");
         connect(add, &QToolButton::clicked, this, [this, fill] {
             const ToolId tool = m_toolBox->currentTool();
@@ -339,7 +340,7 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
             fill();
         });
         auto* del = new QToolButton(presets);
-        del->setIcon(QIcon(":/icons/trash.svg"));
+        del->setIcon(Icons::get(":/icons/trash.svg"));
         del->setToolTip("Delete tool preset");
         connect(del, &QToolButton::clicked, this, [list, fill] {
             if (auto* it = list->currentItem()) {

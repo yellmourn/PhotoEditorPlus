@@ -1,4 +1,7 @@
 #include "Filters.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
+#include "UiStyle.h"
 #include <QMap>
 #include "OptionsBar.h"
 #include <QDialogButtonBox>
@@ -75,9 +78,80 @@ QLabel* hintLabel(const QString& text, QWidget* parent)
     return l;
 }
 
+// The options of a tool: side by side in the bar, or below each other in the Tool Options panel of the Krita and
+// GIMP styles (a caption stays beside its field, small buttons share a row).
+class OptionLayout : public QHBoxLayout
+{
+public:
+    static inline bool s_vertical = false;
+    using QHBoxLayout::QHBoxLayout;
+    bool hasHeightForWidth() const override { return s_vertical || QHBoxLayout::hasHeightForWidth(); }
+    int heightForWidth(int w) const override { return s_vertical ? arrange(QRect(0, 0, w, 0), false) : QHBoxLayout::heightForWidth(w); }
+    QSize sizeHint() const override { return s_vertical ? QSize(170, arrange(QRect(0, 0, 170, 0), false)) : QHBoxLayout::sizeHint(); }
+    QSize minimumSize() const override { return s_vertical ? QSize(60, 20) : QHBoxLayout::minimumSize(); }
+    void setGeometry(const QRect& r) override
+    {
+        if (!s_vertical)
+            return QHBoxLayout::setGeometry(r);
+        QLayout::setGeometry(r);
+        arrange(r, true);
+    }
+
+private:
+    int arrange(const QRect& r, bool place) const
+    {
+        constexpr int gap = 3;
+        int x = r.left(), y = r.top(), rowH = 0;
+        auto next = [&] {
+            if (x > r.left() || rowH) {
+                y += rowH + gap;
+                x = r.left();
+                rowH = 0;
+            }
+        };
+        bool caption = false;
+        for (int i = 0; i < count(); ++i) {
+            QWidget* w = itemAt(i)->widget();
+            if (!w || w->isHidden())
+                continue;
+            auto* label = qobject_cast<QLabel*>(w);
+            const bool hint = w->property("pepHint").toBool();
+            const bool line = !label && qobject_cast<QFrame*>(w) && static_cast<QFrame*>(w)->frameShape() == QFrame::VLine;
+            if (line) {
+                next();
+                if (place)
+                    w->setGeometry(-10, -10, 1, 1);
+                continue;
+            }
+            const QSize want = w->sizeHint().expandedTo(w->minimumSize());
+            const bool small = !hint
+                && (qobject_cast<QToolButton*>(w) || qobject_cast<QPushButton*>(w)
+                    || (!label && !w->findChildren<QToolButton*>().isEmpty() && w->findChildren<QLineEdit*>().isEmpty()
+                        && w->findChildren<QComboBox*>().isEmpty()));
+            int width = small || (label && !hint) ? std::min(want.width(), r.width()) : r.width();
+            if (small && x + width > r.right() + 1)
+                next();
+            if (!small && !caption)
+                next();
+            if (caption && !small)
+                width = r.right() + 1 - x;
+            const int height = hint ? static_cast<QLabel*>(w)->heightForWidth(width) : want.height();
+            if (place)
+                w->setGeometry(x, y, width, height);
+            x += width + (small ? 2 : 6);
+            rowH = std::max(rowH, height);
+            caption = label && !hint;
+            if (!small && !caption)
+                next();
+        }
+        next();
+        return y - r.top();
+    }
+};
+
 QHBoxLayout* rowLayout(QWidget* w)
 {
-    auto* lay = new QHBoxLayout(w);
+    auto* lay = new OptionLayout(w);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(6);
     return lay;
@@ -94,14 +168,15 @@ OptionsBar::OptionsBar(ToolSettings* settings, QWidget* parent)
     setMinimumHeight(43); // the same for every tool, so the picture stays put when tools change
 
     auto* home = new QToolButton(this);
-    home->setIcon(QIcon(":/icons/home.svg"));
+    home->setIcon(Icons::get(":/icons/home.svg"));
     home->setIconSize(QSize(20, 20));
     home->setToolTip("Home screen");
     home->setFocusPolicy(Qt::NoFocus);
     home->setAutoRaise(true);
     connect(home, &QToolButton::clicked, this, &OptionsBar::homeRequested);
-    addWidget(home);
-    addSeparator();
+    m_barParts << addWidget(home) << addSeparator();
+    m_toolLabel = addWidget(new QLabel("Tool:", this)); // Paint.NET style
+    m_toolLabel->setVisible(false);
 
     // Tool preset picker: the tool's icon with a menu of saved presets.
     m_toolIcon = new QToolButton(this);
@@ -120,13 +195,17 @@ OptionsBar::OptionsBar(ToolSettings* settings, QWidget* parent)
 
     m_stack = new QStackedWidget(this);
     m_stack->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    addWidget(m_stack);
+    m_holder = new QWidget(this);
+    auto* hold = new QHBoxLayout(m_holder);
+    hold->setContentsMargins(0, 0, 0, 0);
+    hold->addWidget(m_stack);
+    addWidget(m_holder);
 
     // Right end: search and workspace, like the familiar editor's application bar.
     auto iconButton = [this](const QString& icon, const QString& tip) {
         auto* b = new QToolButton(this);
         b->setObjectName("BarIconButton");
-        b->setIcon(QIcon(icon));
+        b->setIcon(Icons::get(icon));
         b->setIconSize(QSize(18, 18));
         b->setToolTip(tip);
         b->setFocusPolicy(Qt::NoFocus);
@@ -136,9 +215,7 @@ OptionsBar::OptionsBar(ToolSettings* settings, QWidget* parent)
     connect(search, &QToolButton::clicked, this, &OptionsBar::searchRequested);
     m_workspaceButton = iconButton(":/icons/workspace.svg", "Choose a workspace");
     m_workspaceButton->setPopupMode(QToolButton::InstantPopup);
-    addSeparator();
-    addWidget(search);
-    addWidget(m_workspaceButton);
+    m_barParts << addSeparator() << addWidget(search) << addWidget(m_workspaceButton);
     setTool(ToolId::Move);
 }
 
@@ -163,7 +240,7 @@ static QToolButton* toggleButton(QWidget* parent, const QString& icon, const QSt
                                  std::vector<std::function<void()>>& refreshers)
 {
     auto* b = new QToolButton(parent);
-    b->setIcon(QIcon(icon));
+    b->setIcon(Icons::get(icon));
     b->setIconSize(QSize(18, 18));
     b->setToolTip(tip);
     b->setCheckable(true);
@@ -273,29 +350,26 @@ static QIcon gradientStyleIcon(int style)
             const int g = int(std::clamp(1.0 - t, 0.0, 1.0) * 225 + 20);
             img.setPixel(x, y, qRgb(g, g, g));
         }
-    QPainter p(&img);
-    p.setPen(QColor(0xd8, 0xd8, 0xd8));
-    p.drawRect(box.adjusted(-1, -1, 0, 0));
-    p.end();
-    return QIcon(QPixmap::fromImage(img));
+    return Icons::drawn(36, [img, box](QPainter& p, const QColor& line) {
+        p.setRenderHint(QPainter::Antialiasing, false);
+        p.drawImage(0, 0, img);
+        p.setPen(line);
+        p.drawRect(box.adjusted(-1, -1, 0, 0));
+    });
 }
 
 static QIcon zoomIcon(bool out)
 {
-    QPixmap pm(36, 36);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    const QColor c(0xd8, 0xd8, 0xd8);
-    p.setPen(QPen(c, 2.6));
-    p.drawEllipse(QRectF(6, 6, 18, 18));
-    p.setPen(QPen(c, 4, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(QPointF(22, 22), QPointF(30, 30));
-    p.setPen(QPen(c, 2.4));
-    p.drawLine(QPointF(10.5, 15), QPointF(19.5, 15));
-    if (!out)
-        p.drawLine(QPointF(15, 10.5), QPointF(15, 19.5));
-    return QIcon(pm);
+    return Icons::drawn(36, [out](QPainter& p, const QColor& c) {
+        p.setPen(QPen(c, 2.6));
+        p.drawEllipse(QRectF(6, 6, 18, 18));
+        p.setPen(QPen(c, 4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(22, 22), QPointF(30, 30));
+        p.setPen(QPen(c, 2.4));
+        p.drawLine(QPointF(10.5, 15), QPointF(19.5, 15));
+        if (!out)
+            p.drawLine(QPointF(15, 10.5), QPointF(15, 19.5));
+    });
 }
 
 QWidget* OptionsBar::buildZoomPage(bool zoomTool)
@@ -422,7 +496,7 @@ QWidget* OptionsBar::buildPerspectivePage()
 QToolButton* OptionsBar::perspectiveButton(QWidget* parent)
 {
     auto* b = new QToolButton(parent);
-    b->setIcon(QIcon(":/icons/perspective.svg"));
+    b->setIcon(Icons::get(":/icons/perspective.svg"));
     b->setIconSize(QSize(18, 18));
     b->setToolTip("Perspective guides: lines to vanishing points that strokes follow");
     b->setPopupMode(QToolButton::InstantPopup);
@@ -519,7 +593,7 @@ static QComboBox* paintModeCombo(QWidget* parent, int* value, bool painting, std
 QToolButton* OptionsBar::symmetryButton(QWidget* parent)
 {
     auto* b = new QToolButton(parent);
-    b->setIcon(QIcon(":/icons/symmetry.svg"));
+    b->setIcon(Icons::get(":/icons/symmetry.svg"));
     b->setIconSize(QSize(18, 18));
     b->setToolTip("Paint Symmetry: mirror strokes around the middle of the canvas");
     b->setPopupMode(QToolButton::InstantPopup);
@@ -573,7 +647,7 @@ QWidget* OptionsBar::buildBrushPage(ToolId id)
     connect(picker, &BrushPicker::changed, this, &OptionsBar::brushPicked);
     m_refreshers.push_back([picker] { picker->refresh(); });
     auto* settingsBtn = new QToolButton(w);
-    settingsBtn->setIcon(QIcon(":/icons/brush-settings.svg"));
+    settingsBtn->setIcon(Icons::get(":/icons/brush-settings.svg"));
     settingsBtn->setIconSize(QSize(18, 18));
     settingsBtn->setToolTip("Brush Settings panel (F5)");
     settingsBtn->setAutoRaise(true);
@@ -780,37 +854,32 @@ QWidget* OptionsBar::buildRetouchClickPage(ToolId id)
 // New / Add / Subtract / Intersect pictures: two overlapping squares.
 static QIcon selectionModeIcon(int mode)
 {
-    QPixmap pm(36, 36);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.scale(2, 2);
-    const QColor c(0xd8, 0xd8, 0xd8);
-    const QRectF a(2.5, 2.5, 9, 9), b(6.5, 6.5, 9, 9);
-    QPainterPath pa, pb;
-    pa.addRect(a);
-    pb.addRect(b);
-    p.setPen(QPen(c, 1));
-    switch (mode) {
-    case 0:
-        p.fillRect(QRectF(4.5, 4.5, 9, 9), c);
-        break;
-    case 1:
-        p.fillPath(pa.united(pb), c);
-        break;
-    case 2:
-        p.fillPath(pa.subtracted(pb), c);
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(pb.subtracted(pa));
-        break;
-    default:
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(a);
-        p.drawRect(b);
-        p.fillPath(pa.intersected(pb), c);
-        break;
-    }
-    return QIcon(pm);
+    return Icons::drawn(18, [mode](QPainter& p, const QColor& c) {
+        const QRectF a(2.5, 2.5, 9, 9), b(6.5, 6.5, 9, 9);
+        QPainterPath pa, pb;
+        pa.addRect(a);
+        pb.addRect(b);
+        p.setPen(QPen(c, 1));
+        switch (mode) {
+        case 0:
+            p.fillRect(QRectF(4.5, 4.5, 9, 9), c);
+            break;
+        case 1:
+            p.fillPath(pa.united(pb), c);
+            break;
+        case 2:
+            p.fillPath(pa.subtracted(pb), c);
+            p.setBrush(Qt::NoBrush);
+            p.drawPath(pb.subtracted(pa));
+            break;
+        default:
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(a);
+            p.drawRect(b);
+            p.fillPath(pa.intersected(pb), c);
+            break;
+        }
+    });
 }
 
 QWidget* OptionsBar::buildSelectionPage(int kind)
@@ -968,48 +1037,46 @@ QWidget* OptionsBar::buildSelectionPage(int kind)
 // Small drawn icons for the align / distribute buttons.
 QIcon alignIcon(int what)
 {
-    QPixmap pm(20, 20);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    const QColor c(0xd8, 0xd8, 0xd8);
-    p.setPen(QPen(c, 1));
-    const bool vertical = (what % 6) < 3 ? false : true; // edges along x (left..right) or y
-    const int k = what % 3;
-    if (what < 6) {
-        // Two bars lined up against a line.
-        if (!vertical) {
-            const int x = k == 0 ? 3 : k == 1 ? 10 : 17;
-            p.drawLine(x, 2, x, 18);
-            p.fillRect(k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, 4, c);
-            p.fillRect(k == 0 ? 4 : k == 1 ? 7 : 11, 12, 6, 4, c);
-        } else {
-            const int y = k == 0 ? 3 : k == 1 ? 10 : 17;
-            p.drawLine(2, y, 18, y);
-            p.fillRect(4, k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, c);
-            p.fillRect(12, k == 0 ? 4 : k == 1 ? 7 : 11, 4, 6, c);
-        }
-    } else if (what < 12) {
-        // Three evenly spaced bars with marker lines.
-        for (int i = 0; i < 3; ++i) {
-            const int o = 2 + i * 7;
+    return Icons::drawn(20, [what](QPainter& p, const QColor& c) {
+        p.setRenderHint(QPainter::Antialiasing, false);
+        p.setPen(QPen(c, 1));
+        const bool vertical = (what % 6) < 3 ? false : true; // edges along x (left..right) or y
+        const int k = what % 3;
+        if (what < 6) {
+            // Two bars lined up against a line.
             if (!vertical) {
-                p.fillRect(o, 5 + (i % 2) * 2, 3, 8, c);
-                p.drawLine(o + (k == 0 ? 0 : k == 1 ? 1 : 2), 2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18);
+                const int x = k == 0 ? 3 : k == 1 ? 10 : 17;
+                p.drawLine(x, 2, x, 18);
+                p.fillRect(k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, 4, c);
+                p.fillRect(k == 0 ? 4 : k == 1 ? 7 : 11, 12, 6, 4, c);
             } else {
-                p.fillRect(5 + (i % 2) * 2, o, 8, 3, c);
-                p.drawLine(2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18, o + (k == 0 ? 0 : k == 1 ? 1 : 2));
+                const int y = k == 0 ? 3 : k == 1 ? 10 : 17;
+                p.drawLine(2, y, 18, y);
+                p.fillRect(4, k == 0 ? 4 : k == 1 ? 5 : 7, 4, 10, c);
+                p.fillRect(12, k == 0 ? 4 : k == 1 ? 7 : 11, 4, 6, c);
             }
+        } else if (what < 12) {
+            // Three evenly spaced bars with marker lines.
+            for (int i = 0; i < 3; ++i) {
+                const int o = 2 + i * 7;
+                if (!vertical) {
+                    p.fillRect(o, 5 + (i % 2) * 2, 3, 8, c);
+                    p.drawLine(o + (k == 0 ? 0 : k == 1 ? 1 : 2), 2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18);
+                } else {
+                    p.fillRect(5 + (i % 2) * 2, o, 8, 3, c);
+                    p.drawLine(2, o + (k == 0 ? 0 : k == 1 ? 1 : 2), 18, o + (k == 0 ? 0 : k == 1 ? 1 : 2));
+                }
+            }
+        } else {
+            const bool h = what == 12;
+            for (int i = 0; i < 3; ++i) {
+                const int o = 2 + i * 7;
+                h ? p.fillRect(o, 5, 3, 10, c) : p.fillRect(5, o, 10, 3, c);
+            }
+            p.setPen(QPen(QColor(0x5a, 0x9a, 0xe0), 1));
+            h ? p.drawLine(5, 10, 16, 10) : p.drawLine(10, 5, 10, 16);
         }
-    } else {
-        const bool h = what == 12;
-        for (int i = 0; i < 3; ++i) {
-            const int o = 2 + i * 7;
-            h ? p.fillRect(o, 5, 3, 10, c) : p.fillRect(5, o, 10, 3, c);
-        }
-        p.setPen(QPen(QColor(0x5a, 0x9a, 0xe0), 1));
-        h ? p.drawLine(5, 10, 16, 10) : p.drawLine(10, 5, 10, 16);
-    }
-    return QIcon(pm);
+    });
 }
 
 QWidget* OptionsBar::buildMovePage()
@@ -1063,7 +1130,7 @@ static QToolButton* swatchButton(QWidget* parent, const QString& tip, QColor* co
     b->setFocusPolicy(Qt::NoFocus);
     auto paint = [b, color, fallback] {
         const QColor c = color->isValid() ? *color : *fallback;
-        b->setStyleSheet(QString("QToolButton { background: %1; border: 1px solid #777; border-radius: 2px; }").arg(c.name()));
+        b->setStyleSheet(QString("/*color*/QToolButton { background: %1; border: 1px solid #777; border-radius: 2px; }").arg(c.name()));
     };
     paint();
     QObject::connect(b, &QToolButton::clicked, parent, [b, color, fallback, paint, changed] {
@@ -1738,7 +1805,7 @@ QWidget* OptionsBar::buildTypePage()
     auto* lay = rowLayout(w);
     auto iconButton = [w](const QString& icon, const QString& tip) {
         auto* b = new QToolButton(w);
-        b->setIcon(QIcon(icon));
+        b->setIcon(Icons::get(icon));
         b->setIconSize(QSize(18, 18));
         b->setToolTip(tip);
         b->setFocusPolicy(Qt::NoFocus);
@@ -1860,11 +1927,18 @@ void OptionsBar::setTypeState(const CharStyle& s, const ParaStyle& p, int antiAl
 
 QWidget* OptionsBar::page(ToolId id)
 {
+    // Some styles have pages of their own for the main tools.
+    const int style = Look::style();
+    const bool brush = id == ToolId::Brush || id == ToolId::Pencil || id == ToolId::Eraser;
+    const bool own = (brush && (style == UiStyle::Gimp || style == UiStyle::PaintNet)) || (id == ToolId::Move && style == UiStyle::Affinity);
+    const int wanted = int(id) + (own ? 1000 * style : 0);
     for (auto& [key, w] : m_pages)
-        if (key == int(id))
+        if (key == wanted)
             return w;
     QWidget* w = nullptr;
-    switch (id) {
+    if (own)
+        w = style == UiStyle::Gimp ? buildGimpBrushPage(id) : style == UiStyle::PaintNet ? buildPaintNetBrushPage(id) : buildAffinityMovePage();
+    else switch (id) {
     case ToolId::Hand: w = buildZoomPage(false); break;
     case ToolId::RotateView: w = buildRotatePage(); break;
     case ToolId::Zoom: w = buildZoomPage(true); break;
@@ -1935,22 +2009,63 @@ QWidget* OptionsBar::page(ToolId id)
             if (l->property("pepHint").toBool())
                 box->setStretchFactor(l, 1);
     m_stack->addWidget(w);
-    m_pages.push_back({int(id), w});
+    m_pages.push_back({wanted, w});
+    turnPage(w);
     return w;
+}
+
+void OptionsBar::turnPage(QWidget* w)
+{
+    for (ScrubField* f : w->findChildren<ScrubField*>())
+        if (!f->property("pepOwnWidth").toBool())
+            f->setBarWidth(OptionLayout::s_vertical ? -1 : 0);
+    for (QLabel* l : w->findChildren<QLabel*>())
+        if (l->property("pepHint").toBool())
+            l->setWordWrap(OptionLayout::s_vertical);
+    if (w->layout())
+        w->layout()->invalidate();
+}
+
+void OptionsBar::applyLook()
+{
+    const bool inPanel = Look::style() == UiStyle::Gimp || Look::style() == UiStyle::Krita;
+    OptionLayout::s_vertical = inPanel;
+    for (auto& [key, w] : m_pages)
+        turnPage(w);
+    for (QAction* a : m_barParts)
+        a->setVisible(Look::standard());
+    m_toolLabel->setVisible(Look::style() == UiStyle::PaintNet);
+    setMinimumHeight(Look::standard() ? 43 : Look::style() == UiStyle::PaintNet ? 27 : 31);
+    setMaximumHeight(Look::standard() ? QWIDGETSIZE_MAX : minimumHeight());
+    if (!inPanel && m_stack->parentWidget() != m_holder) {
+        m_holder->layout()->addWidget(m_stack);
+        m_stack->setMinimumSize(0, 0);
+        m_stack->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+        m_stack->show();
+    }
+    m_stack->setCurrentWidget(page(m_tool));
+    refresh();
+}
+
+int OptionsBar::pageHeight(int width) const
+{
+    const QWidget* w = m_stack->currentWidget();
+    return w && w->layout() ? w->layout()->totalHeightForWidth(width) : 40;
 }
 
 void OptionsBar::setTool(ToolId id)
 {
     const ToolInfo& info = toolInfo(id);
     m_tool = id;
-    m_toolIcon->setIcon(QIcon(info.iconPath));
+    m_toolIcon->setIcon(Icons::get(info.iconPath));
     m_toolIcon->setToolTip(info.name + ": tool presets");
     m_stack->setCurrentWidget(page(id));
+    emit pageChanged();
 }
 
 void OptionsBar::setToolIcon(const QString& iconPath, const QString& name)
 {
-    m_toolIcon->setIcon(QIcon(iconPath));
+    m_toolIcon->setIcon(Icons::get(iconPath));
     m_toolIcon->setToolTip(name + ": tool presets");
 }
 
@@ -1968,17 +2083,9 @@ void OptionsBar::fillPresetMenu(QMenu* menu)
     if (presets.empty())
         menu->addAction("No presets for this tool yet")->setEnabled(false);
     for (const auto& p : presets)
-        menu->addAction(QIcon(toolInfo(tool).iconPath), p.name, this, [this, p] { applyToolPreset(p.name, p.tool); });
+        menu->addAction(Icons::get(toolInfo(tool).iconPath), p.name, this, [this, p] { applyToolPreset(p.name, p.tool); });
     menu->addSeparator();
-    menu->addAction("New Tool Preset…", this, [this, tool] {
-        bool ok = false;
-        const QString name = QInputDialog::getText(this, "New Tool Preset", "Name:", QLineEdit::Normal,
-                                                   toolInfo(tool).name + " " + QString::number(ToolPresets::forTool(tool).size() + 1), &ok);
-        if (!ok || name.trimmed().isEmpty())
-            return;
-        ToolPresets::save(name.trimmed(), tool, *m_settings);
-        emit toolPresetsChanged();
-    });
+    menu->addAction("New Tool Preset…", this, &OptionsBar::newPreset);
     if (!presets.empty()) {
         QMenu* del = menu->addMenu("Delete Tool Preset");
         for (const auto& p : presets)
@@ -1987,16 +2094,50 @@ void OptionsBar::fillPresetMenu(QMenu* menu)
                 emit toolPresetsChanged();
             });
     }
-    menu->addAction("Reset Tool", this, [this, tool] {
-        // Back to the built-in options for this tool's family.
-        ToolSettings fresh;
-        fresh.foreground = m_settings->foreground;
-        fresh.background = m_settings->background;
-        ToolPresets::Preset p{QString(), tool, ToolPresets::capture(tool, fresh)};
-        ToolPresets::apply(p, *m_settings);
-        refresh();
-        emit toolSettingsReplaced();
-    });
+    menu->addAction("Reset Tool", this, &OptionsBar::resetTool);
+}
+
+void OptionsBar::newPreset()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, "New Tool Preset", "Name:", QLineEdit::Normal,
+                                               toolInfo(m_tool).name + " " + QString::number(ToolPresets::forTool(m_tool).size() + 1), &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+    ToolPresets::save(name.trimmed(), m_tool, *m_settings);
+    emit toolPresetsChanged();
+}
+
+// Back to the built-in options for this tool's family.
+void OptionsBar::resetTool()
+{
+    ToolSettings fresh;
+    fresh.foreground = m_settings->foreground;
+    fresh.background = m_settings->background;
+    ToolPresets::Preset p{QString(), m_tool, ToolPresets::capture(m_tool, fresh)};
+    ToolPresets::apply(p, *m_settings);
+    refresh();
+    emit toolSettingsReplaced();
+}
+
+void OptionsBar::presetCommand(const QString& what, QWidget* under)
+{
+    if (what == "save")
+        return newPreset();
+    if (what == "reset")
+        return resetTool();
+    QMenu menu(this);
+    const auto presets = ToolPresets::forTool(m_tool);
+    if (presets.empty())
+        menu.addAction("No presets for this tool yet")->setEnabled(false);
+    for (const auto& p : presets)
+        menu.addAction(p.name, this, [this, p, what] {
+            if (what == "restore")
+                return applyToolPreset(p.name, p.tool);
+            ToolPresets::remove(p.name, p.tool);
+            emit toolPresetsChanged();
+        });
+    menu.exec(under->mapToGlobal(QPoint(0, -menu.sizeHint().height())));
 }
 
 void OptionsBar::applyToolPreset(const QString& name, ToolId tool)
@@ -2008,6 +2149,278 @@ void OptionsBar::applyToolPreset(const QString& name, ToolId tool)
             emit toolSettingsReplaced();
             return;
         }
+}
+
+// ------------------------------------------------------------------ pages of the other workspace styles
+
+namespace {
+QWidget* rowOf(QWidget* parent, std::initializer_list<QWidget*> list, int stretch)
+{
+    auto* w = new QWidget(parent);
+    auto* lay = new QHBoxLayout(w);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(3);
+    int i = 0;
+    for (QWidget* x : list) {
+        x->setParent(w);
+        lay->addWidget(x, i++ == stretch ? 1 : 0);
+    }
+    return w;
+}
+
+QLabel* heading(const QString& text, QWidget* parent)
+{
+    auto* l = new QLabel(text, parent);
+    l->setStyleSheet("font-weight: bold; padding-top: 3px;");
+    l->setProperty("pepHint", true); // a row of its own
+    return l;
+}
+} // namespace
+
+// The paint tools' options as GIMP lists them.
+QWidget* OptionsBar::buildGimpBrushPage(ToolId id)
+{
+    BrushParams& bp = PaintTool::paramsFor(m_settings, id);
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto changed = [this] { emit brushPicked(); };
+    auto resetButton = [this, w](const QString& tip, std::function<void()> what) {
+        auto* b = new QToolButton(w);
+        b->setIcon(Icons::get(":/looks/common/reset.svg"));
+        b->setIconSize(QSize(15, 15));
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tip);
+        connect(b, &QToolButton::clicked, this, [this, what] {
+            what();
+            refresh();
+            emit brushPicked();
+        });
+        return b;
+    };
+    auto slider = [&](const QString& label, int min, int max, const QString& suffix, int* value, int normal, int sliderMax = 0) {
+        auto* f = static_cast<ScrubField*>(intControl(w, label, min, max, suffix, value, true, m_refreshers));
+        f->setDefaultValue(normal);
+        if (sliderMax)
+            f->setSliderMax(sliderMax);
+        connect(f, &ScrubField::valueChanged, this, changed);
+        lay->addWidget(rowOf(w, {f, resetButton("Back to " + QString::number(normal) + suffix, [value, normal] { *value = normal; })}, 0));
+    };
+    if (id != ToolId::Eraser) {
+        auto* mode = paintModeCombo(w, &m_settings->paintMode, true, m_refreshers);
+        lay->addWidget(rowOf(w, {new QLabel("Mode", w), mode, resetButton("Back to Normal", [this] { m_settings->paintMode = 1; })}, 1));
+    }
+    slider("Opacity", 1, 100, "", &bp.opacity, 100);
+    auto* picker = new BrushPicker(&bp, m_settings, w);
+    picker->setFixedSize(40, 40);
+    picker->setIconSize(QSize(34, 34));
+    connect(picker, &BrushPicker::changed, this, &OptionsBar::brushPicked);
+    auto* name = new QLabel(w);
+    name->setTextFormat(Qt::RichText);
+    name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_refreshers.push_back([this, picker, name] {
+        picker->refresh();
+        name->setText("Brush<br><b>" + (m_settings->tip.name.isEmpty() ? QString("Round") : m_settings->tip.name.toHtmlEscaped()) + "</b>");
+    });
+    auto* edit = new QToolButton(w);
+    edit->setIcon(Icons::get(":/icons/brush-settings.svg"));
+    edit->setToolTip("Brush Settings");
+    edit->setAutoRaise(true);
+    connect(edit, &QToolButton::clicked, this, &OptionsBar::brushSettingsRequested);
+    lay->addWidget(rowOf(w, {picker, name, edit}, 1));
+    slider("Size", 1, 5000, "", &bp.size, id == ToolId::Pencil ? 1 : 30, 1000);
+    slider("Aspect Ratio", 1, 100, "%", &m_settings->tip.roundness, 100);
+    slider("Angle", -180, 180, "", &m_settings->tip.angle, 0);
+    slider("Spacing", 1, 1000, "", &m_settings->tip.spacing, 25, 200);
+    slider("Hardness", 0, 100, "", &bp.hardness, 80);
+    if (id != ToolId::Pencil)
+        slider("Force", 1, 100, "", &bp.flow, 100);
+
+    // What the pen's pressure does.
+    lay->addWidget(heading("Dynamics", w));
+    auto* dynamics = new QComboBox(w);
+    dynamics->addItems({"Dynamics Off", "Pressure Size", "Pressure Opacity", "Pressure Size and Opacity"});
+    dynamics->setFocusPolicy(Qt::NoFocus);
+    dynamics->setToolTip("What pressing the pen harder changes");
+    connect(dynamics, &QComboBox::activated, this, [this, changed](int i) {
+        m_settings->pressureSize = i & 1;
+        m_settings->pressureOpacity = i & 2;
+        changed();
+    });
+    m_refreshers.push_back([this, dynamics] {
+        QSignalBlocker b(dynamics);
+        dynamics->setCurrentIndex((m_settings->pressureSize ? 1 : 0) + (m_settings->pressureOpacity ? 2 : 0));
+    });
+    lay->addWidget(dynamics);
+    lay->addWidget(heading("Fade Options", w));
+    auto check = [&](const QString& text, const QString& tip, std::function<bool()> get, std::function<void(bool)> set) {
+        auto* c = new QCheckBox(text, w);
+        c->setToolTip(tip);
+        c->setFocusPolicy(Qt::NoFocus);
+        connect(c, &QCheckBox::clicked, this, [set, changed](bool on) {
+            set(on);
+            changed();
+        });
+        m_refreshers.push_back([c, get] { c->setChecked(get()); });
+        lay->addWidget(c);
+    };
+    ToolSettings* st = m_settings;
+    check("Fade out", "The stroke gets thinner to nothing after the fade length", [st] { return st->dyn.shapeOn && st->dyn.sizeControl == 2; },
+          [st](bool on) {
+              st->dyn.shapeOn = on || st->dyn.sizeJitter || st->dyn.angleJitter;
+              st->dyn.sizeControl = on ? 2 : 1;
+          });
+    slider("Fade length", 1, 1000, " steps", &m_settings->dyn.fadeSteps, 25, 200);
+    if (id != ToolId::Eraser) {
+        lay->addWidget(heading("Color Options", w));
+        auto* color = new QComboBox(w);
+        color->addItems({"Foreground color", "FG to BG, at random", "FG to BG, along the stroke", "FG to BG, by pressure"});
+        color->setFocusPolicy(Qt::NoFocus);
+        connect(color, &QComboBox::activated, this, [st, changed](int i) {
+            st->dyn.colorOn = i > 0;
+            st->dyn.fgBgJitter = i == 1 ? 100 : 0;
+            st->dyn.fgBgControl = i == 2 ? 2 : i == 3 ? 1 : 0;
+            changed();
+        });
+        m_refreshers.push_back([st, color] {
+            QSignalBlocker b(color);
+            color->setCurrentIndex(!st->dyn.colorOn ? 0 : st->dyn.fgBgControl == 2 ? 2 : st->dyn.fgBgControl == 1 ? 3 : st->dyn.fgBgJitter ? 1 : 0);
+        });
+        lay->addWidget(color);
+    }
+    lay->addWidget(heading(" ", w));
+    check("Apply Jitter", "Scatters the brush along the stroke", [st] { return st->dyn.scatterOn; }, [st](bool on) {
+        st->dyn.scatterOn = on;
+        if (on && !st->dyn.scatter)
+            st->dyn.scatter = 50;
+    });
+    check("Smooth stroke", "Steadies the hand", [st] { return st->dyn.smoothingOn && st->dyn.smoothing > 0; }, [st](bool on) {
+        st->dyn.smoothingOn = true;
+        st->dyn.smoothing = on ? 40 : 0;
+    });
+    check("Pulled string", "The brush only moves when the pointer pulls the string tight", [st] { return st->dyn.pulledString; },
+          [st](bool on) { st->dyn.pulledString = on; });
+    check("Incremental", "Paint keeps building up while you hold still", [st] { return st->dyn.buildup; }, [st](bool on) { st->dyn.buildup = on; });
+    lay->addWidget(symmetryButton(w));
+    lay->addWidget(perspectiveButton(w));
+    refresh();
+    return w;
+}
+
+// Brush size, hardness, spacing and fill, as Paint.NET has them in its second row.
+QWidget* OptionsBar::buildPaintNetBrushPage(ToolId id)
+{
+    BrushParams& bp = PaintTool::paramsFor(m_settings, id);
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(7);
+    auto field = [&](const QString& label, int min, int max, const QString& suffix, int* value, int width, int sliderMax = 0) {
+        auto* f = static_cast<ScrubField*>(intControl(w, label, min, max, suffix, value, true, m_refreshers));
+        f->setProperty("pepOwnWidth", true);
+        if (sliderMax)
+            f->setSliderMax(sliderMax);
+        f->setBarWidth(width);
+        connect(f, &ScrubField::valueChanged, this, [this] { emit brushPicked(); });
+        lay->addWidget(f);
+    };
+    lay->addWidget(vline(w));
+    field("Brush size:", 1, 5000, "", &bp.size, 76, 1000);
+    if (id != ToolId::Pencil)
+        field("Hardness:", 0, 100, "%", &bp.hardness, 174);
+    field("Spacing:", 1, 1000, "%", &m_settings->tip.spacing, 174, 200);
+    if (id == ToolId::Eraser) {
+        field("Opacity:", 1, 100, "%", &bp.opacity, 100);
+    } else {
+        lay->addWidget(vline(w));
+        lay->addWidget(new QLabel("Fill:", w));
+        auto* fill = new QComboBox(w);
+        fill->setFocusPolicy(Qt::NoFocus);
+        fill->addItem("Solid Color");
+        for (const Pattern& p : Patterns::all())
+            fill->addItem(p.name);
+        fill->setFixedWidth(121);
+        fill->setToolTip("Paint plain, or through a pattern");
+        connect(fill, &QComboBox::activated, this, [this](int i) {
+            m_settings->dyn.textureOn = i > 0;
+            if (i > 0)
+                m_settings->dyn.pattern = i - 1;
+            emit brushPicked();
+        });
+        m_refreshers.push_back([this, fill] {
+            QSignalBlocker b(fill);
+            fill->setCurrentIndex(m_settings->dyn.textureOn ? std::min(m_settings->dyn.pattern + 1, fill->count() - 1) : 0);
+        });
+        lay->addWidget(fill);
+    }
+    lay->addWidget(vline(w));
+    auto* picker = new BrushPicker(&bp, m_settings, w);
+    connect(picker, &BrushPicker::changed, this, &OptionsBar::brushPicked);
+    m_refreshers.push_back([picker] { picker->refresh(); });
+    lay->addWidget(picker);
+    lay->addWidget(toggleButton(w, ":/icons/pressure-size.svg", "Pen pressure controls size", &m_settings->pressureSize, m_refreshers));
+    lay->addWidget(toggleButton(w, ":/icons/pressure-opacity.svg", "Pen pressure controls opacity", &m_settings->pressureOpacity, m_refreshers));
+    if (id != ToolId::Eraser) {
+        auto* flask = new QLabel(w);
+        flask->setPixmap(Icons::get(":/looks/common/flask.svg").pixmap(17, 17));
+        lay->addWidget(flask);
+        auto* mode = paintModeCombo(w, &m_settings->paintMode, true, m_refreshers);
+        mode->setStyleSheet("QComboBox { border: 1px solid transparent; background: transparent; }");
+        mode->setToolTip("Blending mode");
+        lay->addWidget(mode);
+    }
+    lay->addWidget(symmetryButton(w));
+    lay->addStretch();
+    refresh();
+    return w;
+}
+
+// What Affinity's context bar shows while nothing is being drawn.
+QWidget* OptionsBar::buildAffinityMovePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->setSpacing(8);
+    auto* what = new QLabel("No Selection", w);
+    what->setObjectName("ContextWhat");
+    m_refreshers.push_back([this, what] {
+        const Document* d = docProvider ? docProvider() : nullptr;
+        const Layer* l = d ? d->activeLayer() : nullptr;
+        what->setText(!l ? QString("No Selection") : what->fontMetrics().elidedText(l->name, Qt::ElideRight, 160));
+    });
+    lay->addWidget(what);
+    lay->addWidget(vline(w));
+    lay->addWidget(boolControl(w, "Auto-select:", &m_settings->moveAutoSelect, m_refreshers));
+    lay->addWidget(iconChoice(w, {Icons::get(":/icons/move.svg"), Icons::get(":/icons/folder.svg")}, {"Select layers", "Select groups"},
+                              &m_settings->moveAutoSelectGroup, m_refreshers));
+    lay->addWidget(vline(w));
+    auto command = [this, w, lay](const QString& text, const QString& id, const QString& tip) {
+        QPushButton* b = smallButton(text, w);
+        b->setToolTip(tip);
+        connect(b, &QPushButton::clicked, this, [this, id] { emit commandRequested(id); });
+        lay->addWidget(b);
+    };
+    command("Document Setup…", "Image/Image Size", "Size and resolution of the document");
+    lay->addWidget(vline(w));
+    command("App Settings…", "Edit/Preferences/General", "The program's preferences");
+    lay->addWidget(vline(w));
+    lay->addWidget(toggleButton(w, ":/looks/common/transform.svg", "Show transform controls", &m_settings->moveShowTransform, m_refreshers));
+    lay->addWidget(vline(w));
+    static const char* tips[8] = {"Align left edges", "Align horizontal centers", "Align right edges", "Align top edges", "Align vertical centers",
+                                  "Align bottom edges", "Distribute horizontal spacing", "Distribute vertical spacing"};
+    for (int i = 0; i < 8; ++i) {
+        auto* b = new QToolButton(w);
+        const int what2 = i < 6 ? i : i + 6;
+        b->setIcon(alignIcon(what2));
+        b->setIconSize(QSize(18, 18));
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tips[i]);
+        connect(b, &QToolButton::clicked, this, [this, what2] { emit alignRequested(what2); });
+        lay->addWidget(b);
+    }
+    lay->addStretch();
+    refresh();
+    return w;
 }
 
 // ------------------------------------------------------------------ measuring and marking tools
@@ -2173,13 +2586,13 @@ QWidget* OptionsBar::buildCountPage()
         });
     });
     auto* vis = new QToolButton(w);
-    vis->setIcon(QIcon(":/icons/eye.svg"));
+    vis->setIcon(Icons::get(":/icons/eye.svg"));
     vis->setToolTip("Show or hide this count group");
     connect(vis, &QToolButton::clicked, this, [edit] {
         edit([](Annotations::Data& a) { a.counts[size_t(a.currentCount)].visible = !a.counts[size_t(a.currentCount)].visible; });
     });
     auto* del = new QToolButton(w);
-    del->setIcon(QIcon(":/icons/trash.svg"));
+    del->setIcon(Icons::get(":/icons/trash.svg"));
     del->setToolTip("Delete this count group");
     connect(del, &QToolButton::clicked, this, [edit] {
         edit([](Annotations::Data& a) {
@@ -2275,7 +2688,7 @@ QWidget* OptionsBar::buildFramePage()
         pm.fill(Qt::transparent);
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(QColor(0xd8, 0xd8, 0xd8), 2.4));
+        p.setPen(QPen(Look::ui(QColor(0xd8, 0xd8, 0xd8)), 2.4));
         if (ellipse) p.drawEllipse(QRectF(6, 9, 24, 18)); else p.drawRect(QRectF(6, 9, 24, 18));
         return QIcon(pm);
     };

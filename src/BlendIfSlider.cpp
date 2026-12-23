@@ -1,4 +1,5 @@
 #include "BlendIfSlider.h"
+#include "looks/Look.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -49,7 +50,7 @@ void BlendIfSlider::paintEvent(QPaintEvent*)
     const QColor end = m_channel == 1 ? QColor(255, 0, 0) : m_channel == 2 ? QColor(0, 255, 0)
                      : m_channel == 3 ? QColor(0, 0, 255) : QColor(255, 255, 255);
     g.setColorAt(1, end);
-    p.setPen(QColor(90, 90, 90));
+    p.setPen(Look::ui(QColor(90, 90, 90)));
     p.setBrush(g);
     p.drawRect(bar);
     // Handles: black pair on the left, white pair on the right; split halves drawn as half triangles.
@@ -66,7 +67,7 @@ void BlendIfSlider::paintEvent(QPaintEvent*)
         } else {
             t << QPointF(x, top) << QPointF(x, top + h) << QPointF(x + 5, top + h);
         }
-        p.setPen(QColor(160, 160, 160));
+        p.setPen(Look::ui(QColor(160, 160, 160)));
         p.setBrush(black ? Qt::black : Qt::white);
         p.drawPolygon(t);
     }
@@ -74,7 +75,7 @@ void BlendIfSlider::paintEvent(QPaintEvent*)
     QFont f = font();
     f.setPixelSize(10);
     p.setFont(f);
-    p.setPen(QColor(200, 200, 200));
+    p.setPen(Look::ui(QColor(200, 200, 200)));
     const QString left = m_r[0] == m_r[1] ? QString::number(m_r[0]) : QString("%1/%2").arg(m_r[0]).arg(m_r[1]);
     const QString right = m_r[2] == m_r[3] ? QString::number(m_r[3]) : QString("%1/%2").arg(m_r[2]).arg(m_r[3]);
     p.drawText(QRectF(kPad, 22, 100, 12), Qt::AlignLeft | Qt::AlignVCenter, left);

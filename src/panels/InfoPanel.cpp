@@ -47,7 +47,7 @@ void InfoPanel::setPixel(const QPoint& pos, const QColor& c)
     Channels::rgbToCmyk(c.red(), c.green(), c.blue(), cc, mm, yy, kk);
     auto pct = [](int v) { return QString("%1%").arg(qRound(v * 100 / 255.0), 3); };
     m_cmyk->setText(QString("C: %1\nM: %2\nY: %3\nK: %4").arg(pct(cc), pct(mm), pct(yy), pct(kk)));
-    m_swatch->setStyleSheet(QString("background: %1; border: 1px solid #111;").arg(c.name()));
+    m_swatch->setStyleSheet(QString("/*color*/background: %1; border: 1px solid #111;").arg(c.name()));
 }
 
 void InfoPanel::clearPixel()

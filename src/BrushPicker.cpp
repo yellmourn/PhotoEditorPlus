@@ -1,4 +1,5 @@
 #include "BrushPicker.h"
+#include "looks/Look.h"
 
 #include "BrushLibrary.h"
 #include "ScrubField.h"

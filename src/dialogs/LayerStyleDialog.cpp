@@ -1,4 +1,5 @@
 #include "dialogs/LayerStyleDialog.h"
+#include "looks/Icons.h"
 #include "BlendIfSlider.h"
 
 #include "Document.h"
@@ -309,7 +310,7 @@ LayerStyleDialog::LayerStyleDialog(Document* doc, int page, QWidget* parent) : Q
     m_down->setArrowType(Qt::DownArrow);
     m_down->setToolTip("Move this effect down");
     m_trash = new QToolButton(listFrame);
-    m_trash->setIcon(QIcon(":/icons/trash.svg"));
+    m_trash->setIcon(Icons::get(":/icons/trash.svg"));
     m_trash->setToolTip("Delete this effect");
     connect(m_up, &QToolButton::clicked, this, [this] { moveSelected(-1); });
     connect(m_down, &QToolButton::clicked, this, [this] { moveSelected(1); });

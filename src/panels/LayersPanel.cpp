@@ -1,4 +1,6 @@
 #include "LayersPanel.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 #include "LiveFilter.h"
 #include "SmartObject.h"
 #include "VectorPath.h"
@@ -9,6 +11,9 @@
 #include "LayerStyle.h"
 #include "LayerTransform.h"
 #include "QuickThumb.h"
+#include "Shortcuts.h"
+#include "UiStyle.h"
+#include <QScreen>
 
 #include <QMouseEvent>
 #include <QGuiApplication>
@@ -34,7 +39,36 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kThumb = 34;
+constexpr int kThumb = 34; // the size the thumbnails are drawn for
+
+// How the list looks in each workspace style.
+struct RowLook {
+    int thumb, height; // height 0 = by itself
+};
+RowLook rowLook()
+{
+    switch (Look::style()) {
+    case UiStyle::Krita: return {21, 27};
+    case UiStyle::Gimp: return {28, 34};
+    case UiStyle::PaintNet: return {52, 61};
+    case UiStyle::Affinity: return {28, 36};
+    default: return {kThumb, 0};
+    }
+}
+int thumbSize() { return rowLook().thumb; }
+// The check boxes stand at the right end of the rows there.
+bool checksAtRight() { return Look::style() == UiStyle::PaintNet || Look::style() == UiStyle::Affinity; }
+// The selected row.
+QColor selectedRow()
+{
+    switch (Look::style()) {
+    case UiStyle::Standard: return QColor(0x4a, 0x4a, 0x4a);
+    case UiStyle::Krita: return QColor(0x53, 0x72, 0x8e);
+    case UiStyle::PaintNet: return QColor(0xd2, 0xd7, 0xe3);
+    case UiStyle::Affinity: return QColor(0x3d, 0x5a, 0x80);
+    default: return QColor(0x50, 0x50, 0x50);
+    }
+}
 constexpr int kVisibleRole = Qt::UserRole + 40;
 constexpr int kLabelRole = Qt::UserRole + 48;
 constexpr int kLinkRole = Qt::UserRole + 49;
@@ -43,7 +77,7 @@ constexpr int kLockRole = Qt::UserRole + 50; // 0 none, 1 partly locked, 2 fully
 QColor labelColor(int label)
 {
     static const QColor colors[8] = {QColor(), QColor(0x8a, 0x3a, 0x3a), QColor(0x8f, 0x5c, 0x2c), QColor(0x8a, 0x80, 0x34),
-                                     QColor(0x3f, 0x76, 0x3f), QColor(0x3c, 0x5f, 0x8a), QColor(0x6c, 0x4c, 0x88), QColor(0x60, 0x60, 0x60)};
+                                     QColor(0x3f, 0x76, 0x3f), QColor(0x3c, 0x5f, 0x8a), QColor(0x6c, 0x4c, 0x88), Look::ui(QColor(0x60, 0x60, 0x60))};
     return label > 0 && label < 8 ? colors[label] : QColor();
 }
 
@@ -66,26 +100,13 @@ void drawPadlock(QPainter* p, const QPointF& c, const QColor& color, bool filled
 // Icons of the lock buttons and the layer-kind filter, drawn here so they match in size.
 QIcon smallIcon(const std::function<void(QPainter&)>& draw)
 {
-    QIcon icon;
-    for (int scale : {1, 2, 3}) {
-        QPixmap pm(16 * scale, 16 * scale);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.scale(scale, scale);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.2));
-        draw(p);
-        p.end();
-        pm.setDevicePixelRatio(scale);
-        icon.addPixmap(pm);
-    }
-    return icon;
+    return Icons::drawn(16, [draw](QPainter& p, const QColor&) { draw(p); });
 }
 
 // An icon file inside a smallIcon, taken large and scaled down so it stays sharp on high-density screens.
 void drawSmall(QPainter& p, const char* file)
 {
-    const QPixmap pm = QIcon(file).pixmap(QSize(56, 56));
+    const QPixmap pm = Icons::get(file).pixmap(QSize(56, 56));
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawPixmap(QRectF(1, 1, 14, 14), pm, QRectF(pm.rect()));
 }
@@ -103,13 +124,56 @@ public:
         o.text.clear();
         o.state &= ~QStyle::State_HasFocus;
         QStyle* st = o.widget ? o.widget->style() : QApplication::style();
-        st->drawPrimitive(QStyle::PE_PanelItemViewItem, &o, p, o.widget);
+        if (Look::standard())
+            st->drawPrimitive(QStyle::PE_PanelItemViewItem, &o, p, o.widget);
+        else if ((opt.state & QStyle::State_Selected) && checksAtRight())
+            p->fillRect(opt.rect, selectedRow());
         if (const QColor lc = labelColor(idx.data(kLabelRole).toInt()); lc.isValid())
             p->fillRect(opt.rect.adjusted(0, 0, 0, -1), lc);
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
         const QPointF c = QRectF(opt.rect).center();
-        if (idx.data(kVisibleRole).toBool()) {
+        const bool shown = idx.data(kVisibleRole).toBool();
+        if (Look::style() == UiStyle::PaintNet) {
+            if (opt.state & QStyle::State_Selected) { // the frame around the row goes on here
+                p->setRenderHint(QPainter::Antialiasing, false);
+                p->setPen(QColor(0x40, 0x9a, 0xe1));
+                p->drawLine(opt.rect.topLeft(), opt.rect.topRight());
+                p->drawLine(opt.rect.bottomLeft(), opt.rect.bottomRight());
+                p->drawLine(opt.rect.topRight(), opt.rect.bottomRight());
+                p->setRenderHint(QPainter::Antialiasing);
+            }
+            p->setPen(QPen(QColor(0x33, 0x33, 0x33), 1));
+            p->setBrush(Qt::white);
+            p->drawRect(QRectF(c.x() - 6, c.y() - 6, 12, 12));
+            if (shown) {
+                p->setPen(QPen(QColor(0x20, 0x20, 0x20), 1.4));
+                p->drawPolyline(QPolygonF({c + QPointF(-3.6, 0), c + QPointF(-1, 2.8), c + QPointF(4, -3)}));
+            }
+        } else if (Look::style() == UiStyle::Affinity) {
+            p->setPen(QPen(QColor(0xc8, 0xc8, 0xc8), 1.2));
+            p->setBrush(shown ? QColor(0xc8, 0xc8, 0xc8) : QColor(Qt::transparent));
+            p->drawEllipse(c, 6, 6);
+            if (shown) {
+                p->setPen(QPen(QColor(0x26, 0x26, 0x26), 1.5));
+                p->drawPolyline(QPolygonF({c + QPointF(-3, 0), c + QPointF(-0.8, 2.4), c + QPointF(3.2, -2.4)}));
+            }
+        } else if (!Look::standard()) {
+            QPainterPath eye;
+            eye.moveTo(c.x() - 7, c.y());
+            eye.quadTo(c.x(), c.y() - 8, c.x() + 7, c.y());
+            eye.quadTo(c.x(), c.y() + 8, c.x() - 7, c.y());
+            p->setPen(QPen(Look::text(), 1.3));
+            p->setBrush(Qt::NoBrush);
+            if (shown) {
+                p->drawPath(eye);
+                p->setBrush(Look::text());
+                p->drawEllipse(c, 2.4, 2.4);
+            } else if (Look::style() == UiStyle::Krita) { // a closed eye
+                p->setOpacity(0.5);
+                p->drawArc(QRectF(c.x() - 7, c.y() - 7, 14, 10), 200 * 16, 140 * 16);
+            }
+        } else if (shown) {
             // Almond-shaped eye, 14 x 9 px.
             QPainterPath eye;
             eye.moveTo(c.x() - 7, c.y());
@@ -122,7 +186,7 @@ public:
             p->setBrush(QColor(0x2a, 0x2a, 0x2a));
             p->drawEllipse(c, 2.6, 2.6);
         } else {
-            p->setPen(QPen(QColor(0x6a, 0x6a, 0x6a), 1.0));
+            p->setPen(QPen(Look::ui(QColor(0x6a, 0x6a, 0x6a)), 1.0));
             p->setBrush(Qt::NoBrush);
             p->drawRect(QRectF(c.x() - 5.5, c.y() - 5.5, 11, 11));
         }
@@ -131,11 +195,13 @@ public:
     QSize sizeHint(const QStyleOptionViewItem& opt, const QModelIndex& idx) const override
     {
         QSize s = QStyledItemDelegate::sizeHint(opt, idx);
-        return QSize(22, s.height());
+        return QSize(22, rowLook().height ? rowLook().height : s.height());
     }
 };
 constexpr int kLayerRole = Qt::UserRole + 1;
 constexpr int kThumbRole = Qt::UserRole + 41;
+constexpr int kClippedRole = Qt::UserRole + 141;
+constexpr int kAlphaRole = Qt::UserRole + 142;
 constexpr int kMaskRole = Qt::UserRole + 42;
 constexpr int kTargetRole = Qt::UserRole + 43; // 0 pixels, 1 mask
 constexpr int kFxRole = Qt::UserRole + 44;
@@ -147,8 +213,13 @@ constexpr int kVMaskOffRole = Qt::UserRole + 47;
 class LayerRowDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
-    static QRect thumbRect(const QRect& cell) { return QRect(cell.left() + 2, cell.center().y() - kThumb / 2, kThumb, kThumb); }
-    static QRect maskRect(const QRect& cell) { return thumbRect(cell).translated(kThumb + 4, 0); }
+    static QRect thumbRect(const QRect& cell) { return QRect(cell.left() + lead(), cell.center().y() - thumbSize() / 2, thumbSize(), thumbSize()); }
+    // Room before the thumbnail: Krita has a check box there that shows which layers are selected.
+    static int lead() { return Look::style() == UiStyle::Krita ? 26 : Look::standard() ? 2 : 4; }
+    // Krita: a padlock, "alpha" (clipped to the layer below) and a checkerboard (transparency locked) at the right end.
+    static QRect switchRect(const QRect& cell, int i) { return QRect(cell.right() - 57 + i * 19, cell.center().y() - 9, 18, 19); }
+    static bool switches() { return Look::style() == UiStyle::Krita; }
+    static QRect maskRect(const QRect& cell) { return thumbRect(cell).translated(thumbSize() + 4, 0); }
     static QRect lockRect(const QRect& cell, bool hasFx, bool linked)
     {
         const int x = cell.right() - (hasFx ? 26 : 2) - (linked ? 18 : 0) - 7;
@@ -160,7 +231,7 @@ public:
     {
         int x = (hasMask ? maskRect(cell) : thumbRect(cell)).right() + 6;
         if (hasVMask)
-            x += kThumb + 4;
+            x += thumbSize() + 4;
         return x;
     }
     void paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& idx) const override
@@ -173,8 +244,15 @@ public:
         o.state &= ~QStyle::State_HasFocus;
         // Background painted by hand (the default paint would draw the text again).
         if (opt.state & QStyle::State_Selected)
-            p->fillRect(opt.rect, QColor(0x4a, 0x4a, 0x4a));
-        p->fillRect(QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), QColor(0x1e, 0x1e, 0x1e));
+            p->fillRect(opt.rect.adjusted(switches() ? 22 : 0, 0, 0, 0), selectedRow());
+        if (Look::style() != UiStyle::Krita && Look::style() != UiStyle::PaintNet)
+            p->fillRect(QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), Look::ui(QColor(0x1e, 0x1e, 0x1e)));
+        if (Look::style() == UiStyle::PaintNet && (opt.state & QStyle::State_Selected)) {
+            p->setPen(QColor(0x40, 0x9a, 0xe1));
+            p->drawLine(opt.rect.topLeft(), opt.rect.topRight());
+            p->drawLine(opt.rect.bottomLeft(), opt.rect.bottomRight());
+            p->drawLine(opt.rect.topLeft(), opt.rect.bottomLeft());
+        }
         p->save();
         const QRect cell = opt.rect;
         const QPixmap thumb = idx.data(kThumbRole).value<QPixmap>();
@@ -182,6 +260,18 @@ public:
         const int target = idx.data(kTargetRole).toInt();
         const bool selected = opt.state & QStyle::State_Selected;
         QRect tr = thumbRect(cell);
+        if (switches()) {
+            const QRectF b(cell.left() + 4.5, cell.center().y() - 6.5, 13, 13);
+            p->setPen(QColor(0x2e, 0x2e, 0x2e));
+            p->setBrush(QColor(0x33, 0x33, 0x33));
+            p->drawRect(b);
+            if (selected) {
+                p->setRenderHint(QPainter::Antialiasing);
+                p->setPen(QPen(Look::text(), 1.6));
+                p->drawPolyline(QPolygonF({b.center() + QPointF(-3.4, 0), b.center() + QPointF(-1, 2.8), b.center() + QPointF(3.8, -3)}));
+                p->setRenderHint(QPainter::Antialiasing, false);
+            }
+        }
         if (!thumb.isNull())
             p->drawPixmap(tr, thumb);
         int textLeft = tr.right() + 6;
@@ -204,7 +294,7 @@ public:
         }
         const QPixmap vmask = idx.data(kVMaskRole).value<QPixmap>();
         if (!vmask.isNull()) {
-            const QRect vr(textLeft - 2, tr.top(), kThumb, kThumb);
+            const QRect vr(textLeft - 2, tr.top(), thumbSize(), thumbSize());
             p->drawPixmap(vr, vmask);
             if (idx.data(kVMaskOffRole).toBool()) {
                 p->setPen(QPen(QColor(0xe0, 0x30, 0x30), 2));
@@ -215,33 +305,53 @@ public:
         }
         const bool fx = idx.data(kFxRole).toBool();
         const bool linked = idx.data(kLinkRole).toBool();
-        const int lock = idx.data(kLockRole).toInt();
+        const int lock = switches() ? 0 : idx.data(kLockRole).toInt();
         QRect textRect(textLeft, cell.top(), cell.right() - textLeft - (fx ? 26 : 2) - (linked ? 18 : 0) - (lock ? 14 : 0), cell.height());
+        if (switches()) {
+            textRect.setRight(switchRect(cell, 0).left() - (fx ? 26 : 2));
+            const int locked = idx.data(kLockRole).toInt();
+            const QPointF at = QRectF(switchRect(cell, 0)).center();
+            p->setOpacity(locked ? 1 : 0.35);
+            drawPadlock(p, at + QPointF(0, 1), Look::text(), locked == 2);
+            const bool clipped = idx.data(kClippedRole).toBool(), keep = idx.data(kAlphaRole).toBool();
+            QFont f = o.font;
+            f.setItalic(true);
+            f.setPixelSize(15);
+            p->setFont(f);
+            p->setPen(Look::text());
+            p->setOpacity(clipped ? 1 : 0.35);
+            p->drawText(switchRect(cell, 1), Qt::AlignCenter, QString::fromUtf8("\u03b1"));
+            p->setOpacity(keep ? 1 : 0.35);
+            const QRect k = switchRect(cell, 2);
+            for (int i = 0; i < 9; i += 2)
+                p->fillRect(QRect(k.left() + 3 + i % 3 * 4, k.top() + 3 + i / 3 * 4, 4, 4), Look::text());
+            p->setOpacity(1);
+        }
         if (lock)
-            drawPadlock(p, QPointF(cell.right() - (fx ? 26 : 2) - (linked ? 18 : 0) - 7, cell.center().y() + 1), QColor(0xd0, 0xd0, 0xd0), lock == 2);
+            drawPadlock(p, QPointF(cell.right() - (fx ? 26 : 2) - (linked ? 18 : 0) - 7, cell.center().y() + 1), Look::ui(QColor(0xd0, 0xd0, 0xd0)), lock == 2);
         if (linked) {
             // Chain link, left of the fx badge.
             const QPointF c(cell.right() - (fx ? 26 : 2) - 9, cell.center().y());
             p->setRenderHint(QPainter::Antialiasing);
-            p->setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.4));
+            p->setPen(QPen(Look::ui(QColor(0xd0, 0xd0, 0xd0)), 1.4));
             p->setBrush(Qt::NoBrush);
             p->drawRoundedRect(QRectF(c.x() - 6.5, c.y() - 2.5, 7, 5), 2.5, 2.5);
             p->drawRoundedRect(QRectF(c.x() - 0.5, c.y() - 2.5, 7, 5), 2.5, 2.5);
         }
-        p->setPen(o.palette.color(selected ? QPalette::HighlightedText : QPalette::Text));
+        p->setPen(Look::standard() ? o.palette.color(selected ? QPalette::HighlightedText : QPalette::Text) : Look::text());
         const QVariant fg = idx.data(Qt::ForegroundRole);
         if (fg.isValid())
             p->setPen(fg.value<QBrush>().color());
         p->setFont(o.font);
         p->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, p->fontMetrics().elidedText(text, Qt::ElideRight, textRect.width()));
         if (fx) {
-            const QRect fr = fxRect(cell);
+            const QRect fr = switches() ? fxRect(cell).translated(-58, 0) : fxRect(cell);
             QFont f = o.font;
             f.setItalic(true);
             f.setBold(true);
             f.setPixelSize(11);
             p->setFont(f);
-            p->setPen(QColor(0xd0, 0xd0, 0xd0));
+            p->setPen(Look::ui(QColor(0xd0, 0xd0, 0xd0)));
             p->drawText(fr, Qt::AlignCenter, "fx");
         }
         p->restore();
@@ -249,7 +359,7 @@ public:
     QSize sizeHint(const QStyleOptionViewItem& opt, const QModelIndex& idx) const override
     {
         QSize s = QStyledItemDelegate::sizeHint(opt, idx);
-        return QSize(s.width() + kThumb * 2, std::max(s.height(), kThumb + 6));
+        return QSize(s.width() + thumbSize() * 2, rowLook().height ? rowLook().height : std::max(s.height(), kThumb + 6));
     }
 };
 }
@@ -325,17 +435,17 @@ LayersPanel::LayersPanel(QWidget* parent)
     m_fill = new ScrubField("Fill:", 0, 100, "%", true, this);
     m_fill->setToolTip("Fill opacity: like Opacity, but layer effects stay fully visible");
 
-    auto* filter = new QHBoxLayout;
-    filter->setSpacing(2);
-    buildFilterRow(filter);
-    auto* top = new QHBoxLayout;
-    top->addWidget(m_blend, 1);
-    top->addWidget(m_opacity);
-    auto* second = new QHBoxLayout;
-    second->setSpacing(1);
-    buildLockRow(second);
-    second->addStretch();
-    second->addWidget(m_fill);
+    auto row = [this](int spacing) {
+        auto* w = new QWidget(this);
+        auto* l = new QHBoxLayout(w);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->setSpacing(spacing);
+        return w;
+    };
+    m_filterRow = row(2);
+    buildFilterRow(static_cast<QHBoxLayout*>(m_filterRow->layout()));
+    m_lockRow = row(1);
+    buildLockRow(static_cast<QHBoxLayout*>(m_lockRow->layout()));
 
     m_tree = new LayerTree(this);
     m_tree->setColumnCount(2);
@@ -360,7 +470,7 @@ LayersPanel::LayersPanel(QWidget* parent)
 
     auto makeButton = [this](const QString& icon, const QString& tip) {
         auto* b = new QToolButton(this);
-        b->setIcon(QIcon(icon));
+        b->setIcon(Icons::get(icon));
         b->setIconSize(QSize(18, 18));
         b->setToolTip(tip);
         b->setAutoRaise(true);
@@ -372,31 +482,18 @@ LayersPanel::LayersPanel(QWidget* parent)
     m_fx->setPopupMode(QToolButton::InstantPopup);
     m_fx->setStyleSheet("QToolButton { font-style: italic; font-weight: bold; } QToolButton::menu-indicator { image: none; }");
     m_maskButton = makeButton(QString(), "Add a layer mask (from the selection if there is one)");
-    {
-        QPixmap pm(18, 18);
-        pm.fill(Qt::transparent);
-        QPainter mp(&pm);
-        mp.setRenderHint(QPainter::Antialiasing);
-        mp.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.2));
-        mp.setBrush(Qt::NoBrush);
-        mp.drawRect(QRectF(2.5, 3.5, 13, 11));
-        mp.setBrush(QColor(0xd0, 0xd0, 0xd0));
-        mp.drawEllipse(QPointF(9, 9), 3.2, 3.2);
-        m_maskButton->setIcon(pm);
-    }
+    m_maskButton->setIcon(Icons::drawn(18, [](QPainter& p, const QColor& line) {
+        p.drawRect(QRectF(2.5, 3.5, 13, 11));
+        p.setBrush(line);
+        p.drawEllipse(QPointF(9, 9), 3.2, 3.2);
+    }));
     m_adjButton = makeButton(QString(), "Create a new fill or adjustment layer");
-    {
-        QPixmap pm(18, 18);
-        pm.fill(Qt::transparent);
-        QPainter ap(&pm);
-        ap.setRenderHint(QPainter::Antialiasing);
-        ap.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.2));
-        ap.setBrush(QColor(0xd0, 0xd0, 0xd0));
-        ap.drawEllipse(QRectF(3, 3, 12, 12));
-        ap.setBrush(QColor(0x30, 0x30, 0x30));
-        ap.drawPie(QRectF(3, 3, 12, 12), 90 * 16, 180 * 16);
-        m_adjButton->setIcon(pm);
-    }
+    m_adjButton->setIcon(Icons::drawn(18, [](QPainter& p, const QColor& line) {
+        p.setBrush(line);
+        p.drawEllipse(QRectF(3, 3, 12, 12));
+        p.setBrush(Look::window());
+        p.drawPie(QRectF(3, 3, 12, 12), 90 * 16, 180 * 16);
+    }));
     m_adjButton->setPopupMode(QToolButton::InstantPopup);
     m_adjButton->setStyleSheet("QToolButton::menu-indicator { image: none; }");
     m_adjMenu = new QMenu(this);
@@ -405,24 +502,8 @@ LayersPanel::LayersPanel(QWidget* parent)
     m_newLayer = makeButton(":/icons/layer-new.svg", "Create a new layer");
     m_duplicate = makeButton(":/icons/duplicate.svg", "Duplicate layer");
     m_delete = makeButton(":/icons/trash.svg", "Delete layer");
-    auto* bottom = new QHBoxLayout;
-    bottom->addStretch();
-    bottom->addWidget(m_fx);
-    bottom->addWidget(m_maskButton);
-    bottom->addWidget(m_adjButton);
-    bottom->addWidget(m_newGroup);
-    bottom->addWidget(m_newLayer);
-    bottom->addWidget(m_duplicate);
-    bottom->addWidget(m_delete);
-
-    auto* lay = new QVBoxLayout(this);
-    lay->setContentsMargins(6, 6, 6, 4);
-    lay->setSpacing(4);
-    lay->addLayout(filter);
-    lay->addLayout(top);
-    lay->addLayout(second);
-    lay->addWidget(m_tree, 1);
-    lay->addLayout(bottom);
+    connect(Look::notifier(), &Look::Notifier::changed, this, &LayersPanel::applyLook);
+    applyLook();
 
     connect(m_newLayer, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->addLayer(); });
     connect(m_maskButton, &QToolButton::clicked, this, &LayersPanel::addMaskRequested);
@@ -542,6 +623,14 @@ LayersPanel::LayersPanel(QWidget* parent)
             }
         } else if (part == 2) {
             emit layerStyleRequested();
+        } else if (part >= 6) { // Krita's switches at the end of the row
+            if (part == 6) {
+                m_doc->setSelectedLocks(Layer::LockAll, !(l->locks & Layer::LockAll));
+            } else if (part == 8) {
+                m_doc->setSelectedLocks(Layer::LockTransparency, !(l->locks & Layer::LockTransparency));
+            } else if (QAction* a = Shortcuts::findCommand("Layer/Create/Release Clipping Mask"); a && a->isEnabled()) {
+                a->trigger();
+            }
         } else if (part == 5 && l->locks) {
             m_doc->setSelectedLocks(Layer::LockTransparency | Layer::LockPixels | Layer::LockPosition | Layer::LockAll, false);
         }
@@ -630,9 +719,9 @@ void LayersPanel::buildLockRow(QHBoxLayout* row)
     auto* label = new QLabel("Lock:", this);
     row->addWidget(label);
     row->addSpacing(2);
-    const QColor c(0xd0, 0xd0, 0xd0);
     const QIcon icons[4] = {
-        smallIcon([c](QPainter& p) {
+        smallIcon([](QPainter& p) {
+            const QColor c = p.pen().color();
             // Checkerboard: transparent pixels.
             p.setBrush(Qt::NoBrush);
             p.drawRect(QRectF(2.5, 2.5, 11, 11));
@@ -651,7 +740,7 @@ void LayersPanel::buildLockRow(QHBoxLayout* row)
                 p.drawLine(QPointF(x, y), QPointF(x + dx * 2 - dy * 2, y + dy * 2 - dx * 2));
             }
         }),
-        smallIcon([c](QPainter& p) { drawPadlock(&p, QPointF(8, 9), c, true); }),
+        smallIcon([](QPainter& p) { drawPadlock(&p, QPointF(8, 9), p.pen().color(), true); }),
     };
     const char* tips[4] = {"Lock transparent pixels: painting only recolors what is already there",
                            "Lock image pixels: painting, filters and adjustments leave the layer alone",
@@ -695,10 +784,10 @@ void LayersPanel::buildFilterRow(QHBoxLayout* row)
     row->addWidget(m_filterName, 1);
     row->addWidget(m_filterValue, 1);
     row->addWidget(m_filterNote, 1);
-    const QColor c(0xd0, 0xd0, 0xd0);
     const QIcon icons[5] = {
         smallIcon([](QPainter& p) { drawSmall(p, ":/icons/landscape.svg"); }),
-        smallIcon([c](QPainter& p) {
+        smallIcon([](QPainter& p) {
+            const QColor c = p.pen().color();
             p.setBrush(Qt::NoBrush);
             p.drawEllipse(QRectF(2.5, 2.5, 11, 11));
             p.setBrush(c);
@@ -706,7 +795,8 @@ void LayersPanel::buildFilterRow(QHBoxLayout* row)
         }),
         smallIcon([](QPainter& p) { drawSmall(p, ":/icons/type.svg"); }),
         smallIcon([](QPainter& p) { drawSmall(p, ":/icons/shape-rect.svg"); }),
-        smallIcon([c](QPainter& p) {
+        smallIcon([](QPainter& p) {
+            const QColor c = p.pen().color();
             p.drawRect(QRectF(2.5, 2.5, 11, 11));
             p.fillRect(QRectF(7.5, 7.5, 6, 6), c);
         }),
@@ -750,6 +840,226 @@ void LayersPanel::buildFilterRow(QHBoxLayout* row)
         applyFilter();
     });
     filterKindChanged();
+}
+
+// Puts the panel's parts where the workspace style has them.
+void LayersPanel::applyLook()
+{
+    const int style = Look::style();
+    delete layout();
+    for (QWidget* w : {static_cast<QWidget*>(m_blend), static_cast<QWidget*>(m_opacity), static_cast<QWidget*>(m_fill), m_filterRow, m_lockRow,
+                       static_cast<QWidget*>(m_fx), static_cast<QWidget*>(m_maskButton), static_cast<QWidget*>(m_adjButton),
+                       static_cast<QWidget*>(m_newGroup), static_cast<QWidget*>(m_newLayer), static_cast<QWidget*>(m_duplicate),
+                       static_cast<QWidget*>(m_delete)}) {
+        w->setParent(this);
+        w->hide();
+    }
+    qDeleteAll(m_lookParts);
+    m_lookParts.clear();
+    m_blend->setMaximumWidth(QWIDGETSIZE_MAX);
+    m_blend->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    m_opacity->setBarWidth(style == UiStyle::Krita || style == UiStyle::Gimp || style == UiStyle::PaintNet ? -1 : 0);
+    m_opacity->setBarLabel(style == UiStyle::Gimp ? "Opacity" : "Opacity:");
+    m_fill->setBarWidth(style == UiStyle::PaintNet || style == UiStyle::Krita || style == UiStyle::Gimp ? -1 : 0);
+
+    auto button = [this](const QString& icon, const QString& tip, const std::function<void()>& act) {
+        auto* b = new QToolButton(this);
+        b->setIcon(Icons::get(QString(":/looks/common/%1.svg").arg(icon)));
+        b->setIconSize(QSize(17, 17));
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tip);
+        if (act)
+            connect(b, &QToolButton::clicked, this, act);
+        m_lookParts << b;
+        return b;
+    };
+    auto command = [button](const QString& icon, const QString& tip, const QString& id) {
+        return button(icon, tip, [id] {
+            if (QAction* a = Shortcuts::findCommand(id); a && a->isEnabled())
+                a->trigger();
+        });
+    };
+    // Everything the panel has no room for, in a little window under the button.
+    auto more = [this, button](const QString& icon, const QString& tip, const QList<QWidget*>& what) {
+        auto* box = new QFrame(this, Qt::Popup);
+        box->setObjectName("LayerMore");
+        box->setFrameShape(QFrame::StyledPanel);
+        auto* v = new QVBoxLayout(box);
+        v->setContentsMargins(8, 8, 8, 8);
+        for (QWidget* w : what) {
+            v->addWidget(w);
+            w->show();
+        }
+        QToolButton* b = button(icon, tip, {});
+        connect(b, &QToolButton::clicked, box, [b, box] {
+            box->adjustSize();
+            QPoint at = b->mapToGlobal(QPoint(b->width() - box->width(), b->height()));
+            if (const QScreen* s = b->screen(); s && at.y() + box->height() > s->availableGeometry().bottom())
+                at.setY(b->mapToGlobal(QPoint(0, 0)).y() - box->height());
+            box->move(at);
+            box->show();
+        });
+        // (what stands in the window goes back to the panel before it is deleted)
+        m_lookParts.prepend(box);
+        return b;
+    };
+    auto line = [this](std::initializer_list<QWidget*> list, int stretchAt, int spacing) {
+        auto* h = new QHBoxLayout;
+        h->setSpacing(spacing);
+        int i = 0;
+        for (QWidget* w : list) {
+            if (w) {
+                h->addWidget(w, i == stretchAt ? 1 : 0);
+                w->show();
+            } else {
+                h->addStretch();
+            }
+            ++i;
+        }
+        return h;
+    };
+    auto* lay = new QVBoxLayout(this);
+    // The check boxes: first column, shown at the right end where the style has them there.
+    QHeaderView* head = m_tree->header();
+    head->moveSection(head->visualIndex(0), checksAtRight() ? 1 : 0);
+    m_tree->header()->resizeSection(0, checksAtRight() ? 26 : 22);
+    m_tree->setIconSize(QSize(thumbSize(), thumbSize()));
+
+    switch (style) {
+    case UiStyle::Krita: {
+        lay->setContentsMargins(1, 1, 1, 2);
+        lay->setSpacing(3);
+        auto* filter = button("funnel", "Show only some layers", [this] { m_filterRow->setVisible(m_filterRow->isHidden()); });
+        lay->addLayout(line({m_blend, filter}, 0, 6));
+        auto* options = more("lines", "Fill opacity and locks", {m_fill, m_lockRow});
+        lay->addLayout(line({m_opacity, options}, 0, 6));
+        lay->addWidget(m_filterRow);
+        lay->addWidget(m_tree, 1);
+        auto* add = command("plus", "New layer. Hold for groups, masks and adjustments", "Layer/New/Layer");
+        add->setPopupMode(QToolButton::MenuButtonPopup);
+        auto* menu = new QMenu(add);
+        menu->addAction("Paint Layer", m_newLayer, &QToolButton::click);
+        menu->addAction("Group Layer", m_newGroup, &QToolButton::click);
+        menu->addMenu(m_adjMenu)->setText("Fill or Filter Layer");
+        menu->addAction("Transparency Mask", m_maskButton, &QToolButton::click);
+        add->setMenu(menu);
+        auto* down = command("down", "Move the layer down", "Layer/Arrange/Send Backward");
+        auto* up = command("up", "Move the layer up", "Layer/Arrange/Bring Forward");
+        auto* properties = button("sliders", "Layer properties and style", [this] { emit layerStyleRequested(); });
+        auto* copy = button("copy", "Duplicate the layer", [this] { m_duplicate->click(); });
+        auto* bin = button("bin", "Delete the layer", [this] { m_delete->click(); });
+        for (QToolButton* b : {add, copy, down, up, properties, bin})
+            b->setIconSize(QSize(20, 20));
+        lay->addLayout(line({add, copy, down, up, properties, nullptr, bin}, -1, 4));
+        break;
+    }
+    case UiStyle::Gimp: {
+        lay->setContentsMargins(2, 2, 2, 3);
+        lay->setSpacing(3);
+        auto* mode = new QLabel("Mode", this);
+        m_lookParts << mode;
+        auto* reset = button("reset", "Back to Normal", [this] { m_blend->setCurrentIndex(m_blend->findData(int(BlendMode::Normal))); });
+        lay->addLayout(line({mode, m_blend, reset}, 1, 5));
+        lay->addLayout(line({m_opacity}, 0, 0));
+        auto* eye = button("sel-shown", "Show or hide the layer", [this] {
+            if (Layer* l = m_doc ? m_doc->activeLayer() : nullptr)
+                m_doc->setLayerVisible(l, !l->visible);
+        });
+        eye->setIcon(Icons::get(":/icons/eye.svg"));
+        auto* lock = more("reset", "Locks and fill opacity", {m_lockRow, m_fill});
+        lock->setIcon(Icons::get(":/icons/lock.svg"));
+        auto* search = button("funnel", "Find layers", [this] { m_filterRow->setVisible(m_filterRow->isHidden()); });
+        search->setIcon(Icons::get(":/icons/search.svg"));
+        lay->addLayout(line({eye, lock, m_fx, nullptr, search}, -1, 7));
+        lay->addWidget(m_filterRow);
+        lay->addWidget(m_tree, 1);
+        lay->addLayout(line({button("new-layer", "New layer", [this] { m_newLayer->click(); }), nullptr,
+                             button("new-group", "New layer group", [this] { m_newGroup->click(); }), nullptr,
+                             command("up", "Raise the layer", "Layer/Arrange/Bring Forward"), nullptr,
+                             command("down", "Lower the layer", "Layer/Arrange/Send Backward"), nullptr,
+                             button("copy", "Duplicate the layer", [this] { m_duplicate->click(); }), nullptr,
+                             m_adjButton, nullptr,
+                             command("merge", "Merge with the layer below", "Layer/Merge Down"), nullptr,
+                             button("mask", "Add a layer mask", [this] { m_maskButton->click(); }), nullptr,
+                             button("delete", "Delete the layer", [this] { m_delete->click(); })}, -1, 0));
+        break;
+    }
+    case UiStyle::PaintNet: {
+        lay->setContentsMargins(0, 0, 0, 0);
+        lay->setSpacing(0);
+        lay->addWidget(m_filterRow);
+        lay->addWidget(m_tree, 1);
+        auto* properties = more("sliders", "Layer properties: blending, opacity, effects, masks and locks",
+                                {m_blend, m_opacity, m_fill, m_lockRow, m_fx, m_maskButton, m_adjButton, m_newGroup});
+        auto* add = button("plus", "Add a new layer", [this] { m_newLayer->click(); });
+        add->setIcon(Icons::get(":/icons/layer-new.svg"));
+        auto* bin = button("bin", "Delete the layer", [this] { m_delete->click(); });
+        bin->setIcon(Icons::get(":/icons/trash.svg"));
+        auto* bottom = line({add, bin, button("copy", "Duplicate the layer", [this] { m_duplicate->click(); }),
+                             command("merge", "Merge with the layer below", "Layer/Merge Down"),
+                             command("up", "Move the layer up", "Layer/Arrange/Bring Forward"),
+                             command("down", "Move the layer down", "Layer/Arrange/Send Backward"), properties, nullptr}, -1, 0);
+        bottom->setContentsMargins(1, 1, 1, 1);
+        lay->addLayout(bottom);
+        break;
+    }
+    case UiStyle::Affinity: {
+        lay->setContentsMargins(0, 3, 0, 3);
+        lay->setSpacing(3);
+        m_blend->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        auto* options = more("gear", "Fill opacity, locks, and which layers to show", {m_fill, m_lockRow, m_filterRow});
+        auto* lock = button("anchor", "Lock the layer", [this] {
+            if (Layer* l = m_doc ? m_doc->activeLayer() : nullptr)
+                m_doc->setSelectedLocks(Layer::LockAll, !(l->locks & Layer::LockAll));
+        });
+        lock->setIcon(Icons::get(":/icons/lock.svg"));
+        for (QToolButton* b : {options, lock})
+            b->setIconSize(QSize(15, 15));
+        auto* first = line({m_opacity, m_blend, options, lock}, 1, 3);
+        first->setContentsMargins(8, 0, 4, 0);
+        lay->addLayout(first);
+        lay->addWidget(m_tree, 1);
+        auto* bottom = line({button("edit", "Layer style", [this] { emit layerStyleRequested(); }), nullptr, m_fx, m_maskButton,
+                             button("hourglass", "New live filter layer", [this] {
+                                 // The menu of the same name, under the button.
+                                 if (QAction* a = Shortcuts::findCommand("Layer/New Live Filter Layer/Gaussian Blur"))
+                                     for (QObject* o : a->associatedObjects())
+                                         if (auto* m = qobject_cast<QMenu*>(o); m && m->title().contains("Live")) {
+                                             m->popup(QCursor::pos());
+                                             return;
+                                         }
+                             }),
+                             m_adjButton, nullptr, button("insert-inside", "New layer", [this] { m_newLayer->click(); }), m_newGroup,
+                             command("pattern", "New pattern fill layer", "Layer/New Fill Layer/Pattern"),
+                             button("bin", "Delete the layer", [this] { m_delete->click(); })}, -1, 1);
+        bottom->setContentsMargins(5, 0, 5, 0);
+        lay->addLayout(bottom);
+        break;
+    }
+    default: {
+        lay->setContentsMargins(6, 6, 6, 4);
+        lay->setSpacing(4);
+        lay->addWidget(m_filterRow);
+        m_filterRow->show();
+        lay->addLayout(line({m_blend, m_opacity}, 0, 4));
+        m_lockRow->show();
+        auto* second = line({m_lockRow, nullptr, m_fill}, -1, 1);
+        lay->addLayout(second);
+        lay->addWidget(m_tree, 1);
+        lay->addLayout(line({nullptr, m_fx, m_maskButton, m_adjButton, m_newGroup, m_newLayer, m_duplicate, m_delete}, -1, 4));
+        break;
+    }
+    }
+    const bool standard = style == UiStyle::Standard;
+    m_tree->setStyleSheet(standard ? QString("QTreeWidget { background: #262626; border: none; }"
+                                             "QTreeWidget::item { padding: 3px 2px; border-bottom: 1px solid #1e1e1e; }"
+                                             "QTreeWidget::item:selected { background: #4a4a4a; color: white; }")
+                                   : QString("QTreeWidget { background: #262626; border: none; } QTreeWidget::item { padding: 0; }"));
+    if (!standard && m_filterOn)
+        m_filterRow->show();
+    if (m_doc)
+        rebuild();
 }
 
 void LayersPanel::filterKindChanged()
@@ -876,6 +1186,7 @@ void LayersPanel::toggleIsolate()
 
 void LayersPanel::findLayers()
 {
+    m_filterRow->show();
     m_filterKind->setCurrentIndex(Name);
     m_filterName->setFocus();
     m_filterName->selectAll();
@@ -921,15 +1232,16 @@ Layer* LayersPanel::layerFor(QTreeWidgetItem* item) const
 QPixmap LayersPanel::thumbnail(const Layer& layer) const
 {
     const qreal dpr = devicePixelRatioF();
-    QPixmap pm(QSize(kThumb, kThumb) * dpr);
+    QPixmap pm(QSize(thumbSize(), thumbSize()) * dpr);
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
+    p.scale(double(thumbSize()) / kThumb, double(thumbSize()) / kThumb);
     if (layer.isGroup) {
         if (layer.isArtboard()) {
             // Artboard: a small frame with corner ticks.
             p.setRenderHint(QPainter::Antialiasing);
-            p.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.2));
+            p.setPen(QPen(Look::ui(QColor(0xd0, 0xd0, 0xd0)), 1.2));
             p.setBrush(Qt::NoBrush);
             const QRectF f(10.5, 10.5, kThumb - 21, kThumb - 21);
             p.drawRect(f);
@@ -938,7 +1250,7 @@ QPixmap LayersPanel::thumbnail(const Layer& layer) const
             p.drawLine(QPointF(f.right(), f.bottom() + 2), QPointF(f.right(), f.bottom() + 5.5));
             p.drawLine(QPointF(f.right() + 2, f.bottom()), QPointF(f.right() + 5.5, f.bottom()));
         } else
-        QIcon(":/icons/folder.svg").paint(&p, QRect(5, 5, kThumb - 10, kThumb - 10));
+        Icons::get(":/icons/folder.svg").paint(&p, QRect(5, 5, kThumb - 10, kThumb - 10));
         return pm;
     }
     if (layer.adjustment) {
@@ -953,7 +1265,7 @@ QPixmap LayersPanel::thumbnail(const Layer& layer) const
             for (int x = 0; x < sw.width(); ++x)
                 sw.setPixel(x, y, qPremultiply(f.colorAt(x * 4.0, y * 4.0, sw.size() * 4)));
         p.drawImage(r, sw);
-        p.setPen(QColor(0x14, 0x14, 0x14));
+        p.setPen(Look::ui(QColor(0x14, 0x14, 0x14)));
         p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
         return pm;
     }
@@ -961,7 +1273,7 @@ QPixmap LayersPanel::thumbnail(const Layer& layer) const
         // Type layers show a "T" badge instead of their pixels.
         const QRect r(3, 3, kThumb - 6, kThumb - 6);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QColor(0x14, 0x14, 0x14));
+        p.setPen(Look::ui(QColor(0x14, 0x14, 0x14)));
         p.setBrush(QColor(0xe8, 0xe8, 0xe8));
         p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 2, 2);
         QFont f = p.font();
@@ -986,9 +1298,9 @@ QPixmap LayersPanel::thumbnail(const Layer& layer) const
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.setClipRect(r);
     if (!layer.image.isNull())
-        p.drawImage(target, quickThumb(layer.image, (target.size() * dpr).toSize().expandedTo(QSize(1, 1))));
+        p.drawImage(target, quickThumb(layer.image, (target.size() * dpr * std::max(1.0, double(thumbSize()) / kThumb)).toSize().expandedTo(QSize(1, 1))));
     p.setClipping(false);
-    p.setPen(QColor(0x14, 0x14, 0x14));
+    p.setPen(Look::ui(QColor(0x14, 0x14, 0x14)));
     p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
     if (layer.smart) {
         // Smart object badge: a small page with a folded corner, bottom right.
@@ -1027,10 +1339,11 @@ QPixmap LayersPanel::vectorMaskThumbnail(const Layer& layer) const
     if (!layer.vmask)
         return QPixmap();
     const qreal dpr = devicePixelRatioF();
-    QPixmap pm(QSize(kThumb, kThumb) * dpr);
+    QPixmap pm(QSize(thumbSize(), thumbSize()) * dpr);
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
+    p.scale(double(thumbSize()) / kThumb, double(thumbSize()) / kThumb);
     const QSize docSize = m_doc->size();
     const QSize box = docSize.scaled(kThumb - 4, kThumb - 4, Qt::KeepAspectRatio);
     const QRect r((kThumb - box.width()) / 2, (kThumb - box.height()) / 2, box.width(), box.height());
@@ -1044,7 +1357,7 @@ QPixmap LayersPanel::vectorMaskThumbnail(const Layer& layer) const
         }
     }
     p.drawImage(r, img);
-    p.setPen(QColor(0x14, 0x14, 0x14));
+    p.setPen(Look::ui(QColor(0x14, 0x14, 0x14)));
     p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
     return pm;
 }
@@ -1055,10 +1368,11 @@ QPixmap LayersPanel::maskThumbnail(const Layer& layer) const
     if (layer.mask.isNull() && !layer.isSpecial() && !live)
         return QPixmap();
     const qreal dpr = devicePixelRatioF();
-    QPixmap pm(QSize(kThumb, kThumb) * dpr);
+    QPixmap pm(QSize(thumbSize(), thumbSize()) * dpr);
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
+    p.scale(double(thumbSize()) / kThumb, double(thumbSize()) / kThumb);
     const QSize docSize = m_doc->size();
     const QSize box = docSize.scaled(kThumb - 4, kThumb - 4, Qt::KeepAspectRatio);
     const QRect r((kThumb - box.width()) / 2, (kThumb - box.height()) / 2, box.width(), box.height());
@@ -1074,7 +1388,7 @@ QPixmap LayersPanel::maskThumbnail(const Layer& layer) const
         }
     }
     p.drawImage(r, img);
-    p.setPen(QColor(0x14, 0x14, 0x14));
+    p.setPen(Look::ui(QColor(0x14, 0x14, 0x14)));
     p.drawRect(QRectF(r).adjusted(-0.5, -0.5, 0.5, 0.5));
     return pm;
 }
@@ -1082,13 +1396,17 @@ QPixmap LayersPanel::maskThumbnail(const Layer& layer) const
 int LayersPanel::hitPart(QTreeWidgetItem* item, const QPoint& pos) const
 {
     const QRect cell = m_tree->cellRect(item, 1);
+    if (LayerRowDelegate::switches())
+        for (int i = 0; i < 3; ++i)
+            if (LayerRowDelegate::switchRect(cell, i).contains(pos))
+                return 6 + i;
     if (LayerRowDelegate::thumbRect(cell).adjusted(-2, -2, 2, 2).contains(pos))
         return 0;
     if (!item->data(1, kMaskRole).value<QPixmap>().isNull() && LayerRowDelegate::maskRect(cell).adjusted(-2, -2, 2, 2).contains(pos))
         return 1;
     if (item->data(1, kFxRole).toBool() && LayerRowDelegate::fxRect(cell).contains(pos))
         return 2;
-    if (item->data(1, kLockRole).toInt() &&
+    if (!LayerRowDelegate::switches() && item->data(1, kLockRole).toInt() &&
         LayerRowDelegate::lockRect(cell, item->data(1, kFxRole).toBool(), item->data(1, kLinkRole).toBool()).contains(pos))
         return 5; // the padlock
     if (cell.contains(pos)) {
@@ -1159,6 +1477,8 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         const int locks = l->isBackground ? l->locks & Layer::LockAll : l->locks;
         // (inside a locked group: an outlined padlock)
         item->setData(1, kLockRole, (locks & Layer::LockAll) ? 2 : (locks || l->isLocked(Layer::LockAll)) ? 1 : 0);
+        item->setData(1, kClippedRole, l->clipped);
+        item->setData(1, kAlphaRole, (l->locks & Layer::LockTransparency) != 0);
         Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
         if (l->isGroup)
             flags |= Qt::ItemIsDropEnabled;

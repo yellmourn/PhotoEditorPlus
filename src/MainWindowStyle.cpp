@@ -1,6 +1,7 @@
 // Workspace styles (UiStyle.h): menus, panel layout, shortcuts and the extras each style brings
 // (GIMP Tools / Colors menus, Krita pop-up palette, Affinity persona bar, Paint.NET command bar).
 #include "MainWindow.h"
+#include "looks/Icons.h"
 
 #include "ColorSwatches.h"
 #include "OptionsBar.h"
@@ -140,7 +141,7 @@ void MainWindow::arrangeMenus(int style)
                 const QString key = Shortcuts::toolKey(v);
                 if (!key.isEmpty())
                     text += "\t" + QKeySequence(key).toString(QKeySequence::NativeText);
-                QAction* a = m->addAction(QIcon(v.iconPath), text, this, [this, g, i] { m_toolBox->selectEntry(g, i); });
+                QAction* a = m->addAction(Icons::get(v.iconPath), text, this, [this, g, i] { m_toolBox->selectEntry(g, i); });
                 a->setIconVisibleInMenu(true);
             }
         }
@@ -252,7 +253,7 @@ void MainWindow::buildStyleBar(int style)
             if (src && !src->shortcut().isEmpty())
                 tip += " (" + src->shortcut().toString(QKeySequence::NativeText) + ")";
             const QString id = b.id;
-            QAction* a = m_styleBar->addAction(QIcon(QString(":/icons/%1.svg").arg(b.icon)), tip, this, [run, id] { run(id); });
+            QAction* a = m_styleBar->addAction(Icons::get(QString(":/icons/%1.svg").arg(b.icon)), tip, this, [run, id] { run(id); });
             a->setToolTip(tip);
         }
         m_styleBar->show();
