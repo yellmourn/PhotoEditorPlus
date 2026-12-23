@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSettings>
 #include <QStorageInfo>
 #include <QUrlQuery>
 
@@ -610,9 +611,95 @@ private:
         });
     }
 };
+
+// ================================================================== iCloud
+
+// Only stands in the list: there is nothing to sign in to, the files are in Apple's own folder on the PC.
+class ICloud : public CloudService
+{
+public:
+    using CloudService::CloudService;
+    QString id() const override { return "icloud"; }
+    QString title() const override { return "iCloud"; }
+    QList<Place> places() const override { return {{"", "iCloud Drive"}}; }
+    bool folderOnly() const override { return true; }
+    QString syncedFolder() const override { return ICloudFolders::onThisPc().drive; }
+
+    void list(const QString&, const QString&, ListCb cb) override { cb({}, {}, kNo); }
+    void search(const QString&, const QString&, ListCb cb) override { cb({}, {}, kNo); }
+    void item(const QString&, ItemCb cb) override { cb(Lookup::Failed, {}, kNo); }
+    void createFolder(const QString&, const QString&, ItemCb cb) override { cb(Lookup::Failed, {}, kNo); }
+    void thumbnail(const CloudItem&, std::function<void(const QImage&)> cb) override { cb({}); }
+
+protected:
+    QString authUrl() const override { return {}; }
+    QString tokenUrl() const override { return {}; }
+    Pairs authExtras() const override { return {}; }
+    QString redirectHost() const override { return "127.0.0.1"; }
+    void whoAmI(std::function<void(const QString&, const QString&, const QString&)> cb) override { cb({}, {}, kNo); }
+    void revoke(const QString&, const QString&) override {}
+    Request downloadRequest(const CloudItem&) const override { return {}; }
+    void startSession(SessionPtr, std::function<void(const Answer&)> cb) override
+    {
+        Answer a;
+        a.error = kNo;
+        cb(a);
+    }
+    Request chunkRequest(const Session&, qint64, const QByteArray&) const override { return {}; }
+    qint64 chunkAnswer(const Session&, const Answer&, qint64, CloudItem*) const override { return -1; }
+    Request statusRequest(const Session&) const override { return {}; }
+
+private:
+    inline static const QString kNo = "iCloud works through its folder on this PC.";
+};
 } // namespace
+
+ICloudFolders ICloudFolders::find(const QString& home, const QList<QPair<QString, QString>>& syncRoots, const QString& chosen)
+{
+    ICloudFolders f;
+    auto there = [](const QString& p) { return !p.isEmpty() && QFileInfo(p).isDir(); };
+    if (there(chosen))
+        f.drive = QDir::cleanPath(chosen);
+    const QString me = QDir::cleanPath(home) + "/";
+    const QString everyone = me.left(me.lastIndexOf('/', -2) + 1); // C:/Users/
+    for (const auto& r : syncRoots) {
+        const QString p = QDir::cleanPath(QDir::fromNativeSeparators(r.second));
+        // Windows lists every person on the PC: leave the others' folders alone.
+        if (!r.first.startsWith("iCloud", Qt::CaseInsensitive) || !there(p)
+            || (p.startsWith(everyone, Qt::CaseInsensitive) && !p.startsWith(me, Qt::CaseInsensitive)))
+            continue;
+        const bool photo = r.first.section('!', 0, 0).contains("photo", Qt::CaseInsensitive) || p.contains("/iCloud Photos", Qt::CaseInsensitive);
+        QString& to = photo ? f.photos : f.drive;
+        if (to.isEmpty())
+            to = p;
+    }
+    for (const char* name : {"iCloudDrive", "iCloud Drive"}) // the usual places
+        if (f.drive.isEmpty() && there(me + name))
+            f.drive = me + name;
+    for (const char* name : {"Pictures/iCloud Photos/Photos", "Pictures/iCloud Photos"})
+        if (f.photos.isEmpty() && there(me + name))
+            f.photos = me + name;
+    return f;
+}
+
+ICloudFolders ICloudFolders::onThisPc()
+{
+    QList<QPair<QString, QString>> roots;
+#ifdef Q_OS_WIN
+    QSettings reg("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager", QSettings::Registry64Format);
+    for (const QString& name : reg.childGroups()) {
+        reg.beginGroup(name + "/UserSyncRoots");
+        for (const QString& user : reg.childKeys())
+            roots << qMakePair(name, reg.value(user).toString());
+        reg.endGroup();
+    }
+#endif
+    return find(QDir::homePath(), roots, QSettings().value("cloud/icloud/folder").toString());
+}
+
+void ICloudFolders::choose(const QString& folder) { QSettings().setValue("cloud/icloud/folder", folder); }
 
 QList<CloudService*> makeCloudServices(QObject* parent)
 {
-    return {new GoogleDrive(parent), new Dropbox(parent), new OneDrive(parent)};
+    return {new GoogleDrive(parent), new Dropbox(parent), new OneDrive(parent), new ICloud(parent)};
 }

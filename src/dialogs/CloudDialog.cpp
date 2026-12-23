@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -146,11 +147,14 @@ CloudDialog::CloudDialog(Mode mode, const QStringList& openable, QWidget* parent
     m_setupNote = new QLabel(setup);
     m_setupNote->setWordWrap(true);
     auto* line = new QFrame(setup);
+    m_line = line;
     line->setFrameShape(QFrame::HLine);
     line->setStyleSheet("color: #3a3a3a;");
     m_localText = new QLabel(setup);
     m_localText->setWordWrap(true);
     m_localBtn = new QPushButton(setup);
+    m_photosBtn = new QPushButton("Open from iCloud Photos", setup);
+    m_chooseBtn = new QPushButton(QString::fromUtf8("Choose the Folder…"), setup);
     sl->addWidget(m_setupTitle);
     sl->addWidget(m_steps);
     sl->addWidget(m_keys);
@@ -159,7 +163,8 @@ CloudDialog::CloudDialog(Mode mode, const QStringList& openable, QWidget* parent
     sl->addSpacing(6);
     sl->addWidget(line);
     sl->addWidget(m_localText);
-    sl->addWidget(m_localBtn, 0, Qt::AlignLeft);
+    for (QPushButton* b : {m_localBtn, m_photosBtn, m_chooseBtn})
+        sl->addWidget(b, 0, Qt::AlignLeft);
     sl->addStretch();
     area->setWidget(setup);
     m_pages->addWidget(area);
@@ -219,7 +224,7 @@ CloudDialog::CloudDialog(Mode mode, const QStringList& openable, QWidget* parent
     m_bar->hide();
     m_ok = new QPushButton(mode == Open ? "Open" : "Save", this);
     m_cancel = new QPushButton("Cancel", this);
-    for (QPushButton* b : {m_loadKeys, m_connect, m_changeKeys, m_localBtn, m_newFolder, m_account, m_ok, m_cancel})
+    for (QPushButton* b : {m_loadKeys, m_connect, m_changeKeys, m_localBtn, m_photosBtn, m_chooseBtn, m_newFolder, m_account, m_ok, m_cancel})
         b->setAutoDefault(false);
     auto* bottom = new QHBoxLayout;
     bottom->addWidget(m_note, 1);
@@ -256,6 +261,18 @@ CloudDialog::CloudDialog(Mode mode, const QStringList& openable, QWidget* parent
     connect(m_localBtn, &QPushButton::clicked, this, [this] {
         m_localFolder = m_service->syncedFolder();
         accept();
+    });
+    connect(m_photosBtn, &QPushButton::clicked, this, [this] {
+        m_localFolder = ICloudFolders::onThisPc().photos;
+        accept();
+    });
+    connect(m_chooseBtn, &QPushButton::clicked, this, [this] {
+        const QString d = QFileDialog::getExistingDirectory(this, "Where Is Your iCloud Drive Folder?", QDir::homePath());
+        if (d.isEmpty())
+            return;
+        ICloudFolders::choose(d);
+        updateServices();
+        fillSetup();
     });
     connect(m_account, &QPushButton::clicked, this, [this] {
         QMenu menu(this);
@@ -340,7 +357,8 @@ void CloudDialog::updateServices()
 {
     for (int i = 0; i < CloudService::all().size(); ++i) {
         CloudService* s = CloudService::all()[i];
-        m_services->item(i)->setText(s->title() + "\n" + (s->signedIn() ? "Connected" : "Not connected"));
+        m_services->item(i)->setText(s->title() + "\n" + (s->folderOnly() ? (s->syncedFolder().isEmpty() ? "Not found on this PC" : "On this PC")
+                                                                : s->signedIn() ? "Connected" : "Not connected"));
     }
 }
 
@@ -378,8 +396,41 @@ void CloudDialog::showPage()
 
 // ------------------------------------------------------------------ set-up and sign-in
 
+// iCloud has no sign-in for other companies' programs, only the folder that Apple's own program keeps on the PC.
+void CloudDialog::fillICloud()
+{
+    const ICloudFolders f = ICloudFolders::onThisPc();
+    const bool found = !f.drive.isEmpty() || (m_mode == Open && !f.photos.isEmpty());
+    m_setupTitle->setText("iCloud");
+    m_steps->setText(found
+        ? QString("<p>Apple's iCloud app is on this PC. Files you open from its folder and save there again go to your other "
+                  "devices by themselves. Large files may take a moment to open: they're downloaded first.</p>")
+        : QString("<p>Apple doesn't let other programs sign in to iCloud, but its free app for Windows puts your iCloud files in a "
+                  "folder that PhotoEditorPlus can use.</p><ol>"
+                  "<li>Get <b>iCloud</b> from the <a href=\"https://apps.microsoft.com/detail/9pktq5699m62\" style=\"color:#6cb4ff\">Microsoft Store</a> "
+                  "and sign in with your Apple Account (<a href=\"https://support.apple.com/102595\" style=\"color:#6cb4ff\">Apple's guide</a>).</li>"
+                  "<li>Turn on <b>iCloud Drive</b> there, and <b>Photos</b> if you want those too.</li>"
+                  "<li>Open this window again.</li></ol>"));
+    for (QWidget* w : std::initializer_list<QWidget*>{m_keys, m_loadKeys, m_connect, m_changeKeys, m_line})
+        w->hide();
+    m_localText->setText(!f.drive.isEmpty() ? "Your iCloud Drive folder: " + QDir::toNativeSeparators(f.drive)
+                                            : QString("Is iCloud Drive already on this PC, in a place of its own? Then show PhotoEditorPlus where."));
+    m_localBtn->setVisible(!f.drive.isEmpty());
+    m_localBtn->setText(m_mode == Open ? "Open from iCloud Drive" : "Save to iCloud Drive");
+    m_photosBtn->setVisible(m_mode == Open && !f.photos.isEmpty()); // (new pictures are added in Apple's own way)
+    m_chooseBtn->setVisible(true);
+}
+
 void CloudDialog::fillSetup()
 {
+    if (m_service->folderOnly()) {
+        fillICloud();
+        return;
+    }
+    m_photosBtn->hide();
+    m_chooseBtn->hide();
+    m_connect->show();
+    m_line->show();
     const bool keys = m_service->hasKeys() && !m_editKeys;
     m_setupTitle->setText((keys ? "Sign in to " : "Connect ") + m_service->title());
     m_steps->setText(keys ? QString("<p>Your web browser opens so that you can sign in there. PhotoEditorPlus never sees your password.</p>")
@@ -616,7 +667,7 @@ void CloudDialog::activate(QListWidgetItem* it)
 void CloudDialog::keyPressEvent(QKeyEvent* e)
 {
     if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && m_pages->currentIndex() == 0) {
-        if (!m_signingIn)
+        if (!m_signingIn && !m_service->folderOnly())
             connectAccount();
     } else if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
         if (m_list->hasFocus() && m_list->currentItem())

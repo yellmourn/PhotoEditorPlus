@@ -44,6 +44,7 @@ private:
     void updateServices();
     void showPage();
     void fillSetup();
+    void fillICloud();
     void connectAccount();
     void enter(const CloudItem& folder);
     void reload();
@@ -91,6 +92,9 @@ private:
     QPushButton* m_connect;
     QPushButton* m_changeKeys;
     QPushButton* m_localBtn;
+    QPushButton* m_photosBtn;       // iCloud Photos
+    QPushButton* m_chooseBtn;       // the folder is somewhere else
+    QWidget* m_line;
     QLabel* m_localText;
     QLabel* m_setupNote;
     bool m_editKeys = false, m_signingIn = false;

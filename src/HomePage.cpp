@@ -111,7 +111,7 @@ HomePage::HomePage(QWidget* parent)
     connect(templatesBtn, &QPushButton::clicked, this, &HomePage::templatesRequested);
     auto* cloudBtn = new QPushButton("Open from cloud", side);
     cloudBtn->setCursor(Qt::PointingHandCursor);
-    cloudBtn->setToolTip("Google Drive, Dropbox and OneDrive");
+    cloudBtn->setToolTip("Google Drive, Dropbox, OneDrive and iCloud");
     cloudBtn->setStyleSheet(openBtn->styleSheet());
     connect(cloudBtn, &QPushButton::clicked, this, &HomePage::cloudRequested);
     m_back = new QPushButton("Back to documents", side);

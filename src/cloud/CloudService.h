@@ -92,6 +92,9 @@ public:
     // The folder this service's own Windows app keeps in step on this PC (empty = not installed).
     virtual QString syncedFolder() const { return {}; }
 
+    // No sign-in at all: only that folder can be used (Apple lets no other program sign in to iCloud Drive).
+    virtual bool folderOnly() const { return false; }
+
     // Tests: every address goes to `base` instead, and `browser` gets the sign-in page's address.
     static void setTestHooks(const QString& base, std::function<void(const QUrl&)> browser);
 
