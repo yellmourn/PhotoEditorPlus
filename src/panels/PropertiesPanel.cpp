@@ -190,6 +190,10 @@ void PropertiesPanel::rebuild()
 {
     Layer* l = currentLayer();
     const bool layerPage = l && (!l->isBackground || l->adjustment || l->fill);
+    // Locked layers show their settings, greyed out.
+    const auto tops = m_doc ? m_doc->selectedTopLayers() : std::vector<Layer*>();
+    m_body->setEnabled(!layerPage || m_showDoc || tops.empty() ||
+                       !std::all_of(tops.begin(), tops.end(), [](const Layer* t) { return t->isLocked(Layer::LockAll); }));
     m_docButton->setVisible(layerPage);
     m_layerButton->setVisible(layerPage);
     m_docButton->setChecked(m_showDoc);

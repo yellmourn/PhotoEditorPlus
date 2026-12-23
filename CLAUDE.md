@@ -297,5 +297,9 @@
   PSD: our own layer data sits in image resource 4098 (`kOwnLayersId`), never in unknown layer blocks (Photoshop warns about those); Light, Color,
   Dehaze are saved as color tables (`clrL`); a clipped layer's effects stay inside its base; `FillData::phase` = where a pattern starts.
   To check again: save test files, open them in Photoshop through a .jsx (File > Scripts > Browse) that saves PNGs, compare numbers.
+- Locks: "lock all" means nothing changes the layer (also the Background, which only knows locked or not). New commands ask
+  `Document::refusesEdit(layer)` first (it explains why in the status bar); `Document::keepLockedLayers` puts a locked layer back at
+  every commit as a safety net. Commands that change the whole document (turn, crop, layer comps) commit inside a `Document::WholeDocument`.
+  Checks: `PEP_ONLY=basics layerops`.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

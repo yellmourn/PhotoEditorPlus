@@ -263,6 +263,8 @@ void MainWindow::openLayerStyle(int page)
         return;
     v->finishTool();
     Layer* l = v->document()->activeLayer();
+    if (v->document()->refusesEdit(l))
+        return;
     if (l->isAdjustment()) {
         QMessageBox::information(this, "Layer Style", "Layer styles can't be used on adjustment layers.");
         return;
@@ -283,6 +285,8 @@ void MainWindow::addLayerMask(int how)
         return;
     Document* d = v->document();
     Layer* l = d->activeLayer();
+    if (d->refusesEdit(l))
+        return;
     if (!l || l->isBackground) {
         statusBar()->showMessage("The Background layer can't have a mask. Double-click it in the Layers panel to make it a normal layer first.", 5000);
         return;
@@ -646,6 +650,7 @@ void MainWindow::checkLinkedFiles()
             continue;
         cv->finishTool();
         if (const int n = SmartObjects::updateLinked(d)) {
+            const Document::WholeDocument whole(d); // the file changed, also for locked layers
             d->commit("Update Modified Content");
             statusBar()->showMessage(QString("Updated %1 linked smart object%2 from changed files.")
                                          .arg(n).arg(n == 1 ? "" : "s"), 5000);
@@ -663,8 +668,10 @@ void MainWindow::linkedAction(int what)
     Layer* l = d->activeLayer();
     if (what == 1) {
         const int n = SmartObjects::updateLinked(d, true);
-        if (n)
+        if (n) {
+            const Document::WholeDocument whole(d);
             d->commit("Update All Modified Content");
+        }
         statusBar()->showMessage(n ? QString("Updated %1 linked smart object(s).").arg(n)
                                    : QString("There are no linked smart objects to update."), 4000);
         return;
@@ -685,8 +692,10 @@ void MainWindow::linkedAction(int what)
                                  "The linked file is missing:\n" + l->smart->linkedPath + "\n\nUse Relink to File… to find it.");
             return;
         }
-        if (SmartObjects::updateLinked(d, true, l))
+        if (SmartObjects::updateLinked(d, true, l)) {
+            const Document::WholeDocument whole(d);
             d->commit("Update Modified Content");
+        }
         return;
     }
     case 2: {
@@ -757,6 +766,8 @@ void MainWindow::smartObjectAction(int what)
     Document* d = v->document();
     Layer* l = d->activeLayer();
     if (!l)
+        return;
+    if ((what == 0 || what == 2 || what == 4) && d->refusesEdit(l))
         return;
     QString why;
     switch (what) {
@@ -899,6 +910,7 @@ void MainWindow::smartContentsSaved(Document* saved)
     });
     if (any) {
         parent->refresh(QRect(QPoint(0, 0), parent->size()));
+        const Document::WholeDocument whole(parent); // every copy of the smart object shows the new contents
         parent->commit("Edit Contents");
         statusBar()->showMessage("The smart object was updated.", 4000);
     }

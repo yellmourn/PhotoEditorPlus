@@ -257,7 +257,7 @@ void MainWindow::toggleLayerLocks()
     // Any lock on: everything is unlocked; otherwise everything is locked.
     bool any = false;
     for (const Layer* l : d->selectedLayers())
-        any = any || l->locks != 0;
+        any = any || (l->isBackground ? l->locks & Layer::LockAll : l->locks) != 0;
     if (any)
         d->setSelectedLocks(Layer::LockTransparency | Layer::LockPixels | Layer::LockPosition | Layer::LockAll, false);
     else

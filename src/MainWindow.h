@@ -476,6 +476,8 @@ private:
     QAction* m_lastFilterAction = nullptr;
     QAction* m_isolateAction = nullptr;
     bool m_pixelsLocked = false;
+    bool m_layerLocked = false;
+    QList<QAction*> m_lockedActions; // greyed out too while the layer is locked completely
     QList<QAction*> m_pixelActions; // greyed out while the layer's pixels are locked
     QString m_lastFilterId;
     QJsonObject m_lastFilterParams;

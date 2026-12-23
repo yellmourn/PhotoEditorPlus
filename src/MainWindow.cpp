@@ -2193,6 +2193,7 @@ void MainWindow::updateActions()
     const bool hasDoc = currentView() != nullptr;
     for (QAction* a : m_docActions)
         a->setEnabled(hasDoc);
+    m_layerLocked = false;
     m_pixelsLocked = false; // (looked at again below)
     if (m_quickMaskAction)
         m_quickMaskAction->setChecked(hasDoc && currentView()->document()->quickMask());
@@ -2224,12 +2225,14 @@ void MainWindow::updateLayerActions()
     const bool hasLayer = l != nullptr;
     const bool hasBelow = hasLayer && l->indexInParent() > 0 && !l->parent->children[size_t(l->indexInParent() - 1)]->isGroup;
     m_layerActions.duplicate->setEnabled(hasLayer);
-    m_layerActions.remove->setEnabled(hasLayer && d->layerCount() > 1);
     const auto selected = d->selectedLayers();
+    const bool allLocked = hasLayer && l->isLocked(Layer::LockAll);
+    const bool anyLocked = std::any_of(selected.begin(), selected.end(), [](const Layer* x) { return x->isLocked(Layer::LockAll); });
+    m_layerActions.remove->setEnabled(hasLayer && d->layerCount() > 1 && !anyLocked);
     m_layerActions.group->setEnabled(hasLayer && (!l->isBackground || selected.size() > 1));
     m_layerActions.ungroup->setEnabled(std::any_of(selected.begin(), selected.end(), [](const Layer* x) { return x->isGroup; }));
-    m_layerActions.clip->setEnabled(hasLayer && !l->isBackground && l->indexInParent() > 0);
-    m_layerActions.mergeDown->setEnabled(hasBelow || selected.size() > 1);
+    m_layerActions.clip->setEnabled(hasLayer && !allLocked && !l->isBackground && l->indexInParent() > 0);
+    m_layerActions.mergeDown->setEnabled((hasBelow || selected.size() > 1) && !anyLocked);
     // Commands that change pixels rest while the layer's pixels are locked (its mask can still be edited).
     if (m_pixelActions.isEmpty()) {
         QStringList ids = {"Edit/Cut", "Edit/Fill", "Edit/Content-Aware Fill", "Edit/Clear", "Edit/Remove Selected Area",
@@ -2248,6 +2251,17 @@ void MainWindow::updateLayerActions()
         for (QAction* a : m_pixelActions)
             a->setEnabled(!locked && (a != m_lastFilterAction || !m_lastFilterId.isEmpty()));
         m_pixelsLocked = locked;
+    }
+    // "Lock all" also rests everything that changes the layer in other ways.
+    if (m_lockedActions.isEmpty())
+        for (const char* group : {"Layer/Layer Style/", "Layer/Layer Mask/", "Layer/Vector Mask/", "Layer/Rasterize/"})
+            for (QAction* a : Shortcuts::commandsUnder(group))
+                if (a != Shortcuts::findCommand("Layer/Layer Style/Copy Layer Style") && !m_pixelActions.contains(a))
+                    m_lockedActions << a;
+    if (allLocked != m_layerLocked) {
+        for (QAction* a : m_lockedActions)
+            a->setEnabled(!allLocked);
+        m_layerLocked = allLocked;
     }
 }
 

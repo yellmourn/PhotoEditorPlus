@@ -21,6 +21,12 @@ bool PuppetTool::begin(const QJsonObject& start)
         return true;
     Document* d = doc();
     Layer* l = d ? d->activeLayer() : nullptr;
+    if (l && d->refusesEdit(l))
+        return false;
+    if (l && l->isLocked(Layer::LockPixels)) {
+        status(QString("The pixels of \"%1\" are locked. Unlock them with the lock buttons in the Layers panel.").arg(l->name));
+        return false;
+    }
     if (!l || l->isGroup || l->isSpecial() || l->image.isNull()) {
         status("Select a layer with pixels to use Puppet Warp.");
         return false;

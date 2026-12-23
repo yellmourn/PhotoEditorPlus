@@ -3107,6 +3107,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                     bottom->isBackground = true;
                 doc->setActiveLayer(doc->root()->children.back().get());
             }
+            if (Layer* bottom = doc->root()->children.empty() ? nullptr : doc->root()->children.front().get(); bottom && bottom->isBackground)
+                bottom->locks &= Layer::LockAll; // (its other locks mean nothing here)
             unsupported.removeDuplicates();
             const bool hidden = unsupported.join(" ").contains("not shown");
             const bool flattened = unsupported.join(" ").contains("kept as pixels");

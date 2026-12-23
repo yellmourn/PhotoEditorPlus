@@ -335,6 +335,8 @@ bool fillSelection(Document* doc, const QColor& color, double opacity, const QSt
     QImage all(doc->size(), QImage::Format_Grayscale8);
     all.fill(255);
     if (Layer* m = ToolUtil::maskTarget(doc)) {
+        if (doc->refusesEdit(m))
+            return false;
         Layer proxy;
         proxy.image = ToolUtil::maskToGray(m, doc->size());
         const int g = qGray(color.rgb());
@@ -344,6 +346,8 @@ bool fillSelection(Document* doc, const QColor& color, double opacity, const QSt
         return true;
     }
     if (layer->isSpecial() || layer->smart)
+        return false;
+    if (doc->refusesEdit(layer))
         return false;
     if (layer->isLocked(Layer::LockPixels)) {
         emit doc->notice(QString("The pixels of \"%1\" are locked. Unlock them in the Layers panel to fill them.").arg(layer->name));
@@ -362,6 +366,8 @@ bool clearSelection(Document* doc, const QColor& background)
         return false;
     if (layer->isBackground)
         return fillSelection(doc, background, 1.0, "Delete");
+    if (doc->refusesEdit(layer))
+        return false;
     if (layer->isLocked(Layer::LockPixels)) {
         emit doc->notice(QString("The pixels of \"%1\" are locked. Unlock them in the Layers panel to clear them.").arg(layer->name));
         return false;
@@ -539,6 +545,7 @@ struct SmartRemap {
 
 void crop(Document* doc, const QRect& rect, bool deletePixels, const QColor& background, const QString& historyName)
 {
+    const Document::WholeDocument whole(doc);
     const QPoint shift = -rect.topLeft();
     SmartRemap smart(doc, [&](const QPointF& p) { return p + QPointF(shift); });
     forEachLayer(doc->root(), [&](Layer* l) {
@@ -664,6 +671,7 @@ void remapLayers(Document* doc, const QTransform& t, const QSize& size, const QC
 
 void rotateCanvasArbitrary(Document* doc, double degrees, bool keepSize, const QColor& background)
 {
+    const Document::WholeDocument whole(doc);
     const QSizeF old(doc->size());
     QTransform rot;
     rot.rotate(degrees);
@@ -677,6 +685,7 @@ void rotateCanvasArbitrary(Document* doc, double degrees, bool keepSize, const Q
 
 void perspectiveCrop(Document* doc, const QPolygonF& quad, const QSize& size, const QString& historyName)
 {
+    const Document::WholeDocument whole(doc);
     QTransform t;
     if (quad.size() != 4 || !QTransform::quadToQuad(quad, QPolygonF({QPointF(0, 0), QPointF(size.width(), 0), QPointF(size.width(), size.height()), QPointF(0, size.height())}), t))
         return;
@@ -702,6 +711,7 @@ void resizeImage(Document* doc, const QSize& size, bool smooth, const std::funct
 
 void resizeImage(Document* doc, const QSize& size, const ResizeOptions& o, const QString& historyName)
 {
+    const Document::WholeDocument whole(doc);
     if (size.isEmpty())
         return;
     const double sx = double(size.width()) / doc->width();
@@ -801,6 +811,7 @@ void resizeCanvas(Document* doc, const QSize& size, const QPoint& anchor, const 
 
 void rotateCanvas(Document* doc, int degrees)
 {
+    const Document::WholeDocument whole(doc);
     const QSize old = doc->size();
     const QSize newSize = (degrees == 180) ? old : old.transposed();
     QTransform t;
@@ -833,6 +844,7 @@ void rotateCanvas(Document* doc, int degrees)
 
 void flipCanvas(Document* doc, bool horizontal)
 {
+    const Document::WholeDocument whole(doc);
     const int W = doc->width(), H = doc->height();
     SmartRemap smart(doc, [&](const QPointF& p) { return horizontal ? QPointF(W - p.x(), p.y()) : QPointF(p.x(), H - p.y()); });
     forEachLayer(doc->root(), [&](Layer* l) {

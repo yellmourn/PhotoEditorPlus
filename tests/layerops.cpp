@@ -110,6 +110,8 @@ int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
+    if (qgetenv("PEP_ONLY") == "basics") // just layers, locks and the everyday commands
+        return runBasicsChecks() ? 1 : 0;
     if (qgetenv("PEP_ONLY") == "properties") // just the Properties panel, while working on it
         return runPropertiesChecks() ? 1 : 0;
     if (qgetenv("PEP_ONLY") == "picker") // just the Color Picker
