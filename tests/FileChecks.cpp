@@ -232,6 +232,51 @@ void boxes()
             }
 }
 
+// Every OpenEXR kind, made with the format's own library (OpenEXR 3.5), against the uncompressed file.
+void openExr()
+{
+    const QDir dir(qEnvironmentVariable("PEP_EXR_DIR", QString(PEP_FIXTURES) + "/exr"));
+    const QImage ref = HdrFormats::read(dir.filePath("none-float.exr"));
+    CHECK(!ref.isNull());
+    const auto loud = qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString&) {}); // (damaged files on purpose)
+    int n = 0;
+    for (const QString& name : dir.entryList({"*.exr"})) {
+        QString why;
+        const QImage img = HdrFormats::read(dir.filePath(name), &why);
+        double worst = 1e9;
+        if (img.size() == ref.size()) {
+            worst = 0;
+            for (int y = 0; y < img.height(); ++y) {
+                const float *a = reinterpret_cast<const float*>(img.constScanLine(y)), *b = reinterpret_cast<const float*>(ref.constScanLine(y));
+                for (int x = 0; x < img.width() * 4; ++x)
+                    worst = std::max(worst, double(std::fabs(a[x] - b[x]) / (0.05f + std::fabs(b[x]))));
+            }
+        }
+        const double limit = name.startsWith("b44") ? 0.6 : 0.002; // B44 throws detail away
+        if (worst > limit)
+            out << name << ": off by " << worst << " " << why << Qt::endl;
+        CHECK(worst <= limit);
+        ++n;
+        // Damaged files are refused or come out damaged, nothing worse.
+        QFile f(dir.filePath(name));
+        f.open(QIODevice::ReadOnly);
+        const QByteArray d = f.readAll();
+        QTemporaryDir tmp;
+        for (int k = 0; k < 40 && d.size() < 200000; ++k) {
+            QByteArray bad = d;
+            for (int j = 0; j < 6; ++j)
+                bad[int((quint64(k) * 7919 + quint64(j) * 104729 + 300) % quint64(bad.size()))] = char(k * 37 + j);
+            QFile g(tmp.filePath("bad.exr"));
+            g.open(QIODevice::WriteOnly);
+            g.write(k % 4 ? bad : d.left(d.size() * k / 40));
+            g.close();
+            HdrFormats::read(g.fileName(), &why);
+        }
+    }
+    qInstallMessageHandler(loud);
+    out << "OpenEXR kinds read: " << n << Qt::endl;
+}
+
 } // namespace
 
 int fileChecks()
@@ -239,6 +284,7 @@ int fileChecks()
     s_failures = 0;
     information();
     boxes();
+    openExr();
     out << "file checks done, " << s_failures << " failures" << Qt::endl;
     return s_failures;
 }

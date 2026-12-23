@@ -3,6 +3,7 @@
 #include "HighBit.h"
 
 #include <QFile>
+#include <QtConcurrent>
 #include <QSaveFile>
 #include <QtEndian>
 #include <QFloat16>
@@ -34,6 +35,7 @@ struct ExrChannel {
     QByteArray name;
     int type = 1; // 0 uint, 1 half, 2 float
     int xs = 1, ys = 1;
+    bool logStored = false; // (B44 only)
     int bytes() const { return type == 1 ? 2 : 4; }
 };
 
@@ -126,6 +128,391 @@ float sampleAt(const uchar* p, int type)
     return float(qFromLittleEndian<quint32>(p));
 }
 
+// ---- PIZ: a wavelet, then a Huffman code
+struct BitReader {
+    const uchar *p, *end;
+    quint64 acc = 0;
+    int have = 0;
+    quint32 bits(int n)
+    {
+        while (have < n) {
+            acc = acc << 8 | (p < end ? *p : 0);
+            ++p;
+            have += 8;
+        }
+        have -= n;
+        return quint32(acc >> have) & ((1u << n) - 1);
+    }
+};
+
+bool unHuffman(const uchar* src, qint64 len, std::vector<quint16>& out)
+{
+    constexpr int kCodes = 65537, kQuick = 13;
+    if (len < 20)
+        return out.empty();
+    const quint32 im = qFromLittleEndian<quint32>(src), iM = qFromLittleEndian<quint32>(src + 4);
+    const quint32 nBits = qFromLittleEndian<quint32>(src + 12);
+    if (im >= kCodes || iM >= kCodes || im > iM)
+        return false;
+    // Code lengths, runs of zeros squeezed.
+    std::vector<uchar> length(kCodes, 0);
+    BitReader b{src + 20, src + len};
+    for (quint32 i = im; i <= iM; ++i) {
+        const quint32 l = b.bits(6);
+        if (l >= 59) {
+            const quint32 run = l == 63 ? b.bits(8) + 6 : l - 59 + 2;
+            if (i + run > iM + 1)
+                return false;
+            i += run - 1;
+        } else {
+            length[i] = uchar(l);
+        }
+    }
+    const uchar* data = b.p;
+    if (data > src + len)
+        return false;
+    // Codes are numbered from the longest to the shortest.
+    quint64 count[59] = {}, first[59] = {};
+    for (uchar l : length)
+        ++count[l];
+    quint64 c = 0;
+    for (int i = 58; i > 0; --i) {
+        first[i] = c;
+        c = (c + count[i]) >> 1;
+    }
+    std::vector<std::vector<quint32>> symbols(59);
+    struct Quick { uchar len = 0; quint32 sym = 0; };
+    std::vector<Quick> quick(size_t(1) << kQuick);
+    int longest = 0;
+    for (quint32 i = im; i <= iM; ++i) {
+        const int l = length[i];
+        if (!l)
+            continue;
+        const quint64 code = first[l] + symbols[size_t(l)].size();
+        symbols[size_t(l)].push_back(i);
+        longest = std::max(longest, l);
+        if (l <= kQuick) {
+            const quint64 from = code << (kQuick - l), to = from + (quint64(1) << (kQuick - l));
+            if (to > quick.size())
+                return false;
+            for (quint64 k = from; k < to; ++k)
+                quick[size_t(k)] = {uchar(l), i};
+        }
+    }
+    if (longest > 56)
+        return false;
+    quint64 acc = 0;
+    int have = 0;
+    const uchar *p = data, *end = src + len;
+    qint64 left = nBits;
+    auto fill = [&] {
+        while (have <= 56) {
+            acc |= quint64(p < end ? *p : 0) << (56 - have);
+            ++p;
+            have += 8;
+        }
+    };
+    size_t at = 0;
+    while (at < out.size()) {
+        fill();
+        const Quick& q = quick[size_t(acc >> (64 - kQuick))];
+        int l = q.len;
+        quint32 sym = q.sym;
+        if (!l) {
+            for (l = kQuick + 1; l <= longest; ++l) {
+                const quint64 v = (acc >> (64 - l)) - first[l];
+                if ((acc >> (64 - l)) >= first[l] && v < symbols[size_t(l)].size()) {
+                    sym = symbols[size_t(l)][size_t(v)];
+                    break;
+                }
+            }
+            if (l > longest)
+                return false;
+        }
+        acc <<= l;
+        have -= l;
+        left -= l;
+        if (sym == iM) { // repeat the last value
+            fill();
+            const size_t run = size_t(acc >> 56);
+            acc <<= 8;
+            have -= 8;
+            left -= 8;
+            if (!at || at + run > out.size())
+                return false;
+            std::fill_n(out.begin() + std::ptrdiff_t(at), run, out[at - 1]);
+            at += run;
+        } else {
+            out[at++] = quint16(sym);
+        }
+        if (left < 0)
+            return false;
+    }
+    return true;
+}
+
+void unWavelet(quint16* in, int nx, int ox, int ny, int oy, quint16 most)
+{
+    const bool small = most < (1 << 14);
+    auto pair = [small](quint16 l, quint16 h, quint16& a, quint16& b) {
+        if (small) {
+            const int hi = qint16(h), ai = qint16(l) + (hi & 1) + (hi >> 1);
+            a = quint16(ai);
+            b = quint16(ai - hi);
+        } else {
+            const int bb = (int(l) - (int(h) >> 1)) & 0xffff;
+            b = quint16(bb);
+            a = quint16((int(h) + bb - 0x8000) & 0xffff);
+        }
+    };
+    const int n = std::min(nx, ny);
+    int p = 1;
+    while (p <= n)
+        p <<= 1;
+    p >>= 1;
+    int p2 = p;
+    p >>= 1;
+    while (p >= 1) {
+        const qint64 ox1 = qint64(ox) * p, oy1 = qint64(oy) * p;
+        int y = 0;
+        for (; y + p2 <= ny; y += p2) {
+            int x = 0;
+            quint16* row = in + qint64(y) * oy;
+            for (; x + p2 <= nx; x += p2) {
+                quint16* q = row + qint64(x) * ox;
+                quint16 a, b, c, d;
+                pair(q[0], q[oy1], a, c);
+                pair(q[ox1], q[oy1 + ox1], b, d);
+                pair(a, b, q[0], q[ox1]);
+                pair(c, d, q[oy1], q[oy1 + ox1]);
+            }
+            if (nx & p) {
+                quint16* q = row + qint64(x) * ox;
+                quint16 a, c;
+                pair(q[0], q[oy1], a, c);
+                q[0] = a;
+                q[oy1] = c;
+            }
+        }
+        if (ny & p) {
+            quint16* row = in + qint64(y) * oy;
+            for (int x = 0; x + p2 <= nx; x += p2) {
+                quint16* q = row + qint64(x) * ox;
+                quint16 a, b;
+                pair(q[0], q[ox1], a, b);
+                q[0] = a;
+                q[ox1] = b;
+            }
+        }
+        p2 = p;
+        p >>= 1;
+    }
+}
+
+// From "each channel on its own" to "line by line, channel by channel", as uncompressed files have it.
+void interleave(const std::vector<uchar>& planar, const std::vector<ExrChannel>& channels, int w, int lines, std::vector<uchar>& out)
+{
+    out.resize(planar.size());
+    uchar* o = out.data();
+    for (int y = 0; y < lines; ++y) {
+        size_t start = 0;
+        for (const ExrChannel& c : channels) {
+            const size_t row = size_t(w) * c.bytes();
+            std::memcpy(o, planar.data() + start + row * size_t(y), row);
+            o += row;
+            start += row * size_t(lines);
+        }
+    }
+}
+
+bool unPiz(const uchar* src, qint64 len, const std::vector<ExrChannel>& channels, int w, int lines, std::vector<uchar>& out, size_t expected)
+{
+    if (len < 4)
+        return false;
+    const int lo = qFromLittleEndian<quint16>(src), hi = qFromLittleEndian<quint16>(src + 2);
+    qint64 at = 4;
+    std::vector<uchar> used(8192, 0);
+    if (hi >= 8192)
+        return false;
+    if (lo <= hi) {
+        if (at + hi - lo + 1 > len)
+            return false;
+        std::copy(src + at, src + at + (hi - lo + 1), used.begin() + lo);
+        at += hi - lo + 1;
+    }
+    std::vector<quint16> table(65536, 0);
+    int k = 0;
+    for (int i = 0; i < 65536; ++i)
+        if (i == 0 || (used[size_t(i >> 3)] & (1 << (i & 7))))
+            table[size_t(k++)] = quint16(i);
+    if (at + 4 > len)
+        return false;
+    const qint32 size = qFromLittleEndian<qint32>(src + at);
+    at += 4;
+    std::vector<quint16> v(expected / 2);
+    if (size < 0 || at + size > len || !unHuffman(src + at, size, v))
+        return false;
+    quint16* p = v.data();
+    for (const ExrChannel& c : channels) {
+        const int parts = c.bytes() / 2;
+        for (int j = 0; j < parts; ++j)
+            unWavelet(p + j, w, parts, lines, w * parts, quint16(k - 1));
+        p += size_t(w) * parts * size_t(lines);
+    }
+    std::vector<uchar> planar(expected);
+    for (size_t i = 0; i < v.size(); ++i)
+        qToLittleEndian<quint16>(table[v[i]], planar.data() + i * 2);
+    interleave(planar, channels, w, lines, out);
+    return true;
+}
+
+// ---- PXR24: floats cut to 24 bits, stored as differences, one byte plane after the other
+bool unPxr24(const uchar* src, qint64 len, const std::vector<ExrChannel>& channels, int w, int lines, std::vector<uchar>& out, size_t expected)
+{
+    size_t packed = 0;
+    for (const ExrChannel& c : channels)
+        packed += size_t(c.type == 0 ? 4 : c.type == 1 ? 2 : 3) * size_t(w) * size_t(lines);
+    std::vector<uchar> t;
+    if (!inflateTo(src, len, t, packed))
+        return false;
+    out.resize(expected);
+    const uchar* p = t.data();
+    uchar* o = out.data();
+    for (int y = 0; y < lines; ++y)
+        for (const ExrChannel& c : channels) {
+            quint32 v = 0;
+            for (int x = 0; x < w; ++x) {
+                if (c.type == 1) {
+                    v += quint32(p[x]) << 8 | p[w + x];
+                    qToLittleEndian<quint16>(quint16(v), o);
+                    o += 2;
+                } else {
+                    v += quint32(p[x]) << 24 | quint32(p[w + x]) << 16 | quint32(p[2 * size_t(w) + x]) << 8 | (c.type == 0 ? p[3 * size_t(w) + x] : 0);
+                    qToLittleEndian<quint32>(v, o);
+                    o += 4;
+                }
+            }
+            p += size_t(w) * (c.type == 0 ? 4 : c.type == 1 ? 2 : 3);
+        }
+    return true;
+}
+
+// ---- B44: blocks of 4 x 4 halves in 14 bytes (or 3 when they are all the same)
+bool unB44(const uchar* src, qint64 len, const std::vector<ExrChannel>& channels, int w, int lines, std::vector<uchar>& out, size_t expected)
+{
+    std::vector<uchar> planar(expected);
+    const uchar *p = src, *end = src + len;
+    size_t start = 0;
+    for (const ExrChannel& c : channels) {
+        const size_t bytes = size_t(w) * c.bytes() * size_t(lines);
+        if (c.type != 1) {
+            if (size_t(end - p) < bytes)
+                return false;
+            std::copy(p, p + bytes, planar.begin() + std::ptrdiff_t(start));
+            p += bytes;
+            start += bytes;
+            continue;
+        }
+        for (int y = 0; y < lines; y += 4)
+            for (int x = 0; x < w; x += 4) {
+                quint16 s[16]; // row by row
+                if (end - p < 3)
+                    return false;
+                s[0] = quint16(p[0] << 8 | p[1]);
+                if (p[2] >= (13 << 2)) {
+                    std::fill(s, s + 16, s[0]);
+                    p += 3;
+                } else {
+                    if (end - p < 14)
+                        return false;
+                    const int shift = p[2] >> 2, bias = 0x20 << shift;
+                    // Fifteen steps of 6 bits: down the first column, then across.
+                    quint32 acc = p[2] & 3;
+                    int have = 2, at = 3;
+                    auto step = [&] {
+                        while (have < 6) {
+                            acc = acc << 8 | p[at++];
+                            have += 8;
+                        }
+                        have -= 6;
+                        return (int((acc >> have) & 0x3f) << shift) - bias;
+                    };
+                    for (int r = 1; r < 4; ++r)
+                        s[r * 4] = quint16(s[(r - 1) * 4] + step());
+                    for (int col = 1; col < 4; ++col)
+                        for (int r = 0; r < 4; ++r)
+                            s[r * 4 + col] = quint16(s[r * 4 + col - 1] + step());
+                    p += 14;
+                }
+                for (int r = 0; r < 4 && y + r < lines; ++r)
+                    for (int col = 0; col < 4 && x + col < w; ++col) {
+                        quint16 v = s[r * 4 + col];
+                        v = v & 0x8000 ? v & 0x7fff : quint16(~v);
+                        if (c.logStored) {
+                            qfloat16 h;
+                            std::memcpy(&h, &v, 2);
+                            const float f = (v & 0x7c00) == 0x7c00 ? 0.f : std::min(65504.f, std::exp(float(h) / 8));
+                            h = qfloat16(f);
+                            std::memcpy(&v, &h, 2);
+                        }
+                        qToLittleEndian<quint16>(v, planar.data() + start + (size_t(y + r) * size_t(w) + size_t(x + col)) * 2);
+                    }
+            }
+        start += bytes;
+    }
+    interleave(planar, channels, w, lines, out);
+    return true;
+}
+
+bool unpackBlock(int compression, const uchar* src, qint64 size, const std::vector<ExrChannel>& channels, int w, int lines, std::vector<uchar>& out)
+{
+    size_t expected = 0;
+    for (const ExrChannel& c : channels)
+        expected += size_t(c.bytes()) * size_t(w) * size_t(lines);
+    if (size_t(size) == expected || compression == 0) {
+        out.assign(src, src + std::min<size_t>(size_t(size), expected));
+        out.resize(expected, 0);
+        return true;
+    }
+    switch (compression) {
+    case 1:
+        if (!unRle(src, size, out, expected))
+            return false;
+        unpredict(out);
+        return true;
+    case 2: case 3:
+        if (!inflateTo(src, size, out, expected))
+            return false;
+        unpredict(out);
+        return true;
+    case 4: return unPiz(src, size, channels, w, lines, out, expected);
+    case 5: return unPxr24(src, size, channels, w, lines, out, expected);
+    case 6: case 7: return unB44(src, size, channels, w, lines, out, expected);
+    default: return false;
+    }
+}
+
+struct ExrPart {
+    std::vector<ExrChannel> channels;
+    int compression = 0;
+    int xMin = 0, yMin = 0, xMax = -1, yMax = -1;
+    bool haveWindow = false, tiled = false, deep = false;
+    qint64 tileW = 0, tileH = 0;
+    qint64 chunks = 0; // as the header says (0 = not said)
+    QByteArray name;
+    int find(const char* nm) const // plain names first, then "layer.R"
+    {
+        for (size_t i = 0; i < channels.size(); ++i)
+            if (channels[i].name == nm)
+                return int(i);
+        const QByteArray suffix = QByteArray(".") + nm;
+        for (size_t i = 0; i < channels.size(); ++i)
+            if (channels[i].name.endsWith(suffix))
+                return int(i);
+        return -1;
+    }
+};
+
 QImage readExr(const QByteArray& data, QString* why)
 {
     const uchar* d = reinterpret_cast<const uchar*>(data.constData());
@@ -135,18 +522,7 @@ QImage readExr(const QByteArray& data, QString* why)
         return QImage();
     }
     const quint32 version = qFromLittleEndian<quint32>(d + 4);
-    if (version & 0x1000) {
-        fail(why, "Multi-part OpenEXR files aren't supported yet.");
-        return QImage();
-    }
-    if (version & 0x800) {
-        fail(why, "Deep OpenEXR files aren't supported.");
-        return QImage();
-    }
-    if (version & 0x200) {
-        fail(why, "Tiled OpenEXR files aren't supported yet. Save the file with scanlines instead.");
-        return QImage();
-    }
+    const bool multi = version & 0x1000;
     qint64 pos = 8;
     auto readStr = [&](QByteArray& out) {
         const qint64 start = pos;
@@ -158,83 +534,124 @@ QImage readExr(const QByteArray& data, QString* why)
         ++pos;
         return true;
     };
-    std::vector<ExrChannel> channels;
-    int compression = 0;
-    int xMin = 0, yMin = 0, xMax = -1, yMax = -1;
-    bool haveWindow = false;
+    std::vector<ExrPart> parts;
     for (;;) {
-        QByteArray name, type;
-        if (!readStr(name))
-            return fail(why, "The OpenEXR header is damaged."), QImage();
-        if (name.isEmpty())
-            break;
-        if (!readStr(type) || pos + 4 > n)
-            return fail(why, "The OpenEXR header is damaged."), QImage();
-        const qint32 size = qFromLittleEndian<qint32>(d + pos);
-        pos += 4;
-        if (size < 0 || pos + size > n)
-            return fail(why, "The OpenEXR header is damaged."), QImage();
-        const uchar* v = d + pos;
-        if (name == "channels" && type == "chlist") {
-            qint64 p = 0;
-            while (p < size && v[p]) {
-                ExrChannel c;
-                const qint64 s0 = p;
-                while (p < size && v[p])
+        ExrPart part;
+        part.tiled = !multi && (version & 0x200);
+        part.deep = version & 0x800 && !multi;
+        bool any = false;
+        for (;;) {
+            QByteArray name, type;
+            if (!readStr(name))
+                return fail(why, "The OpenEXR header is damaged."), QImage();
+            if (name.isEmpty())
+                break;
+            any = true;
+            if (!readStr(type) || pos + 4 > n)
+                return fail(why, "The OpenEXR header is damaged."), QImage();
+            const qint32 size = qFromLittleEndian<qint32>(d + pos);
+            pos += 4;
+            if (size < 0 || pos + size > n)
+                return fail(why, "The OpenEXR header is damaged."), QImage();
+            const uchar* v = d + pos;
+            if (name == "channels" && type == "chlist") {
+                qint64 p = 0;
+                while (p < size && v[p]) {
+                    ExrChannel c;
+                    const qint64 s0 = p;
+                    while (p < size && v[p])
+                        ++p;
+                    c.name = QByteArray(reinterpret_cast<const char*>(v + s0), int(p - s0));
                     ++p;
-                c.name = QByteArray(reinterpret_cast<const char*>(v + s0), int(p - s0));
-                ++p;
-                if (p + 16 > size)
-                    break;
-                c.type = qFromLittleEndian<qint32>(v + p);
-                c.xs = qFromLittleEndian<qint32>(v + p + 8);
-                c.ys = qFromLittleEndian<qint32>(v + p + 12);
-                p += 16;
-                channels.push_back(c);
+                    if (p + 16 > size)
+                        break;
+                    c.type = qFromLittleEndian<qint32>(v + p);
+                    c.logStored = v[p + 4];
+                    c.xs = qFromLittleEndian<qint32>(v + p + 8);
+                    c.ys = qFromLittleEndian<qint32>(v + p + 12);
+                    p += 16;
+                    part.channels.push_back(c);
+                }
+            } else if (name == "compression" && size >= 1) {
+                part.compression = v[0];
+            } else if (name == "dataWindow" && size >= 16) {
+                part.xMin = qFromLittleEndian<qint32>(v);
+                part.yMin = qFromLittleEndian<qint32>(v + 4);
+                part.xMax = qFromLittleEndian<qint32>(v + 8);
+                part.yMax = qFromLittleEndian<qint32>(v + 12);
+                part.haveWindow = true;
+            } else if (name == "tiles" && size >= 9) {
+                part.tileW = qFromLittleEndian<quint32>(v);
+                part.tileH = qFromLittleEndian<quint32>(v + 4);
+            } else if (name == "type" && multi) {
+                const QByteArray t(reinterpret_cast<const char*>(v), size);
+                part.tiled = t.startsWith("tiled");
+                part.deep = t.startsWith("deep");
+            } else if (name == "chunkCount" && size >= 4) {
+                part.chunks = qFromLittleEndian<qint32>(v);
+            } else if (name == "name") {
+                part.name = QByteArray(reinterpret_cast<const char*>(v), size);
             }
-        } else if (name == "compression" && size >= 1) {
-            compression = v[0];
-        } else if (name == "dataWindow" && size >= 16) {
-            xMin = qFromLittleEndian<qint32>(v);
-            yMin = qFromLittleEndian<qint32>(v + 4);
-            xMax = qFromLittleEndian<qint32>(v + 8);
-            yMax = qFromLittleEndian<qint32>(v + 12);
-            haveWindow = true;
+            pos += size;
         }
-        pos += size;
+        if (any)
+            parts.push_back(part);
+        if (!any || !multi)
+            break;
+        if (parts.size() > 4096)
+            return fail(why, "The OpenEXR header is damaged."), QImage();
     }
-    if (!haveWindow || channels.empty())
+    if (parts.empty())
         return fail(why, "The OpenEXR header is incomplete."), QImage();
-    if (compression > 3) {
-        static const char* names[] = {"none", "RLE", "ZIPS", "ZIP", "PIZ", "PXR24", "B44", "B44A", "DWAA", "DWAB"};
-        const QString nm = compression < 10 ? names[compression] : QString::number(compression);
-        fail(why, QString("This OpenEXR file uses %1 compression, which isn't supported yet. "
-                          "Files saved with ZIP, ZIPS, RLE or no compression open.").arg(nm));
+    // Of several pictures in one file: the first one in colour, or else the first one at all.
+    int pick = -1;
+    for (const bool colour : {true, false})
+        for (size_t i = 0; i < parts.size() && pick < 0; ++i)
+            if (!parts[i].deep && (!colour || parts[i].find("R") >= 0))
+                pick = int(i);
+    if (pick < 0) {
+        fail(why, "Deep OpenEXR files (with several depths per pixel) aren't supported.");
+        return QImage();
+    }
+    const ExrPart& part = parts[size_t(pick)];
+    const std::vector<ExrChannel>& channels = part.channels;
+    if (!part.haveWindow || channels.empty())
+        return fail(why, "The OpenEXR header is incomplete."), QImage();
+    if (part.compression > 7) {
+        const QString nm = part.compression == 8 ? "DWAA" : part.compression == 9 ? "DWAB" : QString::number(part.compression);
+        fail(why, QString("This OpenEXR file uses %1 compression, which isn't supported. "
+                          "Files saved with any of the other kinds (such as PIZ, ZIP or none) open.").arg(nm));
         return QImage();
     }
     for (const ExrChannel& c : channels)
         if (c.xs != 1 || c.ys != 1 || c.type < 0 || c.type > 2)
             return fail(why, "This OpenEXR file uses subsampled channels, which aren't supported."), QImage();
-    const int w = xMax - xMin + 1, h = yMax - yMin + 1;
+    const qint64 wide = qint64(part.xMax) - part.xMin + 1, high = qint64(part.yMax) - part.yMin + 1;
+    if (wide < 1 || high < 1 || wide > 1000000 || high > 1000000)
+        return fail(why, "The image size in this OpenEXR file is invalid or too large."), QImage();
+    const int w = int(wide), h = int(high);
+    if (part.tiled && (part.tileW < 1 || part.tileH < 1 || part.tileW > 1000000 || part.tileH > 1000000))
+        return fail(why, "The OpenEXR header is damaged."), QImage();
+    const int lpb = linesPerBlock(part.compression);
+    const qint64 across = part.tiled ? (w + part.tileW - 1) / part.tileW : 1;
+    const qint64 chunks = part.tiled ? across * ((h + part.tileH - 1) / part.tileH) : (h + lpb - 1) / lpb;
+    // The tables of where each piece starts follow the headers, part after part. The full-size
+    // picture comes first, before smaller copies of it.
+    for (int i = 0; i < pick; ++i) {
+        if (parts[size_t(i)].chunks < 1)
+            return fail(why, "The OpenEXR header is incomplete."), QImage();
+        pos += parts[size_t(i)].chunks * 8;
+    }
+    if (pos + chunks * 8 > n)
+        return fail(why, "The OpenEXR file is truncated."), QImage();
     QImage img = newImage(w, h);
     if (img.isNull())
         return fail(why, "The image size in this OpenEXR file is invalid or too large."), QImage();
     img.fill(Qt::transparent);
 
-    // Which channel is red, green, blue, alpha (plain names first, then "layer.R").
-    auto find = [&](const char* nm) -> int {
-        for (size_t i = 0; i < channels.size(); ++i)
-            if (channels[i].name == nm)
-                return int(i);
-        const QByteArray suffix = QByteArray(".") + nm;
-        for (size_t i = 0; i < channels.size(); ++i)
-            if (channels[i].name.endsWith(suffix))
-                return int(i);
-        return -1;
-    };
-    int ci[4] = {find("R"), find("G"), find("B"), find("A")};
+    int ci[4] = {part.find("R"), part.find("G"), part.find("B"), part.find("A")};
     if (ci[0] < 0 && ci[1] < 0 && ci[2] < 0) {
-        int y = find("Y");
+        int y = part.find("Y");
         if (y < 0)
             y = 0;
         ci[0] = ci[1] = ci[2] = y;
@@ -243,53 +660,58 @@ QImage readExr(const QByteArray& data, QString* why)
         if (ci[k] < 0)
             ci[k] = ci[0] >= 0 ? ci[0] : (ci[1] >= 0 ? ci[1] : ci[2]);
     std::vector<qint64> chanOffset(channels.size());
-    qint64 lineBytes = 0;
+    qint64 pixelBytes = 0;
     for (size_t i = 0; i < channels.size(); ++i) {
-        chanOffset[i] = lineBytes * 1; // per-line start of channel i, times w later
-        lineBytes += channels[i].bytes();
+        chanOffset[i] = pixelBytes; // times the width of the piece
+        pixelBytes += channels[i].bytes();
     }
-    lineBytes *= w;
-
-    const int lpb = linesPerBlock(compression);
-    const int chunks = (h + lpb - 1) / lpb;
-    if (pos + qint64(chunks) * 8 > n)
-        return fail(why, "The OpenEXR file is truncated."), QImage();
-    std::vector<uchar> block;
-    for (int c = 0; c < chunks; ++c) {
-        const quint64 off = qFromLittleEndian<quint64>(d + pos + qint64(c) * 8);
-        if (off + 8 > quint64(n))
-            continue;
-        const int y0 = qFromLittleEndian<qint32>(d + off) - yMin;
-        const qint32 size = qFromLittleEndian<qint32>(d + off + 4);
-        if (size < 0 || off + 8 + quint64(size) > quint64(n) || y0 < 0 || y0 >= h)
-            continue;
-        const int lines = std::min(lpb, h - y0);
-        const size_t expected = size_t(lineBytes) * lines;
-        const uchar* src = d + off + 8;
-        if (size_t(size) == expected || compression == 0) {
-            block.assign(src, src + std::min<size_t>(size_t(size), expected));
-            block.resize(expected, 0);
-        } else if (compression == 1) {
-            if (!unRle(src, size, block, expected))
-                continue;
-            unpredict(block);
+    uchar* bits = img.bits();
+    const qint64 stride = img.bytesPerLine();
+    std::vector<qint64> list(static_cast<size_t>(chunks));
+    for (qint64 i = 0; i < chunks; ++i)
+        list[size_t(i)] = i;
+    QtConcurrent::blockingMap(list, [&](const qint64& c) {
+        const quint64 where = qFromLittleEndian<quint64>(d + pos + c * 8);
+        const int head = (multi ? 4 : 0) + (part.tiled ? 20 : 8);
+        if (where > quint64(n) || where + quint64(head) > quint64(n))
+            return;
+        const uchar* s = d + where + (multi ? 4 : 0);
+        int x0 = 0, y0, bw = w, lines;
+        if (part.tiled) {
+            const qint32 tx = qFromLittleEndian<qint32>(s), ty = qFromLittleEndian<qint32>(s + 4);
+            if (qFromLittleEndian<qint32>(s + 8) || qFromLittleEndian<qint32>(s + 12) || tx < 0 || ty < 0 || tx >= across
+                || qint64(ty) * part.tileH >= h)
+                return;
+            x0 = int(tx * part.tileW);
+            y0 = int(ty * part.tileH);
+            bw = int(std::min<qint64>(part.tileW, w - x0));
+            lines = int(std::min<qint64>(part.tileH, h - y0));
+            s += 16;
         } else {
-            if (!inflateTo(src, size, block, expected))
-                continue;
-            unpredict(block);
+            const qint64 y = qint64(qFromLittleEndian<qint32>(s)) - part.yMin;
+            if (y < 0 || y >= h)
+                return;
+            y0 = int(y);
+            lines = std::min(lpb, h - y0);
+            s += 4;
         }
+        const qint32 size = qFromLittleEndian<qint32>(s);
+        s += 4;
+        std::vector<uchar> block;
+        if (size < 0 || size > d + n - s || !unpackBlock(part.compression, s, size, channels, bw, lines, block))
+            return;
         for (int ly = 0; ly < lines; ++ly) {
-            const uchar* line = block.data() + qint64(ly) * lineBytes;
-            float* o = reinterpret_cast<float*>(img.scanLine(y0 + ly));
+            const uchar* line = block.data() + qint64(ly) * pixelBytes * bw;
+            float* o = reinterpret_cast<float*>(bits + stride * (y0 + ly)) + qint64(x0) * 4;
             for (int k = 0; k < 4; ++k) {
                 if (ci[k] < 0) {
-                    for (int x = 0; x < w; ++x)
+                    for (int x = 0; x < bw; ++x)
                         o[x * 4 + k] = 1.f;
                     continue;
                 }
                 const ExrChannel& ch = channels[size_t(ci[k])];
-                const uchar* p = line + chanOffset[size_t(ci[k])] * w;
-                for (int x = 0; x < w; ++x) {
+                const uchar* p = line + chanOffset[size_t(ci[k])] * bw;
+                for (int x = 0; x < bw; ++x) {
                     float v = sampleAt(p + qint64(x) * ch.bytes(), ch.type);
                     if (!std::isfinite(v))
                         v = 0.f;
@@ -297,7 +719,7 @@ QImage readExr(const QByteArray& data, QString* why)
                 }
             }
         }
-    }
+    });
     // OpenEXR colour is premultiplied by alpha: make it straight.
     if (ci[3] >= 0) {
         for (int y = 0; y < h; ++y) {
