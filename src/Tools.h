@@ -66,6 +66,7 @@ enum class ToolId {
     Artboard,        // draws, resizes and moves artboards
     Slice,           // cuts the page into pieces for the web
     SliceSelect,
+    PerspectiveGuide, // vanishing points that brush strokes follow
 };
 
 struct ToolInfo {
@@ -130,12 +131,13 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::PerspectiveCrop, "Perspective Crop Tool", ":/icons/crop-perspective.svg", QKeySequence("C"), true, false},
         {ToolId::Frame,       "Frame Tool",               ":/icons/frame.svg",      QKeySequence("K"), true, false},
         {ToolId::ArtHistoryBrush, "Art History Brush Tool", ":/icons/art-history-brush.svg", QKeySequence("Y"), true, false},
-        {ToolId::RotateView,  "Rotate View Tool",         ":/icons/rotate-view.svg", QKeySequence("R"), false, false},
+        {ToolId::RotateView,  "Rotate View Tool",         ":/icons/rotate-view.svg", QKeySequence("R"), true, false},
         {ToolId::SelectionBrush, "Selection Brush Tool",  ":/icons/selection-brush.svg", QKeySequence("W"), true, false},
         {ToolId::AdjustmentBrush, "Adjustment Brush Tool", ":/icons/adjustment-brush.svg", QKeySequence("B"), true, false},
         {ToolId::Artboard,    "Artboard Tool",            ":/icons/artboard.svg",   QKeySequence("V"), true, false},
         {ToolId::Slice,       "Slice Tool",               ":/icons/slice.svg",      QKeySequence("C"), true, false},
         {ToolId::SliceSelect, "Slice Select Tool",        ":/icons/slice-select.svg", QKeySequence("C"), true, false},
+        {ToolId::PerspectiveGuide, "Perspective Guide Tool", ":/icons/perspective.svg", QKeySequence("I"), true, false},
         {ToolId::CageWarp,    "Cage Warp",                ":/icons/move.svg",       QKeySequence(), true, false},
         {ToolId::Relight,     "Relight",                  ":/icons/move.svg",       QKeySequence(), true, false},
     };
@@ -197,7 +199,8 @@ inline const std::vector<ToolGroup>& defaultToolGroups()
           {"Color Sampler Tool", ":/icons/color-sampler.svg", "I", ToolId::ColorSampler, 0, true},
           {"Ruler Tool", ":/icons/ruler.svg", "I", ToolId::Ruler, 0, true},
           {"Note Tool", ":/icons/note.svg", "I", ToolId::Note, 0, true},
-          {"Count Tool", ":/icons/count.svg", "I", ToolId::Count, 0, true}}, false},
+          {"Count Tool", ":/icons/count.svg", "I", ToolId::Count, 0, true},
+          {"Perspective Guide Tool", ":/icons/perspective.svg", "I", ToolId::PerspectiveGuide, 0, true}}, false},
         {{{"Spot Healing Brush Tool", ":/icons/spot-heal.svg", "J", ToolId::SpotHeal, 0, true},
           {"Remove Tool", ":/icons/remove-tool.svg", "J", ToolId::RemoveTool, 0, true},
           {"Healing Brush Tool", ":/icons/heal.svg", "J", ToolId::Heal, 0, true},
@@ -243,7 +246,7 @@ inline const std::vector<ToolGroup>& defaultToolGroups()
           {"Line Tool", ":/icons/shape-line.svg", "U", ToolId::Shape, 5, true},
           {"Custom Shape Tool", ":/icons/shape-custom.svg", "U", ToolId::Shape, 6, true}}, false},
         {{{"Hand Tool", ":/icons/hand.svg", "H", ToolId::Hand, 0, true},
-          {"Rotate View Tool", ":/icons/rotate-view.svg", "R", ToolId::RotateView, 0, false}}, true},
+          {"Rotate View Tool", ":/icons/rotate-view.svg", "R", ToolId::RotateView, 0, true}}, true},
         {{{"Zoom Tool", ":/icons/zoom.svg", "Z", ToolId::Zoom, 0, true}}, false},
     };
     return groups;

@@ -343,7 +343,7 @@ void PerspectiveCropTool::paintOverlay(QPainter& p)
     for (const QPointF& q : m_quad)
         v << m_view->imageToView(q);
     QPainterPath outside;
-    outside.addRect(QRectF(p.viewport()));
+    outside.addRect(m_view->flatRect());
     QPainterPath inside;
     inside.addPolygon(v);
     inside.closeSubpath();
@@ -397,6 +397,26 @@ void FrameTool::fillFrame(Layer* frame, const QImage& image)
                               .convertToFormat(QImage::Format_ARGB32_Premultiplied);
     frame->image = scaled;
     frame->offset = r.center() - QPoint(scaled.width() / 2, scaled.height() / 2) + QPoint(1, 1);
+}
+
+Layer* FrameTool::frameAt(Document* doc, const QPointF& pos, bool inSight)
+{
+    const QPoint at(int(std::floor(pos.x())), int(std::floor(pos.y())));
+    Layer* hit = nullptr;
+    std::function<void(Layer*, bool)> walk = [&](Layer* g, bool visible) { // later = higher in the stack
+        for (const auto& c : g->children) {
+            const bool vis = visible && c->visible && c->opacity > 25;
+            if (c->isGroup)
+                walk(c.get(), vis);
+            else if (vis && c->frameShape && c->frameRect.contains(at))
+                hit = c.get();
+            else if (inSight && vis && !c->isSpecial() && c->bounds().contains(at) && qAlpha(c->image.pixel(at - c->offset)) > 40 &&
+                     c->mask.valueAt(at.x(), at.y()) > 40)
+                hit = nullptr;
+        }
+    };
+    walk(doc->root(), true);
+    return hit;
 }
 
 void FrameTool::press(const ToolEvent& e)

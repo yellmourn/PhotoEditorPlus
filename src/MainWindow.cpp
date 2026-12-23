@@ -133,7 +133,9 @@ QString zoomText(double z)
     return QString::number(z * 100.0, 'f', z < 0.1 ? 1 : (z < 1.0 ? 1 : 0)).remove(QRegularExpression("\\.0$")) + "%";
 }
 
-QString openFilter()
+} // namespace
+
+QString MainWindow::openFilter()
 {
     QStringList patterns;
     for (const QByteArray& f : QImageReader::supportedImageFormats())
@@ -154,7 +156,6 @@ QString openFilter()
                    "Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;%2All Files (*)")
         .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '));
 }
-} // namespace
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -201,6 +202,13 @@ MainWindow::MainWindow(QWidget* parent)
         // Toggle between the home screen and the open documents.
         showHome(m_central->currentWidget() == m_tabs);
     });
+    m_optionsBar->viewTurn = [this] {
+        CanvasView* v = currentView();
+        return v ? std::pair<double, bool>(v->rotation(), v->flipped()) : std::pair<double, bool>(0, false);
+    };
+    connect(m_optionsBar, &OptionsBar::rotationRequested, this, [this](double a) { if (auto* v = currentView()) v->setRotation(a); });
+    connect(m_optionsBar, &OptionsBar::flipViewRequested, this, [this](bool on) { if (auto* v = currentView()) v->setFlipped(on); });
+    connect(m_optionsBar, &OptionsBar::perspectiveToolRequested, this, [this] { m_toolBox->selectTool(ToolId::PerspectiveGuide); });
     connect(m_optionsBar, &OptionsBar::actualPixelsRequested, this, [this] { if (auto* v = currentView()) v->actualPixels(); });
     connect(m_optionsBar, &OptionsBar::fitScreenRequested, this, [this] { if (auto* v = currentView()) v->fitOnScreen(); });
     connect(m_optionsBar, &OptionsBar::fillScreenRequested, this, [this] { if (auto* v = currentView()) v->fillScreen(); });
@@ -389,11 +397,16 @@ MainWindow::MainWindow(QWidget* parent)
         }
     }
     installActionRecorder();
+    m_touchUi = Preferences::get().touchUi;
     connect(Preferences::instance(), &Preferences::changed, this, [this] {
         updateAiActions();
         if (Preferences::get().uiStyle != m_appliedStyle)
             applyUiStyle(Preferences::get().uiStyle, true);
         Theme::apply(*qApp);
+        if (m_touchUi != Preferences::get().touchUi) {
+            m_touchUi = !m_touchUi;
+            m_toolBox->reloadGroups();
+        }
         QPixmapCache::clear();
         rebuildRecentMenus();
         for (int i = 0; i < m_tabs->count(); ++i)
@@ -411,6 +424,7 @@ QWidget* MainWindow::createWelcomePage()
 {
     m_home = new HomePage(this);
     connect(m_home, &HomePage::newFileRequested, this, &MainWindow::newDocument);
+    connect(m_home, &HomePage::templatesRequested, this, &MainWindow::newFromTemplate);
     connect(m_home, &HomePage::openRequested, this, &MainWindow::openDialog);
     connect(m_home, &HomePage::cloudRequested, this, [this] { openFromCloud(); });
     connect(m_home, &HomePage::openFileRequested, this, [this](const QString& path) { openFile(path); });
@@ -582,6 +596,7 @@ void MainWindow::createMenus()
     // File
     QMenu* file = mb->addMenu("&File");
     file->addAction("&New…", QKeySequence::New, this, &MainWindow::newDocument);
+    file->addAction("New from &Template…", this, &MainWindow::newFromTemplate)->setProperty("pepSelfRecord", true);
     file->addAction("&Open…", QKeySequence::Open, this, &MainWindow::openDialog);
     file->addAction("Open from Cloud…", this, [this] { openFromCloud(); })->setProperty("pepSelfRecord", true);
     file->addAction("Open in Camera Raw…", this, [this] {
@@ -607,6 +622,7 @@ void MainWindow::createMenus()
     docAction(file->addAction("Save &As…", QKeySequence("Shift+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), false); }));
     docAction(file->addAction("Save a Cop&y…", QKeySequence("Alt+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), true); }));
     docAction(file->addAction("Save to Cloud…", this, [this] { saveToCloud(currentView()); }))->setProperty("pepSelfRecord", true);
+    docAction(file->addAction("Save as Te&mplate…", this, &MainWindow::saveAsTemplate))->setProperty("pepSelfRecord", true);
     docAction(file->addAction("Re&vert", QKeySequence("F12"), this, [this] { revertDocument(); }));
     file->addAction("Version Histor&y…", this, [this] { versionHistory(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
@@ -1059,7 +1075,24 @@ void MainWindow::createMenus()
     docAction(view->addAction("Zoom &Out", QKeySequence("Ctrl+-"), this, [this] { if (auto* v = currentView()) v->zoomOut(); }));
     docAction(view->addAction("&Fit on Screen", QKeySequence("Ctrl+0"), this, [this] { if (auto* v = currentView()) v->fitOnScreen(); }));
     docAction(view->addAction("&100%", QKeySequence("Ctrl+1"), this, [this] { if (auto* v = currentView()) v->actualPixels(); }));
-    docAction(view->addAction("&200%", this, [this] { if (auto* v = currentView()) v->setZoomCentered(2.0); }));
+    docAction(view->addAction("&200%", this, [this] { if (auto* v = currentView()) v->setScreenZoom(2.0); }));
+    {
+        QMenu* turn = view->addMenu("Rotate View");
+        docAction(turn->addAction("15° Clockwise", this, [this] { if (auto* v = currentView()) v->setRotation(v->rotation() + 15); }));
+        docAction(turn->addAction("15° Counterclockwise", this, [this] { if (auto* v = currentView()) v->setRotation(v->rotation() - 15); }));
+        docAction(turn->addAction("90° Clockwise", this, [this] { if (auto* v = currentView()) v->setRotation(v->rotation() + 90); }));
+        turn->addSeparator();
+        docAction(turn->addAction("Reset View", this, [this] {
+            if (auto* v = currentView()) {
+                v->setFlipped(false);
+                v->resetRotation();
+            }
+        }));
+        QAction* flip = docAction(view->addAction("Flip View Horizontal", this, [this](bool on) { if (auto* v = currentView()) v->setFlipped(on); }));
+        flip->setCheckable(true);
+        flip->setToolTip("Mirror how the canvas is shown, to check a drawing with fresh eyes. The picture itself isn't changed.");
+        connect(view, &QMenu::aboutToShow, flip, [this, flip] { flip->setChecked(currentView() && currentView()->flipped()); });
+    }
     view->addSeparator();
     createProofActions(view);
     view->addSeparator();
@@ -1091,6 +1124,7 @@ void MainWindow::createMenus()
         toggle(show, "&Grid", QKeySequence("Ctrl+'"), &vo.grid, {});
         toggle(show, "G&uides", QKeySequence("Ctrl+;"), &vo.guides, {});
         vo.smartGuides = st.value("view/smartGuides", true).toBool();
+        toggle(show, "&Perspective Guides", {}, &vo.perspective, {});
         toggle(show, "&Slices", {}, &vo.slices, {});
         toggle(show, "S&mart Guides", {}, &vo.smartGuides, "view/smartGuides");
         toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");
@@ -1278,7 +1312,10 @@ void MainWindow::createStatusBar()
 void MainWindow::newDocument()
 {
     NewDocumentDialog dlg(QString("Untitled-%1").arg(m_untitledCounter + 1), m_toolBox->swatches()->background(), this);
-    if (dlg.exec() != QDialog::Accepted)
+    const int answer = dlg.exec();
+    if (answer == NewDocumentDialog::BrowseTemplates)
+        return newFromTemplate();
+    if (answer != QDialog::Accepted)
         return;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     Document* doc = Document::createBlank(dlg.pixelWidth(), dlg.pixelHeight(), dlg.fillColor(), dlg.resolution(),
@@ -1454,6 +1491,16 @@ CanvasView* MainWindow::createView(Document* doc)
         m_optionsBar->setWarpState(view->transformTool()->warping(), view->transformTool()->warpPreset());
     });
     connect(view, &CanvasView::transformRequested, this, [this] { startTransform(0, false); });
+    connect(view, &CanvasView::undoRequested, this, [this, view](bool redo) {
+        view->finishTool();
+        if (redo)
+            view->document()->redo();
+        else
+            view->document()->undo();
+        statusBar()->showMessage(redo ? "Redo (three-finger tap)" : "Undo (two-finger tap)", 2000);
+    });
+    connect(view, &CanvasView::rotationChanged, m_optionsBar, &OptionsBar::refresh);
+    connect(view, &CanvasView::framePictureRequested, this, [this](quint64 id) { chooseFramePicture(id); });
     connect(view, &CanvasView::panelRequested, this, [this](const QString& name) { showPanelByName(name); });
     connect(view, &CanvasView::canvasMenuRequested, this, [this, view](const QPoint& g, const QPointF& p) {
         showCanvasMenu(view, g, p);
@@ -1553,7 +1600,7 @@ CanvasView* MainWindow::createView(Document* doc)
     connect(view, &CanvasView::zoomChanged, this, [this, view] {
         updateTabTitle(view);
         if (view == currentView()) {
-            m_statusZoom->setText(zoomText(view->zoom()));
+            m_statusZoom->setText(zoomText(view->screenZoom()));
             updateWindowTitle();
         }
     });
@@ -2065,6 +2112,8 @@ CanvasView* MainWindow::currentView() const
 
 void MainWindow::currentTabChanged()
 {
+    if (m_optionsBar)
+        m_optionsBar->refresh();
     QTimer::singleShot(0, this, &MainWindow::annotationsUpdated);
     CanvasView* view = currentView();
     m_navigator->setView(view);
@@ -2073,7 +2122,7 @@ void MainWindow::currentTabChanged()
     if (view) {
         m_history->setDocument(view->document());
         m_info->setDocumentInfo(view->document()->size(), view->document()->dpi());
-        m_statusZoom->setText(zoomText(view->zoom()));
+        m_statusZoom->setText(zoomText(view->screenZoom()));
         m_statusSize->setText(QString("%1 x %2 px").arg(view->document()->width()).arg(view->document()->height()));
     } else {
         m_history->setDocument(nullptr);
@@ -2098,7 +2147,7 @@ void MainWindow::updateTabTitle(CanvasView* view)
     const QString mode = m == ColorMode::Grayscale ? "Gray" + bits : m == ColorMode::Indexed ? "Index"
                        : m == ColorMode::Bitmap ? "Bitmap" : m == ColorMode::Duotone ? "Duotone" + bits
                        : Channels::modeName(m) + bits;
-    m_tabs->setTabText(i, QString("%1 @ %2 (%3%4)%5").arg(d->displayName(), zoomText(view->zoom()), layerName, mode,
+    m_tabs->setTabText(i, QString("%1 @ %2 (%3%4)%5").arg(d->displayName(), zoomText(view->screenZoom()), layerName, mode,
                                                            d->isModified() ? "*" : ""));
 }
 
@@ -2110,7 +2159,7 @@ void MainWindow::updateWindowTitle()
     else
         setWindowTitle(QString("%1%2 @ %3 - PhotoEditorPlus")
                            .arg(v->document()->displayName(), v->document()->isModified() ? "*" : "",
-                                zoomText(v->zoom())));
+                                zoomText(v->screenZoom())));
 }
 
 void MainWindow::updateActions()
@@ -2466,6 +2515,17 @@ void MainWindow::dropEvent(QDropEvent* event)
         for (const QUrl& url : md->urls())
             if (url.isLocalFile())
                 paths << url.toLocalFile();
+        // A picture dropped on a picture frame goes inside it.
+        CanvasView* v = currentView();
+        if (v && paths.size() == 1 && !PsPresets::kindOf(paths.first()) && (!m_home || !m_home->isVisible())) {
+            const QPoint at = v->viewport()->mapFrom(this, event->position().toPoint());
+            Layer* f = v->viewport()->rect().contains(at) ? FrameTool::frameAt(v->document(), v->viewToImage(v->toFlat(at)), false) : nullptr;
+            if (f) {
+                event->acceptProposedAction();
+                QTimer::singleShot(0, this, [this, id = f->id(), path = paths.first()] { fillFrameWith(id, path); });
+                return;
+            }
+        }
         openFiles(paths);
     } else if (md->hasImage()) {
         auto* doc = new Document(qvariant_cast<QImage>(md->imageData()), this);

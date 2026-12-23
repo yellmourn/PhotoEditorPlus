@@ -7,6 +7,12 @@
 #include "MainWindow.h"
 #include "Patterns.h"
 #include "PsPresets.h"
+#include "PsdFormat.h"
+#include "Perspective.h"
+#include "PsEvents.h"
+#include "Preferences.h"
+#include "Templates.h"
+#include "Versions.h"
 #include "TextEngine.h"
 #include "tools/PaintTool.h"
 #include "tools/TextTool.h"
@@ -19,6 +25,13 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QFontInfo>
+#include <QMouseEvent>
+#include <QScrollBar>
+#include <QThread>
+#include <QTouchEvent>
+#include <QtTest/QTest>
+#include <QTemporaryDir>
 #include <QPainter>
 #include <QTextStream>
 
@@ -214,6 +227,313 @@ static void paintSheet(const QString& file, const QString& only)
     result.save(file);
 }
 
+// Every ready-made design: builds, has type and frames that can be edited, its typefaces are there, and its words fit.
+static void templates()
+{
+    QTextStream out(stdout);
+    Templates::loadFonts();
+    const QString previews = qEnvironmentVariable("PEP_TEMPLATE_PREVIEWS");
+    const auto all = Templates::all();
+    int made = 0;
+    for (const Templates::Info& t : all) {
+        if (t.own)
+            continue;
+        std::unique_ptr<Document> doc(Templates::create(t));
+        CHECK(doc != nullptr);
+        if (!doc)
+            continue;
+        ++made;
+        CHECK(doc->size() == t.size && doc->isUntitled());
+        std::function<void(Layer*)> look = [&](Layer* l) {
+            for (const auto& c : l->children)
+                look(c.get());
+            if (l->frameShape)
+                CHECK(!l->frameRect.isEmpty() && !l->image.isNull());
+            if (!l->text)
+                return;
+            CharStyle s = l->text->styleAt(1);
+            const TextLayout layout(*l->text, doc->dpi());
+            const QFontInfo fi(layout.fontFor(s));
+            if (fi.family() != s.family) {
+                out << t.id << ": typeface " << s.family << " is shown as " << fi.family() << "\n";
+                ++s_failed;
+            }
+            // The layout grows past the box when the words don't fit; no word may be cut in two.
+            const double bottom = layout.caret(int(l->text->text.size())).y2();
+            if (bottom > l->text->box.height() * 1.12) {
+                out << t.id << ": \"" << l->name << "\" needs " << bottom << " of " << l->text->box.height() << " px\n";
+                ++s_failed;
+            }
+        };
+        look(doc->root());
+        if (!previews.isEmpty())
+            doc->composite8().convertToFormat(QImage::Format_RGB32)
+                .scaled(440, 440, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                .save(previews + "/" + t.id + ".jpg", "JPG", 86);
+        else
+            CHECK(!Templates::preview(t).isNull());
+        if (made % 9 == 1) { // a few of them through a Photoshop file
+            QTemporaryDir tmp;
+            QString why;
+            CHECK(Psd::write(*doc, tmp.filePath("t.psd"), &why));
+            std::unique_ptr<Document> back(Psd::read(tmp.filePath("t.psd"), &why));
+            CHECK(back != nullptr);
+            if (back) {
+                int text[2] = {0, 0}, frames[2] = {0, 0};
+                std::function<void(Layer*, int)> count = [&](Layer* l, int i) {
+                    text[i] += l->text != nullptr;
+                    frames[i] += l->frameShape != 0;
+                    for (const auto& c : l->children)
+                        count(c.get(), i);
+                };
+                count(doc->root(), 0);
+                count(back->root(), 1);
+                CHECK(text[0] == text[1] && frames[0] == frames[1]);
+            }
+        }
+    }
+    CHECK(made >= 25);
+
+    // The person's own.
+    Document mine(QImage(300, 200, QImage::Format_ARGB32_Premultiplied));
+    QString why;
+    CHECK(Templates::saveOwn(&mine, "Check: my/template", &why));
+    bool found = false;
+    for (const Templates::Info& t : Templates::all())
+        if (t.own && t.name == "Check- my-template") {
+            found = true;
+            CHECK(t.size == QSize(300, 200) && !Templates::preview(t).isNull());
+            std::unique_ptr<Document> d(Templates::create(t));
+            CHECK(d && d->isUntitled() && d->size() == QSize(300, 200));
+            CHECK(Templates::removeOwn(t));
+        }
+    CHECK(found);
+    CHECK(!Templates::saveOwn(&mine, " .. ", &why));
+}
+
+// Rotate View, Flip View and fingers: what lands where.
+static void turnedView()
+{
+    QImage white(600, 400, QImage::Format_ARGB32_Premultiplied);
+    white.fill(Qt::white);
+    Document doc(white);
+    ToolSettings st;
+    CanvasView view(&doc, &st);
+    view.resize(500, 500);
+    view.show();
+    QApplication::processEvents();
+    view.setZoomCentered(1.0);
+    view.centerOn(QPointF(300, 200));
+    auto screenOf = [&](const QPointF& image) { return view.toScreen(view.imageToView(image)); };
+    auto middle = [&] { return QPointF(view.viewport()->width() / 2.0, view.viewport()->height() / 2.0); }; // (scroll bars come and go)
+    for (double turn : {0.0, 30.0, 90.0, -135.0, 180.0})
+        for (bool flip : {false, true}) {
+            view.setFlipped(flip);
+            view.setRotation(turn);
+            for (const QPointF& at : {QPointF(10, 10), QPointF(300, 200), QPointF(590, 380)}) {
+                const QPointF back = view.viewToImage(view.toFlat(screenOf(at)));
+                CHECK(QLineF(back, at).length() < 0.01);
+            }
+            CHECK(QLineF(screenOf(QPointF(300, 200)), middle()).length() < 3); // turned around the middle
+            // What is in the corner of the picture shows up where the mapping says, and every corner can be reached.
+            view.centerOn(QPointF(600, 400));
+            CHECK(view.viewport()->rect().contains(screenOf(QPointF(599, 399)).toPoint()));
+            view.centerOn(QPointF(300, 200));
+        }
+    view.setFlipped(false);
+    view.setRotation(90);
+    CHECK(QLineF(screenOf(QPointF(400, 200)), middle() + QPointF(0, 100)).length() < 3); // right of the picture points down
+
+    // A stroke lands under the pointer.
+    view.setTool(ToolId::Brush);
+    st.brush = BrushParams();
+    st.brush.size = 12;
+    st.brush.hardness = 100;
+    st.foreground = Qt::red;
+    st.dyn = BrushDynamics();
+    auto mouse = [&](QEvent::Type type, const QPointF& p) {
+        QMouseEvent e(type, p, view.viewport()->mapToGlobal(p), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                      type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(view.viewport(), &e);
+    };
+    const int before = doc.historyIndex();
+    mouse(QEvent::MouseButtonPress, screenOf(QPointF(250, 150)));
+    mouse(QEvent::MouseMove, screenOf(QPointF(350, 150)));
+    mouse(QEvent::MouseButtonRelease, screenOf(QPointF(350, 150)));
+    CHECK(doc.historyIndex() == before + 1);
+    CHECK(doc.image().pixelColor(300, 150) == QColor(Qt::red) && doc.image().pixelColor(300, 220) == QColor(Qt::white));
+    // The second of two quick strokes arrives as a double-click: it paints as well.
+    mouse(QEvent::MouseButtonDblClick, screenOf(QPointF(300, 220)));
+    mouse(QEvent::MouseButtonRelease, screenOf(QPointF(300, 220)));
+    CHECK(doc.image().pixelColor(300, 220) == QColor(Qt::red));
+    // On screen the red is where it should be, turned.
+    const QImage shot = view.viewport()->grab().toImage();
+    CHECK(shot.pixelColor((screenOf(QPointF(300, 150)) * shot.devicePixelRatio()).toPoint()).red() > 200 &&
+          shot.pixelColor((screenOf(QPointF(300, 150)) * shot.devicePixelRatio()).toPoint()).green() < 60);
+    view.setRotation(0);
+
+    // Fingers.
+    Prefs keep = Preferences::get();
+    Prefs pr = keep;
+    pr.touchGestures = pr.touchRotate = pr.touchUndo = true;
+    pr.fingerMoves = false;
+    Preferences::instance()->set(pr);
+    static QPointingDevice* screen = QTest::createTouchDevice();
+    int down = 0;
+    auto fingers = [&](QEvent::Type type, const QList<QPointF>& at) {
+        QTest::QTouchEventWidgetSequence q = QTest::touchEvent(&view, screen, false);
+        for (int i = 0; i < std::max(down, int(at.size())); ++i) {
+            const QPoint p = view.viewport()->mapTo(&view, at[std::min<int>(i, int(at.size()) - 1)].toPoint());
+            if (type == QEvent::TouchEnd)
+                q.release(i, p, &view);
+            else if (i >= down)
+                q.press(i, p, &view);
+            else
+                q.move(i, p, &view);
+        }
+        q.commit(true);
+        down = type == QEvent::TouchEnd ? 0 : int(at.size());
+    };
+    int undos = 0, redos = 0;
+    QObject::connect(&view, &CanvasView::undoRequested, &view, [&](bool redo) { ++(redo ? redos : undos); });
+    int steps = doc.historyIndex();
+    fingers(QEvent::TouchBegin, {QPointF(200, 100)}); // one finger paints
+    fingers(QEvent::TouchUpdate, {QPointF(240, 100)});
+    fingers(QEvent::TouchEnd, {QPointF(280, 100)});
+    CHECK(doc.historyIndex() == steps + 1);
+    steps = doc.historyIndex();
+    fingers(QEvent::TouchBegin, {QPointF(200, 250)}); // two fingers zoom in and turn, without painting
+    fingers(QEvent::TouchUpdate, {QPointF(200, 250), QPointF(300, 250)});
+    fingers(QEvent::TouchUpdate, {QPointF(175, 250), QPointF(325, 250)});
+    fingers(QEvent::TouchUpdate, {QPointF(150, 250), QPointF(350, 250)});
+    CHECK(view.zoom() > 1.5 && view.zoom() < 2.1 && view.rotation() == 0);
+    for (int a = 5; a <= 60; a += 5) {
+        const double r = a * 3.14159265 / 180;
+        const QPointF d(100 * std::cos(r), 100 * std::sin(r));
+        fingers(QEvent::TouchUpdate, {QPointF(250, 250) - d, QPointF(250, 250) + d});
+    }
+    CHECK(view.rotation() > 35 && view.rotation() < 62); // clockwise, like the fingers
+    fingers(QEvent::TouchEnd, {QPointF(200, 163), QPointF(300, 337)});
+    CHECK(doc.historyIndex() == steps && undos == 0);
+    for (int n : {2, 3}) { // taps
+        QList<QPointF> at;
+        for (int i = 0; i < n; ++i)
+            at << QPointF(150 + 60 * i, 200);
+        fingers(QEvent::TouchBegin, {at[0]});
+        fingers(QEvent::TouchUpdate, at);
+        fingers(QEvent::TouchEnd, at);
+    }
+    CHECK(undos == 1 && redos == 1 && doc.historyIndex() == steps);
+    pr.fingerMoves = true;
+    Preferences::instance()->set(pr);
+    view.setRotation(0);
+    view.setZoomCentered(3);
+    const QPointF was = view.viewToImage(QPointF(0, 0));
+    fingers(QEvent::TouchBegin, {QPointF(200, 100)});
+    fingers(QEvent::TouchUpdate, {QPointF(140, 100)});
+    fingers(QEvent::TouchEnd, {QPointF(140, 100)});
+    CHECK(std::fabs(view.viewToImage(QPointF(0, 0)).x() - was.x() - 20) < 1 && doc.historyIndex() == steps);
+    Preferences::instance()->set(keep);
+}
+
+static void perspective()
+{
+    QImage white(400, 300, QImage::Format_ARGB32_Premultiplied);
+    white.fill(Qt::white);
+    Document doc(white);
+    CHECK(Perspective::load(&doc).points == 0);
+    Perspective::Guide g = Perspective::standard(&doc, 1);
+    g.vp[0] = QPointF(200, 100);
+    Perspective::save(&doc, g);
+    CHECK(Perspective::load(&doc) == g);
+    // A shaky stroke towards the point ends up exactly on the line to it.
+    Perspective::Follower f;
+    f.begin(&doc, QPointF(50, 250), true);
+    CHECK(f.active() && !f.at(QPointF(52, 248), 1.0));
+    const auto end = f.at(QPointF(118, 188), 1.0);
+    CHECK(end && std::fabs((end->x() - 50) + (end->y() - 250)) < 0.01 && std::fabs(end->x() - 115) < 0.5);
+    f.begin(&doc, QPointF(50, 250), true); // nearly level: level
+    CHECK(f.at(QPointF(150, 243), 1.0)->y() == 250);
+    f.begin(&doc, QPointF(50, 250), true); // nearly upright: upright
+    CHECK(std::fabs(f.at(QPointF(55, 150), 1.0)->x() - 50) < 1e-6);
+    f.begin(&doc, QPointF(50, 250), false);
+    CHECK(*f.at(QPointF(51, 250), 1.0) == QPointF(51, 250));
+    // It comes back from a saved file, and with a real brush.
+    QTemporaryDir tmp;
+    QString why;
+    CHECK(Psd::write(doc, tmp.filePath("p.psd"), &why));
+    std::unique_ptr<Document> back(Psd::read(tmp.filePath("p.psd"), &why));
+    CHECK(back && Perspective::load(back.get()) == g);
+    ToolSettings st;
+    CanvasView view(&doc, &st);
+    PaintTool brush(&view, &st, ToolId::Brush);
+    st.brush.size = 6;
+    st.brush.hardness = 100;
+    st.foreground = Qt::black;
+    ToolEvent e;
+    e.button = Qt::LeftButton;
+    e.pos = QPointF(50, 250);
+    brush.press(e);
+    e.pos = QPointF(130, 185);
+    brush.move(e);
+    e.pos = QPointF(160, 120);
+    brush.release(e);
+    CHECK(doc.image().pixelColor(100, 200).red() < 40 && doc.image().pixelColor(130, 185).red() > 200);
+}
+
+static void versionHistory()
+{
+    QTemporaryDir tmp;
+    const QString file = tmp.filePath("holiday.png");
+    QImage img(80, 60, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::red);
+    CHECK(img.save(file)); // made by another program
+    Versions* v = Versions::instance();
+    auto save = [&](const QColor& c) {
+        img.fill(c);
+        Document d(img);
+        v->beforeSave(file);
+        v->waitForCopies();
+        CHECK(img.save(file));
+        v->afterSave(&d, file);
+        v->waitForCopies();
+        QApplication::processEvents();
+    };
+    save(Qt::green);
+    save(Qt::blue);
+    auto all = v->list(file);
+    CHECK(all.size() == 3 && v->files().contains(QFileInfo(file).absoluteFilePath()));
+    if (all.size() == 3) {
+        CHECK(QImage(all[0].file).pixelColor(5, 5) == QColor(Qt::blue) && QImage(all[1].file).pixelColor(5, 5) == QColor(Qt::green));
+        CHECK(QImage(all[2].file).pixelColor(5, 5) == QColor(Qt::red) && all[2].found && !all[0].found);
+        CHECK(!v->preview(all[0]).isNull() && all[0].size == QSize(80, 60));
+        v->setNote(file, all[1].id, "the green one");
+        v->setKeep(file, all[1].id, true);
+        v->remove(file, all[0].id);
+        all = v->list(file);
+        CHECK(all.size() == 2 && all[0].note == "the green one" && all[0].keep);
+    }
+    CHECK(QFile::exists(file));
+    v->removeAll(file);
+    CHECK(v->list(file).empty() && !v->files().contains(QFileInfo(file).absoluteFilePath()));
+
+    // Thinning out: today's all stay, then one a day, later one a week; kept and named ones always stay.
+    std::vector<Versions::Version> many;
+    const QDateTime now(QDate(2026, 12, 23), QTime(12, 0));
+    for (int i = 0; i < 400; ++i) {
+        Versions::Version x;
+        x.id = QString::number(i);
+        x.when = now.addSecs(-i * 6 * 3600);
+        x.keep = i == 399;
+        many.push_back(x);
+    }
+    const QStringList gone = Versions::thinned(many, now, 1000);
+    CHECK(!gone.contains("0") && !gone.contains("1") && !gone.contains("399"));
+    const int left = 400 - int(gone.size());
+    CHECK(left > 60 && left < 90);
+    CHECK(400 - Versions::thinned(many, now, 20).size() <= 21);
+}
+
 int runPolishChecks()
 {
     s_failed = 0;
@@ -222,6 +542,10 @@ int runPolishChecks()
     if (qEnvironmentVariableIsSet("PEP_PS_ACTIONS"))
         MainWindowChecks::playActions(qEnvironmentVariable("PEP_PS_ACTIONS"));
     CHECK(BrushLibrary::instance()->presets().size() > 20);
+    templates();
+    turnedView();
+    perspective();
+    versionHistory();
     if (qEnvironmentVariableIsSet("PEP_STROKES"))
         paintSheet(qEnvironmentVariable("PEP_STROKES"), qEnvironmentVariable("PEP_STROKES_GROUP"));
     return s_failed;

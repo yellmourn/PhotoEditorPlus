@@ -13,6 +13,8 @@
 #include "dialogs/GradientDialog.h"
 
 #include "BrushPicker.h"
+#include "CanvasView.h"
+#include "Perspective.h"
 #include "ScrubField.h"
 #include "Patterns.h"
 #include "tools/PaintTool.h"
@@ -318,6 +320,151 @@ QWidget* OptionsBar::buildZoomPage(bool zoomTool)
     return w;
 }
 
+QWidget* OptionsBar::buildRotatePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto* angle = new ScrubField("Rotation Angle:", -180, 180, "°", false, w);
+    angle->setDefaultValue(0);
+    angle->setScrubStep(1);
+    connect(angle, &ScrubField::valueChanged, this, [this](int v) { emit rotationRequested(v); });
+    auto* reset = smallButton("Reset View", w);
+    connect(reset, &QPushButton::clicked, this, [this] {
+        emit flipViewRequested(false);
+        emit rotationRequested(0);
+    });
+    auto* flip = new QCheckBox("Flip Horizontal", w);
+    flip->setFocusPolicy(Qt::NoFocus);
+    flip->setToolTip("Mirror how the canvas is shown. The picture itself isn't changed.");
+    connect(flip, &QCheckBox::clicked, this, &OptionsBar::flipViewRequested);
+    lay->addWidget(angle);
+    lay->addWidget(reset);
+    lay->addWidget(flip);
+    lay->addWidget(hintLabel("Drag to turn the canvas, Shift for steps of 15°. Only the view turns, not the picture. Esc puts it straight.", w));
+    lay->addStretch();
+    m_refreshers.push_back([this, angle, flip] {
+        const auto [a, f] = viewTurn ? viewTurn() : std::pair<double, bool>(0, false);
+        angle->setValue(int(std::lround(a)));
+        flip->setChecked(f);
+    });
+    m_refreshers.back()();
+    return w;
+}
+
+// The choices shared by the Perspective Guide tool and the button beside the brush options.
+static void setPerspective(Document* d, int points)
+{
+    if (!d)
+        return;
+    Perspective::Guide g = Perspective::load(d);
+    if (points == g.points)
+        return;
+    const int before = g.points;
+    g = points == 0 ? Perspective::Guide() : Perspective::standard(d, points);
+    if (points > 1 && before > 1) { // the points that were placed stay
+        const Perspective::Guide old = Perspective::load(d);
+        for (int i = 0; i < std::min(points, before); ++i)
+            g.vp[i] = old.vp[i];
+    }
+    CanvasView::viewOptions().perspective = true;
+    Perspective::save(d, g);
+}
+
+QWidget* OptionsBar::buildPerspectivePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->addWidget(new QLabel("Vanishing points:", w));
+    auto* kind = new QComboBox(w);
+    kind->setFocusPolicy(Qt::NoFocus);
+    kind->addItems({"Off", "1 Point", "2 Points", "3 Points"});
+    lay->addWidget(kind);
+    auto* follow = new QCheckBox("Strokes follow the lines", w);
+    follow->setFocusPolicy(Qt::NoFocus);
+    follow->setToolTip("Brush, pencil and eraser strokes run along the nearest perspective line");
+    auto* lines = new ScrubField("Lines:", 4, 90, "", true, w);
+    auto* strength = new ScrubField("Opacity:", 5, 100, "%", true, w);
+    lay->addWidget(follow);
+    lay->addWidget(lines);
+    lay->addWidget(strength);
+    lay->addWidget(hintLabel("Drag the round handles or the horizon line. Handles may lie outside the picture: zoom out to reach them.", w));
+    lay->addStretch();
+    auto doc = [this] { return docProvider ? docProvider() : nullptr; };
+    auto sync = [=] {
+        const Perspective::Guide g = Perspective::load(doc());
+        const QSignalBlocker b1(kind), b2(follow);
+        kind->setCurrentIndex(g.points);
+        follow->setChecked(g.assist);
+        lines->setValue(g.density);
+        strength->setValue(g.opacity);
+        for (QWidget* c : std::initializer_list<QWidget*>{follow, lines, strength})
+            c->setEnabled(g.points > 0);
+    };
+    auto change = [=](auto f) {
+        if (Document* d = doc()) {
+            Perspective::Guide g = Perspective::load(d);
+            f(g);
+            Perspective::save(d, g);
+        }
+    };
+    connect(kind, &QComboBox::activated, this, [=](int i) { setPerspective(doc(), i); refresh(); });
+    connect(follow, &QCheckBox::clicked, this, [=](bool on) { change([on](Perspective::Guide& g) { g.assist = on; }); });
+    connect(lines, &ScrubField::valueChanged, this, [=](int v) { change([v](Perspective::Guide& g) { g.density = v; }); });
+    connect(strength, &ScrubField::valueChanged, this, [=](int v) { change([v](Perspective::Guide& g) { g.opacity = v; }); });
+    sync();
+    m_refreshers.push_back(sync);
+    return w;
+}
+
+QToolButton* OptionsBar::perspectiveButton(QWidget* parent)
+{
+    auto* b = new QToolButton(parent);
+    b->setIcon(QIcon(":/icons/perspective.svg"));
+    b->setIconSize(QSize(18, 18));
+    b->setToolTip("Perspective guides: lines to vanishing points that strokes follow");
+    b->setPopupMode(QToolButton::InstantPopup);
+    b->setAutoRaise(true);
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setCheckable(true);
+    auto* menu = new QMenu(b);
+    auto* g = new QActionGroup(menu);
+    const char* names[] = {"No Perspective Guides", "1 Vanishing Point", "2 Vanishing Points", "3 Vanishing Points"};
+    for (int i = 0; i < 4; ++i) {
+        QAction* a = g->addAction(menu->addAction(names[i]));
+        a->setCheckable(true);
+        a->setData(i);
+    }
+    menu->addSeparator();
+    QAction* follow = menu->addAction("Strokes Follow the Lines");
+    follow->setCheckable(true);
+    QAction* edit = menu->addAction("Move the Points (Perspective Guide Tool)");
+    auto doc = [this] { return docProvider ? docProvider() : nullptr; };
+    auto sync = [=] {
+        const Perspective::Guide pg = Perspective::load(doc());
+        for (QAction* a : g->actions())
+            a->setChecked(a->data().toInt() == pg.points);
+        follow->setChecked(pg.assist);
+        follow->setEnabled(pg.points > 0);
+        const QSignalBlocker bl(b);
+        b->setChecked(pg.points > 0 && pg.assist);
+    };
+    connect(menu, &QMenu::aboutToShow, this, sync);
+    connect(menu, &QMenu::aboutToHide, this, [=] { QTimer::singleShot(0, b, sync); });
+    connect(g, &QActionGroup::triggered, this, [=](QAction* a) { setPerspective(doc(), a->data().toInt()); sync(); });
+    connect(follow, &QAction::triggered, this, [=](bool on) {
+        if (Document* d = doc()) {
+            Perspective::Guide pg = Perspective::load(d);
+            pg.assist = on;
+            Perspective::save(d, pg);
+        }
+    });
+    connect(edit, &QAction::triggered, this, &OptionsBar::perspectiveToolRequested);
+    b->setMenu(menu);
+    sync();
+    m_refreshers.push_back(sync);
+    return b;
+}
+
 QWidget* OptionsBar::buildEyedropperPage()
 {
     auto* w = new QWidget(this);
@@ -497,6 +644,7 @@ QWidget* OptionsBar::buildBrushPage(ToolId id)
         pressureSize();
         lay->addSpacing(6);
         lay->addWidget(symmetryButton(w));
+        lay->addWidget(perspectiveButton(w));
         break;
     case ToolId::MixerBrush:
         lay->addWidget(boolControl(w, "Load after each stroke", &m_settings->mixerLoadEach, m_refreshers));
@@ -1709,6 +1857,7 @@ QWidget* OptionsBar::page(ToolId id)
     QWidget* w = nullptr;
     switch (id) {
     case ToolId::Hand: w = buildZoomPage(false); break;
+    case ToolId::RotateView: w = buildRotatePage(); break;
     case ToolId::Zoom: w = buildZoomPage(true); break;
     case ToolId::Eyedropper: w = buildEyedropperPage(); break;
     case ToolId::Brush:
@@ -1755,6 +1904,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::PathSelect: w = buildPathSelectPage(); break;
     case ToolId::ColorSampler: w = buildSamplerPage(); break;
     case ToolId::Ruler: w = buildRulerPage(); break;
+    case ToolId::PerspectiveGuide: w = buildPerspectivePage(); break;
     case ToolId::Note: w = buildNotePage(); break;
     case ToolId::Count: w = buildCountPage(); break;
     case ToolId::PerspectiveCrop: w = buildPerspectiveCropPage(); break;

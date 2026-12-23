@@ -4,6 +4,7 @@
 #include "Patterns.h"
 #include "PsdDescriptor.h"
 #include "PsdNative.h"
+#include "VectorPath.h"
 
 #include <QJsonArray>
 #include <QPainter>
@@ -313,6 +314,7 @@ struct Key {
     bool maskOn = true;
     const void* style = nullptr;
     const void* fill = nullptr;
+    const void* vmask = nullptr;
     QSize doc;
     quint64 groupSig = 0;
     qint64 maskSoft = 0; // mask density and feather
@@ -320,7 +322,7 @@ struct Key {
     {
         return image == o.image && mask == o.mask && offset == o.offset && maskOffset == o.maskOffset &&
                maskOn == o.maskOn && style == o.style && fill == o.fill && doc == o.doc && groupSig == o.groupSig &&
-               maskSoft == o.maskSoft;
+               maskSoft == o.maskSoft && vmask == o.vmask;
     }
 };
 
@@ -350,6 +352,7 @@ quint64 groupSignature(const Layer& g)
         mix(reinterpret_cast<quintptr>(c->style.get()));
         mix(reinterpret_cast<quintptr>(c->adjustment.get()));
         mix(reinterpret_cast<quintptr>(c->fill.get()));
+        mix(reinterpret_cast<quintptr>(c->vmask.get()));
         if (c->isGroup)
             mix(groupSignature(*c));
     }
@@ -701,6 +704,7 @@ void prepare(const Layer& layer, const QSize& docSize)
         layer.mask.prepareSoft();
     key.style = layer.style.get();
     key.fill = layer.fill.get();
+    key.vmask = layer.vmask.get();
     key.doc = docSize;
     if (layer.isGroup)
         key.groupSig = groupSignature(layer);
@@ -738,6 +742,7 @@ void prepare(const Layer& layer, const QSize& docSize)
     const QRect area = contentRect.adjusted(-pad, -pad, pad, pad).intersected(docRect);
     Plane A(area.width(), area.height());
     const bool useMask = layer.mask.enabled && !layer.mask.isNull();
+    const VectorMask* vmask = layer.vmask && layer.vmask->enabled ? layer.vmask.get() : nullptr;
     QRect shape;
     for (int y = 0; y < A.h; ++y) {
         const int dy = area.top() + y;
@@ -753,6 +758,8 @@ void prepare(const Layer& layer, const QSize& docSize)
             float a = qAlpha(line[sx]) / 255.f;
             if (useMask)
                 a *= layer.mask.shownAt(dx, dy);
+            if (vmask)
+                a *= vmask->at(dx, dy);
             A.at(x, y) = a;
             if (a > 0.f)
                 shape |= QRect(dx, dy, 1, 1);

@@ -1,4 +1,6 @@
 #include "ScrubField.h"
+
+#include "Theme.h"
 #include "MathExpr.h"
 #include <QWheelEvent>
 
@@ -60,7 +62,7 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
     if (popupSlider) {
         m_arrow = new QToolButton(box);
         m_arrow->setArrowType(Qt::DownArrow);
-        m_arrow->setFixedSize(16, 20);
+        m_arrow->setFixedSize(Theme::touch(16), Theme::touch(20));
         m_arrow->setFocusPolicy(Qt::NoFocus);
         m_arrow->setToolTip("Show slider");
         boxLay->addWidget(m_arrow);
@@ -73,7 +75,7 @@ ScrubField::ScrubField(const QString& label, int min, int max, const QString& su
         auto* pl = new QVBoxLayout(m_popup);
         pl->setContentsMargins(8, 5, 8, 5);
         m_slider = new QSlider(Qt::Horizontal, m_popup);
-        m_slider->setFixedSize(110, 16);
+        m_slider->setFixedSize(Theme::touch(110), Theme::touch(16));
         // Thin line with a small triangle marker, like the familiar editor's pop-up sliders.
         m_slider->setStyleSheet("QSlider::groove:horizontal { height: 1px; background: #8a8a8a; margin: 0 4px; }"
                                 "QSlider::handle:horizontal { image: url(:/icons/slider-handle.svg); width: 10px; height: 8px;"

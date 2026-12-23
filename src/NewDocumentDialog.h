@@ -22,6 +22,8 @@ class NewDocumentDialog : public QDialog
 public:
     NewDocumentDialog(const QString& defaultName, const QColor& backgroundColor, QWidget* parent = nullptr);
 
+    enum { BrowseTemplates = 2 }; // exec() result: the person wants a ready-made design instead
+
     QString documentName() const;
     int pixelWidth() const;
     int pixelHeight() const;

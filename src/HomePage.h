@@ -25,6 +25,7 @@ public:
 
 signals:
     void newFileRequested();
+    void templatesRequested();
     void openRequested();
     void cloudRequested();
     void openFileRequested(const QString& path);

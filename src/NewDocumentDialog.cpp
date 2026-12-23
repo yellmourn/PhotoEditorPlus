@@ -518,6 +518,11 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
                           "QListWidget::item:hover { background: #2f2f2f; }"
                           "QListWidget::item:selected { background: #2f2f2f; border: 2px solid #2d7de0; color: #ffffff; }");
     leftLay->addWidget(m_list, 1);
+    auto* templates = new QPushButton("Start from a template instead…", left);
+    templates->setAutoDefault(false);
+    templates->setToolTip("Ready-made posts, posters, cards, thumbnails and photo layouts");
+    connect(templates, &QPushButton::clicked, this, [this] { done(BrowseTemplates); });
+    leftLay->addWidget(templates, 0, Qt::AlignLeft);
 
     // ---------------------------------------------------------------- right: details
     auto* right = new QWidget(this);

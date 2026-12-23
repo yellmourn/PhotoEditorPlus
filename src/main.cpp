@@ -1,6 +1,7 @@
 #include "CrashLog.h"
 #include "Filters.h"
 #include "MainWindow.h"
+#include "Templates.h"
 #include "Theme.h"
 
 #include <QApplication>
@@ -44,6 +45,7 @@ int main(int argc, char* argv[])
 
     Theme::apply(app);
     Filters::installSmartFilterRunner();
+    Templates::loadFonts();
 
     MainWindow window;
     window.show();

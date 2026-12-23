@@ -251,15 +251,15 @@ void ContextTaskBar::place()
     } else {
         Document* d = v->document();
         QRect anchor;
+        auto onScreen = [&](const QRectF& r) {
+            const QRectF flat(v->imageToView(r.topLeft()), v->imageToView(r.bottomRight()));
+            return (v->turned() ? v->viewTransform().mapRect(flat) : flat).toRect().translated(area.topLeft());
+        };
         if (d && d->hasSelection()) {
             const QRect b = d->selectionBounds();
-            const QPointF bl = v->imageToView(QPointF(b.left(), b.bottom() + 1));
-            const QPointF br = v->imageToView(QPointF(b.right() + 1, b.bottom() + 1));
-            anchor = QRect(QPoint(int(bl.x()), int(bl.y())), QPoint(int(br.x()), int(br.y()))).translated(area.topLeft());
+            anchor = onScreen(QRectF(b));
         } else if (d) {
-            const QPointF tl = v->imageToView(QPointF(0, 0));
-            const QPointF br = v->imageToView(QPointF(d->width(), d->height()));
-            anchor = QRect(QPoint(int(tl.x()), int(tl.y())), QPoint(int(br.x()), int(br.y()))).translated(area.topLeft());
+            anchor = onScreen(QRectF(QPointF(0, 0), QSizeF(d->size())));
             anchor.setTop(anchor.bottom());
         }
         at = QPoint(anchor.center().x() - width() / 2, anchor.bottom() + 14);

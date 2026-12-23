@@ -8,12 +8,16 @@
 #include "Tools.h"
 
 #include <QAbstractScrollArea>
+#include <QTransform>
+#include <QElapsedTimer>
+#include <QEvent>
 #include <QPainterPath>
 #include <QPointer>
 
 #include <map>
 #include <memory>
 
+class QTouchEvent;
 class Document;
 class Tool;
 struct ToolEvent;
@@ -35,6 +39,7 @@ struct ViewOptions {
     bool slices = true;      // View > Show > Slices
     bool autoSlices = true;  // ... the automatic ones too
     bool lockSlices = false;
+    bool perspective = true; // View > Show > Perspective Guides
     bool patternPreview = false; // View > Pattern Preview: tiles shown around the canvas, painting wraps around
 };
 
@@ -85,6 +90,24 @@ public:
     class TextTool* textTool();           // created on first use
     void setPixelGridVisible(bool visible);
 
+    // Rotate View / Flip Horizontal: only how the canvas is shown, the document stays as it is. Everything that
+    // paints or handles input works in "flat" view coordinates (as if nothing was turned); the painter and the
+    // incoming events are turned around the middle of the canvas area.
+    double rotation() const { return m_rotation; }       // degrees clockwise, -180..180
+    void setRotation(double degrees);
+    bool flipped() const { return m_flipped; }
+    void setFlipped(bool on);
+    void resetRotation();
+    bool turned() const { return m_rotation != 0 || m_flipped; }
+    QTransform viewTransform() const;                    // flat -> screen (viewport) coordinates
+    QPointF toFlat(const QPointF& screen) const { return turned() ? viewTransform().inverted().map(screen) : screen; }
+    QPointF toScreen(const QPointF& flat) const { return turned() ? viewTransform().map(flat) : flat; }
+    QRectF flatRect() const;                             // flat area that covers the canvas area
+    void updateFlat(const QRectF& r);                    // repaint a flat area
+    // 1.0 = one image pixel on one screen pixel, also on screens with Windows scaling.
+    double screenZoom() const { return m_zoom * viewport()->devicePixelRatioF(); }
+    void setScreenZoom(double z) { setZoomCentered(z / viewport()->devicePixelRatioF()); }
+
     // Area of the image (in image pixels) currently visible.
     QRectF visibleImageRect() const;
     void centerOn(const QPointF& imagePos);
@@ -106,6 +129,8 @@ public:
 
 signals:
     void zoomChanged(double zoom);
+    void rotationChanged();
+    void undoRequested(bool redo); // a tap with two or three fingers
     void viewChanged();
     void cursorMoved(const QPoint& imagePos, bool insideImage);
     void cursorLeft();
@@ -115,6 +140,7 @@ signals:
     void transformChanged();  // the Free Transform box moved
     void transformFinished(); // applied or cancelled
     void transformRequested(); // Move tool: a transform-control handle was clicked
+    void framePictureRequested(quint64 layerId); // Move tool: double-click on a picture frame
     void panelRequested(const QString& name); // a tool wants a panel shown (Note tool: Notes)
     void puppetFinished(bool applied, const QJsonObject& params); // on-canvas Puppet Warp ended
     void cageFinished(bool applied, const QJsonObject& params);   // on-canvas Cage Warp ended
@@ -131,6 +157,7 @@ protected:
     void scrollContentsBy(int dx, int dy) override;
     void wheelEvent(QWheelEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override { mousePressEvent(event); } // two quick strokes are two strokes
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
@@ -164,6 +191,8 @@ public:
 
 private:
     QPointF origin() const;
+    void overflow(bool* wide, bool* high) const;
+    QPointF scrollBase() const;
     QSizeF scaledSize() const;
     void updateScrollBars();
     void updateCursor();
@@ -225,10 +254,26 @@ private:
     bool m_hasBeenShown = false;
     bool m_tabletDown = false;
     bool m_penEraser = false;
-    // Two-finger touch: pan and pinch zoom.
-    bool m_touching = false;
+    // Rotate View.
+    double m_rotation = 0;
+    bool m_flipped = false;
+    bool m_rotating = false;      // dragging with the Rotate View tool
+    double m_rotateFrom = 0, m_rotateAngle = 0;
+    void paintCompass(QPainter& p);
+    // Fingers: one works the tool (or moves the canvas), two move, zoom and turn the canvas, quick taps undo and redo.
+    enum class Finger { None, Waiting, Working, Panning, Gesture, Ignored };
+    bool touch(QTouchEvent* te);
+    void fingerMouse(QEvent::Type type, const QPointF& pos);
+    Finger m_finger = Finger::None;
+    QPointF m_fingerStart, m_fingerLast;
+    QElapsedTimer m_fingerTime, m_lastPen;
+    QTimer* m_fingerHold = nullptr;   // a finger held still opens the canvas menu
+    int m_fingerCount = 0, m_fingerMost = 0;
+    double m_fingerTravel = 0;
+    int m_fingerHistory = 0;
     QPointF m_touchCenter;
-    double m_touchDist = 0;
+    double m_touchDist = 0, m_touchAngle = 0, m_touchTurn = 0;
+    bool m_touchTurning = false;
 
     ToolSettings* m_settings = nullptr;
     std::map<int, std::unique_ptr<Tool>> m_tools;

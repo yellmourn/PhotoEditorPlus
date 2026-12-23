@@ -29,6 +29,7 @@ public:
     void setTypeState(const CharStyle& s, const ParaStyle& p, int antiAlias, bool editing);
 
 public:
+    std::function<std::pair<double, bool>()> viewTurn;   // how the current view is turned (degrees, flipped)
     std::function<class Document*()> docProvider; // the current document, for readouts (ruler, count)
 
     void editToolGradient(); // opens the Gradient Editor on the Gradient tool's gradient
@@ -40,6 +41,9 @@ signals:
     void shapeStyleEdited();      // fill/stroke options changed: apply to the selected shape layer
     void pathOperationRequested(int what); // 0 combine shapes, 1 align left .. (path selection) // 0-5 align, 6-13 distribute (see LayerAlign)
     void actualPixelsRequested();
+    void rotationRequested(double degrees);
+    void flipViewRequested(bool on);
+    void perspectiveToolRequested();
     void fitScreenRequested();
     void fillScreenRequested();
     void cropCommitRequested();
@@ -77,6 +81,9 @@ private:
     class QToolButton* m_workspaceButton = nullptr;
     QWidget* page(ToolId id);
     QWidget* buildZoomPage(bool zoomTool);
+    QWidget* buildRotatePage();
+    QWidget* buildPerspectivePage();
+    class QToolButton* perspectiveButton(QWidget* parent);
     QWidget* buildEyedropperPage();
     QWidget* buildBrushPage(ToolId id);
     QWidget* buildRetouchClickPage(ToolId id);

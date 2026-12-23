@@ -4,9 +4,12 @@
 #include "Document.h"
 #include "Layer.h"
 #include "VectorPath.h"
+#include "tools/AnnotateTools.h"
 
+#include <QApplication>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QTimer>
 
 #include <functional>
 #include <cmath>
@@ -247,6 +250,16 @@ void MoveTool::press(const ToolEvent& e)
                     }
         }
     }
+    const bool twice = m_lastPress.isValid() && m_lastPress.elapsed() < QApplication::doubleClickInterval() &&
+                       QLineF(m_lastPressAt, e.pos).length() * m_view->zoom() < 6;
+    m_lastPress.start();
+    m_lastPressAt = e.pos;
+    if (twice)
+        if (Layer* frame = FrameTool::frameAt(doc(), e.pos, true)) {
+            // After this event: the window that opens must not leave the mouse button held down here.
+            QTimer::singleShot(0, m_view, [view = m_view, id = frame->id()] { emit view->framePictureRequested(id); });
+            return;
+        }
     const bool pick = m_settings->moveAutoSelect != bool(e.modifiers & Qt::ControlModifier);
     if (pick && !doc()->hasSelection()) {
         // Auto-select: the top-most visible layer with a pixel under the cursor.

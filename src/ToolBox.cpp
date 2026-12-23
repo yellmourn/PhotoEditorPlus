@@ -12,6 +12,8 @@
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
+#include "Theme.h"
+
 #include <QGridLayout>
 #include <QFrame>
 #include <QWidget>
@@ -25,8 +27,8 @@ ToolSlotButton::ToolSlotButton(int group, QWidget* parent)
     setCheckable(true);
     setAutoRaise(true);
     setFocusPolicy(Qt::NoFocus);
-    setIconSize(QSize(18, 18));
-    setFixedSize(30, 28);
+    setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
+    setFixedSize(Theme::touch(30), Theme::touch(28));
     setContextMenuPolicy(Qt::PreventContextMenu);
     m_hold = new QTimer(this);
     m_hold->setSingleShot(true);
@@ -126,8 +128,8 @@ ToolBox::ToolBox(QWidget* parent)
     auto small = [holder](const QString& icon, const QString& tip) {
         auto* b = new QToolButton(holder);
         b->setIcon(QIcon(icon));
-        b->setIconSize(QSize(18, 18));
-        b->setFixedSize(28, 24);
+        b->setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
+        b->setFixedSize(Theme::touch(28), Theme::touch(24));
         b->setToolTip(tip);
         b->setAutoRaise(true);
         b->setFocusPolicy(Qt::NoFocus);

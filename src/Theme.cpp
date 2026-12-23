@@ -88,6 +88,11 @@ void darkTitleBar(QWidget* w)
 #endif
 }
 
+int touch(int px)
+{
+    return Preferences::get().touchUi ? int(px * 1.45 + 0.5) : px;
+}
+
 void apply(QApplication& app)
 {
     static DarkTitleBars* filter = nullptr;
@@ -135,7 +140,7 @@ void apply(QApplication& app)
     app.setPalette(p);
     QToolTip::setPalette(p);
 
-    app.setStyleSheet(shadeSheet(R"(
+    QString sheet = QStringLiteral(R"(
         QMainWindow::separator { background: #1e1e1e; width: 3px; height: 3px; }
         QMenuBar { background: #2b2b2b; border-bottom: 1px solid #1e1e1e; }
         QMenuBar::item { padding: 7px 9px; background: transparent; }
@@ -210,7 +215,28 @@ void apply(QApplication& app)
         QScrollBar::add-page, QScrollBar::sub-page { background: none; }
         QSlider::groove:horizontal { height: 4px; background: #1e1e1e; border-radius: 2px; }
         QSlider::handle:horizontal { background: #c8c8c8; width: 10px; margin: -5px 0; border-radius: 5px; }
-    )"));
+    )");
+    if (Preferences::get().touchUi)
+        sheet += R"(
+        QMenuBar::item { padding: 11px 14px; }
+        QMenu::item { padding: 10px 34px 10px 28px; }
+        QTabBar#PanelTabs::tab { padding: 9px 11px; }
+        QTabBar::tab { padding: 9px 16px; }
+        QTabWidget#DocumentTabs > QTabBar::tab { padding: 10px 14px 10px 16px; }
+        QToolButton#PanelIconButton { padding: 9px; }
+        QToolButton#BarIconButton { padding: 8px; }
+        QToolBar#OptionsBar QToolButton { padding: 6px; }
+        QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { min-height: 28px; }
+        QPushButton { padding: 9px 18px; }
+        QCheckBox::indicator, QRadioButton::indicator { width: 20px; height: 20px; }
+        QScrollBar:vertical { width: 20px; }
+        QScrollBar:horizontal { height: 20px; }
+        QScrollBar::handle { min-height: 44px; min-width: 44px; }
+        QSlider::groove:horizontal { height: 6px; }
+        QSlider::handle:horizontal { width: 20px; margin: -8px 0; border-radius: 10px; }
+        QAbstractItemView::item { min-height: 28px; }
+        )";
+    app.setStyleSheet(shadeSheet(sheet));
 }
 
 } // namespace Theme

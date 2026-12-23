@@ -98,6 +98,8 @@ public:
 
     // Makes `image` fill the frame layer (scaled to cover it, centred).
     static void fillFrame(Layer* frame, const QImage& image);
+    // The top-most visible frame around a document position; `inSight` = only where nothing covers it.
+    static Layer* frameAt(Document* doc, const QPointF& pos, bool inSight);
     static QImage placeholder(const QSize& size);
     // Turns a layer into an empty frame in the form of a path (Type > Convert to Frame).
     static void makeFrame(Layer* layer, const VectorPath& path);

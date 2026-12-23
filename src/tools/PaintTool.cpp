@@ -479,6 +479,7 @@ void PaintTool::beginStroke(const ToolEvent& e)
     const QPointF start = ((e.modifiers & Qt::ShiftModifier) && m_lastStrokeEnd.x() > -1e8) ? m_lastStrokeEnd : e.pos;
     m_last = start;
     m_smoothPos = start;
+    m_follow.begin(d, start, smoothingKind() && start == e.pos && CanvasView::viewOptions().perspective && CanvasView::viewOptions().extras);
     m_lastPressure = e.pressure;
     m_pen = e;
     m_haveInitialAngle = false;
@@ -634,13 +635,17 @@ void PaintTool::move(const ToolEvent& e)
     if (!m_painting) {
         const double r = std::max(params().size / 2.0 * m_view->zoom(), 8.0) + 4;
         const QPointF a = m_view->imageToView(oldHover), b = m_view->imageToView(m_hover);
-        m_view->viewport()->update(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r).toAlignedRect());
-        m_view->viewport()->update(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r).toAlignedRect());
+        m_view->updateFlat(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r));
+        m_view->updateFlat(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r));
         if (m_settings->cloneSlots[m_settings->cloneSlot].set)
             updateView();
         return;
     }
-    QPointF target = e.pos;
+    const std::optional<QPointF> along = m_follow.at(e.pos, m_view->zoom()); // Perspective Guide lines
+    if (!along)
+        return;
+    const QPointF aim = *along;
+    QPointF target = aim;
     const BrushDynamics& dyn = m_settings->dyn;
     const bool smoothable = m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser
         || m_kind == ToolId::MixerBrush;
@@ -648,14 +653,14 @@ void PaintTool::move(const ToolEvent& e)
         if (dyn.pulledString) {
             // Pulled string: the brush stays put until the pointer pulls the string tight.
             const double len = stringLength();
-            const QPointF d = e.pos - m_smoothPos;
+            const QPointF d = aim - m_smoothPos;
             const double dist = std::hypot(d.x(), d.y());
             if (dist > len)
                 m_smoothPos += d * ((dist - len) / dist);
         } else {
             // Lazy mouse: the brush trails behind the pointer for smoother lines.
             const double k = 1.0 - std::min(0.95, dyn.smoothing / 100.0 * 0.92);
-            m_smoothPos += (e.pos - m_smoothPos) * k;
+            m_smoothPos += (aim - m_smoothPos) * k;
         }
         target = m_smoothPos;
     }
@@ -672,8 +677,8 @@ void PaintTool::move(const ToolEvent& e)
         // The canvas only redraws the painted part: also move the brush outline.
         const double r = std::max(params().size / 2.0 * m_view->zoom(), 8.0) + 4;
         const QPointF a = m_view->imageToView(oldHover), b = m_view->imageToView(m_hover);
-        m_view->viewport()->update(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r).toAlignedRect());
-        m_view->viewport()->update(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r).toAlignedRect());
+        m_view->updateFlat(QRectF(a.x() - r, a.y() - r, 2 * r, 2 * r));
+        m_view->updateFlat(QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r));
     }
 }
 
@@ -685,7 +690,7 @@ void PaintTool::release(const ToolEvent& e)
     const bool smoothed = (m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser
                            || m_kind == ToolId::MixerBrush) && dyn.smoothingOn && dyn.smoothing > 0;
     // Catch-up: finish at the pointer; otherwise the stroke ends where the brush got to.
-    const QPointF end = smoothed && !dyn.catchUp ? m_smoothPos : e.pos;
+    const QPointF end = smoothed && !dyn.catchUp ? m_smoothPos : m_follow.at(e.pos, m_view->zoom()).value_or(m_smoothPos);
     strokeTo(end, e.pressure);
     if (!smudgeLike())
         composite(m_dirty);

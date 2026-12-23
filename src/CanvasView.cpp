@@ -16,6 +16,8 @@
 #include "Document.h"
 #include "ToolSettings.h"
 #include "tools/PaintTool.h"
+#include "tools/PerspectiveTool.h"
+#include "Perspective.h"
 #include "tools/RetouchTools.h"
 #include "tools/TransformTool.h"
 #include "tools/PuppetTool.h"
@@ -213,7 +215,7 @@ double CanvasView::unitsPerPixel(int unit) const
 
 void CanvasView::layoutRulers()
 {
-    const bool on = viewOptions().rulers;
+    const bool on = viewOptions().rulers && !turned(); // (they would not line up with a turned canvas)
     setViewportMargins(on ? kRuler : 0, on ? kRuler : 0, 0, 0);
     m_hRuler->setVisible(on);
     m_vRuler->setVisible(on);
@@ -283,7 +285,7 @@ void CanvasView::rulerDrag(bool vertical, const QPoint& globalPos, bool finished
 {
     if (!m_doc)
         return;
-    const QPointF vp = viewport()->mapFromGlobal(globalPos);
+    const QPointF vp = toFlat(viewport()->mapFromGlobal(globalPos));
     const QPointF ip = (QGuiApplication::keyboardModifiers() & Qt::ControlModifier) ? viewToImage(vp)
                                                                                     : snapPoint(viewToImage(vp));
     m_newGuide = !finished;
@@ -337,7 +339,7 @@ void CanvasView::paintGridAndGuides(QPainter& p, const QRectF& target)
         }
     }
     QPen gp(pr.guideColor, 0, pr.guideStyle == 1 ? Qt::DashLine : Qt::SolidLine);
-    const QRectF vr = viewport()->rect();
+    const QRectF vr = flatRect();
     auto drawGuide = [&](bool vertical, double pos) {
         if (vertical) {
             const double x = std::round(org.x() + pos * m_zoom) + 0.5;
@@ -388,7 +390,7 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
         }
         const QPointF o = origin();
         const QRect vr = QRectF(o + QPointF(r.topLeft()) * m_zoom, QSizeF(r.size()) * m_zoom).toAlignedRect().adjusted(-2, -2, 2, 2);
-        viewport()->update(vr);
+        updateFlat(vr);
     });
     connect(doc, &Document::selectionChanged, this, &CanvasView::rebuildSelectionPath);
     connect(doc, &Document::guidesChanged, this, repaint);
@@ -488,6 +490,7 @@ Tool* CanvasView::currentTool()
     case ToolId::PathSelect: t = std::make_unique<PathSelectTool>(this, m_settings); break;
     case ToolId::Shape: t = std::make_unique<ShapeTool>(this, m_settings); break;
     case ToolId::ColorSampler: t = std::make_unique<ColorSamplerTool>(this, m_settings); break;
+    case ToolId::PerspectiveGuide: t = std::make_unique<PerspectiveTool>(this, m_settings); break;
     case ToolId::Ruler: t = std::make_unique<RulerTool>(this, m_settings); break;
     case ToolId::Note: t = std::make_unique<NoteTool>(this, m_settings); break;
     case ToolId::Count: t = std::make_unique<CountTool>(this, m_settings); break;
@@ -677,20 +680,94 @@ QSizeF CanvasView::scaledSize() const
     return QSizeF(m_doc->width() * m_zoom, m_doc->height() * m_zoom);
 }
 
-QPointF CanvasView::origin() const
+// Whether the canvas is larger than the view. A turned canvas counts with the box it takes up on screen.
+void CanvasView::overflow(bool* wide, bool* high) const
 {
     const QSizeF s = scaledSize();
     const QSize vp = viewport()->size();
-    double x, y;
-    if (s.width() <= vp.width())
-        x = (vp.width() - s.width()) / 2.0;
-    else
-        x = kMargin - horizontalScrollBar()->value();
-    if (s.height() <= vp.height())
-        y = (vp.height() - s.height()) / 2.0;
-    else
-        y = kMargin - verticalScrollBar()->value();
-    return QPointF(std::round(x), std::round(y));
+    if (!turned()) {
+        *wide = s.width() > vp.width();
+        *high = s.height() > vp.height();
+        return;
+    }
+    const QSizeF box = viewTransform().mapRect(QRectF(QPointF(0, 0), s)).size();
+    *wide = *high = box.width() > vp.width() + 0.5 || box.height() > vp.height() + 0.5;
+}
+
+// The origin when the scroll bars are at 0. A turned canvas can be scrolled until any of its edges is in the middle.
+QPointF CanvasView::scrollBase() const
+{
+    return turned() ? QPointF(viewport()->width() / 2.0, viewport()->height() / 2.0) : QPointF(kMargin, kMargin);
+}
+
+QPointF CanvasView::origin() const
+{
+    const QSizeF s = scaledSize();
+    bool wide, high;
+    overflow(&wide, &high);
+    const QPointF base = scrollBase();
+    const double x = wide ? base.x() - horizontalScrollBar()->value() : (viewport()->width() - s.width()) / 2.0;
+    const double y = high ? base.y() - verticalScrollBar()->value() : (viewport()->height() - s.height()) / 2.0;
+    const double dpr = viewport()->devicePixelRatioF(); // on whole screen pixels, so 100% stays sharp
+    return QPointF(std::round(x * dpr) / dpr, std::round(y * dpr) / dpr);
+}
+
+QTransform CanvasView::viewTransform() const
+{
+    const QPointF c(viewport()->width() / 2.0, viewport()->height() / 2.0);
+    QTransform t;
+    t.translate(c.x(), c.y());
+    t.rotate(m_rotation);
+    if (m_flipped)
+        t.scale(-1, 1);
+    t.translate(-c.x(), -c.y());
+    return t;
+}
+
+QRectF CanvasView::flatRect() const
+{
+    const QRectF r = QRectF(viewport()->rect());
+    return turned() ? viewTransform().inverted().mapRect(r) : r;
+}
+
+void CanvasView::updateFlat(const QRectF& r)
+{
+    viewport()->update((turned() ? viewTransform().mapRect(r) : r).toAlignedRect().adjusted(-1, -1, 1, 1));
+}
+
+void CanvasView::setRotation(double degrees)
+{
+    degrees = std::remainder(degrees, 360.0);
+    if (std::fabs(degrees) < 0.05)
+        degrees = 0;
+    if (degrees == m_rotation)
+        return;
+    const QPointF middle = viewToImage(QPointF(viewport()->width() / 2.0, viewport()->height() / 2.0));
+    const bool was = turned();
+    m_rotation = degrees;
+    if (was != turned())
+        layoutRulers();
+    updateScrollBars();
+    centerOn(middle);
+    emit rotationChanged();
+}
+
+void CanvasView::setFlipped(bool on)
+{
+    if (on == m_flipped)
+        return;
+    const QPointF middle = viewToImage(QPointF(viewport()->width() / 2.0, viewport()->height() / 2.0));
+    m_flipped = on;
+    m_rotation = -m_rotation; // what was level stays level
+    layoutRulers();
+    updateScrollBars();
+    centerOn(middle);
+    emit rotationChanged();
+}
+
+void CanvasView::resetRotation()
+{
+    setRotation(0);
 }
 
 QPointF CanvasView::viewToImage(const QPointF& viewPos) const
@@ -707,13 +784,15 @@ void CanvasView::updateScrollBars()
 {
     const QSizeF s = scaledSize();
     const QSize vp = viewport()->size();
-    const int contentW = int(std::ceil(s.width())) + 2 * kMargin;
-    const int contentH = int(std::ceil(s.height())) + 2 * kMargin;
+    bool wide, high;
+    overflow(&wide, &high);
+    const int contentW = int(std::ceil(s.width())) + (turned() ? vp.width() : 2 * kMargin);
+    const int contentH = int(std::ceil(s.height())) + (turned() ? vp.height() : 2 * kMargin);
 
-    horizontalScrollBar()->setRange(0, s.width() <= vp.width() ? 0 : std::max(0, contentW - vp.width()));
+    horizontalScrollBar()->setRange(0, wide ? std::max(0, contentW - vp.width()) : 0);
     horizontalScrollBar()->setPageStep(vp.width());
     horizontalScrollBar()->setSingleStep(std::max(1, vp.width() / 20));
-    verticalScrollBar()->setRange(0, s.height() <= vp.height() ? 0 : std::max(0, contentH - vp.height()));
+    verticalScrollBar()->setRange(0, high ? std::max(0, contentH - vp.height()) : 0);
     verticalScrollBar()->setPageStep(vp.height());
     verticalScrollBar()->setSingleStep(std::max(1, vp.height() / 20));
 }
@@ -726,8 +805,9 @@ void CanvasView::setZoom(double zoom, const QPointF& anchorViewPos)
     updateScrollBars();
     // Put the same image point back under the anchor.
     const QPointF desiredOrigin = anchorViewPos - anchorImage * m_zoom;
-    horizontalScrollBar()->setValue(int(std::round(kMargin - desiredOrigin.x())));
-    verticalScrollBar()->setValue(int(std::round(kMargin - desiredOrigin.y())));
+    const QPointF base = scrollBase();
+    horizontalScrollBar()->setValue(int(std::round(base.x() - desiredOrigin.x())));
+    verticalScrollBar()->setValue(int(std::round(base.y() - desiredOrigin.y())));
     viewport()->update();
     emit zoomChanged(m_zoom);
     emit viewChanged();
@@ -741,8 +821,8 @@ void CanvasView::setZoomCentered(double zoom)
 void CanvasView::zoomIn()
 {
     for (double s : zoomSteps())
-        if (s > m_zoom * 1.001) {
-            setZoomCentered(s);
+        if (s > screenZoom() * 1.001) {
+            setScreenZoom(s);
             return;
         }
 }
@@ -751,8 +831,8 @@ void CanvasView::zoomOut()
 {
     const auto& steps = zoomSteps();
     for (auto it = steps.rbegin(); it != steps.rend(); ++it)
-        if (*it < m_zoom * 0.999) {
-            setZoomCentered(*it);
+        if (*it < screenZoom() * 0.999) {
+            setScreenZoom(*it);
             return;
         }
 }
@@ -762,8 +842,9 @@ double CanvasView::fitZoom() const
     if (!m_doc || m_doc->width() == 0 || m_doc->height() == 0)
         return 1.0;
     const QSize vp = viewport()->size();
-    const double zx = (vp.width() - 40) / double(m_doc->width());
-    const double zy = (vp.height() - 40) / double(m_doc->height());
+    const double a = qDegreesToRadians(m_rotation), co = std::fabs(std::cos(a)), si = std::fabs(std::sin(a));
+    const double zx = (vp.width() - 40) / (m_doc->width() * co + m_doc->height() * si);
+    const double zy = (vp.height() - 40) / (m_doc->width() * si + m_doc->height() * co);
     return std::clamp(std::min(zx, zy), minZoom(), maxZoom());
 }
 
@@ -775,7 +856,7 @@ void CanvasView::fitOnScreen()
 
 void CanvasView::fillScreen()
 {
-    const QSize vp = viewport()->size();
+    const QSizeF vp = flatRect().size();
     const double z = std::max(vp.width() / double(m_doc->width()), vp.height() / double(m_doc->height()));
     setZoomCentered(std::clamp(z, minZoom(), maxZoom()));
     centerOn(QPointF(m_doc->width() / 2.0, m_doc->height() / 2.0));
@@ -783,14 +864,15 @@ void CanvasView::fillScreen()
 
 void CanvasView::actualPixels()
 {
-    setZoomCentered(1.0);
+    setScreenZoom(1.0);
 }
 
 void CanvasView::centerOn(const QPointF& imagePos)
 {
     const QPointF desiredOrigin = QPointF(viewport()->width() / 2.0, viewport()->height() / 2.0) - imagePos * m_zoom;
-    horizontalScrollBar()->setValue(int(std::round(kMargin - desiredOrigin.x())));
-    verticalScrollBar()->setValue(int(std::round(kMargin - desiredOrigin.y())));
+    const QPointF base = scrollBase();
+    horizontalScrollBar()->setValue(int(std::round(base.x() - desiredOrigin.x())));
+    verticalScrollBar()->setValue(int(std::round(base.y() - desiredOrigin.y())));
     viewport()->update();
     emit viewChanged();
 }
@@ -799,7 +881,8 @@ QRectF CanvasView::visibleImageRect() const
 {
     if (!m_doc)
         return {};
-    const QRectF r(viewToImage(QPointF(0, 0)), viewToImage(QPointF(viewport()->width(), viewport()->height())));
+    const QRectF f = flatRect();
+    const QRectF r(viewToImage(f.topLeft()), viewToImage(f.bottomRight()));
     return r.intersected(QRectF(0, 0, m_doc->width(), m_doc->height()));
 }
 
@@ -809,8 +892,8 @@ namespace {
 bool recordableTool(ToolId t)
 {
     switch (t) {
-    case ToolId::Hand: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform: case ToolId::PuppetWarp: case ToolId::BlurGallery: case ToolId::CageWarp: case ToolId::Relight:
-    case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop: case ToolId::ColorSampler: case ToolId::Ruler:
+    case ToolId::Hand: case ToolId::RotateView: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform: case ToolId::PuppetWarp: case ToolId::BlurGallery: case ToolId::CageWarp: case ToolId::Relight:
+    case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop: case ToolId::ColorSampler: case ToolId::Ruler: case ToolId::PerspectiveGuide:
     case ToolId::Note: case ToolId::Count: case ToolId::PerspectiveCrop: case ToolId::Frame:
     case ToolId::Slice: case ToolId::SliceSelect: case ToolId::Artboard:
         return false;
@@ -973,6 +1056,9 @@ void CanvasView::updateCursor()
     case ToolId::Hand:
         viewport()->setCursor(m_panning ? Qt::ClosedHandCursor : Qt::OpenHandCursor);
         break;
+    case ToolId::RotateView:
+        viewport()->setCursor(Qt::PointingHandCursor);
+        break;
     case ToolId::Zoom:
     case ToolId::Eyedropper:
         viewport()->setCursor(Qt::CrossCursor);
@@ -1105,6 +1191,7 @@ void CanvasView::paintGpu(const QRect& rectIn)
         f.image = &img;
         f.origin = origin();
         f.zoom = m_zoom;
+        f.turn = turned() ? viewTransform() : QTransform();
         if (key != m_gpuSentKey || m_gpuDirtyAll) {
             if (key == m_gpuKnownKey && !m_gpuDirtyAll)
                 f.dirty = m_gpuDirty;
@@ -1118,16 +1205,22 @@ void CanvasView::paintGpu(const QRect& rectIn)
     m_gpuWin->render(f);
 }
 
-void CanvasView::paintScene(QPainter& p, const QRect& rect, bool imageOnGpu)
+void CanvasView::paintScene(QPainter& p, const QRect& screenRect, bool imageOnGpu)
 {
     if (!imageOnGpu)
-        p.fillRect(rect, kPasteboard);
+        p.fillRect(screenRect, kPasteboard);
     if (!m_doc)
         return;
+    QRectF rect(screenRect);
+    const QTransform upright = p.worldTransform();
+    if (turned()) { // from here on everything is drawn in flat coordinates
+        rect = viewTransform().inverted().mapRect(rect).adjusted(-1, -1, 1, 1);
+        p.setWorldTransform(viewTransform(), true);
+    }
 
     const QPointF o = origin();
     const QRectF imgRect(o, scaledSize());
-    const QRectF target = imgRect.intersected(QRectF(rect));
+    const QRectF target = imgRect.intersected(rect);
 
     // Soft drop shadow around the canvas edge.
     if (!imageOnGpu)
@@ -1139,7 +1232,7 @@ void CanvasView::paintScene(QPainter& p, const QRect& rect, bool imageOnGpu)
 
         // Only draw the part of the image that is on screen.
         const QRectF src((target.topLeft() - o) / m_zoom, target.size() / m_zoom);
-        p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 1.0);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, screenZoom() < 0.999 || (turned() && screenZoom() < 4));
         const Channels::DisplayOptions dopt{m_proofColors, m_gamutWarning, m_proofIcc};
         if (Channels::needsDisplayPass(m_doc, dopt)) {
             // Channel views, proofing and colour profiles: convert just the part on screen.
@@ -1203,7 +1296,7 @@ void CanvasView::paintScene(QPainter& p, const QRect& rect, bool imageOnGpu)
                     if (!tx && !ty)
                         continue;
                     const QRectF tile = imgRect.translated(tx * step.width(), ty * step.height());
-                    const QRectF t = tile.intersected(QRectF(rect));
+                    const QRectF t = tile.intersected(rect);
                     if (t.isEmpty())
                         continue;
                     const QRectF s((t.topLeft() - tile.topLeft()) / m_zoom, t.size() / m_zoom);
@@ -1229,6 +1322,9 @@ void CanvasView::paintScene(QPainter& p, const QRect& rect, bool imageOnGpu)
     }
 
     paintGridAndGuides(p, target);
+
+    if (viewOptions().extras && viewOptions().perspective && m_tool != ToolId::PerspectiveGuide)
+        Perspective::draw(p, this, Perspective::load(m_doc), false);
 
     // Artboard names above their frames, plus a thin outline.
     {
@@ -1327,6 +1423,48 @@ void CanvasView::paintScene(QPainter& p, const QRect& rect, bool imageOnGpu)
         label("Before", true);
         label("After", false);
     }
+    p.setWorldTransform(upright);
+    if (m_rotating)
+        paintCompass(p);
+}
+
+// While turning the canvas: a compass whose needle points to the top of the picture.
+void CanvasView::paintCompass(QPainter& p)
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.translate(viewport()->width() / 2.0, viewport()->height() / 2.0);
+    for (int pass = 0; pass < 2; ++pass) {
+        const QColor c = pass ? QColor(255, 255, 255, 230) : QColor(0, 0, 0, 130);
+        p.setPen(QPen(c, pass ? 1.5 : 4, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(0, 0), 62, 62);
+        p.save();
+        p.rotate(m_rotation);
+        for (int i = 0; i < 24; ++i) {
+            p.drawLine(QPointF(0, -62), QPointF(0, i % 6 ? -57 : -50));
+            p.rotate(15);
+        }
+        QPolygonF needle{QPointF(0, -46), QPointF(-9, 6), QPointF(0, 0), QPointF(9, 6)};
+        if (pass) {
+            p.setBrush(QColor(0xe5, 0x3b, 0x3b));
+            p.setPen(Qt::NoPen);
+        }
+        p.drawPolygon(needle);
+        p.restore();
+    }
+    const QString t = QString::number(std::round(m_rotation * 10) / 10) + "°";
+    QFont f = p.font();
+    f.setPixelSize(14);
+    f.setBold(true);
+    p.setFont(f);
+    const QRectF box(-34, 74, 68, 24);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(30, 30, 30, 210));
+    p.drawRoundedRect(box, 5, 5);
+    p.setPen(Qt::white);
+    p.drawText(box, Qt::AlignCenter, t);
+    p.restore();
 }
 
 bool CanvasView::initialFit()
@@ -1335,7 +1473,7 @@ bool CanvasView::initialFit()
         return false;
     m_hasBeenShown = true;
     // Open documents fitted to the window, but never enlarged past 100%.
-    m_zoom = std::min(1.0, fitZoom());
+    m_zoom = std::min(1.0 / viewport()->devicePixelRatioF(), fitZoom());
     updateScrollBars();
     centerOn(QPointF(m_doc->width() / 2.0, m_doc->height() / 2.0));
     emit zoomChanged(m_zoom);
@@ -1381,7 +1519,7 @@ void CanvasView::wheelEvent(QWheelEvent* event)
     if (zoom) {
         const double steps = delta / 120.0;
         if (steps != 0.0)
-            setZoom(m_zoom * std::pow(1.1, steps), event->position()); // about 5 points a notch near 50%, like the reference app
+            setZoom(m_zoom * std::pow(1.1, steps), toFlat(event->position())); // about 5 points a notch near 50%, like the reference app
         event->accept();
         return;
     }
@@ -1392,6 +1530,13 @@ void CanvasView::wheelEvent(QWheelEvent* event)
     }
     if (alt) { // Alt+wheel when the plain wheel zooms: scroll up/down
         verticalScrollBar()->setValue(verticalScrollBar()->value() - delta);
+        event->accept();
+        return;
+    }
+    if (turned()) { // along the screen, whichever way the canvas is turned
+        const QPointF d = viewTransform().inverted().map(QPointF(event->angleDelta())) - viewTransform().inverted().map(QPointF());
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - int(std::round(d.x())));
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - int(std::round(d.y())));
         event->accept();
         return;
     }
@@ -1434,14 +1579,14 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
         return;
 
     if (m_split && event->button() == Qt::LeftButton
-        && std::abs(event->position().x() - viewport()->width() * m_splitPos) <= 6) {
+        && std::abs(toFlat(event->position()).x() - viewport()->width() * m_splitPos) <= 6) {
         m_splitDrag = true;
         return;
     }
     if (event->button() == Qt::MiddleButton
         || (event->button() == Qt::LeftButton && effectiveTool() == ToolId::Hand)) {
         m_panning = true;
-        m_lastPanPos = event->position().toPoint();
+        m_lastPanPos = toFlat(event->position()).toPoint();
         updateCursor();
         return;
     }
@@ -1451,7 +1596,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
 
     // Move tool (or Ctrl with any tool) drags guides.
     if (!viewOptions().lockGuides && (m_tool == ToolId::Move || (event->modifiers() & Qt::ControlModifier))) {
-        const int g = guideAt(event->position());
+        const int g = guideAt(toFlat(event->position()));
         if (g >= 0) {
             m_dragGuide = g;
             return;
@@ -1460,19 +1605,25 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
 
     if (Tool* t = currentTool()) {
         if (!m_tabletDown)
-            toolPress(t, makeEvent(event->position(), event->modifiers(), event->button(), event->buttons(), 1.0));
+            toolPress(t, makeEvent(toFlat(event->position()), event->modifiers(), event->button(), event->buttons(), 1.0));
         return;
     }
 
     switch (m_tool) {
+    case ToolId::RotateView:
+        m_rotating = true;
+        m_rotateFrom = m_rotation;
+        m_rotateAngle = QLineF(QPointF(viewport()->width() / 2.0, viewport()->height() / 2.0), event->position()).angle();
+        viewport()->update();
+        break;
     case ToolId::Zoom: {
         const bool out = bool(event->modifiers() & Qt::AltModifier) != m_settings->zoomOut;
-        setZoom(m_zoom * (out ? 1.0 / 1.5 : 1.5), event->position());
+        setZoom(m_zoom * (out ? 1.0 / 1.5 : 1.5), toFlat(event->position()));
         break;
     }
     case ToolId::Eyedropper:
         m_picking = true;
-        pickColor(event->position(), !(event->modifiers() & Qt::AltModifier));
+        pickColor(toFlat(event->position()), !(event->modifiers() & Qt::AltModifier));
         break;
     default:
         break;
@@ -1483,14 +1634,24 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
 {
     if (!m_doc)
         return;
-    m_cursorView = event->position();
+    m_cursorView = toFlat(event->position());
+    if (m_rotating) {
+        const double now = QLineF(QPointF(viewport()->width() / 2.0, viewport()->height() / 2.0), event->position()).angle();
+        double to = m_rotateFrom + m_rotateAngle - now; // (QLineF counts the other way round)
+        if (event->modifiers() & Qt::ShiftModifier)
+            to = std::round(to / 15) * 15;
+        else if (std::fabs(std::remainder(to, 90)) < 1.5)
+            to = std::round(to / 90) * 90; // settles on the straight positions
+        setRotation(to);
+        return;
+    }
     if (m_splitDrag) {
-        m_splitPos = std::clamp(event->position().x() / std::max(1, viewport()->width()), 0.02, 0.98);
+        m_splitPos = std::clamp(toFlat(event->position()).x() / std::max(1, viewport()->width()), 0.02, 0.98);
         viewport()->update();
         return;
     }
     if (m_split) {
-        const bool near = std::abs(event->position().x() - viewport()->width() * m_splitPos) <= 6;
+        const bool near = std::abs(toFlat(event->position()).x() - viewport()->width() * m_splitPos) <= 6;
         if (near)
             viewport()->setCursor(Qt::SplitHCursor);
         else if (viewport()->cursor().shape() == Qt::SplitHCursor)
@@ -1504,7 +1665,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
         auto gs = m_doc->guides();
         if (m_dragGuide < int(gs.size())) {
             Guide& g = gs[size_t(m_dragGuide)];
-            QPointF ip = viewToImage(event->position());
+            QPointF ip = viewToImage(toFlat(event->position()));
             // Snap to the grid/edges, but not to the guide itself.
             const double before = g.pos;
             g.pos = -1e9;
@@ -1519,33 +1680,38 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
     }
     if (!m_panning && currentTool() && !(currentTool()->isBusy())) {
         const bool overGuide = !viewOptions().lockGuides
-            && (m_tool == ToolId::Move || (event->modifiers() & Qt::ControlModifier)) && guideAt(event->position()) >= 0;
+            && (m_tool == ToolId::Move || (event->modifiers() & Qt::ControlModifier)) && guideAt(toFlat(event->position())) >= 0;
         if (overGuide) {
-            const Guide& g = m_doc->guides()[size_t(guideAt(event->position()))];
+            const Guide& g = m_doc->guides()[size_t(guideAt(toFlat(event->position())))];
             viewport()->setCursor(g.vertical ? Qt::SplitHCursor : Qt::SplitVCursor);
         } else if (viewport()->cursor().shape() == Qt::SplitHCursor || viewport()->cursor().shape() == Qt::SplitVCursor) {
             updateCursor();
         }
     }
     if (m_panning) {
-        const QPoint pos = event->position().toPoint();
+        const QPoint pos = toFlat(event->position()).toPoint();
         const QPoint delta = pos - m_lastPanPos;
         m_lastPanPos = pos;
         horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta.x());
         verticalScrollBar()->setValue(verticalScrollBar()->value() - delta.y());
     } else if (m_picking) {
-        pickColor(event->position(), !(event->modifiers() & Qt::AltModifier));
+        pickColor(toFlat(event->position()), !(event->modifiers() & Qt::AltModifier));
     } else if (Tool* t = currentTool(); t && !m_tabletDown) {
-        toolMove(t, makeEvent(event->position(), event->modifiers(), Qt::NoButton, event->buttons(), 1.0));
+        toolMove(t, makeEvent(toFlat(event->position()), event->modifiers(), Qt::NoButton, event->buttons(), 1.0));
     }
 
-    const QPointF ip = viewToImage(event->position());
+    const QPointF ip = viewToImage(toFlat(event->position()));
     const QPoint px(int(std::floor(ip.x())), int(std::floor(ip.y())));
     emit cursorMoved(px, QRect(0, 0, m_doc->width(), m_doc->height()).contains(px));
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_rotating) {
+        m_rotating = false;
+        viewport()->update();
+        return;
+    }
     if (m_splitDrag) {
         m_splitDrag = false;
         return;
@@ -1567,7 +1733,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event)
     m_picking = false;
     if (!wasPanning && !m_tabletDown)
         if (Tool* t = currentTool())
-            toolRelease(t, makeEvent(event->position(), event->modifiers(), event->button(), event->buttons(), 1.0));
+            toolRelease(t, makeEvent(toFlat(event->position()), event->modifiers(), event->button(), event->buttons(), 1.0));
     updateCursor();
 }
 
@@ -1579,6 +1745,7 @@ bool CanvasView::viewportEvent(QEvent* event)
     if (event->type() == QEvent::TabletPress || event->type() == QEvent::TabletMove
         || event->type() == QEvent::TabletRelease) {
         auto* te = static_cast<QTabletEvent*>(event);
+        m_lastPen.start();
         Tool* t = currentTool();
         if (!t || m_spaceHeld || m_panning || effectiveTool() == ToolId::Hand) {
             event->ignore(); // let Qt turn it into mouse events
@@ -1589,10 +1756,16 @@ bool CanvasView::viewportEvent(QEvent* event)
         const double gamma = curves[std::clamp(Preferences::get().penPressureCurve, 0, 2)];
         const qreal pressure = std::pow(std::clamp<qreal>(te->pressure(), 0.0, 1.0), gamma);
         auto penEvent = [this, te](Qt::MouseButton button, qreal p) {
-            ToolEvent e = makeEvent(te->position(), te->modifiers(), button, te->buttons(), p);
+            ToolEvent e = makeEvent(toFlat(te->position()), te->modifiers(), button, te->buttons(), p);
             e.tiltX = te->xTilt();
             e.tiltY = te->yTilt();
             e.rotation = te->rotation();
+            if (turned()) { // the pen leans the way it does over the picture, not over the screen
+                const QPointF lean = viewTransform().inverted().map(QPointF(e.tiltX, e.tiltY)) - viewTransform().inverted().map(QPointF());
+                e.tiltX = lean.x();
+                e.tiltY = lean.y();
+                e.rotation = m_flipped ? m_rotation - e.rotation : e.rotation - m_rotation;
+            }
             e.wheel = te->tangentialPressure();
             e.fromPen = true;
             return e;
@@ -1628,7 +1801,7 @@ bool CanvasView::viewportEvent(QEvent* event)
                 return false;
             }
             toolMove(t, penEvent(Qt::NoButton, m_tabletDown ? pressure : 1.0));
-            const QPointF ip = viewToImage(te->position());
+            const QPointF ip = viewToImage(toFlat(te->position()));
             const QPoint px(int(std::floor(ip.x())), int(std::floor(ip.y())));
             emit cursorMoved(px, QRect(0, 0, m_doc->width(), m_doc->height()).contains(px));
         } else if (event->type() == QEvent::TabletRelease && m_tabletDown) {
@@ -1641,43 +1814,162 @@ bool CanvasView::viewportEvent(QEvent* event)
         event->accept();
         return true;
     }
-    // Touch screens and touch pads: two fingers pan and pinch-zoom the canvas.
-    if (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate
-        || event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel) {
-        auto* te = static_cast<QTouchEvent*>(event);
-        const auto& pts = te->points();
-        if (!Preferences::get().touchGestures || (pts.size() < 2 && !m_touching)) {
-            if (event->type() == QEvent::TouchBegin)
-                return false; // one finger: Qt sends mouse events instead
-            return QAbstractScrollArea::viewportEvent(event);
-        }
-        if (event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel || pts.size() < 2) {
-            m_touching = false;
+    if (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate || event->type() == QEvent::TouchEnd
+        || event->type() == QEvent::TouchCancel) {
+        if (touch(static_cast<QTouchEvent*>(event))) {
             event->accept();
             return true;
         }
-        const QPointF a = pts[0].position(), b = pts[1].position();
-        const QPointF center = (a + b) / 2;
-        const double dist = std::max(1.0, QLineF(a, b).length());
-        if (!m_touching) {
-            m_touching = true;
-            m_touchCenter = center;
-            m_touchDist = dist;
+        if (event->type() == QEvent::TouchBegin)
+            return false; // Qt sends mouse events instead
+    }
+    return QAbstractScrollArea::viewportEvent(event);
+}
+
+void CanvasView::fingerMouse(QEvent::Type type, const QPointF& pos)
+{
+    m_fingerLast = pos;
+    const bool release = type == QEvent::MouseButtonRelease;
+    QMouseEvent me(type, pos, viewport()->mapToGlobal(pos), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                   release ? Qt::NoButton : Qt::LeftButton, QGuiApplication::keyboardModifiers());
+    QCoreApplication::sendEvent(viewport(), &me);
+}
+
+bool CanvasView::touch(QTouchEvent* te)
+{
+    const Prefs& pr = Preferences::get();
+    if (!pr.touchGestures || !m_doc || (te->device() && te->device()->type() == QInputDevice::DeviceType::TouchPad))
+        return false;
+    QVector<QPointF> at;
+    for (const QEventPoint& p : te->points())
+        if (p.state() != QEventPoint::State::Released)
+            at << p.position();
+    const QEvent::Type type = te->type();
+    if (type == QEvent::TouchBegin) {
+        m_finger = Finger::Waiting;
+        // A hand resting on the screen while the pen is in use isn't meant for the canvas.
+        if (m_tabletDown || (m_lastPen.isValid() && m_lastPen.elapsed() < 500))
+            m_finger = Finger::Ignored;
+        m_fingerStart = m_fingerLast = at.isEmpty() ? QPointF() : at.first();
+        m_fingerTime.start();
+        m_fingerCount = 1;
+        m_fingerMost = 1;
+        m_fingerTravel = 0;
+        if (!m_fingerHold) {
+            m_fingerHold = new QTimer(this);
+            m_fingerHold->setSingleShot(true);
+            m_fingerHold->setInterval(650);
+            connect(m_fingerHold, &QTimer::timeout, this, [this] {
+                Tool* t = currentTool();
+                if (m_finger != Finger::Waiting || (t && t->capturesKeyboard()))
+                    return;
+                m_finger = Finger::Ignored;
+                emit canvasMenuRequested(viewport()->mapToGlobal(m_fingerStart).toPoint(), viewToImage(toFlat(m_fingerStart)));
+            });
+        }
+        if (m_finger == Finger::Waiting)
+            m_fingerHold->start();
+    }
+    if (m_finger == Finger::None || m_finger == Finger::Ignored) {
+        if (type == QEvent::TouchEnd || type == QEvent::TouchCancel)
+            m_finger = Finger::None;
+        return true;
+    }
+    if (at.size() >= 2) {
+        m_fingerHold->stop();
+        m_fingerMost = std::max(m_fingerMost, int(at.size()));
+        if (m_finger == Finger::Working) {
+            // The second finger came a moment late: the bit that was painted meanwhile wasn't meant.
+            fingerMouse(QEvent::MouseButtonRelease, m_fingerLast);
+            if (m_fingerTime.elapsed() < 450 && m_doc->historyIndex() == m_fingerHistory + 1)
+                emit undoRequested(false);
+        }
+        const QPointF center = (at[0] + at[1]) / 2;
+        const QLineF line(at[0], at[1]);
+        const double dist = std::max(1.0, line.length());
+        if (m_finger != Finger::Gesture || m_fingerCount != at.size()) {
+            m_finger = Finger::Gesture;
+            m_touchTurning = false;
+            m_touchTurn = m_rotation;
         } else {
-            const QPointF d = center - m_touchCenter;
+            const QPointF d = toFlat(center) - toFlat(m_touchCenter);
             horizontalScrollBar()->setValue(horizontalScrollBar()->value() - int(std::round(d.x())));
             verticalScrollBar()->setValue(verticalScrollBar()->value() - int(std::round(d.y())));
             const double ratio = dist / m_touchDist;
-            if (std::abs(ratio - 1.0) > 0.02) {
-                setZoom(m_zoom * ratio, center);
-                m_touchDist = dist;
+            m_fingerTravel += QLineF(center, m_touchCenter).length() + std::fabs(dist - m_touchDist);
+            if (m_fingerTravel > 16)
+                setZoom(m_zoom * ratio, toFlat(center));
+            // Turning starts after a clear twist, so zooming alone keeps the canvas straight.
+            double turn = std::remainder(m_touchAngle - line.angle(), 360.0);
+            if (pr.touchRotate) {
+                if (!m_touchTurning) {
+                    if (std::fabs(turn) > 9) {
+                        m_touchTurning = true;
+                        m_touchAngle = line.angle();
+                        m_fingerTravel += 100;
+                    }
+                    turn = 0;
+                }
+                if (m_touchTurning) {
+                    double to = m_touchTurn + turn;
+                    if (std::fabs(std::remainder(to, 90)) < 4)
+                        to = std::round(to / 90) * 90;
+                    setRotation(to);
+                }
             }
             m_touchCenter = center;
+            m_touchDist = dist;
+            m_fingerCount = int(at.size());
+            return true;
         }
-        event->accept();
+        m_touchCenter = center;
+        m_touchDist = dist;
+        m_touchAngle = line.angle();
+        m_fingerCount = int(at.size());
         return true;
     }
-    return QAbstractScrollArea::viewportEvent(event);
+    const bool ended = type == QEvent::TouchEnd || type == QEvent::TouchCancel;
+    if (m_finger == Finger::Gesture) { // until every finger is up
+        m_fingerCount = int(at.size());
+        if (ended) {
+            m_finger = Finger::None;
+            if (type == QEvent::TouchEnd && pr.touchUndo && m_fingerTime.elapsed() < 300 && m_fingerTravel < 14 && m_fingerMost <= 3)
+                emit undoRequested(m_fingerMost == 3);
+        }
+        return true;
+    }
+    const QPointF pos = at.isEmpty() ? (te->points().isEmpty() ? m_fingerLast : te->points().first().position()) : at.first();
+    if (m_finger == Finger::Waiting && !ended && QLineF(pos, m_fingerStart).length() > 8) {
+        m_fingerHold->stop();
+        m_fingerHistory = m_doc->historyIndex();
+        if (pr.fingerMoves) {
+            m_finger = Finger::Panning;
+            m_fingerLast = m_fingerStart;
+        } else {
+            m_finger = Finger::Working;
+            fingerMouse(QEvent::MouseButtonPress, m_fingerStart);
+        }
+    }
+    if (m_finger == Finger::Panning) {
+        const QPointF d = toFlat(pos) - toFlat(m_fingerLast);
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - int(std::round(d.x())));
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - int(std::round(d.y())));
+        m_fingerLast = pos;
+    } else if (m_finger == Finger::Working && type == QEvent::TouchUpdate) {
+        fingerMouse(QEvent::MouseMove, pos);
+    }
+    if (ended) {
+        m_fingerHold->stop();
+        const Finger was = m_finger;
+        m_finger = Finger::None;
+        if (was == Finger::Working) {
+            fingerMouse(QEvent::MouseButtonRelease, pos);
+        } else if (was == Finger::Waiting && type == QEvent::TouchEnd && !pr.fingerMoves) { // a tap is a click
+            fingerMouse(QEvent::MouseButtonPress, m_fingerStart);
+            fingerMouse(QEvent::MouseButtonRelease, m_fingerStart);
+        }
+    }
+    return true;
 }
 
 void CanvasView::contextMenuEvent(QContextMenuEvent* event)
@@ -1685,7 +1977,7 @@ void CanvasView::contextMenuEvent(QContextMenuEvent* event)
     Tool* t = currentTool();
     if ((t && t->capturesKeyboard()) || m_tabletDown || !m_doc)
         return;
-    emit canvasMenuRequested(event->globalPos(), viewToImage(viewport()->mapFrom(this, event->pos())));
+    emit canvasMenuRequested(event->globalPos(), viewToImage(toFlat(viewport()->mapFrom(this, event->pos()))));
     event->accept();
 }
 
@@ -1706,6 +1998,10 @@ void CanvasView::keyPressEvent(QKeyEvent* event)
     }
     if (Tool* t = currentTool(); t && t->key(event))
         return;
+    if (event->key() == Qt::Key_Escape && m_tool == ToolId::RotateView && m_rotation != 0) {
+        resetRotation();
+        return;
+    }
     QAbstractScrollArea::keyPressEvent(event);
 }
 

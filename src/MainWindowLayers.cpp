@@ -612,12 +612,8 @@ void MainWindow::placeEmbedded(bool linked)
     v->finishTool();
     if (Layer* f = v->document()->activeLayer(); !linked && f && f->frameShape) {
         // Placing into a selected frame fills it.
-        QImage img(path);
-        if (!img.isNull()) {
-            FrameTool::fillFrame(f, img);
-            v->document()->commit("Place into Frame");
-            return;
-        }
+        fillFrameWith(f->id(), path);
+        return;
     }
     QString why;
     if (!SmartObjects::placeFile(v->document(), path, &why, linked)) {

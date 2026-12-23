@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Perspective.h"
 #include "tools/Tool.h"
 
 #include <QImage>
@@ -108,6 +109,12 @@ private:
     QPointF m_cloneAnchor{-1e9, -1e9}; // first stroke start after setting the source
     QPointF m_last;
     QPointF m_smoothPos;
+    Perspective::Follower m_follow;
+    // Tools that draw lines: smoothing and perspective guides are for them.
+    bool smoothingKind() const
+    {
+        return m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser || m_kind == ToolId::MixerBrush;
+    }
     qreal m_lastPressure = 1;
     ToolEvent m_pen;          // latest pen tilt / rotation / wheel
     double m_initialAngle = 0; // stroke direction at the start (degrees)

@@ -538,7 +538,7 @@ void QuickSelectTool::move(const ToolEvent& e)
         const double r = m_settings->quickSelectSize / 2.0 * m_view->zoom() + 4;
         for (const QPointF& q : {old, m_hover}) {
             const QPointF v = m_view->imageToView(q);
-            m_view->viewport()->update(QRectF(v.x() - r, v.y() - r, 2 * r, 2 * r).toAlignedRect());
+            m_view->updateFlat(QRectF(v.x() - r, v.y() - r, 2 * r, 2 * r));
         }
         return;
     }
