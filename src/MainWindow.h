@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Panorama360.h"
 #include "ToolSettings.h"
 #include "Tools.h"
 
@@ -304,6 +305,16 @@ private:
     void editLiveMask(const struct LiveMask* start); // null = the layer's own, or highlights
     void liveMaskQuick(int what); // 0 on/off, 1 to an ordinary mask, 2 remove
     void frequencySeparation();
+    // Night sky stacking, 360-degree photos (MainWindowStudio.cpp)
+    void stackNightSky(const QStringList& files = {});
+    void panorama360();
+    bool putViewBack(Document* flat); // false = not a view of a 360-degree photo
+    struct PanoLink {
+        QPointer<Document> parent;
+        Panorama360::View view;
+        QImage before;
+    };
+    QHash<QObject*, PanoLink> m_panoViews;
     void openLayerStyle(int page);
     // Layers panel right-click menu and its own commands (MainWindowLayerMenu.cpp)
     QAction* findMenuAction(const QString& path) const; // "Layer|Rasterize|Type"

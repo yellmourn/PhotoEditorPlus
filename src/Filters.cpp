@@ -1,5 +1,6 @@
 #include "Filters.h"
 #include "FilterUtil.h"
+#include "Panorama360.h"
 #include "LensBlur.h"
 #include "HighBit.h"
 #include "gpu/GpuCompute.h"
@@ -669,6 +670,23 @@ std::vector<Def> build()
                 }
                 return true;
             }, 2);
+        });
+    add("Distort", "rotate360", "Rotate 360° Photo…", {P("yaw", "Turn to the side", -180, 180, 0, "°"), P("pitch", "Tilt up or down", -90, 90, 0, "°"),
+                                                       P("roll", "Level the horizon", -180, 180, 0, "°")},
+        [](QImage& img, const QJsonObject& p, const Context& c) {
+            const double yaw = num(p, "yaw"), pitch = num(p, "pitch"), roll = num(p, "roll");
+            if (yaw == 0 && pitch == 0 && roll == 0)
+                return;
+            // The whole sphere is needed, also when the layer covers only a part of it.
+            const QSize size = c.docSize.isValid() && !c.docSize.isEmpty() ? c.docSize : img.size();
+            if (img.size() == size && c.offset.isNull()) {
+                img = Panorama360::turn(img, yaw, pitch, roll);
+                return;
+            }
+            QImage all(size, QImage::Format_ARGB32_Premultiplied);
+            all.fill(Qt::transparent);
+            QPainter(&all).drawImage(c.offset, img);
+            img = Panorama360::turn(all, yaw, pitch, roll).copy(QRect(c.offset, img.size()));
         });
     add("Distort", "ripple", "Ripple…", {P("amount", "Amount", -999, 999, 100, " %"), C("size", "Size", {"Small", "Medium", "Large"}, 1)},
         [](QImage& img, const QJsonObject& p, const Context& c) {

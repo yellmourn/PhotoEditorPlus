@@ -14,6 +14,10 @@
 #include "PsdFormat.h"
 #include "dialogs/PhotoLayerDialogs.h"
 #include "tools/ToneBrushTool.h"
+#include "Panorama360.h"
+#include "PhotoInfo.h"
+#include "StarStack.h"
+#include "dialogs/SkyDialogs.h"
 
 #include <QApplication>
 #include <QElapsedTimer>
@@ -73,6 +77,8 @@ public:
     static void liveFilters();
     static void liveMasks();
     static void retouch();
+    static void stars();
+    static void sphere();
 };
 
 void StudioChecks::liveFilters()
@@ -334,6 +340,161 @@ void StudioChecks::retouch()
     CHECK(d->root()->children.size() == 3);
 }
 
+void StudioChecks::stars()
+{
+    // A sky that turns behind a dark hill, with noise, town glow, one plane and one hot pixel.
+    const int w = 900, h = 600, n = 8;
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> u(0, 1);
+    struct S {
+        double x, y, f;
+    };
+    std::vector<S> sky;
+    for (int i = 0; i < 900; ++i)
+        sky.push_back({u(rng) * 1400 - 250, u(rng) * 1000 - 250, 0.02 + 0.5 * std::pow(u(rng), 6)});
+    auto frame = [&](int k, bool noisy) {
+        StarStack::Frame f;
+        f.w = w;
+        f.h = h;
+        f.d.assign(size_t(w) * h * 3, 0.f);
+        std::mt19937 r(unsigned(100 + k));
+        std::normal_distribution<float> g(0.f, 0.012f);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                for (size_t c = 0; c < 3; ++c)
+                    f.d[(size_t(y) * w + x) * 3 + c] = 0.02f + 0.04f * float(y) / h * (c == 0 ? 1.3f : 1.f);
+        const double a = k * 0.6 * 3.14159265 / 180, cx = 450, cy = -300;
+        for (const S& s : sky) {
+            const double dx = s.x - cx, dy = s.y - cy;
+            const double x = cx + dx * std::cos(a) - dy * std::sin(a), y = cy + dx * std::sin(a) + dy * std::cos(a);
+            for (int j = int(y) - 4; j <= int(y) + 5; ++j)
+                for (int i = int(x) - 4; i <= int(x) + 5; ++i)
+                    if (i >= 0 && j >= 0 && i < w && j < h)
+                        for (size_t c = 0; c < 3; ++c)
+                            f.d[(size_t(j) * w + i) * 3 + c] += float(s.f * std::exp(-((i - x) * (i - x) + (j - y) * (j - y)) / 2.4));
+        }
+        if (k == 3 && noisy)
+            for (int x = 0; x < w; ++x)
+                for (size_t c = 0; c < 3; ++c)
+                    f.d[(size_t(150 + x / 9) * w + x) * 3 + c] = 0.8f;
+        for (int y = 440; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                for (size_t c = 0; c < 3; ++c)
+                    f.d[(size_t(y) * w + x) * 3 + c] = (x / 10 + y / 10) % 2 ? 0.03f : 0.005f;
+        if (noisy)
+            for (float& v : f.d)
+                v = std::max(0.f, v + g(r));
+        return f;
+    };
+    const auto found = StarStack::findStars(frame(0, true));
+    CHECK(found.size() > 60);
+    const StarStack::Warp warp = StarStack::match(found, StarStack::findStars(frame(6, true)), w, h);
+    CHECK(warp.matched > 20);
+    // A star of the first photo is where the turn puts it.
+    const double a = 6 * 0.6 * 3.14159265 / 180;
+    const QPointF p = warp.map(500, 200), q(450 + 50 * std::cos(a) - 500 * std::sin(a), -300 + 50 * std::sin(a) + 500 * std::cos(a));
+    QTextStream(stdout) << "stars " << found.size() << " matched " << warp.matched << " off " << std::hypot(p.x() - q.x(), p.y() - q.y()) << "\n";
+    CHECK(std::hypot(p.x() - q.x(), p.y() - q.y()) < 0.5);
+    StarStack::Options o;
+    StarStack::Result r = StarStack::runFrames(n, [&](int k) { return frame(k, true); }, {}, o, {}, nullptr);
+    CHECK(r.used == n && r.skipped.empty() && !r.ground.isNull());
+    // Less noise, and no trace of the plane.
+    const StarStack::Frame clean = frame(0, false);
+    auto error = [&](const StarStack::Frame& f, int y0, int y1) {
+        double s = 0;
+        int m = 0;
+        for (int y = y0; y < y1; ++y)
+            for (int x = 60; x < w - 60; ++x, ++m)
+                s += std::pow(f.d[(size_t(y) * w + x) * 3 + 1] - clean.d[(size_t(y) * w + x) * 3 + 1], 2.0);
+        return std::sqrt(s / m);
+    };
+    const double one = error(frame(0, true), 60, 300), many = error(r.sky, 60, 300), hill = error(r.ground, 500, 590);
+    QTextStream(stdout) << "noise " << one << " -> " << many << " ground " << hill << "\n";
+    CHECK(many < one * 0.55 && hill < one * 0.55);
+    CHECK(qGray(r.groundMask.pixel(450, 590)) > 250 && qGray(r.groundMask.pixel(450, 300)) < 5);
+    CHECK(StarStack::match(found, {}, w, h).matched == 0);
+    StarStack::finish(r.sky, r.ground, r.groundMask, {});
+    const QImage out = StarStack::toImage(r.sky).convertToFormat(QImage::Format_ARGB32);
+    // An even sky: top and bottom, red and blue differ far less than before.
+    auto mean = [&](int x0, int y0) {
+        std::vector<int> v, b;
+        for (int y = y0; y < y0 + 40; ++y)
+            for (int x = x0; x < x0 + 40; ++x) {
+                v.push_back(qRed(out.pixel(x, y)));
+                b.push_back(qBlue(out.pixel(x, y)));
+            }
+        std::sort(v.begin(), v.end());
+        std::sort(b.begin(), b.end());
+        return QPoint(v[v.size() / 2], b[b.size() / 2]);
+    };
+    const QPoint top = mean(400, 40), low = mean(400, 380);
+    QTextStream(stdout) << "sky " << top.x() << "," << top.y() << " / " << low.x() << "," << low.y() << "\n";
+    CHECK(std::abs(top.x() - low.x()) < 12 && std::abs(low.x() - low.y()) < 12 && top.x() > 10 && top.x() < 90);
+    if (const QString dir = qEnvironmentVariable("PEP_STUDIO_SHOTS"); !dir.isEmpty()) {
+        StarStack::toImage(frame(0, true)).save(dir + "/stars-one.png");
+        out.save(dir + "/stars-stacked.png");
+    }
+}
+
+void StudioChecks::sphere()
+{
+    const QImage pic = Panorama360::look(scene(1024, 512), {0, 0, 0, 90}, {8, 8}); // (any picture works)
+    CHECK(pic.size() == QSize(8, 8));
+    QImage ball(1024, 512, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < 512; ++y)
+        for (int x = 0; x < 1024; ++x)
+            ball.setPixel(x, y, qRgb(int(127 + 120 * std::sin(x * 2 * 3.14159265 / 1024)), y / 2, 90));
+    CHECK(Panorama360::looksLikeOne(ball.size()) && !Panorama360::looksLikeOne({1000, 700}));
+    // Straight ahead is the middle; a quarter to the right is three quarters across.
+    const QImage a = Panorama360::look(ball, {0, 0, 0, 60}, {201, 151}), b = Panorama360::look(ball, {90, 0, 0, 60}, {201, 151}), c = Panorama360::look(ball, {0, 90, 0, 60}, {201, 151});
+    CHECK(std::abs(qRed(a.pixel(100, 75)) - 127) < 4 && std::abs(qRed(b.pixel(100, 75)) - 7) < 4 && qGreen(c.pixel(100, 75)) < 3);
+    CHECK(std::abs(qGreen(a.pixel(100, 75)) - 128) < 3 && qRed(a.pixel(150, 75)) < 110);
+    // Retouching a view across the seam changes only that spot.
+    const Panorama360::View v{175, 30, 0, 70};
+    const QImage flat = Panorama360::look(ball, v, Panorama360::fullSize(ball.size(), v));
+    QImage done = flat;
+    const QPoint m(flat.width() / 2, flat.height() / 2);
+    QPainter p(&done);
+    p.fillRect(QRect(m - QPoint(20, 20), QSize(40, 40)), Qt::white);
+    p.end();
+    QPoint at;
+    const QImage patch = Panorama360::putBack(flat, done, v, ball.size(), &at);
+    CHECK(!patch.isNull());
+    QImage back = ball;
+    QPainter g(&back);
+    g.drawImage(at, patch);
+    g.end();
+    const QImage again = Panorama360::look(back, v, flat.size());
+    CHECK(qBlue(again.pixel(m)) > 250 && worst(again, flat, QRect(0, 0, flat.width() / 4, flat.height())) <= 1);
+    CHECK(Panorama360::putBack(flat, flat, v, ball.size(), &at).isNull());
+    // Turning there and back again.
+    const QImage t = Panorama360::turn(Panorama360::turn(ball, 40, 0, 0), -40, 0, 0);
+    CHECK(worst(t, ball, QRect(0, 60, 1024, 390)) <= 3);
+    CHECK(Panorama360::littlePlanet(ball, 300, 1, 0, false).size() == QSize(300, 300));
+    // The note in the file.
+    auto info = PhotoInfo::with360({}, ball.size(), true);
+    CHECK(PhotoInfo::is360(info) && !PhotoInfo::is360(PhotoInfo::with360(info, ball.size(), false)));
+    PhotoInfo::Details det;
+    det.author = "Someone";
+    CHECK(PhotoInfo::is360(PhotoInfo::withDetails(info, det)));
+    QTemporaryDir dir;
+    ball.save(dir.filePath("a.jpg"), nullptr, 95);
+    CHECK(PhotoInfo::embed(dir.filePath("a.jpg"), info, ball.size()) && PhotoInfo::is360(PhotoInfo::read(dir.filePath("a.jpg"))));
+    // The whole way through the window.
+    MainWindow w;
+    w.addDocument(new Document(ball), true);
+    Document* d = w.currentView()->document();
+    auto* f = new Document(flat);
+    w.addDocument(f, true);
+    w.m_panoViews.insert(f, {d, v, f->composite8()});
+    f->root()->children[0]->image = done;
+    f->refresh(QRect(QPoint(), flat.size()));
+    f->commit("paint");
+    CHECK(w.saveDocument(w.currentView()));
+    CHECK(d->root()->children.size() == 2 && d->root()->children[1]->name == "360° Retouch" && !f->isModified());
+    CHECK(w.saveDocument(w.currentView()) && d->root()->children.size() == 2);
+}
+
 int runStudioChecks()
 {
     s_failed = 0;
@@ -349,5 +510,7 @@ int runStudioChecks()
     part("live", StudioChecks::liveFilters);
     part("masks", StudioChecks::liveMasks);
     part("retouch", StudioChecks::retouch);
+    part("stars", StudioChecks::stars);
+    part("sphere", StudioChecks::sphere);
     return s_failed;
 }

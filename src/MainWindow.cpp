@@ -638,6 +638,7 @@ void MainWindow::createMenus()
     docAction(automate->addAction("Fit Image…", this, [this] { fitImage(); }));
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
+    automate->addAction("Stack Night Sky Photos…", this, [this] { stackNightSky(); });
     QMenu* scripts = file->addMenu("Scr&ipts");
     scripts->addAction("Image Processor…", this, [this] { imageProcessor(); });
     scripts->addSeparator();
@@ -1098,6 +1099,7 @@ void MainWindow::createMenus()
         connect(view, &QMenu::aboutToShow, flip, [this, flip] { flip->setChecked(currentView() && currentView()->flipped()); });
     }
     view->addSeparator();
+    docAction(view->addAction("360° Photo…", this, [this] { panorama360(); }))->setToolTip("Look around in a 360° photo and retouch what you see");
     createProofActions(view);
     view->addSeparator();
     // Rulers, extras (guides and grid) and snapping.
@@ -1670,6 +1672,8 @@ bool MainWindow::saveDocument(CanvasView* view)
     if (!view)
         return false;
     Document* doc = view->document();
+    if (putViewBack(doc))
+        return true;
     if (doc->isUntitled())
         return saveDocumentAs(view, false);
     const QString suffix = QFileInfo(doc->filePath()).suffix().toLower();
