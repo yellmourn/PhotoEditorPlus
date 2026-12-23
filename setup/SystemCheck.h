@@ -33,7 +33,8 @@ int recommendedMemoryPercent(const SystemInfo& s);
 
 // Offline AI tiers (from the Offline AI plan): 0 none, 1..4 = tiers T0..T3.
 struct AiTier {
-    QString name, tools, needs;
+    QString name;
+    QStringList tools, needs; // one point per line
     qint64 minVramMB = 0, minRamMB = 0;
     bool needsGpu = false;
     qint64 downloadMB = 0;  // all its packs together

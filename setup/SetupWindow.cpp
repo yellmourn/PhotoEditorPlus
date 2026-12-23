@@ -64,7 +64,7 @@ QString mb(qint64 v)
     return QString::number(v) + " MB";
 }
 
-// A big selectable card: title, a few lines of text and an optional badge.
+// A big selectable card: title, a few lines of text and an optional badge. Without text it is one compact line.
 class Card : public QAbstractButton
 {
 public:
@@ -98,7 +98,8 @@ protected:
         p.setBrush(on ? QColor(0x23, 0x2c, 0x3d) : kCard);
         p.drawRoundedRect(r, 8, 8);
         // Radio dot.
-        const QRectF dot(r.left() + 14, r.top() + 15, 16, 16);
+        const qreal line = m_text.isEmpty() ? r.center().y() : r.top() + 23; // middle of the title line
+        const QRectF dot(r.left() + 14, line - 8, 16, 16);
         p.setPen(QPen(on ? kAccent : kDim, 1.5));
         p.setBrush(Qt::NoBrush);
         p.drawEllipse(dot);
@@ -113,7 +114,7 @@ protected:
         f.setWeight(QFont::DemiBold);
         p.setFont(f);
         p.setPen(t);
-        const QRectF tr(r.left() + 42, r.top() + 12, r.width() - 56, 22);
+        const QRectF tr(r.left() + 42, line - 11, r.width() - 56, 22);
         p.drawText(tr, Qt::AlignLeft | Qt::AlignVCenter, m_title);
         if (!m_badge.isEmpty()) {
             QFont bf = font();
@@ -121,7 +122,7 @@ protected:
             bf.setWeight(QFont::DemiBold);
             p.setFont(bf);
             const int w = QFontMetrics(bf).horizontalAdvance(m_badge) + 16;
-            const QRectF br(r.right() - w - 12, r.top() + 13, w, 20);
+            const QRectF br(r.right() - w - 12, line - 10, w, 20);
             QColor bg = m_badgeColor;
             bg.setAlpha(40);
             p.setPen(Qt::NoPen);
@@ -130,6 +131,8 @@ protected:
             p.setPen(m_badgeColor);
             p.drawText(br, Qt::AlignCenter, m_badge);
         }
+        if (m_text.isEmpty())
+            return;
         QFont sf = font();
         sf.setPixelSize(12);
         p.setFont(sf);
@@ -281,6 +284,7 @@ SetupWindow::SetupWindow(Mode mode, const QString& uninstallDir, QWidget* parent
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(1, 1, 1, 1);
     outer->setSpacing(0);
+    outer->setSizeConstraint(QLayout::SetNoConstraint); // (the pages never resize the window)
     outer->addWidget(titleBar());
     auto* mid = new QHBoxLayout;
     mid->setSpacing(0);
@@ -303,6 +307,7 @@ SetupWindow::SetupWindow(Mode mode, const QString& uninstallDir, QWidget* parent
 
     auto* buttons = new QHBoxLayout;
     buttons->setContentsMargins(40, 12, 40, 24);
+    buttons->setSpacing(10);
     m_cancel = new QPushButton("Cancel");
     m_back = new QPushButton("Back");
     m_next = new QPushButton("Next");
@@ -504,35 +509,46 @@ QWidget* SetupWindow::pageAi()
 {
     QVBoxLayout* v;
     QWidget* w = page("AI tools (optional)",
-                      "Offline AI tools run on this PC only; nothing you edit is sent anywhere. Pick a tier and setup downloads "
-                      "its model packs from the model makers and checks every file. Without AI, nothing AI-related is installed.",
+                      "These tools run on this PC only; nothing you edit is sent anywhere. Setup downloads the models for the "
+                      "tier you pick. You can add or change them later.",
                       &v);
+    // The choices on the left, what the picked one gives and needs on the right.
+    auto* cols = new QHBoxLayout;
+    cols->setSpacing(16);
+    auto* list = new QVBoxLayout;
+    list->setSpacing(8);
     m_aiGroup = new QButtonGroup(this);
-    auto* none = new Card("No AI tools (Core-Only)", "Just the editor: no AI helper, no AI engine and no models. You can add AI later "
-                                                     "by running setup again.");
-    none->setChecked(true);
-    none->setFixedHeight(58);
-    m_aiGroup->addButton(none, 0);
-    v->addWidget(none);
-    m_aiCards << none;
-    const QList<AiTier>& tiers = aiTiers();
-    for (int i = 0; i < tiers.size(); ++i) {
-        auto* c = new Card(QString("Tier %1 · %2").arg(i).arg(tiers[i].name),
-                           tiers[i].tools + "\nNeeds: " + tiers[i].needs + QString(" · download %1").arg(mb(tiers[i].downloadMB)));
-        c->setFixedHeight(72);
-        m_aiGroup->addButton(c, i + 1);
-        v->addWidget(c);
+    auto add = [&](const QString& title, int id) {
+        auto* c = new Card(title, QString());
+        c->setFixedSize(320, 46);
+        m_aiGroup->addButton(c, id);
+        list->addWidget(c);
         m_aiCards << c;
-    }
+    };
+    add("No AI tools", 0);
+    const QList<AiTier>& tiers = aiTiers();
+    for (int i = 0; i < tiers.size(); ++i)
+        add(QString("Tier %1 · %2").arg(i).arg(tiers[i].name), i + 1);
+    m_aiGroup->button(0)->setChecked(true);
+    list->addStretch();
+    cols->addLayout(list);
+    m_aiDetail = label("", 13);
+    m_aiDetail->setTextFormat(Qt::RichText);
+    m_aiDetail->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    m_aiDetail->setStyleSheet(QString("color:%1; font-size:13px; background:%2; border:1px solid %3; border-radius:8px; padding:12px 14px;")
+                                  .arg(kText.name(), kCard.name(), kBorder.name()));
+    m_aiDetail->setFixedWidth(332); // (its height: updateAiCards)
+    cols->addWidget(m_aiDetail);
+    v->addLayout(cols);
+    v->addSpacing(4);
     connect(m_aiGroup, &QButtonGroup::idClicked, this, [this] {
         m_aiTouched = true;
         updateAiCards();
     });
-    m_aiCuda = new QCheckBox("Also download the CUDA engine for NVIDIA cards (about 1.5 GB; often faster on GeForce RTX)");
+    m_aiCuda = new QCheckBox("Also download the CUDA engine for NVIDIA cards (about 1.5 GB, often faster)");
     m_aiCuda->setVisible(false);
     v->addWidget(m_aiCuda);
     m_aiShowAll = new QCheckBox("Show tiers this PC isn't strong enough for");
-    v->addSpacing(4);
     v->addWidget(m_aiShowAll);
     m_aiNote = label("", 12, false, kDim);
     m_aiNote->setWordWrap(true);
@@ -597,6 +613,7 @@ QWidget* SetupWindow::pageProgress()
     m_bar->setFixedHeight(8);
     m_progressFile = label("", 12, false, kDim);
     m_progressFile->setWordWrap(false);
+    m_progressFile->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // (long file names never widen the page)
     v->addSpacing(30);
     v->addWidget(m_progressTitle);
     v->addWidget(m_bar);
@@ -777,7 +794,7 @@ void SetupWindow::showCheck()
     m_checkRows->addWidget(row(s.vramMB >= 2048 ? M::Ok : M::Warn, "Graphics memory",
                                s.vramMB > 0 ? mb(s.vramMB) : QString("shares main memory")));
     auto api = [&](bool on, const QString& n) {
-        m_checkRows->addWidget(row(on ? M::Ok : M::Warn, n, on ? "Works" : "Not available"));
+        m_checkRows->addWidget(row(on ? M::Ok : M::Warn, n, on ? "Supported" : "Unsupported"));
     };
 #ifdef Q_OS_WIN
     api(s.d3d11, "DirectX 11");
@@ -810,6 +827,24 @@ void SetupWindow::updateDiskRow()
     m_dirNote->setText(text + (m_existing.found ? "  ·  the installed copy is updated in place" : ""));
 }
 
+// What a tier gives and needs, for the box beside the list (null = no AI tools).
+static QString aiDetail(const AiTier* t)
+{
+    auto section = [](const QString& title, const QStringList& points) {
+        QString s = QString("<table cellspacing='0' cellpadding='0'><tr><td style='color:%1; padding:0 0 5px 0'>%2</td></tr></table>"
+                            "<table cellspacing='0' cellpadding='0'>").arg(kDim.name(), title);
+        for (const QString& p : points)
+            s += QString("<tr><td style='color:%1; padding:0 8px 5px 0'>&bull;</td><td style='padding:0 0 5px 0'>%2</td></tr>")
+                     .arg(kAccent.name(), p.toHtmlEscaped());
+        return s + "</table>";
+    };
+    if (!t)
+        return section("What you get", {"Just the editor: no AI helper, no AI engine and no models",
+                                        "You can add AI tools later by running setup again"});
+    const QString gap = "<p style='margin:0; font-size:6px'>&nbsp;</p>";
+    return section("What you get", t->tools) + gap + section("What it needs", t->needs + QStringList{mb(t->downloadMB) + " download"});
+}
+
 void SetupWindow::updateAiCards()
 {
     const bool all = m_aiShowAll->isChecked();
@@ -826,6 +861,14 @@ void SetupWindow::updateAiCards()
         c->setVisible(fits || all || c->isChecked());
     }
     const int pick = m_aiGroup->checkedId();
+    // The box is as high as the longest tier needs, so nothing below it jumps when picking.
+    int high = 0;
+    for (const AiTier& t : tiers) {
+        m_aiDetail->setText(aiDetail(&t));
+        high = std::max(high, m_aiDetail->heightForWidth(m_aiDetail->width()));
+    }
+    m_aiDetail->setText(aiDetail(pick > 0 ? &tiers[pick - 1] : nullptr));
+    m_aiDetail->setFixedHeight(high);
     const bool nvidia = m_checked && isNvidia(m_info) && !m_info.softwareGpu;
     m_aiCuda->setVisible(nvidia && pick >= 2); // GPU tiers only
     QString note;
@@ -837,9 +880,34 @@ void SetupWindow::updateAiCards()
         if (m_checked && !tierFits(m_info, t))
             note += " This tier is more than this PC has: AI tools may be slow or fail.";
     } else if (m_checked && best >= 0) {
-        note = QString("This PC can run Tier %1. You can add AI tools later by running setup again.").arg(best);
+        note = QString("This PC can run every tier up to Tier %1.").arg(best);
     }
     m_aiNote->setText(note);
+}
+
+QString SetupWindow::layoutProblem()
+{
+    // The fullest state of the pages: a strong NVIDIA PC, so every AI tier and the CUDA choice show.
+    m_info.ramMB = 64 * 1024;
+    m_info.vramMB = 24 * 1024;
+    m_info.gpu = "NVIDIA GeForce RTX";
+    m_info.softwareGpu = false;
+    m_checked = true;
+    showCheck();
+    updateDiskRow();
+    go(PAi);
+    QStringList problems;
+    for (QAbstractButton* b : m_aiGroup->buttons()) {
+        b->setChecked(true);
+        updateAiCards();
+        layout()->activate();
+        const int need = std::max(layout()->totalMinimumSize().height(), layout()->totalMinimumHeightForWidth(width()));
+        if (m_aiDetail->heightForWidth(m_aiDetail->width()) > m_aiDetail->height())
+            problems << QString("AI choice %1 is cut off").arg(m_aiGroup->id(b));
+        if (need > height())
+            problems << QString("AI choice %1 needs %2 of %3 px").arg(m_aiGroup->id(b)).arg(need).arg(height());
+    }
+    return problems.join("; ");
 }
 
 Options SetupWindow::options() const

@@ -230,7 +230,7 @@ QString graphicsReason(const SystemInfo& s)
     if (s.d3d12) apis << "DirectX 12";
     if (s.vulkan) apis << "Vulkan";
     if (s.opengl) apis << "OpenGL";
-    return QString("Your graphics card works with %1. Automatic picks the best one and falls back by itself.")
+    return QString("Your graphics card supports %1. Automatic picks the best one and falls back by itself.")
         .arg(apis.join(", "));
 }
 
@@ -248,12 +248,13 @@ const QList<AiTier>& aiTiers()
     if (!t.isEmpty())
         return t;
     const QStringList names = {"Basic", "Standard", "Advanced", "Maximum"};
-    const QStringList tools = {
-        "Select Subject and Sky, Object Selection, Remove tool, Harmonize, Neural Filters (colorize, faces, styles, photo repair), Clean Up Layers, "
-        "noise removal and AI Upscale (runs on the processor)",
-        "Basic tools with finer edges and hair, a stronger Object Selection and sharper upscaling",
-        "Standard tools plus Describe a Change, Generative Fill and Expand, Remove Reflections and depth-aware Relight",
-        "Everything, with a finer version of the generative model"};
+    const QList<QStringList> tools = {
+        {"Select Subject, Select Sky and Object Selection", "Remove tool, noise removal and AI Upscale",
+         "Harmonize and Neural Filters (colorize, faces, styles, photo repair)", "Clean Up Layers"},
+        {"Everything in Basic", "Finer edges and hair in selections", "A stronger Object Selection", "Sharper AI Upscale"},
+        {"Everything in Standard", "Describe a Change", "Generative Fill and Generative Expand", "Remove Reflections",
+         "Relight that understands depth"},
+        {"Everything in Advanced", "A finer version of the generative model"}};
     for (int tier = 0; tier < 4; ++tier) {
         AiTier a;
         a.packs = AiCatalog::tierPacks(tier);
@@ -274,8 +275,9 @@ const QList<AiTier>& aiTiers()
         a.needsGpu = p->minVramMB > 0;
         a.downloadMB = size / (1024 * 1024);
         auto gb = [](qint64 mb) { return QString::number(double(mb) / 1024.0, 'f', mb % 1024 ? 1 : 0) + " GB"; };
-        a.needs = a.needsGpu ? QString("Graphics card with %1 of its own memory, %2 memory").arg(gb(a.minVramMB), gb(a.minRamMB))
-                             : QString("%1 memory (runs on the processor)").arg(gb(a.minRamMB));
+        a.needs = QStringList{a.needsGpu ? QString("Graphics card with %1 of its own memory").arg(gb(a.minVramMB))
+                                         : QString("No graphics card needed"),
+                              QString("%1 of main memory (RAM)").arg(gb(a.minRamMB))};
         t << a;
     }
     return t;
