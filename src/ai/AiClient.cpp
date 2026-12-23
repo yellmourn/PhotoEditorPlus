@@ -187,9 +187,15 @@ void AiClient::onData()
 {
     if (!m_sock)
         return;
-    m_reader->feed(m_sock->readAll());
     AiProtocol::Message msg;
-    while (m_reader->next(msg)) {
+    // Handling a message can run the event loop (the progress window does). Data that arrives meanwhile
+    // sends no new readyRead(), so look again after each message or the answer would be left lying.
+    auto next = [&] {
+        if (m_sock && m_sock->bytesAvailable() > 0)
+            m_reader->feed(m_sock->readAll());
+        return m_reader->next(msg);
+    };
+    while (next()) {
         const QString type = msg.json.value("type").toString();
         if (type == "hello") {
             if (msg.json.contains("error")) {

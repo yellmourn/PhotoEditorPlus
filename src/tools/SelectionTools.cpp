@@ -523,69 +523,7 @@ void QuickSelectTool::press(const ToolEvent& e)
 
 void QuickSelectTool::grow(const QPointF& center)
 {
-    const int w = m_source.width(), h = m_source.height();
-    const double r = std::max(1, m_settings->quickSelectSize) / 2.0;
-    const QPoint c(int(std::floor(center.x())), int(std::floor(center.y())));
-    // Learn the colours under the brush.
-    double sum[3] = {0, 0, 0}, sq[3] = {0, 0, 0};
-    int n = 0;
-    std::vector<QPoint> seeds;
-    for (int y = int(c.y() - r); y <= int(c.y() + r); ++y) {
-        if (y < 0 || y >= h)
-            continue;
-        const QRgb* line = reinterpret_cast<const QRgb*>(m_source.constScanLine(y));
-        for (int x = int(c.x() - r); x <= int(c.x() + r); ++x) {
-            if (x < 0 || x >= w || (x - c.x()) * (x - c.x()) + (y - c.y()) * (y - c.y()) > r * r)
-                continue;
-            const int v[3] = {qRed(line[x]), qGreen(line[x]), qBlue(line[x])};
-            for (int k = 0; k < 3; ++k) {
-                sum[k] += v[k];
-                sq[k] += double(v[k]) * v[k];
-            }
-            ++n;
-            seeds.push_back(QPoint(x, y));
-        }
-    }
-    if (!n)
-        return;
-    double mean[3], spread = 0;
-    for (int k = 0; k < 3; ++k) {
-        mean[k] = sum[k] / n;
-        spread += std::sqrt(std::max(0.0, sq[k] / n - mean[k] * mean[k]));
-    }
-    const double tol = std::clamp(spread * 1.5 + 18.0, 18.0, 90.0);
-    // Grow from the brush across similar colours, stopping at strong edges and
-    // staying within a window around the brush so it doesn't flood the image.
-    const int reach = int(r * 4 + 20);
-    const QRect window = QRect(c.x() - reach, c.y() - reach, 2 * reach + 1, 2 * reach + 1) & QRect(0, 0, w, h);
-    std::vector<uchar> visited(size_t(window.width()) * window.height(), 0);
-    auto vis = [&](int x, int y) -> uchar& {
-        return visited[size_t(y - window.top()) * window.width() + (x - window.left())];
-    };
-    std::vector<QPoint> stack;
-    for (const QPoint& s : seeds) {
-        vis(s.x(), s.y()) = 1;
-        m_stroke.scanLine(s.y())[s.x()] = 255;
-        stack.push_back(s);
-    }
-    while (!stack.empty()) {
-        const QPoint q = stack.back();
-        stack.pop_back();
-        const QPoint nb[4] = {{q.x() - 1, q.y()}, {q.x() + 1, q.y()}, {q.x(), q.y() - 1}, {q.x(), q.y() + 1}};
-        for (const QPoint& p : nb) {
-            if (!window.contains(p) || vis(p.x(), p.y()))
-                continue;
-            vis(p.x(), p.y()) = 1;
-            const QRgb px = reinterpret_cast<const QRgb*>(m_source.constScanLine(p.y()))[p.x()];
-            const double d = std::sqrt((qRed(px) - mean[0]) * (qRed(px) - mean[0])
-                                       + (qGreen(px) - mean[1]) * (qGreen(px) - mean[1])
-                                       + (qBlue(px) - mean[2]) * (qBlue(px) - mean[2]));
-            if (d > tol || m_edges.constScanLine(p.y())[p.x()] > 90)
-                continue;
-            m_stroke.scanLine(p.y())[p.x()] = 255;
-            stack.push_back(p);
-        }
-    }
+    SelectOps::quickGrow(m_source, m_edges, m_stroke, center, m_settings->quickSelectSize);
     // Show the result live; the history step is recorded when the stroke ends.
     QImage combined = ToolUtil::combineSelection(m_before, m_stroke,
                                                  m_subtract ? SelectionMode::Subtract : SelectionMode::Add);

@@ -1,8 +1,11 @@
 #include "MainWindow.h"
+
+#include "BoxFormats.h"
 #include "PsdFormat.h"
 #include "dialogs/MissingFontsDialog.h"
 #include "Animation.h"
 #include "CameraRaw.h"
+#include "CameraRawPresets.h"
 #include "PanelArea.h"
 #include "CrashLog.h"
 #include "ExtraFormats.h"
@@ -561,6 +564,12 @@ void MainWindow::createMenus()
     QMenu* file = mb->addMenu("&File");
     file->addAction("&New…", QKeySequence::New, this, &MainWindow::newDocument);
     file->addAction("&Open…", QKeySequence::Open, this, &MainWindow::openDialog);
+    file->addAction("Open in Camera Raw…", this, [this] {
+        QStringList pats{"*.jpg", "*.jpeg", "*.png", "*.tif", "*.tiff", "*.webp", "*.heic", "*.heif", "*.avif", "*.jxl"};
+        for (const QString& s : ExtraFormats::rawSuffixes())
+            pats << "*." + s;
+        openInCameraRaw(QFileDialog::getOpenFileNames(this, "Open in Camera Raw", {}, "Photos (" + pats.join(' ') + ")"));
+    });
     m_recentMenu = file->addMenu("Open &Recent");
     file->addSeparator();
     docAction(file->addAction("Place Em&bedded…", this, [this] { placeEmbedded(); }));
@@ -656,11 +665,14 @@ void MainWindow::createMenus()
     edit->addAction("Paste as &New Document", this, &MainWindow::pasteAsNewDocument);
     edit->addSeparator();
     docAction(edit->addAction("&Fill…", QKeySequence("Shift+F5"), this, &MainWindow::editFill));
+    docAction(edit->addAction("Sky Replacement…", this, [this] { skyReplacement(); }));
     docAction(edit->addAction("Content-Aware Fill…", this, [this] { contentAwareFillDialog(); }));
     docAction(edit->addAction("Remove Selected Area", this, [this] { aiRemoveSelection(); }))
         ->setToolTip("Takes away what's selected and fills it in (offline AI when installed, otherwise Content-Aware)");
     m_aiActions << docAction(edit->addAction("Generative Fill…", this, [this] { aiGenerate(false); }));
     m_aiActions.last()->setData(QString(AiCatalog::kGenerate));
+    docAction(edit->addAction("Find Distractions…", this, [this] { findDistractions(); }))
+        ->setToolTip("Finds people in the background, clutter and wires, and takes away the ones you tick");
     docAction(edit->addAction("Remove Wires and Power Lines…", this, [this] { runFilter("removeWires", true); }));
     QAction* clear = docAction(edit->addAction("Clear", this, [this] {
         if (auto* v = currentView()) {
@@ -963,7 +975,9 @@ void MainWindow::createMenus()
         }
     }));
     m_aiActions.last()->setData(QString(AiCatalog::kSubject));
+    docAction(select->addAction("Sky", this, [this] { selectSky(); }))->setToolTip("Finds the sky in the picture");
     docAction(select->addAction("Color Range…", this, [this] { colorRange(); }));
+    docAction(select->addAction("Focus Area…", this, [this] { focusArea(); }))->setToolTip("Selects what's sharp in the photo");
     docAction(select->addAction("Select and Mask…", QKeySequence("Alt+Ctrl+R"), this, [this] { selectAndMask(); }));
     QMenu* modify = select->addMenu("Modify");
     docAction(modify->addAction("Border…", this, [this] { modifySelection(0); }));
@@ -1257,11 +1271,21 @@ void MainWindow::openDialog()
 
 void MainWindow::openFiles(const QStringList& paths)
 {
+    // Two or more RAW photos share one Camera Raw window.
+    QStringList raws, others;
     for (const QString& p : paths)
+        (ExtraFormats::isRaw(QFileInfo(p).suffix()) ? raws : others) << p;
+    if (raws.size() < 2 || m_quietOpen > 0 || ActionManager::get().playing()) {
+        for (const QString& p : paths)
+            openFile(p);
+        return;
+    }
+    for (const QString& p : std::as_const(others))
         openFile(p);
+    openInCameraRaw(raws);
 }
 
-bool MainWindow::openFile(const QString& path)
+bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
 {
     CrashLog::note("Open: " + QFileInfo(path).fileName());
     const QString abs = QFileInfo(path).absoluteFilePath();
@@ -1286,9 +1310,23 @@ bool MainWindow::openFile(const QString& path)
     addDocument(doc, false);
     addRecentFile(abs);
     askAboutProfile(doc);
-    if (ExtraFormats::isRaw(QFileInfo(path).suffix()) && m_quietOpen == 0 && !ActionManager::get().playing()) {
+    if (develop) {
+        QJsonObject p = *develop, crop;
+        for (const char* k : {"cropL", "cropT", "cropR", "cropB", "cropAngle"})
+            if (p.contains(k)) {
+                crop[k] = p.value(k);
+                p.remove(k);
+            }
+        if (!CameraRaw::isIdentity(p))
+            runFilter("cameraRaw", false, p);
+        if (CameraRaw::hasCrop(crop)) {
+            QSize size;
+            const QPolygonF quad = CameraRaw::cropQuad(crop, doc->size(), &size);
+            ImageOps::perspectiveCrop(doc, quad, size, "Crop");
+        }
+    } else if (ExtraFormats::isRaw(QFileInfo(path).suffix()) && m_quietOpen == 0 && !ActionManager::get().playing()) {
         // Camera RAW files open in the Camera Raw window first, like the reference app.
-        // Each RAW file starts from the default settings; Cancel leaves the file closed.
+        // A photo opened before carries on from its last settings; Cancel leaves the file closed.
         QFile f(path);
         m_rawInfo = QFileInfo(path).fileName();
         if (f.open(QIODevice::ReadOnly)) {
@@ -1298,8 +1336,16 @@ bool MainWindow::openFile(const QString& path)
         }
         m_rawInfoDoc = doc;
         m_rawCrop = QJsonObject();
-        runFilter("cameraRaw", true, QJsonObject{{"seed", 7}});
+        QJsonObject start = CameraRawPresets::recall(path);
+        start["seed"] = 7;
+        runFilter("cameraRaw", true, start);
         m_rawInfoDoc = nullptr;
+        if (m_filterAccepted) {
+            QJsonObject used = m_lastFilterParams;
+            for (auto it = m_rawCrop.begin(); it != m_rawCrop.end(); ++it)
+                used[it.key()] = it.value();
+            CameraRawPresets::remember(path, used);
+        }
         if (m_filterAccepted && CameraRaw::hasCrop(m_rawCrop)) {
             QSize size;
             const QPolygonF quad = CameraRaw::cropQuad(m_rawCrop, doc->size(), &size);
@@ -1502,6 +1548,12 @@ int MainWindow::askAboutLosses(Document* doc)
     return 0;
 }
 
+// Formats whose quality is asked for when saving.
+static bool askQuality(const QString& suffix)
+{
+    return suffix == "jpg" || suffix == "jpeg" || suffix == "webp" || BoxFormats::handles(suffix);
+}
+
 bool MainWindow::saveDocument(CanvasView* view)
 {
     if (!view)
@@ -1522,7 +1574,7 @@ bool MainWindow::saveDocument(CanvasView* view)
             return false;
     }
     int quality = 92;
-    if (suffix == "jpg" || suffix == "jpeg")
+    if (askQuality(suffix))
         quality = QSettings().value("jpegQuality", 92).toInt();
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
@@ -1591,11 +1643,13 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy)
             return false;
     }
     int quality = s.value("jpegQuality", 92).toInt();
-    if (suffix == "jpg" || suffix == "jpeg") {
+    if (askQuality(suffix)) {
         bool ok = false;
-        quality = QInputDialog::getInt(this, "JPEG Options",
-            doc->hasAlpha() ? "Quality (0 to 100). Transparent areas will become white."
-                            : "Quality (0 to 100):",
+        const bool jpeg = suffix.startsWith("jp");
+        quality = QInputDialog::getInt(this, FileFormats::bySuffix(suffix)->name + " Options",
+            jpeg && doc->hasAlpha() ? "Quality (0 to 100). Transparent areas will become white."
+            : suffix == "jxl"       ? "Quality (0 to 100; 100 keeps every pixel exactly):"
+                                    : "Quality (0 to 100):",
             quality, 0, 100, 1, &ok);
         if (!ok)
             return false;
@@ -2402,62 +2456,6 @@ void MainWindow::growSelection(bool contiguous)
     const QImage src = SelectOps::samplingImage(d, m_settings.wandSampleAll);
     d->setSelection(SelectOps::growSimilar(src, d->selection(), m_settings.wandTolerance, contiguous),
                     contiguous ? "Grow" : "Similar");
-}
-
-void MainWindow::selectAndMask()
-{
-    CanvasView* v = currentView();
-    if (!v)
-        return;
-    Document* d = v->document();
-    SelectAndMaskDialog dlg(d, this);
-    if (dlg.exec() != QDialog::Accepted)
-        return;
-    const QImage m = dlg.mask();
-    Layer* layer = d->activeLayer();
-    const auto out = dlg.output();
-    if (out == SelectAndMaskDialog::ToSelection || !layer || layer->isGroup || layer->image.isNull()) {
-        d->setSelection(m, "Select and Mask");
-        return;
-    }
-    if (out == SelectAndMaskDialog::ToLayerMask) {
-        layer->mask.image = m;
-        layer->mask.offset = QPoint();
-        layer->mask.defaultColor = 0;
-        layer->mask.enabled = true;
-        if (layer->isBackground)
-            layer->isBackground = false;
-        d->deselect();
-        d->commit("Select and Mask");
-        return;
-    }
-    // New layer (with the mask applied, or kept as a layer mask).
-    Layer* copy = d->duplicateLayer(layer);
-    if (!copy)
-        return;
-    copy->isBackground = false;
-    if (out == SelectAndMaskDialog::ToNewLayerWithMask) {
-        copy->mask.image = m;
-        copy->mask.offset = QPoint();
-        copy->mask.defaultColor = 0;
-        copy->mask.enabled = true;
-    } else {
-        QImage img = copy->image.copy();
-        for (int y = 0; y < img.height(); ++y) {
-            QRgb* px = reinterpret_cast<QRgb*>(img.scanLine(y));
-            const int dy = y + copy->offset.y();
-            for (int x = 0; x < img.width(); ++x) {
-                const int dx = x + copy->offset.x();
-                const int a = (dx >= 0 && dy >= 0 && dx < m.width() && dy < m.height()) ? m.constScanLine(dy)[dx] : 0;
-                const QRgb p = px[x];
-                px[x] = qRgba(qRed(p) * a / 255, qGreen(p) * a / 255, qBlue(p) * a / 255, qAlpha(p) * a / 255);
-            }
-        }
-        copy->image = img;
-    }
-    layer->visible = false;
-    d->deselect();
-    d->commit("Select and Mask");
 }
 
 void MainWindow::showPreferences(int page)

@@ -249,7 +249,7 @@ const QList<AiTier>& aiTiers()
         return t;
     const QStringList names = {"Basic", "Standard", "Advanced", "Maximum"};
     const QStringList tools = {
-        "Select Subject, Remove Background, Object Selection, Remove tool and AI Upscale (runs on the processor)",
+        "Select Subject and Sky, Object Selection, Remove tool, Find Distractions, noise removal and AI Upscale (runs on the processor)",
         "Basic tools with finer edges and hair, a stronger Object Selection and sharper upscaling",
         "Standard tools plus Generative Fill, Generative Expand and depth-aware Relight",
         "Everything, with the larger generative model"};
@@ -257,11 +257,13 @@ const QList<AiTier>& aiTiers()
     for (int tier = 0; tier < 4; ++tier) {
         const AiCatalog::Pack* p = nullptr;
         for (const AiCatalog::Pack& k : AiCatalog::packs())
-            if (k.tier == tier && !k.isEngine())
-                p = &k;
+            if (k.tier == tier && !k.isEngine()) {
+                size += k.totalSize();
+                if (!p || k.minVramMB > p->minVramMB)
+                    p = &k;
+            }
         if (!p)
             break;
-        size += p->totalSize();
         AiTier a;
         a.name = names.value(tier);
         a.tools = tools.value(tier);

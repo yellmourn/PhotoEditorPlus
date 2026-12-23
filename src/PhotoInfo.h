@@ -2,7 +2,9 @@
 
 #include "PsdKeep.h"
 
+#include <QSize>
 #include <QString>
+#include <QStringList>
 
 #include <vector>
 
@@ -16,10 +18,34 @@ constexpr int kUrl = 1035;
 constexpr int kExif = 1058;      // camera settings
 constexpr int kXmp = 1060;       // the newer form of all of them
 
-// From a JPEG or PNG file; empty when there are none. The picture is taken to be turned upright
-// already, so the stored camera orientation is reset.
+// From a picture file: JPEG, PNG, TIFF, WebP, HEIC, AVIF, JPEG XL and camera RAW; empty when there are
+// none. The picture is taken to be turned upright already, so the stored camera orientation is reset.
 std::vector<PsdKeep::Resource> read(const QString& path);
-// Adds them to a JPEG or PNG file just written. Other formats stay as they are.
-bool embed(const QString& path, const std::vector<PsdKeep::Resource>& info);
+// Adds them to a file just written (JPEG, PNG, TIFF, WebP). `size` = the saved picture's size.
+// HEIC, AVIF and JPEG XL get theirs while being written (see xmp / exif). Other formats can't hold any.
+bool embed(const QString& path, const std::vector<PsdKeep::Resource>& info, QSize size = {});
+bool canHold(const QString& suffix);
+QByteArray exif(const std::vector<PsdKeep::Resource>& info, QSize size = {});
+QByteArray xmp(const std::vector<PsdKeep::Resource>& info);
+
+// What File > File Info shows and changes.
+struct Details {
+    QString title, author, description, notice, url, city, state, country;
+    QStringList keywords;
+    int copyright = -1; // -1 not said, 0 public domain, 1 copyrighted
+    int rating = 0;     // 0..5 stars
+    bool operator==(const Details& o) const
+    {
+        return title == o.title && author == o.author && description == o.description && notice == o.notice && url == o.url
+               && city == o.city && state == o.state && country == o.country && keywords == o.keywords
+               && copyright == o.copyright && rating == o.rating;
+    }
+};
+Details details(const std::vector<PsdKeep::Resource>& info);
+// Writes them into every form the information is kept in; what they don't cover stays.
+std::vector<PsdKeep::Resource> withDetails(std::vector<PsdKeep::Resource> info, const Details& d);
+std::vector<PsdKeep::Resource> withoutLocation(const std::vector<PsdKeep::Resource>& info);
+// Only author and copyright (for pictures that go on the web).
+std::vector<PsdKeep::Resource> copyrightOnly(const std::vector<PsdKeep::Resource>& info);
 
 } // namespace PhotoInfo

@@ -45,6 +45,8 @@ inline const char* kObject = "object";         // mask of the object in a box / 
 inline const char* kInpaint = "inpaint";       // remove: fill the masked area
 inline const char* kUpscale = "upscale";       // 2x/4x super resolution
 inline const char* kDepth = "depth";           // depth map (relight)
+inline const char* kScene = "scene";           // everything in the picture: people, cars, sky... (a map + names)
+inline const char* kDenoise = "denoise";       // noise removal, same size
 inline const char* kGenerate = "generate";     // generative fill / expand with a prompt
 
 const QList<Pack>& packs();

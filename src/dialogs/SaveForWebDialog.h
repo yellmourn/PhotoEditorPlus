@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PsdKeep.h"
+
 #include <QDialog>
 #include <QImage>
 
@@ -24,6 +26,8 @@ public:
     // Encodes with the current settings (for saving and the size readout).
     QByteArray encode() const;
     QString extension() const;
+    // Author and copyright to put into the saved file.
+    void setPhotoInfo(const std::vector<PsdKeep::Resource>& info) { m_photoInfo = info; }
 
 protected:
     void showEvent(QShowEvent* e) override;
@@ -57,5 +61,6 @@ private:
     QWidget* m_jpegBox = nullptr;
     QTimer* m_timer = nullptr;
     QImage m_preview;
+    std::vector<PsdKeep::Resource> m_photoInfo;
     bool m_sizing = false;
 };

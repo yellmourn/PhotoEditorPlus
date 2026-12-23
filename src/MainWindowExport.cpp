@@ -2,6 +2,10 @@
 // Save a Copy, and printing.
 #include "MainWindow.h"
 
+#include "BoxFormats.h"
+#include "PhotoInfo.h"
+#include "dialogs/FileInfoDialog.h"
+
 #include "Animation.h"
 #include "CanvasView.h"
 #include "Compositor.h"
@@ -74,9 +78,11 @@ QString safeName(QString n)
 }
 
 // Writes one image in the chosen format (PNG, JPEG, TIFF, WebP, Targa, PDF, BMP, GIF).
-bool writeImage(QImage img, const QString& path, int quality, double dpi, QString* why)
+bool writeImage(QImage img, const QString& path, int quality, double dpi, QString* why, const std::vector<PsdKeep::Resource>& info = {})
 {
     const QString suffix = QFileInfo(path).suffix().toLower();
+    if (BoxFormats::handles(suffix))
+        return BoxFormats::write(img, path, quality, {{}, PhotoInfo::exif(info, img.size()), PhotoInfo::xmp(info)}, why);
     if (suffix == "tga")
         return FileFormats::writeTga(img, path, why);
     if (suffix == "pdf")
@@ -104,7 +110,20 @@ bool writeImage(QImage img, const QString& path, int quality, double dpi, QStrin
             *why = w.errorString();
         return false;
     }
+    if (!info.empty() && PhotoInfo::canHold(suffix)) {
+        if (QFile* f = qobject_cast<QFile*>(w.device()))
+            f->close();
+        PhotoInfo::embed(path, info, img.size());
+    }
     return true;
+}
+
+// Which of the photo's notes go along: 0 none, 1 author and copyright, 2 everything.
+std::vector<PsdKeep::Resource> infoFor(Document* d, int level)
+{
+    if (!d->root()->psdKeep || level <= 0)
+        return {};
+    return level == 1 ? PhotoInfo::copyrightOnly(d->root()->psdKeep->resources) : d->root()->psdKeep->resources;
 }
 
 QImage trimmed(const QImage& img)
@@ -144,8 +163,12 @@ bool askToFiles(QWidget* parent, const QString& title, const QString& defaultPre
     });
     auto* prefix = new QLineEdit(defaultPrefix, &dlg);
     auto* format = new QComboBox(&dlg);
-    const QStringList exts = {"png", "jpg", "tif", "webp", "tga", "bmp", "pdf"};
+    QStringList exts = {"png", "jpg", "tif", "webp", "tga", "bmp", "pdf"};
     format->addItems({"PNG", "JPEG", "TIFF", "WebP", "Targa", "BMP", "PDF"});
+    if (BoxFormats::canWrite()) {
+        exts << "avif" << "heic" << "jxl";
+        format->addItems({"AVIF", "HEIC", "JPEG XL"});
+    }
     format->setCurrentIndex(std::max(0, int(exts.indexOf(s.value("toFiles/ext", "png").toString()))));
     auto* quality = new QSpinBox(&dlg);
     quality->setRange(1, 100);
@@ -158,7 +181,7 @@ bool askToFiles(QWidget* parent, const QString& title, const QString& defaultPre
     form->addRow("Destination:", frow);
     form->addRow("File Name Prefix:", prefix);
     form->addRow("File Type:", format);
-    form->addRow("Quality (JPEG/WebP):", quality);
+    form->addRow("Quality:", quality);
     if (layerOptions) {
         form->addRow("", visible);
         form->addRow("", trim);
@@ -222,6 +245,11 @@ QImage renderAlone(Document* d, const Layer* keep, bool forceVisible)
     return Compositor::render(*tree, d->size());
 }
 
+struct WaitCursor {
+    WaitCursor() { QApplication::setOverrideCursor(Qt::WaitCursor); }
+    ~WaitCursor() { QApplication::restoreOverrideCursor(); }
+};
+
 } // namespace
 
 void MainWindow::createExportMenu(QMenu* file)
@@ -241,8 +269,32 @@ void MainWindow::createExportMenu(QMenu* file)
 
 void MainWindow::createPrintMenu(QMenu* file)
 {
+    m_docActions << file->addAction("File &Info…", QKeySequence("Alt+Shift+Ctrl+I"), this, [this] { fileInfo(); });
+    file->addSeparator();
     m_docActions << file->addAction("&Print…", QKeySequence("Ctrl+P"), this, [this] { printDocument(false); });
     m_docActions << file->addAction("Print One Cop&y", QKeySequence("Alt+Shift+Ctrl+P"), this, [this] { printDocument(true); });
+}
+
+void MainWindow::fileInfo()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    const std::vector<PsdKeep::Resource> before = d->root()->psdKeep ? d->root()->psdKeep->resources : std::vector<PsdKeep::Resource>();
+    FileInfoDialog dlg(before, d->displayName(), this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const std::vector<PsdKeep::Resource> after = dlg.result();
+    if (std::equal(before.begin(), before.end(), after.begin(), after.end(), [](const auto& a, const auto& b) { return a.id == b.id && a.data == b.data; }))
+        return;
+    auto keep = d->root()->psdKeep ? std::make_shared<PsdKeep>(*d->root()->psdKeep) : std::make_shared<PsdKeep>();
+    if (!d->root()->psdKeep)
+        keep->docSize = d->size();
+    keep->resources = after;
+    d->root()->psdKeep = keep;
+    d->commit("File Info");
 }
 
 // File > Export > Export As: format, quality, size, and several scales at once (e.g. 1x and @2x).
@@ -273,6 +325,8 @@ void MainWindow::exportAs()
         formats << "WEBP";
     if (supported.contains("tiff"))
         formats << "TIFF";
+    if (BoxFormats::canWrite())
+        formats << "AVIF" << "HEIC" << "JXL";
     format->addItems(formats);
     format->setCurrentText(st.value("exportAs/format", "PNG").toString());
     auto* quality = new QSpinBox(&dlg);
@@ -295,6 +349,11 @@ void MainWindow::exportAs()
     height->setValue(full.height());
     auto* resample = new QComboBox(&dlg);
     resample->addItems({"Bicubic (smooth)", "Nearest Neighbour (hard edges)"});
+
+    auto* metadata = new QComboBox(&dlg);
+    metadata->addItems({"None", "Author and Copyright", "All"});
+    metadata->setCurrentIndex(std::clamp(st.value("exportAs/metadata", 1).toInt(), 0, 2));
+    metadata->setToolTip("Which of the photo's notes go into the file. \"All\" includes camera details and, if noted, where it was taken.");
 
     // Scale All: one row per extra file.
     auto* scales = new QTableWidget(0, 2, &dlg);
@@ -345,6 +404,7 @@ void MainWindow::exportAs()
     form->addRow("Width:", width);
     form->addRow("Height:", height);
     form->addRow("Resample:", resample);
+    form->addRow("Metadata:", metadata);
     auto* right = new QVBoxLayout;
     right->addLayout(form);
     right->addWidget(new QLabel("Scale All (one file each):", &dlg));
@@ -381,18 +441,24 @@ void MainWindow::exportAs()
     };
     auto refresh = [=] {
         const QString fmt = format->currentText();
-        quality->setEnabled(fmt == "JPG" || fmt == "WEBP");
+        const bool boxed = BoxFormats::handles(fmt);
+        quality->setEnabled(fmt == "JPG" || fmt == "WEBP" || boxed);
+        metadata->setEnabled(PhotoInfo::canHold(fmt == "TIFF" ? "tif" : fmt));
         transparency->setEnabled(fmt != "JPG");
         const QImage img = sizedImage(1.0);
         // Estimated size: encode the 1x file in memory.
         QByteArray bytes;
         QBuffer buf(&bytes);
         buf.open(QIODevice::WriteOnly);
-        QImageWriter w(&buf, fmt == "JPG" ? QByteArray("jpg") : fmt.toLower().toLatin1());
-        w.setQuality(quality->value());
-        w.write(fmt == "JPG" ? img.convertToFormat(QImage::Format_RGB32) : img);
-        info->setText(QString("%1 x %2 px   about %3 KB").arg(img.width()).arg(img.height())
-                          .arg(std::max<qint64>(1, bytes.size() / 1024)));
+        if (boxed) { // squeezing takes too long to do on every change
+            info->setText(QString("%1 x %2 px").arg(img.width()).arg(img.height()));
+        } else {
+            QImageWriter w(&buf, fmt == "JPG" ? QByteArray("jpg") : fmt.toLower().toLatin1());
+            w.setQuality(quality->value());
+            w.write(fmt == "JPG" ? img.convertToFormat(QImage::Format_RGB32) : img);
+            info->setText(QString("%1 x %2 px   about %3 KB").arg(img.width()).arg(img.height())
+                              .arg(std::max<qint64>(1, bytes.size() / 1024)));
+        }
         const QPixmap pm = QPixmap::fromImage(img);
         preview->setPixmap(pm.scaled(preview->size() - QSize(8, 8), Qt::KeepAspectRatio, Qt::SmoothTransformation));
     };
@@ -439,6 +505,7 @@ void MainWindow::exportAs()
     st.setValue("exportAs/format", fmt);
     st.setValue("exportAs/quality", quality->value());
     st.setValue("exportAs/transparency", transparency->isChecked());
+    st.setValue("exportAs/metadata", metadata->currentIndex());
     std::vector<std::pair<double, QString>> rows;
     QStringList keep;
     for (int r = 0; r < scales->rowCount(); ++r) {
@@ -458,10 +525,12 @@ void MainWindow::exportAs()
         return;
     const QFileInfo fi(base);
     int written = 0;
+    const auto notes = infoFor(d, metadata->currentIndex());
+    const WaitCursor wait;
     for (const auto& [factor, suffix] : rows) {
         const QString path = fi.absoluteDir().filePath(fi.completeBaseName() + suffix + "." + ext);
         QString why;
-        if (!writeImage(sizedImage(factor), path, quality->value(), d->dpi() * factor, &why)) {
+        if (!writeImage(sizedImage(factor), path, quality->value(), d->dpi() * factor, &why, notes)) {
             QMessageBox::warning(this, "Export As", "Couldn't export " + QFileInfo(path).fileName() + ": " + why);
             return;
         }
@@ -480,7 +549,7 @@ void MainWindow::quickExport()
     if (QFileInfo::exists(path) && d->isUntitled())
         path = QDir(docDir(d)).filePath(docBase(d) + " copy.png");
     QString why;
-    if (!writeImage(d->image(), path, 92, d->dpi(), &why)) {
+    if (!writeImage(d->image(), path, 92, d->dpi(), &why, infoFor(d, 1))) {
         QMessageBox::warning(this, "Quick Export", "Couldn't export: " + why);
         return;
     }
@@ -497,6 +566,7 @@ void MainWindow::saveForWeb()
     std::vector<double> delays;
     const std::vector<QImage> frames = Anim::renderAll(d, &delays);
     SaveForWebDialog dlg(frames, delays, Anim::loops(d), QDir(docDir(d)).filePath(docBase(d)), this);
+    dlg.setPhotoInfo(infoFor(d, 1));
     if (dlg.exec() == QDialog::Accepted)
         statusBar()->showMessage("Saved for web", 4000);
 }

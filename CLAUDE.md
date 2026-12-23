@@ -226,5 +226,15 @@
   stay live, artboards change their frame only). Pages are rebuilt only when `pageKey()` changes; otherwise `m_loaders` refill the
   controls. Its Character/Paragraph sections are the real panels in compact form. Checks: `tests/PropertiesChecks.cpp`
   (`PEP_ONLY=properties layerops` runs just these).
+- Batch R+S (selections + photo work): `Matting` (hair-fine edges, focusMap/focusMask), `Cutout` (where a mask goes), `SkyReplace`,
+  `dialogs/MaskCanvas` (picture + mask preview used by all these windows), `SelectAndMaskDialog`, `PhotoSelectDialogs` (Focus Area,
+  Sky, Find Distractions, Content-Aware Fill), commands in `MainWindowSelect.cpp`. AI pack "t0s" = scene (DETR panoptic) + noise removal.
+  Camera Raw: `CameraRawPrep` runs first (noise -> lens -> fringes -> spots -> geometry; cache of 3), Upright = `findLines`/`solveUpright`,
+  presets/snapshots/remembered settings in `CameraRawPresets`, dialog extras in `CameraRawExtras.cpp` (filmstrip: `forFiles`).
+  `LensBlur` + `LensBlurDialog` (params engine 2; without it the old blur runs, for saved smart filters; depth map stored in params).
+  `PhotoInfo` reads/writes author + camera notes in JPEG/PNG/TIFF/WebP/HEIC/AVIF/JXL/PSD (kept on root `psdKeep->resources`; replace the
+  whole PsdKeep, never edit it), `ExifData` = EXIF/TIFF tags, `FileInfoDialog`. `BoxFormats` = HEIC/AVIF container written by us around
+  FFmpeg's x265/libaom output, JPEG XL through libjxl. OpenEXR reads everything but DWA, deep and subsampled files.
+  Checks: PhotoChecks, RawChecks, FileChecks (`PEP_ONLY_PHOTO|RAW|FILES=1 layerops`), fixtures `tests/fixtures/exr`.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

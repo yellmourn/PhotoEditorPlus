@@ -12,6 +12,7 @@ namespace ContentAware {
 struct FillOptions {
     int patch = 7;            // patch size in pixels (odd)
     bool wholeLayer = false;  // sample from the whole image, not just around the hole
+    bool everywhere = false;  // with an allowed mask: use all of it, however large the picture
     bool colorAdapt = true;   // even out brightness at the edge of the fill
     unsigned seed = 1;
 };

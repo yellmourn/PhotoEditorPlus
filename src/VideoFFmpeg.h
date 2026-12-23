@@ -5,6 +5,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <utility>
 #include <vector>
 
 // Video through a bundled FFmpeg (the "ffmpeg" folder next to the app, added by the Windows build).
@@ -22,6 +23,8 @@ struct Info {
     double duration = 0;       // seconds
 };
 bool probe(const QString& path, Info* info, QString* error);
+// The names FFmpeg gives a picture's colours: primaries ("bt709", "bt2020"...) and transfer ("linear"...).
+std::pair<QString, QString> colorNames(const QString& path);
 bool read(const QString& path, int maxFrames, int maxSide, std::vector<QImage>* frames, double* fps, QString* error);
 
 // Output kinds: "h264" (MP4), "hevc" (MP4), "vp9" (WebM), "prores" (MOV).

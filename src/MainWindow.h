@@ -37,6 +37,7 @@ class MainWindow : public QMainWindow
 {
     Q_OBJECT
 public:
+    void runFilterForTest(const QString& id, const QJsonObject& p) { runFilter(id, false, p); }
     void recoverDocuments();
     CanvasView* createView(Document* doc); // offer auto-saved copies left by a crash
     explicit MainWindow(QWidget* parent = nullptr);
@@ -75,6 +76,10 @@ private:
     void modifySelection(int kind); // 0 border, 1 smooth, 2 expand, 3 contract, 4 feather
     void growSelection(bool contiguous);
     void selectAndMask();
+    void selectSky();
+    void focusArea();
+    void skyReplacement();
+    void findDistractions();
     void editStroke();
     void defineBrush();
     void definePattern();
@@ -91,7 +96,8 @@ private:
     // documents
     void newDocument();
     void openDialog();
-    bool openFile(const QString& path);
+    // develop: Camera Raw settings to open the photo with (no window); null = show the window for RAW files.
+    bool openFile(const QString& path, const QJsonObject* develop = nullptr);
     void addDocument(Document* doc, bool isNew);
     bool saveDocument(CanvasView* view);
     int askAboutLosses(Document* doc);
@@ -313,6 +319,7 @@ private:
     bool m_filterAccepted = false;      // set when runFilter finished (not cancelled)
     QString m_rawInfo;                  // camera name for the Camera Raw window of a RAW file being opened
     QPointer<class Document> m_rawInfoDoc;
+    void openInCameraRaw(const QStringList& paths); // several photos in one Camera Raw window (MainWindowPhoto.cpp)
     QJsonObject m_rawCrop;              // Crop & Rotate chosen in the Camera Raw window of that file
     void manageSmartFilters();
     void smartFilterQuick(int what); // 0 toggle all, 1 clear
@@ -325,6 +332,7 @@ private:
     void batchDialog();
     void createExportMenu(QMenu* file);
     void createPrintMenu(QMenu* file);
+    void fileInfo();
     void quickExport();
     void openReferenceImage();
     void exportAs();
@@ -345,6 +353,8 @@ private:
     void aiUpscale();
     void aiGenerate(bool expand);
     void updateAiActions();
+    // Lens Blur's depth map from one of its sources (document-sized, near = bright; null + *why).
+    QImage lensDepth(Document* d, const Layer* l, const QString& source, QWidget* parent, QString* why);
     bool ensureDepthMap(Document* d); // Relight's AI depth map for the document (false when there's none) // AI-only commands show only when their models are installed
     void arrangeMenus(int style);
     void buildStyleBar(int style);

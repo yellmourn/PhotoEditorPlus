@@ -10,11 +10,14 @@
 #include <QTransform>
 #include <functional>
 #include <map>
+#include <vector>
 
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QListWidget;
+class QTreeWidget;
+class QPushButton;
 class QStackedWidget;
 class QTimer;
 class QToolButton;
@@ -22,7 +25,9 @@ class QVBoxLayout;
 
 // The Camera Raw window: big preview (fit or 100%, drag to pan, before/after), histogram, and the
 // Basic / Curve / Detail / Color Mixer / Color Grading / Optics / Effects sections on the right.
-// A tool column switches between Edit, Crop & Rotate (RAW files only) and Masking.
+// A tool column switches between Edit, Crop & Rotate (when a photo opens), Spots, Masking and Presets.
+// With several photos a filmstrip under the preview switches between them and copies settings across.
+// The newer parts live in CameraRawExtras.cpp.
 class CameraRawDialog : public QDialog
 {
     Q_OBJECT
@@ -31,6 +36,33 @@ public:
     CameraRawDialog(const QImage& src, QPoint offset, QSize docSize, const QJsonObject& params, const QString& info,
                     QWidget* parent = nullptr);
     QJsonObject params() const { return m_params; }
+    ~CameraRawDialog() override;
+
+    // Several photos at once: each file's pixels are read when it is first shown.
+    using Loader = std::function<QImage(const QString& path, QString* info, QString* why)>;
+    static CameraRawDialog* forFiles(const QStringList& files, const Loader& load, QWidget* parent);
+    struct Photo {
+        QString path;
+        QJsonObject params;
+        QString info;
+        LensProfiles::Shot shot;
+        QImage src;           // only the photos looked at last
+        bool seen = false;    // its settings were shown (and may have changed)
+    };
+    // The photos to open (the selected ones; empty after "Done"), and all of them.
+    QList<Photo> chosen() const;
+    const QList<Photo>& photos() const { return m_photos; }
+    // Smart filters keep the settings and run again later, without the AI's clean picture.
+    void setAiDenoiseAllowed(bool on);
+
+    // For checks and screenshots.
+    void waitForTest();
+    void showPageForTest(int mode) { setMode(Mode(mode)); }
+    void setParamsForTest(const QJsonObject& p) { setAll(p); }
+    void addMaskForTest(const QString& type) { addMask(type); }
+    void openSectionForTest(const QString& title);
+    QStringList settingKeys() const;
+    QWidget* pictureWidget() const { return m_view; }
     void setOkText(const QString& t);
     // What the camera recorded (lens, focal length...): picks the lens profile.
     void setShot(const LensProfiles::Shot& shot);
@@ -44,7 +76,7 @@ protected:
 private:
     friend class CrPreview;
     friend class CrHistogram;
-    enum Mode { EditMode, CropMode, MaskMode };
+    enum Mode { EditMode, CropMode, MaskMode, SpotMode, PresetMode };
     void changed();
     void render();
     void rendered();
@@ -56,6 +88,55 @@ private:
     std::function<void(double)> makeSlider(QVBoxLayout* into, const QString& label, double min, double max, double def,
                                            int decimals, const QString& gradient, std::function<void(double)> onChange);
     void setMode(Mode m);
+    void setPicture(const QImage& src, QPoint offset, QSize docSize, const QString& info);
+    // The picture that the tone settings, masks and colour picks work on (spots, lens... done).
+    QImage base(bool full) const;
+    QColor pickColor(QPointF widgetPos) const;
+    // m_params, or those of the preset under the pointer.
+    const QJsonObject& effective() const { return m_try.isEmpty() ? m_params : m_try; }
+
+    // Geometry, fringes, noise, colour (CameraRawExtras.cpp)
+    void buildNoise(QVBoxLayout* l);
+    void buildPointColor(QVBoxLayout* l);
+    void buildFringes(QVBoxLayout* l);
+    void buildGeometry(QVBoxLayout* l);
+    void buildCalibration(QVBoxLayout* l);
+    QWidget* buildSpotPanel();
+    QWidget* buildPresetPanel();
+    void syncExtras();
+    void straighten(const QString& mode);
+    void aiDenoise();
+    void syncNoise();
+    QJsonArray points() const { return m_params.value("pointColors").toArray(); }
+    void setPoint(const QString& key, double v);
+    void syncPoints();
+    QJsonArray spots() const { return m_params.value("spots").toArray(); }
+    void setSpots(const QJsonArray& a);
+    void setSpot(const QString& key, const QJsonValue& v);
+    void syncSpots();
+    // Spots and guides live in the picture as it is before straightening.
+    QPointF toFlat(QPointF widgetPos) const;
+    QPointF fromFlat(QPointF frac) const;
+    QPolygonF spotOutline(double x, double y, double r) const;
+    bool extraPress(QMouseEvent* e);
+    bool extraMove(QMouseEvent* e);
+    bool extraRelease(QMouseEvent* e);
+    bool extraKey(QKeyEvent* e);
+    void paintExtras(QPainter& p);
+    void fillPresets();
+    void fillSnapshots();
+    void savePreset();
+    // Asks which kinds of settings; false when cancelled.
+    bool askGroups(const QString& title, const QString& ok, QStringList* groups, QString* name = nullptr, QString* group = nullptr);
+    void addAiMask(const QString& type, const QString& op, bool newMask);
+    bool eventFilter(QObject* o, QEvent* e) override;
+
+    // Filmstrip
+    void buildStrip(QVBoxLayout* left);
+    void showPhoto(int i);
+    void keepPhoto();
+    void syncPhotos();
+    void updateOpenText();
 
     // Preview geometry: full-size picture pixels -> preview widget.
     QTransform viewTransform() const;
@@ -104,6 +185,7 @@ private:
     QRect m_pendingRect;
     QTimer* m_timer;
     class CrPreview* m_preview;
+    QWidget* m_view = nullptr;  // the same, for CameraRawExtras.cpp
     class CrHistogram* m_hist;
     QComboBox* m_wb = nullptr;
     QToolButton* m_beforeBtn = nullptr;
@@ -114,7 +196,7 @@ private:
 
     Mode m_mode = EditMode;
     QStackedWidget* m_panels = nullptr;
-    QToolButton* m_modeBtns[3] = {nullptr, nullptr, nullptr};
+    QToolButton* m_modeBtns[5] = {};
     bool m_cropAllowed = false;
 
     // Optics
@@ -156,4 +238,36 @@ private:
     QJsonObject m_dragStartComp;
     QPointF m_hover;
     bool m_hoverIn = false;
+
+    // Extras
+    QLabel* m_infoLabel = nullptr;
+    QJsonObject m_try;
+    QLabel* m_noiseLabel = nullptr;
+    QPushButton* m_noiseAi = nullptr;
+    bool m_aiDenoiseOk = true;
+    int m_point = -1;
+    QWidget* m_pointRow = nullptr;
+    QToolButton* m_pointPick = nullptr;
+    QCheckBox* m_pointShow = nullptr;
+    QWidget* m_pointBox = nullptr;
+    QComboBox* m_upright = nullptr;
+    QToolButton* m_guideBtn = nullptr;
+    QCheckBox* m_fill = nullptr;
+    QLabel* m_uprightNote = nullptr;
+    int m_spot = -1;
+    int m_spotDrag = -1;     // 0 the spot, 1 its source, 2 a guide being drawn
+    QPointF m_spotGrab;
+    QComboBox* m_spotType = nullptr;
+    QCheckBox* m_spotShow = nullptr;
+    double m_spotSize = 40, m_spotFeather = 40, m_spotOpacity = 100, m_spotThreshold = 50;
+    std::map<QString, std::function<void(double)>> m_extraSetters;
+    QTreeWidget* m_presets = nullptr;
+    QListWidget* m_snapshots = nullptr;
+    QList<Photo> m_photos;
+    int m_photo = -1;
+    Loader m_loader;
+    QListWidget* m_strip = nullptr;
+    QWidget* m_stripBox = nullptr;
+    QList<int> m_seenOrder;
+    bool m_done = false;
 };

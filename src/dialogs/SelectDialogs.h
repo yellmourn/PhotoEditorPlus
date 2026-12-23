@@ -49,27 +49,3 @@ private:
     QLabel* m_swatch;
     bool m_showImage = false;
 };
-
-// Select and Mask: refine the selection edge and choose where the result goes.
-class SelectAndMaskDialog : public QDialog
-{
-    Q_OBJECT
-public:
-    enum Output { ToSelection, ToLayerMask, ToNewLayer, ToNewLayerWithMask };
-    SelectAndMaskDialog(Document* doc, QWidget* parent = nullptr);
-    QImage mask() const; // refined, full size
-    Output output() const;
-private:
-    void updatePreview();
-
-    Document* m_doc;
-    QImage m_smallImage, m_smallMask;
-    double m_scale = 1.0;
-    QComboBox* m_view;
-    QComboBox* m_output;
-    SliderRow* m_smooth;
-    SliderRow* m_feather;
-    SliderRow* m_contrast;
-    SliderRow* m_shift;
-    QLabel* m_preview;
-};

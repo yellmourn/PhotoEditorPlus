@@ -19,6 +19,7 @@
 #include "Adjustments.h"
 #include "RawMath.h"
 #include "PhotoInfo.h"
+#include "BoxFormats.h"
 #include "PsdFormat.h"
 
 #include <algorithm>
@@ -228,6 +229,7 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
     } else if (suffix == "pdf") {
         ok = FileFormats::writePdf(composite8(), m_dpi, path, errorMessage);
     } else {
+        const bool boxed = BoxFormats::handles(suffix); // HEIC, AVIF, JPEG XL
         QImageWriter writer(path);
         QImage out;
         if (suffix == "jpg" || suffix == "jpeg") {
@@ -244,11 +246,13 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
             out = composite8().convertToFormat(hasAlpha() ? QImage::Format_ARGB32 : QImage::Format_RGB32);
             if (suffix == "png")
                 writer.setCompression(6);
+            else if (suffix == "webp")
+                writer.setQuality(jpegQuality);
         }
         const ColorSetup& cs = Channels::setup(this);
-        const bool deep = cs.depth >= 16 && (suffix == "png" || suffix == "tif" || suffix == "tiff")
+        const bool deep = cs.depth >= 16 && (boxed || suffix == "png" || suffix == "tif" || suffix == "tiff")
                           && (cs.mode == ColorMode::RGB || cs.mode == ColorMode::Grayscale);
-        if (deep && cs.depth == 32 && suffix != "png" && QImageWriter::supportedImageFormats().contains("tiff")) {
+        if (deep && cs.depth == 32 && suffix != "png" && !boxed && QImageWriter::supportedImageFormats().contains("tiff")) {
             // 32-bit TIFF: linear floats, like other editors write them.
             out = HdrFormats::toLinearStraight(Compositor::render32(*m_root, m_size));
             if (!hasAlpha())
@@ -293,19 +297,26 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         out.setDotsPerMeterY(dpm);
         if (suffix == "ico")
             out = FileFormats::forIcon(out);
-        ok = writer.write(out);
-        if (!ok && errorMessage)
+        static const std::vector<PsdKeep::Resource> none;
+        const std::vector<PsdKeep::Resource>& info = m_root->psdKeep ? m_root->psdKeep->resources : none;
+        if (boxed) {
+            const bool gray = ColorProfiles::spaceOf(icc) == ColorProfiles::Space::Gray;
+            ok = BoxFormats::write(out, path, jpegQuality, {gray && suffix != "jxl" ? QByteArray() : icc, PhotoInfo::exif(info, m_size), PhotoInfo::xmp(info)}, errorMessage);
+        } else {
+            ok = writer.write(out);
+        }
+        if (!ok && !boxed && errorMessage)
             *errorMessage = writer.errorString();
         if (ok && ownIcc) {
             if (QFile* f = qobject_cast<QFile*>(writer.device()))
                 f->close();
             ColorProfiles::embedInFile(writer.fileName().isEmpty() ? path : writer.fileName(), icc);
         }
-        if (ok && m_root->psdKeep && !m_root->psdKeep->resources.empty()) {
+        if (ok && !boxed && !info.empty()) {
             // Author, copyright and camera details of the original file.
             if (QFile* f = qobject_cast<QFile*>(writer.device()))
                 f->close();
-            PhotoInfo::embed(path, m_root->psdKeep->resources);
+            PhotoInfo::embed(path, info, m_size);
         }
     }
 

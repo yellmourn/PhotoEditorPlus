@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QImage>
 #include <QPoint>
+#include <QPointF>
 
 class Document;
 
@@ -38,6 +39,10 @@ QImage refine(const QImage& mask, int smoothRadius, double featherRadius, int co
 
 // Gradient magnitude (0..255) used by the Magnetic Lasso to find edges.
 QImage edgeMap(const QImage& source);
+
+// Quick Selection: adds what lies under a round brush of `size` at `center`, and similar colours next to
+// it up to the nearest edges, to `stroke` (Grayscale8). `edges` is edgeMap(source).
+void quickGrow(const QImage& source, const QImage& edges, QImage& stroke, const QPointF& center, int size);
 
 // Pixels to compare colours on: the whole image or the active layer, in document coordinates.
 QImage samplingImage(Document* doc, bool allLayers);

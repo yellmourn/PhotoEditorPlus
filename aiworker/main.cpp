@@ -70,6 +70,15 @@ private:
                           {"library", m_rt->libraryPath()}};
             send(o);
         } else if (cmd == "cancel") {
+            const int id = msg.json.value("id").toInt();
+            for (int i = 0; i < m_waiting.size(); ++i)
+                if (m_waiting[i].json.value("id").toInt() == id) {
+                    m_waiting.removeAt(i);
+                    send({{"type", "result"}, {"id", id}, {"ok", false}, {"error", "Cancelled."}});
+                    return;
+                }
+            if (m_busy && id != 0 && id != m_running)
+                return; // already finished
             m_cancel = true;
             m_worker.cancel();
         } else if (cmd == "unload") {
@@ -79,7 +88,7 @@ private:
             qApp->quit();
         } else if (cmd == "run") {
             if (m_busy) {
-                send({{"type", "result"}, {"id", msg.json.value("id")}, {"ok", false}, {"error", "The AI is busy with another job."}});
+                m_waiting << msg;
                 return;
             }
             start(msg);
@@ -100,6 +109,7 @@ private:
         if (msg.blobs.size() > 1)
             job->mask = AiProtocol::blobImage(msg.blobs[1], w, h, "gray8");
         m_busy = true;
+        m_running = id;
         m_cancel = false;
         m_idle.stop();
         job->cancelled = &m_cancel;
@@ -117,6 +127,11 @@ private:
                     return;
                 self->m_busy = false;
                 self->m_idle.start();
+                if (!self->m_waiting.isEmpty())
+                    QTimer::singleShot(0, self, [self] {
+                        if (self && !self->m_busy && !self->m_waiting.isEmpty())
+                            self->start(self->m_waiting.takeFirst());
+                    });
                 if (!res.error.isEmpty() || res.image.isNull()) {
                     self->send({{"type", "result"}, {"id", id}, {"ok", false},
                                 {"error", res.error.isEmpty() ? QString("The AI gave no result.") : res.error}});
@@ -139,6 +154,8 @@ private:
     AiProtocol::Reader m_reader;
     QTimer m_idle;
     bool m_busy = false;
+    int m_running = 0;
+    QList<AiProtocol::Message> m_waiting;
     std::atomic<bool> m_cancel{false};
 };
 

@@ -64,6 +64,36 @@ models += [
      "vramMB": 300, "scale": 4, "tile": 128, "overlap": 8, "files": {"model": "realesr-general/model.onnx"}, "input": {}, "output": {"range": 1}},
 ]
 
+# Tier 0, second pack: added later, so PCs that already have "t0" keep working without it.
+# The names DETR (trained on COCO panoptic) gives to what it finds; ids above 90 are surroundings.
+THINGS = {1: "Person", 2: "Bicycle", 3: "Car", 4: "Motorcycle", 5: "Airplane", 6: "Bus", 7: "Train", 8: "Truck", 9: "Boat",
+          10: "Traffic light", 11: "Fire hydrant", 13: "Stop sign", 14: "Parking meter", 15: "Bench", 16: "Bird", 17: "Cat",
+          18: "Dog", 19: "Horse", 20: "Sheep", 21: "Cow", 22: "Elephant", 23: "Bear", 24: "Zebra", 25: "Giraffe", 27: "Backpack",
+          28: "Umbrella", 31: "Handbag", 32: "Tie", 33: "Suitcase", 34: "Frisbee", 35: "Skis", 36: "Snowboard", 37: "Ball",
+          38: "Kite", 39: "Baseball bat", 40: "Baseball glove", 41: "Skateboard", 42: "Surfboard", 43: "Tennis racket",
+          44: "Bottle", 46: "Wine glass", 47: "Cup", 48: "Fork", 49: "Knife", 50: "Spoon", 51: "Bowl", 52: "Banana", 53: "Apple",
+          54: "Sandwich", 55: "Orange", 56: "Broccoli", 57: "Carrot", 58: "Hot dog", 59: "Pizza", 60: "Donut", 61: "Cake",
+          62: "Chair", 63: "Couch", 64: "Potted plant", 65: "Bed", 67: "Table", 70: "Toilet", 72: "TV", 73: "Laptop", 74: "Mouse",
+          75: "Remote", 76: "Keyboard", 77: "Phone", 78: "Microwave", 79: "Oven", 80: "Toaster", 81: "Sink", 82: "Refrigerator",
+          84: "Book", 85: "Clock", 86: "Vase", 87: "Scissors", 88: "Teddy bear", 89: "Hair dryer", 90: "Toothbrush"}
+SURROUNDINGS = {95: "Bridge", 125: "Gravel", 128: "House", 148: "River", 149: "Road", 151: "Roof", 154: "Sand", 155: "Sea",
+                159: "Snow", 166: "Tent", 171: "Wall", 175: "Wall", 176: "Wall", 177: "Wall", 178: "Water", 181: "Window",
+                184: "Tree", 185: "Fence", 187: "Sky", 191: "Pavement", 192: "Mountain", 193: "Grass", 194: "Dirt",
+                197: "Building", 198: "Rock", 199: "Wall"}
+pack("t0s", 0, "Tier 0 - Photo helpers (processor)",
+     "Finds the sky, people and other things in a picture (Select Sky, Sky Replacement, Find Distractions) and removes noise.", 0, 8192, [
+    F("Xenova/detr-resnet-50-panoptic", "onnx/model.onnx", "detr-panoptic/model.onnx", "Apache-2.0"),
+    F("Heliosoph/scunet-onnx", "scunet_color_real_psnr.onnx", "scunet/scunet_color_real_psnr.onnx", "Apache-2.0"),
+    F("Heliosoph/scunet-onnx", "scunet_color_real_psnr.onnx.data", "scunet/scunet_color_real_psnr.onnx.data", "Apache-2.0"),
+])
+models += [
+    {"id": "scene-detr", "pack": "t0s", "task": "scene", "label": "DETR panoptic", "quality": 10, "vramMB": 1200,
+     "files": {"model": "detr-panoptic/model.onnx"}, "input": dict(short=800, long=1066, **IMAGENET), "minScore": 0.8,
+     "sky": 187, "things": {str(k): v for k, v in THINGS.items()}, "surroundings": {str(k): v for k, v in SURROUNDINGS.items()}},
+    {"id": "denoise-scunet", "pack": "t0s", "task": "denoise", "label": "SCUNet", "quality": 10, "vramMB": 1500, "scale": 1,
+     "tile": 256, "overlap": 16, "multiple": 64, "files": {"model": "scunet/scunet_color_real_psnr.onnx"}, "input": {}, "output": {"range": 1}},
+]
+
 # Tier 1: better models for a graphics card with 4 GB or more.
 pack("t1", 1, "Tier 1 - Quality (4 GB graphics card)",
      "Finer subject edges and hair, a stronger SAM 2 object selection and sharper Real-ESRGAN upscaling.", 3584, 8192, [
