@@ -193,16 +193,25 @@ jobs:
             dist/*.exe
             dist/*.zip
 
+      - name: What's new
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          # The program shows the part between the marks when it offers this version.
+          $new = Get-Content installer\whats-new.md -Raw -Encoding utf8
+          $text = "<!-- new -->`n" + $new + "`n<!-- /new -->`n`n" +
+                  "Download **PhotoEditorPlus-Setup-$env:APP_VERSION.exe** to install or update, or the Portable zip to run without installing.`n" +
+                  "PhotoEditorPlus-Setup-Classic is the previous installer, kept as a fallback.`n`n" +
+                  "Automatic build from commit $env:GITHUB_SHA."
+          [IO.File]::WriteAllText("$pwd\dist\release-notes.md", $text)
+
       - name: Publish release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION }}
           name: PhotoEditorPlus ${{ env.APP_VERSION }}
-          body: |
-            Automatic build from commit ${{ github.sha }}.
-            Download **PhotoEditorPlus-Setup-${{ env.APP_VERSION }}.exe** to install or update, or the Portable zip to run without installing.
-            PhotoEditorPlus-Setup-Classic is the previous installer, kept as a fallback.
+          body_path: dist/release-notes.md
           files: |
             dist/PhotoEditorPlus-Setup-*.exe
             dist/PhotoEditorPlus-Portable-*.zip

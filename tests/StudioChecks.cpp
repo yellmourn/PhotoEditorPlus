@@ -15,11 +15,23 @@
 #include "dialogs/PhotoLayerDialogs.h"
 #include "tools/ToneBrushTool.h"
 #include "Panorama360.h"
+#include "PhotoLibrary.h"
+#include "Updates.h"
+#include "dialogs/PhotoBrowser.h"
+#include "dialogs/UpdateDialog.h"
 #include "PhotoInfo.h"
 #include "StarStack.h"
 #include "dialogs/SkyDialogs.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QLineEdit>
+#include <QListView>
+#include <QThread>
+#include <QtTest/QTest>
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QTemporaryDir>
@@ -79,6 +91,8 @@ public:
     static void retouch();
     static void stars();
     static void sphere();
+    static void browser();
+    static void updates();
 };
 
 void StudioChecks::liveFilters()
@@ -495,6 +509,125 @@ void StudioChecks::sphere()
     CHECK(w.saveDocument(w.currentView()) && d->root()->children.size() == 2);
 }
 
+static bool waitFor(const std::function<bool()>& f, int ms = 8000)
+{
+    QElapsedTimer t;
+    t.start();
+    while (!f() && t.elapsed() < ms) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(2);
+    }
+    return f();
+}
+
+void StudioChecks::browser()
+{
+    using namespace PhotoLibrary;
+    QTemporaryDir dir;
+    QDir().mkpath(dir.filePath("in/deeper"));
+    const QString in = dir.filePath("in");
+    const QImage pic = scene(400, 300);
+    for (int i = 1; i <= 12; ++i)
+        pic.save(QString("%1/photo %2.jpg").arg(in).arg(i));
+    pic.save(in + "/deeper/lake.png");
+    PhotoInfo::Details d;
+    d.rating = 4;
+    d.keywords = {"harbor", "boats"};
+    PhotoInfo::embed(in + "/photo 3.jpg", PhotoInfo::withDetails({}, d), pic.size());
+    QFile(in + "/notes.txt").open(QIODevice::WriteOnly);
+    Marks::get().setFile(dir.filePath("marks.json"));
+    CHECK(isPhoto("a.CR2") && isPhoto("b.psd") && !isPhoto("notes.txt"));
+    PhotoBrowser b;
+    b.resize(1100, 700);
+    b.showFolder(in);
+    b.show();
+    CHECK(waitFor([&] { return b.m_model->rowCount() == 12 && b.m_model->item(b.m_model->rowOf(in + "/photo 3.jpg")).facts.read; }));
+    // Numbers in order, the stars that are in a file, words in it.
+    CHECK(b.m_filter->index(1, 0).data().toString() == "photo 2.jpg" && b.m_filter->index(11, 0).data().toString() == "photo 12.jpg");
+    b.m_search->setText("harbor");
+    b.refilter();
+    CHECK(b.m_filter->rowCount() == 1);
+    b.m_search->clear();
+    b.m_stars->setCurrentIndex(4);
+    b.refilter();
+    CHECK(b.m_filter->rowCount() == 1);
+    b.m_stars->setCurrentIndex(0);
+    b.refilter();
+    // Keys give stars, a second press takes them off; labels and picks leave the stars alone.
+    b.m_view->setCurrentIndex(b.m_filter->index(4, 0));
+    QTest::keyClick(b.m_view, Qt::Key_3);
+    QTest::keyClick(b.m_view, Qt::Key_7);
+    QTest::keyClick(b.m_view, Qt::Key_P);
+    const Mark m = Marks::get().of(in + "/photo 5.jpg");
+    CHECK(m.stars == 3 && m.label == 2 && m.flag == 1);
+    QTest::keyClick(b.m_view, Qt::Key_3);
+    CHECK(Marks::get().of(in + "/photo 5.jpg").stars == 0 && Marks::get().of(in + "/photo 5.jpg").label == 2);
+    // Kept in the file, follows a rename.
+    Marks::get().moved(in + "/photo 5.jpg", in + "/boat.jpg");
+    Marks::get().setFile(dir.filePath("other.json"));
+    Marks::get().setFile(dir.filePath("marks.json"));
+    CHECK(Marks::get().of(in + "/boat.jpg").label == 2 && Marks::get().of(in + "/photo 5.jpg").isEmpty());
+    // Stars for other programs.
+    Marks::setWritesSidecars(true);
+    Marks::get().set({in + "/photo 7.jpg"}, {5, 0, 0});
+    Marks::setWritesSidecars(false);
+    CHECK(QFile::exists(in + "/photo 7.xmp") && facts(in + "/photo 7.jpg").stars == 5);
+    b.m_deep->setChecked(true);
+    CHECK(waitFor([&] { return b.m_model->rowCount() == 13; }));
+    CHECK(thumbnail(in + "/deeper/lake.png").width() == 320);
+    CHECK(waitFor([&] { return !b.m_model->thumbnail(0).isNull(); }));
+    const QStringList info = picture(in + "/photo 3.jpg");
+    CHECK(info.contains("Keywords\tharbor, boats") || info.join("|").contains("harbor"));
+    b.m_view->setCurrentIndex(b.m_filter->index(2, 0));
+    QTest::keyClick(b.m_view, Qt::Key_Space);
+    CHECK(b.m_big && b.m_big->isVisible());
+    QTest::keyClick(b.m_big, Qt::Key_Right);
+    CHECK(b.m_view->currentIndex().row() == 3);
+    QTest::keyClick(b.m_big, Qt::Key_Escape);
+    CHECK(!b.m_big->isVisible());
+}
+
+void StudioChecks::updates()
+{
+    CHECK(Updates::compare("0.1.9", "0.1.10") < 0 && Updates::compare("0.2", "0.1.300") > 0 && Updates::compare("1.0.0", "1.0") == 0);
+    QTemporaryDir dir;
+    const QByteArray setup = QByteArray(300000, 'x') + "setup";
+    QFile f(dir.filePath("setup.bin"));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(setup) == setup.size());
+    f.close();
+    auto page = [&](const QByteArray& version, const QByteArray& sha) {
+        QFile j(dir.filePath("latest.json"));
+        if (j.open(QIODevice::WriteOnly))
+            j.write("{\"tag_name\":\"v" + version + "\",\"html_url\":\"https://github.com/x\",\"body\":\"<!-- new -->\\n- Better\\n<!-- /new -->\\nmore\",\"assets\":["
+                    "{\"name\":\"PhotoEditorPlus-Setup-Classic-" + version + ".exe\",\"size\":1,\"browser_download_url\":\"https://github.com/no\"},"
+                    "{\"name\":\"PhotoEditorPlus-Setup-" + version + ".exe\",\"size\":" + QByteArray::number(setup.size()) + ",\"digest\":\"sha256:" + sha +
+                    "\",\"browser_download_url\":\"" + QUrl::fromLocalFile(dir.filePath("setup.bin")).toEncoded() + "\"}]}");
+    };
+    const QByteArray sha = QCryptographicHash::hash(setup, QCryptographicHash::Sha256).toHex();
+    Updates& u = Updates::get();
+    u.setSource(QUrl::fromLocalFile(dir.filePath("latest.json")), "0.1.120", dir.filePath("dl"));
+    page("0.1.120", sha);
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Current; }));
+    page("0.1.121", QByteArray(64, '0'));
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Available; }) && u.release().notes == "- Better" && u.release().size == setup.size());
+    // A file that isn't what the page says is thrown away.
+    u.download();
+    CHECK(waitFor([&] { return u.state() == Updates::Failed; }) && QDir(dir.filePath("dl")).isEmpty());
+    page("0.1.121", sha);
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Available; }));
+    u.download();
+    CHECK(waitFor([&] { return u.state() == Updates::Ready; }) && QFile::exists(u.installer()));
+    // Still there after a restart.
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Ready; }));
+    u.setSource(QUrl::fromLocalFile(dir.filePath("nothing.json")), "0.1.120", dir.filePath("dl"));
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Failed; }));
+}
+
 int runStudioChecks()
 {
     s_failed = 0;
@@ -512,5 +645,7 @@ int runStudioChecks()
     part("retouch", StudioChecks::retouch);
     part("stars", StudioChecks::stars);
     part("sphere", StudioChecks::sphere);
+    part("browser", StudioChecks::browser);
+    part("updates", StudioChecks::updates);
     return s_failed;
 }

@@ -426,6 +426,8 @@ QWidget* MainWindow::createWelcomePage()
     connect(m_home, &HomePage::newFileRequested, this, &MainWindow::newDocument);
     connect(m_home, &HomePage::templatesRequested, this, &MainWindow::newFromTemplate);
     connect(m_home, &HomePage::openRequested, this, &MainWindow::openDialog);
+    connect(m_home, &HomePage::updateRequested, this, [this] { checkForUpdates(); });
+    connect(m_home, &HomePage::browseRequested, this, [this] { browsePhotos(); });
     connect(m_home, &HomePage::cloudRequested, this, [this] { openFromCloud(); });
     connect(m_home, &HomePage::openFileRequested, this, [this](const QString& path) { openFile(path); });
     connect(m_home, &HomePage::backRequested, this, [this] { showHome(false); });
@@ -598,6 +600,7 @@ void MainWindow::createMenus()
     file->addAction("&New…", QKeySequence::New, this, &MainWindow::newDocument);
     file->addAction("New from &Template…", this, &MainWindow::newFromTemplate)->setProperty("pepSelfRecord", true);
     file->addAction("&Open…", QKeySequence::Open, this, &MainWindow::openDialog);
+    file->addAction("Browse P&hotos…", QKeySequence("Alt+Ctrl+O"), this, [this] { browsePhotos(); })->setProperty("pepSelfRecord", true);
     file->addAction("Open from Cloud…", this, [this] { openFromCloud(); })->setProperty("pepSelfRecord", true);
     file->addAction("Open in Camera Raw…", this, [this] {
         QStringList pats{"*.jpg", "*.jpeg", "*.png", "*.tif", "*.tiff", "*.webp", "*.heic", "*.heif", "*.avif", "*.jxl"};
@@ -1292,6 +1295,7 @@ void MainWindow::createMenus()
             f.write(CrashLog::diagnosticText().toUtf8());
     });
     help->addSeparator();
+    createUpdateUi(help);
     help->addAction("About PhotoEditorPlus", this, [this] {
         QMessageBox::about(this, "About PhotoEditorPlus",
             QString("<h3>PhotoEditorPlus %1</h3><p>A native image editor for Windows.</p>"
@@ -2520,6 +2524,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     s.setValue("panels/layout", QJsonDocument(m_panelArea->layoutJson()).toJson(QJsonDocument::Compact));
     m_panelArea->closeFlyout();
     m_autoSave->cleanupOnExit();
+    delete m_browser.data(); // (a window of its own: it would keep the program running)
     event->accept();
 }
 

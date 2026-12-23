@@ -9,10 +9,18 @@
 #include "Layer.h"
 #include "PhotoInfo.h"
 #include "PsdKeep.h"
+#include "Theme.h"
+#include "HomePage.h"
+#include "Updates.h"
+#include "dialogs/UpdateDialog.h"
+#include "dialogs/PhotoBrowser.h"
 #include "dialogs/SkyDialogs.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QMenu>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QStatusBar>
 
 void MainWindow::stackNightSky(const QStringList& files)
@@ -35,6 +43,89 @@ void MainWindow::stackNightSky(const QStringList& files)
     doc->setUntitledName(QString(dlg.trails() ? "Star Trails-%1" : "Night Sky-%1").arg(++m_untitledCounter));
     addDocument(doc, true);
     QApplication::restoreOverrideCursor();
+}
+
+// ------------------------------------------------------------------ photo browser
+
+void MainWindow::browsePhotos(const QString& folder)
+{
+    auto* b = static_cast<PhotoBrowser*>(m_browser.data());
+    if (!b) {
+        // Not owned by this window: an owned one would always stay in front of the editor.
+        b = new PhotoBrowser;
+        b->setWindowIcon(windowIcon());
+        m_browser = b;
+        Theme::darkTitleBar(b);
+        // The editor comes to the front with what was opened; the browser stays open behind it.
+        auto front = [this] {
+            raise();
+            activateWindow();
+        };
+        connect(b, &PhotoBrowser::openRequested, this, [this, front](const QStringList& paths) {
+            if (paths.size() > 12 && QMessageBox::question(m_browser, "Open", QString("Open %1 photos at once?").arg(paths.size())) != QMessageBox::Yes)
+                return;
+            front();
+            openFiles(paths);
+        });
+        connect(b, &PhotoBrowser::cameraRawRequested, this, [this, front](const QStringList& paths) {
+            front();
+            openInCameraRaw(paths);
+        });
+        connect(b, &PhotoBrowser::stackRequested, this, [this, front](const QStringList& paths) {
+            front();
+            stackNightSky(paths);
+        });
+    }
+    if (!folder.isEmpty())
+        b->showFolder(folder);
+    b->show();
+    if (b->isMinimized())
+        b->showNormal();
+    b->raise();
+    b->activateWindow();
+}
+
+// ------------------------------------------------------------------ new versions
+
+void MainWindow::createUpdateUi(QMenu* help)
+{
+    help->addAction("Check for Updates…", this, [this] { checkForUpdates(); })->setProperty("pepSelfRecord", true);
+    auto* button = new QPushButton(this);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFlat(true);
+    button->setStyleSheet("QPushButton { color: #6cb0ff; border: none; padding: 0 8px; } QPushButton:hover { color: white; }");
+    button->hide();
+    statusBar()->addPermanentWidget(button);
+    connect(button, &QPushButton::clicked, this, [this] { checkForUpdates(); });
+    connect(&Updates::get(), &Updates::changed, this, [this, button] {
+        const Updates& u = Updates::get();
+        const QString v = u.release().version;
+        const QString text = u.state() == Updates::Available     ? "New version " + v
+                             : u.state() == Updates::Downloading ? QString("Downloading %1: %2 %").arg(v).arg(int(u.progress() * 100))
+                             : u.state() == Updates::Ready       ? "Install version " + v
+                                                                 : QString();
+        button->setText(text);
+        button->setVisible(!text.isEmpty());
+        m_home->setUpdate(text);
+    });
+}
+
+void MainWindow::checkForUpdates()
+{
+    Updates& u = Updates::get();
+    if (u.state() != Updates::Available && u.state() != Updates::Downloading && u.state() != Updates::Ready)
+        u.check();
+    UpdateDialog dlg(this);
+    bool install = false;
+    connect(&dlg, &UpdateDialog::installRequested, &dlg, [&] {
+        install = true;
+        dlg.accept();
+    });
+    dlg.exec();
+    if (!install || !close()) // (asks about unsaved pictures; Cancel there keeps everything open)
+        return;
+    if (!Updates::get().startInstaller())
+        QMessageBox::warning(nullptr, "Updates", "The installer could not be started. You can start it yourself:\n\n" + QDir::toNativeSeparators(Updates::get().installer()));
 }
 
 // ------------------------------------------------------------------ 360-degree photos

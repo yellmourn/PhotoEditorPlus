@@ -22,12 +22,15 @@ public:
     // paths newest first; times = when each was last opened (may be missing)
     void setRecentFiles(const QStringList& paths, const QHash<QString, QDateTime>& times);
     void setHasDocuments(bool has);
+    void setUpdate(const QString& text); // a button in the top band; empty = none
 
 signals:
     void newFileRequested();
     void templatesRequested();
     void openRequested();
     void cloudRequested();
+    void browseRequested();
+    void updateRequested();
     void openFileRequested(const QString& path);
     void backRequested();
     void clearRecentRequested();
@@ -46,6 +49,7 @@ private:
     static QString relativeTime(const QDateTime& t);
 
     QPushButton* m_back = nullptr;
+    QPushButton* m_update = nullptr;
     QComboBox* m_sort = nullptr;
     QToolButton* m_order = nullptr;
     QToolButton* m_listMode = nullptr;

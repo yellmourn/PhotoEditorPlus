@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 #include "Templates.h"
 #include "Theme.h"
+#include "Updates.h"
 
 #include <QApplication>
 #include <QIcon>
@@ -70,6 +71,8 @@ int main(int argc, char* argv[])
     QTimer::singleShot(400, &window, [&window] {
         CrashLog::showStartupNotice(&window);
         window.recoverDocuments();
+        if (qEnvironmentVariableIsEmpty("PEP_BENCH_PAINT"))
+            Updates::get().checkDaily();
     });
     // Self-test of the crash reports: PEP_TEST_CRASH=throw or =crash.
     const QByteArray test = qgetenv("PEP_TEST_CRASH");

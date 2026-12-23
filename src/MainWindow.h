@@ -308,6 +308,10 @@ private:
     // Night sky stacking, 360-degree photos (MainWindowStudio.cpp)
     void stackNightSky(const QStringList& files = {});
     void panorama360();
+    void browsePhotos(const QString& folder = {});
+    QPointer<QWidget> m_browser;
+    void createUpdateUi(QMenu* help);
+    void checkForUpdates();
     bool putViewBack(Document* flat); // false = not a view of a 360-degree photo
     struct PanoLink {
         QPointer<Document> parent;

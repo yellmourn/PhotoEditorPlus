@@ -86,6 +86,13 @@ HomePage::HomePage(QWidget* parent)
     logo->setPixmap(QIcon(":/icons/app.png").pixmap(QSize(38, 38), devicePixelRatioF()));
     bandLay->addWidget(logo);
     bandLay->addStretch();
+    m_update = new QPushButton(band);
+    m_update->setCursor(Qt::PointingHandCursor);
+    m_update->setStyleSheet("QPushButton { background: #1473e6; color: white; border: none; border-radius: 13px; padding: 5px 14px; font-weight: 600; }"
+                            "QPushButton:hover { background: #0d66d0; }");
+    m_update->hide();
+    connect(m_update, &QPushButton::clicked, this, &HomePage::updateRequested);
+    bandLay->addWidget(m_update);
 
     // ---------------------------------------------------------------- sidebar
     auto* side = new QWidget(this);
@@ -114,6 +121,11 @@ HomePage::HomePage(QWidget* parent)
     cloudBtn->setToolTip("Google Drive, Dropbox and OneDrive");
     cloudBtn->setStyleSheet(openBtn->styleSheet());
     connect(cloudBtn, &QPushButton::clicked, this, &HomePage::cloudRequested);
+    auto* browseBtn = new QPushButton("Browse photos", side);
+    browseBtn->setCursor(Qt::PointingHandCursor);
+    browseBtn->setToolTip("Look through folders, give stars and search");
+    browseBtn->setStyleSheet(openBtn->styleSheet());
+    connect(browseBtn, &QPushButton::clicked, this, &HomePage::browseRequested);
     m_back = new QPushButton("Back to documents", side);
     m_back->setCursor(Qt::PointingHandCursor);
     m_back->setStyleSheet(openBtn->styleSheet());
@@ -124,6 +136,7 @@ HomePage::HomePage(QWidget* parent)
     sideLay->addWidget(newBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(templatesBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(openBtn, 0, Qt::AlignLeft);
+    sideLay->addWidget(browseBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(cloudBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(m_back, 0, Qt::AlignLeft);
     sideLay->addSpacing(14);
@@ -340,6 +353,12 @@ void HomePage::rebuild()
     }
     m_list->setVisible(!m_entries.isEmpty());
     m_empty->setVisible(m_entries.isEmpty());
+}
+
+void HomePage::setUpdate(const QString& text)
+{
+    m_update->setText(text);
+    m_update->setVisible(!text.isEmpty());
 }
 
 QImage HomePage::makeThumbnail(const QString& path, int box)
