@@ -1334,6 +1334,11 @@ void MainWindow::newDocument()
         ColorSetup cs;
         cs.mode = ColorMode(dlg.colorMode());
         cs.icc = cs.mode == ColorMode::RGB ? dlg.profile() : QByteArray();
+        if (cs.mode == ColorMode::CMYK)
+            cs.cmykIcc = dlg.profile();
+        if (cs.mode == ColorMode::Grayscale) // Gray Gamma 2.2 = the numbers as they are
+            if (const QByteArray g = dlg.profile(); !g.isEmpty() && !ColorProfiles::sameColors(g, ColorProfiles::builtinGray(2.2)))
+                cs.grayIcc = g;
         if (cs.mode != ColorMode::RGB || !cs.icc.isEmpty()) {
             if (cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) {
                 // Start with a grey (or black / white) background.

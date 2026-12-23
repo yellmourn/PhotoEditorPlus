@@ -21,6 +21,8 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <iterator>
+
 namespace ColorDialogs {
 
 namespace CP = ColorProfiles;
@@ -31,19 +33,19 @@ namespace {
 void fillProfiles(QComboBox* box, CP::Space space, const QString& key)
 {
     box->clear();
-    bool userHeader = false;
+    int group = -1; // the usual profiles, our other built-ins, Photoshop's others, everything else
     for (const CP::Entry& e : CP::list(space)) {
-        if (!e.builtin && !userHeader) {
+        if (group >= 0 && e.rank / 1000 != group)
             box->insertSeparator(box->count());
-            userHeader = true;
-        }
+        group = e.rank / 1000;
         box->addItem(e.name, e.key);
-        box->setItemData(box->count() - 1, e.builtin ? QString("Built in") : e.key, Qt::ToolTipRole);
+        box->setItemData(box->count() - 1, e.builtin ? QString("Built in")
+                         : e.key.startsWith("profile:") ? QString("Installed by Photoshop") : e.key, Qt::ToolTipRole);
     }
     int i = box->findData(key);
     if (i < 0 && !key.isEmpty()) {
         // A profile that is no longer in the folders: keep showing it.
-        box->addItem(QFileInfo(key).completeBaseName() + " (missing)", key);
+        box->addItem((key.startsWith("profile:") ? key.mid(8) : QFileInfo(key).completeBaseName()) + " (missing)", key);
         i = box->count() - 1;
     }
     box->setCurrentIndex(std::max(0, i));
@@ -65,19 +67,44 @@ QLabel* note(const QString& text, QWidget* parent)
     return l;
 }
 
+// Ready-made settings, with the same working spaces as Photoshop's own for each region. A press that isn't on
+// this PC (Photoshop brings the originals) is replaced by the built-in one made from public measurements.
 struct Preset {
     const char* name;
-    const char* rgb;
+    const char* rgb; // empty = the monitor's
+    const char* cmyk; // empty = leave as it is
+    const char* cmykElse;
+    const char* gray;
+    const char* spot;
     int rgbPolicy;
     int intent;
+    int ask; // bits: 1 mismatch when opening, 2 when pasting, 4 missing profile
 };
+const char kSwop[] = "profile:U.S. Web Coated (SWOP) v2";
+const char kFogra39[] = "profile:Coated FOGRA39 (ISO 12647-2:2004)";
+const char kJapan[] = "profile:Japan Color 2001 Coated";
 const Preset kPresets[] = {
-    {"General Purpose (sRGB)", "builtin:srgb", 1, CP::RelativeColorimetric},
-    {"Web / Internet", "builtin:srgb", 2, CP::RelativeColorimetric},
-    {"Prepress (Adobe RGB (1998) compatible)", "builtin:adobergb", 1, CP::RelativeColorimetric},
-    {"Photography (ProPhoto RGB)", "builtin:prophoto", 1, CP::Perceptual},
-    {"Monitor Color", "", 1, CP::RelativeColorimetric},
+    {"North America General Purpose", "builtin:srgb", kSwop, "builtin:swop5", "builtin:dotgain20", "builtin:dotgain20", 1, CP::RelativeColorimetric, 0},
+    {"North America Prepress", "builtin:adobergb", kSwop, "builtin:swop5", "builtin:dotgain20", "builtin:dotgain20", 1, CP::RelativeColorimetric, 7},
+    {"North America Web/Internet", "builtin:srgb", kSwop, "builtin:swop5", "builtin:gray22", "builtin:dotgain20", 2, CP::RelativeColorimetric, 3},
+    {"North America Newspaper", "builtin:adobergb", "profile:US Newsprint (SNAP 2007)", "builtin:snap", "builtin:dotgain25", "builtin:dotgain25", 1, CP::RelativeColorimetric, 7},
+    {"Europe General Purpose", "builtin:srgb", kFogra39, "builtin:fogra39", "builtin:dotgain15", "builtin:dotgain15", 1, CP::RelativeColorimetric, 0},
+    {"Europe Prepress", "builtin:adobergb", kFogra39, "builtin:fogra39", "builtin:dotgain15", "builtin:dotgain15", 1, CP::RelativeColorimetric, 7},
+    {"Europe Web/Internet", "builtin:srgb", kFogra39, "builtin:fogra39", "builtin:gray22", "builtin:dotgain15", 2, CP::RelativeColorimetric, 3},
+    {"Japan General Purpose", "builtin:srgb", kJapan, "", "builtin:dotgain15", "builtin:dotgain15", 1, CP::RelativeColorimetric, 0},
+    {"Japan Prepress", "builtin:adobergb", kJapan, "", "builtin:dotgain15", "builtin:dotgain15", 1, CP::RelativeColorimetric, 7},
+    {"Japan Web/Internet", "builtin:srgb", kJapan, "", "builtin:gray22", "builtin:dotgain15", 2, CP::RelativeColorimetric, 3},
+    {"Photography (ProPhoto RGB)", "builtin:prophoto", "", "", "builtin:gray22", "builtin:dotgain20", 1, CP::Perceptual, 0},
+    {"Monitor Color", "", "", "", "builtin:gray22", "builtin:dotgain20", 1, CP::RelativeColorimetric, 0},
 };
+
+bool listed(CP::Space space, const QString& key)
+{
+    for (const CP::Entry& e : CP::list(space))
+        if (e.key == key)
+            return true;
+    return false;
+}
 
 } // namespace
 
@@ -94,8 +121,12 @@ bool colorSettings(QWidget* parent)
     auto* top = new QFormLayout;
     auto* preset = new QComboBox(&dlg);
     preset->addItem("Custom");
-    for (const Preset& p : kPresets)
-        preset->addItem(p.name);
+    for (int i = 0; i < int(std::size(kPresets)); ++i) {
+        const Preset& p = kPresets[i];
+        if (!*p.cmyk || *p.cmykElse || listed(CP::Space::Cmyk, p.cmyk))
+            preset->addItem(p.name, i);
+    }
+    preset->setMaxVisibleItems(20);
     top->addRow("Settings:", preset);
     lay->addLayout(top);
 
@@ -104,11 +135,15 @@ bool colorSettings(QWidget* parent)
     auto* rgb = new QComboBox(spaces);
     auto* cmyk = new QComboBox(spaces);
     auto* gray = new QComboBox(spaces);
-    for (QComboBox* b : {rgb, cmyk, gray})
+    auto* spot = new QComboBox(spaces);
+    for (QComboBox* b : {rgb, cmyk, gray, spot}) {
         b->setMinimumContentsLength(30);
+        b->setMaxVisibleItems(30);
+    }
     sf->addRow("RGB:", rgb);
     sf->addRow("CMYK:", cmyk);
     sf->addRow("Gray:", gray);
+    sf->addRow("Spot:", spot);
     lay->addWidget(spaces);
 
     auto* pol = new QGroupBox("Color Management Policies", &dlg);
@@ -170,31 +205,36 @@ bool colorSettings(QWidget* parent)
     auto* cancel = new QPushButton("Cancel", &dlg);
     auto* load = new QPushButton("Load Profiles…", &dlg);
     auto* folder = new QPushButton("Profiles Folder", &dlg);
+    auto* more = new QPushButton("Get Press Profiles…", &dlg);
+    more->setVisible(!listed(CP::Space::Cmyk, kSwop)); // Photoshop's are on this PC already
     side->addWidget(ok);
     side->addWidget(cancel);
     side->addSpacing(12);
     side->addWidget(load);
     side->addWidget(folder);
+    side->addWidget(more);
     side->addStretch(1);
     outer->addLayout(side);
     QObject::connect(ok, &QPushButton::clicked, &dlg, &QDialog::accept);
     QObject::connect(cancel, &QPushButton::clicked, &dlg, &QDialog::reject);
 
-    auto refill = [rgb, cmyk, gray](const QString& r, const QString& c, const QString& g) {
+    auto refill = [rgb, cmyk, gray, spot](const QString& r, const QString& c, const QString& g, const QString& s) {
+        fillProfiles(spot, CP::Space::Gray, s);
         fillProfiles(rgb, CP::Space::Rgb, r);
         fillProfiles(cmyk, CP::Space::Cmyk, c);
         fillProfiles(gray, CP::Space::Gray, g);
     };
-    refill(s.rgb, s.cmyk, s.gray);
+    refill(s.rgb, s.cmyk, s.gray, s.spot);
 
-    QObject::connect(load, &QPushButton::clicked, &dlg, [&dlg, rgb, cmyk, gray, refill] {
+    QObject::connect(load, &QPushButton::clicked, &dlg, [&dlg, rgb, cmyk, gray, spot, refill] {
         const QStringList files = QFileDialog::getOpenFileNames(&dlg, "Load Color Profiles", QString(),
                                                                 "Color profiles (*.icc *.icm);;All files (*)");
         if (files.isEmpty())
             return;
         QStringList errors;
         const int n = CP::importFiles(files, &errors);
-        refill(rgb->currentData().toString(), cmyk->currentData().toString(), gray->currentData().toString());
+        refill(rgb->currentData().toString(), cmyk->currentData().toString(), gray->currentData().toString(),
+               spot->currentData().toString());
         QString msg = QString("%1 profile(s) added. They are now in the lists (and in Assign / Convert to Profile).").arg(n);
         if (!errors.isEmpty())
             msg += "\n\nThese files are not color profiles:\n" + errors.join("\n");
@@ -205,22 +245,35 @@ bool colorSettings(QWidget* parent)
         QDesktopServices::openUrl(QUrl::fromLocalFile(CP::userFolder()));
     });
 
-    QObject::connect(preset, qOverload<int>(&QComboBox::activated), &dlg,
-                     [preset, rgb, rgbPol, intent, cmyk, gray, refill](int i) {
+    QObject::connect(more, &QPushButton::clicked, &dlg, [&dlg] {
+        if (QMessageBox::information(&dlg, "Get Press Profiles",
+                                     "Adobe gives away the press profiles that come with Photoshop (U.S. Web Coated SWOP, Japan Color, "
+                                     "Coated FOGRA39 and others) on its website.\n\nDownload and unpack them there, then add the .icc "
+                                     "files here with Load Profiles.", QMessageBox::Open | QMessageBox::Cancel) == QMessageBox::Open)
+            QDesktopServices::openUrl(QUrl("https://www.adobe.com/support/downloads/iccprofiles/iccprofiles_win.html"));
+    });
+
+    QObject::connect(preset, qOverload<int>(&QComboBox::activated), &dlg, [=](int i) {
         if (i <= 0)
             return;
-        const Preset& p = kPresets[i - 1];
+        const Preset& p = kPresets[preset->currentData().toInt()];
         QString r = p.rgb;
         if (r.isEmpty()) {
             const QString k = CP::keyFor(CP::systemMonitorProfile());
             r = k.isEmpty() ? QString("builtin:srgb") : k;
         }
-        refill(r, cmyk->currentData().toString(), gray->currentData().toString());
+        QString c = cmyk->currentData().toString();
+        if (*p.cmyk)
+            c = listed(CP::Space::Cmyk, p.cmyk) ? p.cmyk : p.cmykElse;
+        refill(r, c, p.gray, p.spot);
+        askOpen->setChecked(p.ask & 1);
+        askPaste->setChecked(p.ask & 2);
+        askMissing->setChecked(p.ask & 4);
         rgbPol->setCurrentIndex(p.rgbPolicy);
         intent->setCurrentIndex(p.intent);
         preset->setCurrentIndex(i);
     });
-    for (QComboBox* b : {rgb, cmyk, gray, rgbPol, cmykPol, intent})
+    for (QComboBox* b : {rgb, cmyk, gray, spot, rgbPol, cmykPol, intent})
         QObject::connect(b, qOverload<int>(&QComboBox::activated), preset, [preset] { preset->setCurrentIndex(0); });
 
     // Descriptions.
@@ -228,7 +281,9 @@ bool colorSettings(QWidget* parent)
     const Help help[] = {
         {rgb, "The color space for new RGB documents and for files without a profile."},
         {cmyk, "The printing press to simulate when converting to CMYK and for Proof Colors. Load your printer's profile with Load Profiles…"},
-        {gray, "The color space for Grayscale documents."},
+        {gray, "The color space for Grayscale documents. Dot Gain shows how ink spreads on paper; Gray Gamma suits the screen."},
+        {spot, "How much spot inks spread on paper. Used to show spot channels in the Channels panel."},
+        {more, "Where to get the press profiles that come with Photoshop."},
         {rgbPol, "Preserve keeps a file's own profile; Convert changes its pixels to the working RGB; Off ignores profiles."},
         {cmykPol, "What to do with the profile inside CMYK files."},
         {askOpen, "Ask what to do when an opened file's profile differs from the working space."},
@@ -261,6 +316,7 @@ bool colorSettings(QWidget* parent)
     s.rgb = rgb->currentData().toString();
     s.cmyk = cmyk->currentData().toString();
     s.gray = gray->currentData().toString();
+    s.spot = spot->currentData().toString();
     s.rgbPolicy = rgbPol->currentIndex();
     s.cmykPolicy = cmykPol->currentIndex();
     s.askMismatchOpen = askOpen->isChecked();
@@ -277,17 +333,19 @@ bool assignProfile(QWidget* parent, const QByteArray& current, QByteArray& chose
 {
     QDialog dlg(parent);
     dlg.setWindowTitle("Assign Profile");
+    const bool press = CP::spaceOf(current) == CP::Space::Cmyk;
     auto* lay = new QVBoxLayout(&dlg);
     lay->addWidget(new QLabel(QString("Current profile: %1").arg(CP::describe(current)), &dlg));
     auto* group = new QGroupBox("Assign Profile:", &dlg);
     auto* gl = new QVBoxLayout(group);
     auto* off = new QRadioButton("Don't Color Manage This Document", group);
-    const QString workingKey = CP::settings().rgb;
-    auto* working = new QRadioButton(QString("Working RGB: %1").arg(CP::describe(CP::data(workingKey))), group);
+    const QString workingKey = press ? CP::settings().cmyk : CP::settings().rgb;
+    off->setVisible(!press); // ink numbers always need a press
+    auto* working = new QRadioButton(QString(press ? "Working CMYK: %1" : "Working RGB: %1").arg(CP::describe(CP::data(workingKey))), group);
     auto* other = new QRadioButton("Profile:", group);
     auto* list = new QComboBox(group);
     QString cur = CP::keyFor(current);
-    fillProfiles(list, CP::Space::Rgb, cur.isEmpty() ? workingKey : cur);
+    fillProfiles(list, press ? CP::Space::Cmyk : CP::Space::Rgb, cur.isEmpty() ? workingKey : cur);
     other->setChecked(true);
     gl->addWidget(off);
     gl->addWidget(working);

@@ -14,6 +14,7 @@
 #include <QSettings>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace Channels {
@@ -159,6 +160,19 @@ QRgb labToRgb(double L, double A, double B)
     const double Bl = 0.0719453 * X - 0.2289914 * Y + 1.4052427 * Z;
     auto out = [](double v) { return std::clamp(int(std::lround(fromLinear(std::clamp(v, 0.0, 1.0)) * 255)), 0, 255); };
     return qRgb(out(R), out(G), out(Bl));
+}
+
+QColor photoshopColor(int space, int c1, int c2, int c3, int c4)
+{
+    auto ink = [](int v) { return 255 - v / 257; }; // 0 = full ink
+    switch (space) {
+    case 0: return QColor(c1 >> 8, c2 >> 8, c3 >> 8);
+    case 1: return QColor::fromHsvF(float(c1 / 65536.0), float(c2 / 65535.0), float(c3 / 65535.0)).toRgb();
+    case 2: return QColor(cmykToRgb(ink(c1), ink(c2), ink(c3), ink(c4)));
+    case 7: return QColor(labToRgb(c1 / 100.0, qint16(c2) / 100.0, qint16(c3) / 100.0));
+    case 8: { const int g = 255 - int(std::lround(std::min(c1, 10000) / 10000.0 * 255)); return QColor(g, g, g); }
+    default: return QColor();
+    }
 }
 
 int channelValue(ColorMode m, QRgb px, int c)
@@ -426,6 +440,38 @@ void remap(Document* doc, const std::function<QImage(const QImage&)>& fn)
     doc->root()->channels = std::make_shared<const ChannelList>(l);
 }
 
+namespace {
+// A spot ink on top of the picture. The working spot profile (Dot Gain) says how much of the paper the
+// ink covers; solidity 0 = a clear ink that lets the picture through, 100 = it hides what is below.
+struct SpotInk {
+    std::array<float, 256> cover{};
+    std::array<float, 256> lin{};
+    std::array<uchar, 4097> enc{};
+    explicit SpotInk(bool on)
+    {
+        if (!on)
+            return;
+        cover = ColorProfiles::spotCoverage();
+        for (int i = 0; i < 256; ++i)
+            lin[size_t(i)] = float(toLinear(i / 255.0));
+        for (int i = 0; i <= 4096; ++i) // finer steps in the dark: indexed by the square root
+            enc[size_t(i)] = uchar(std::clamp(int(std::lround(fromLinear(i / 4096.0 * i / 4096.0) * 255)), 0, 255));
+    }
+    QRgb print(QRgb under, QRgb inkColor, int amount, int solidity) const
+    {
+        const float a = cover[size_t(amount)], s = solidity / 100.f;
+        const int paper = 255 - qAlpha(under); // premultiplied: on white
+        auto one = [&](int u, int i) {
+            const float below = lin[size_t(std::min(255, u + paper))], in = lin[size_t(i)];
+            const float full = in * (s + (1 - s) * below);
+            const float v = below * (1 - a) + full * a;
+            return int(enc[size_t(std::clamp(int(std::sqrt(v) * 4096.f + 0.5f), 0, 4096))]);
+        };
+        return qRgb(one(qRed(under), qRed(inkColor)), one(qGreen(under), qGreen(inkColor)), one(qBlue(under), qBlue(inkColor)));
+    }
+};
+} // namespace
+
 bool needsDisplayPass(const Document* doc, const DisplayOptions& o)
 {
     if (!doc)
@@ -474,6 +520,8 @@ QImage displayImage(const Document* doc, const QRect& srcRect, const QSize& outS
     if (o.proof || o.gamutWarning)
         proofInk = ColorProfiles::cmyk(o.proofIcc, cs.icc);
     const bool allColor = int(shown.size()) == nc;
+    const bool anySpot = std::any_of(overlays.begin(), overlays.end(), [&](int i) { return alphas[size_t(i)].spot; });
+    const SpotInk ink(anySpot);
     const bool alphaAlone = shown.empty() && !overlays.empty();
     QImage out(base.size(), QImage::Format_ARGB32_Premultiplied);
     for (int y = 0; y < base.height(); ++y) {
@@ -517,6 +565,11 @@ QImage displayImage(const Document* doc, const QRect& srcRect, const QSize& outS
             for (size_t k = alphaAlone ? 1 : 0; k < overlays.size(); ++k) {
                 const AlphaChannel& ac = alphas[size_t(overlays[k])];
                 int v = alphaParts[k].constScanLine(y)[x];
+                if (ac.spot) {
+                    if (v)
+                        p = ink.print(p, ac.color.rgb(), v, ac.opacity);
+                    continue;
+                }
                 const int amount = (ac.colorMasked ? 255 - v : v) * ac.opacity / 100;
                 if (!amount)
                     continue;
@@ -674,6 +727,29 @@ void applyGrayOpen(Document* doc, const QByteArray& grayIcc)
 
 // ------------------------------------------------------------------ mode conversion
 
+void reprint(Document* doc, const QByteArray& fromCmyk, const QByteArray& toCmyk)
+{
+    const auto from = ColorProfiles::cmyk(fromCmyk), to = ColorProfiles::cmyk(toCmyk);
+    if (!from || !to)
+        return;
+    ImageOps::forEachLayer(doc->root(), [&](Layer* l) {
+        if (l->isGroup || l->image.isNull() || l->isSpecial())
+            return;
+        for (int y = 0; y < l->image.height(); ++y) {
+            QRgb* line = reinterpret_cast<QRgb*>(l->image.scanLine(y));
+            for (int x = 0; x < l->image.width(); ++x) {
+                if (!qAlpha(line[x]))
+                    continue;
+                const QRgb u = qUnpremultiply(line[x]);
+                int c, m, yy, k;
+                from->toCmyk(qRed(u), qGreen(u), qBlue(u), c, m, yy, k);
+                const QRgb q = to->toRgb(c, m, yy, k);
+                line[x] = qPremultiply(qRgba(qRed(q), qGreen(q), qBlue(q), qAlpha(u)));
+            }
+        }
+    });
+}
+
 bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why, const QByteArray& cmykIcc)
 {
     Q_UNUSED(parent);
@@ -729,7 +805,7 @@ bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why, con
             const QRgb q = ink->toRgb(c, m, y, k);
             p = qRgba(qRed(q), qGreen(q), qBlue(q), qAlpha(p));
         });
-        s.cmykIcc = dest == ColorProfiles::builtinCmyk() ? QByteArray() : dest;
+        s.cmykIcc = dest == ColorProfiles::workingCmyk() && dest == ColorProfiles::builtinCmyk() ? QByteArray() : dest;
         break;
     }
     case ColorMode::Bitmap:

@@ -297,5 +297,11 @@
   PSD: our own layer data sits in image resource 4098 (`kOwnLayersId`), never in unknown layer blocks (Photoshop warns about those); Light, Color,
   Dehaze are saved as color tables (`clrL`); a clipped layer's effects stay inside its base; `FillData::phase` = where a pattern starts.
   To check again: save test files, open them in Photoshop through a .jsx (File > Scripts > Browse) that saves PNGs, compare numbers.
+- Color profiles: `ColorProfiles` lists built-ins, Photoshop's own (`photoshopFolders`, keys "profile:<name>", copied to AppData/Profiles/Photoshop by
+  `keepPhotoshopProfiles`; its RGB files replace our twins) and Windows' folder, ordered by `Entry::rank`. Adobe's .icc files must never be committed or
+  shipped (license). resources/profiles = presses from public FOGRA/CGATS measurements (`tools/make_press_profiles.sh`). Dot Gain N% = gray^log2(1/(0.5-N)),
+  Photoshop's own curve. Spot: `Settings::spot`, `spotCoverage()`, `SpotInk` in Channels.cpp (solidity 0 = clear ink). `InkLibraries` reads .acb/.ase/named
+  ICC books (Photoshop's folder + AppData/Color Books), `dialogs/InkLibraryDialog`. Checks: `tests/ColorChecks.cpp` (`PEP_ONLY_COLOR=1`,
+  `PEP_REAL_PROFILES`/`PEP_REAL_BOOKS=<folder>` with real files, `PEP_COLOR_SHOTS=<dir>`; env PEP_PS_PROFILES/PEP_PS_BOOKS stand in for Photoshop's folders).
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

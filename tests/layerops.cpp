@@ -104,6 +104,7 @@ int runAutomationChecks();                 // AutomationChecks.cpp
 int runAiChecks();                         // AiChecks.cpp
 int runPolishChecks();                     // PolishChecks.cpp
 int runCloudChecks();
+int runColorChecks();                      // ColorChecks.cpp
 int runTypeChecks();                       // TypeChecks.cpp
 
 int main(int argc, char* argv[])
@@ -124,6 +125,8 @@ int main(int argc, char* argv[])
 #endif
     if (qEnvironmentVariableIsSet("PEP_ONLY_PHOTO")) // just the photo and selection checks
         return runPhotoChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_COLOR")) // just color profiles, spot inks and ink libraries
+        return runColorChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes
         return runTypeChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_CLOUD")) // just cloud storage
@@ -3909,6 +3912,7 @@ int main(int argc, char* argv[])
     failures += runPhotoChecks();
     failures += runRawChecks();
     failures += fileChecks();
+    failures += runColorChecks();
     failures += runTypeChecks();
     failures += runWebChecks();
     failures += runAiChecks();
