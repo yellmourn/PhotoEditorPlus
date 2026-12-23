@@ -685,6 +685,18 @@ void MainWindow::createMenus()
         ->setToolTip("Takes away what's selected and fills it in (offline AI when installed, otherwise Content-Aware)");
     m_aiActions << docAction(edit->addAction("Generative Fill…", this, [this] { aiGenerate(false); }));
     m_aiActions.last()->setData(QString(AiCatalog::kGenerate));
+    // "runtime": shown when the AI helper is installed; the command itself says which pack it needs.
+    m_aiActions << docAction(edit->addAction("Describe a Change…", this, [this] { aiDescribeChange(false); }));
+    m_aiActions.last()->setData("runtime");
+    m_aiActions.last()->setToolTip("Changes the picture from a sentence, for example \"make the car green\"");
+    m_aiActions << docAction(edit->addAction("Harmonize", this, [this] { aiHarmonize(); }));
+    m_aiActions.last()->setData(QString(AiCatalog::kHarmonize));
+    m_aiActions.last()->setToolTip("Matches a pasted object's colors and light to the picture around it");
+    m_aiActions << docAction(edit->addAction("Rotate Object…", this, [this] { aiRotateObject(); }));
+    m_aiActions.last()->setData("runtime");
+    m_aiActions.last()->setToolTip("Turns a flat object as if it were 3D");
+    m_aiActions << docAction(edit->addAction("Remove Reflections…", this, [this] { aiDescribeChange(true); }));
+    m_aiActions.last()->setData("runtime");
     docAction(edit->addAction("Find Distractions…", this, [this] { findDistractions(); }))
         ->setToolTip("Finds people in the background, clutter and wires, and takes away the ones you tick");
     docAction(edit->addAction("Remove Wires and Power Lines…", this, [this] { runFilter("removeWires", true); }));
@@ -969,6 +981,7 @@ void MainWindow::createMenus()
     }
     QMenu* raster = layer->addMenu("Rasteri&ze");
     raster->addAction("Type", this, &MainWindow::rasterizeType);
+    layerAction(layer, "Clean Up Layers…", QKeySequence(), [this](Document*) { cleanUpLayers(); })->setToolTip("Names layers by what's on them and removes empty ones");
     createLayerExtrasMenus(layer, newMenu, raster);
 
     // Select

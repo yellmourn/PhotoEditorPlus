@@ -210,7 +210,8 @@ int savedSetting(const QString& key)
 bool isAiFile(const QString& rel)
 {
     const QString r = QDir::fromNativeSeparators(rel);
-    return r.startsWith("ai/", Qt::CaseInsensitive) || r.startsWith("PhotoEditorPlus.AIWorker", Qt::CaseInsensitive);
+    return r.startsWith("ai/", Qt::CaseInsensitive) || r.startsWith("Models/", Qt::CaseInsensitive)
+           || r.startsWith("PhotoEditorPlus.AIWorker", Qt::CaseInsensitive);
 }
 
 QStringList aiDataDirs()

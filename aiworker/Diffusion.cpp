@@ -79,6 +79,8 @@ Result Worker::generate(Job& job)
         r.error = "The selected model isn't in the catalog.";
         return r;
     }
+    if (m->spec.value("engine").toString() == "flux2")
+        return fluxFill(job, *m);
     const QJsonObject spec = m->spec;
     const int side = spec.value("size").toInt(512);
     const int steps = std::clamp(job.params.value("steps").toInt(spec.value("steps").toInt(25)), 1, 100);

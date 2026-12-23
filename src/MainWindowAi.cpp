@@ -35,7 +35,7 @@ void MainWindow::updateAiActions()
     AiCatalog::reload();
     for (QAction* a : std::as_const(m_aiActions)) {
         const QString task = a->data().toString();
-        a->setVisible(!task.isEmpty() && AiClient::hasTask(task));
+        a->setVisible(task == "runtime" ? AiCatalog::runtimeInstalled() : !task.isEmpty() && AiClient::hasTask(task));
     }
 }
 
@@ -234,9 +234,12 @@ void MainWindow::aiGenerate(bool expand)
     count->setValue(st.value("ai/variations", 1).toInt());
     form->addRow("Variations:", count);
     auto* quality = new QComboBox(&dlg);
-    quality->addItem("Fast (15 steps)", 15);
-    quality->addItem("Balanced (25 steps)", 25);
-    quality->addItem("Best (40 steps)", 40);
+    // The newer model always takes 4 steps; there the working size makes the difference.
+    const AiCatalog::Model* model = AiCatalog::bestModel(AiCatalog::kGenerate, Preferences::get().aiMaxTier);
+    const bool bySize = model && model->spec.value("engine").toString() == "flux2";
+    quality->addItem(bySize ? "Fast (512 pixels)" : "Fast (15 steps)", bySize ? 512 : 15);
+    quality->addItem(bySize ? "Balanced (768 pixels)" : "Balanced (25 steps)", bySize ? 768 : 25);
+    quality->addItem(bySize ? "Best (1024 pixels)" : "Best (40 steps)", bySize ? 1024 : 40);
     quality->setCurrentIndex(st.value("ai/quality", 1).toInt());
     form->addRow("Quality:", quality);
     auto* note = new QLabel("Runs offline on this PC. Each variation goes on its own layer; only the first is shown.\n"
@@ -281,7 +284,7 @@ void MainWindow::aiGenerate(bool expand)
     const QString text = prompt->text().trimmed();
     QList<AiResult> results;
     for (int i = 0; i < count->value(); ++i) {
-        QJsonObject params{{"prompt", text}, {"negative", negative->text().trimmed()}, {"steps", quality->currentData().toInt()},
+        QJsonObject params{{"prompt", text}, {"negative", negative->text().trimmed()}, {bySize ? "size" : "steps", quality->currentData().toInt()},
                            {"seed", double(QRandomGenerator::global()->bounded(1u << 30))}};
         const QString what = count->value() > 1 ? QString("%1 (%2 of %3)").arg(title).arg(i + 1).arg(count->value()) : title;
         const AiResult r = AiClient::runWithProgress(this, what, AiCatalog::kGenerate, image, hole, params);

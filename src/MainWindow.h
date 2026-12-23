@@ -388,6 +388,13 @@ private:
     void aiUpscale();
     void aiGenerate(bool expand);
     void updateAiActions();
+    // MainWindowNeural.cpp
+    bool wantsAiPack(const QString& task, const QString& title, const QString& pack);
+    void aiDescribeChange(bool reflections);
+    void aiHarmonize();
+    void aiRotateObject();
+    void neuralFilters();
+    void cleanUpLayers();
     // Lens Blur's depth map from one of its sources (document-sized, near = bright; null + *why).
     QImage lensDepth(Document* d, const Layer* l, const QString& source, QWidget* parent, QString* why);
     bool ensureDepthMap(Document* d); // Relight's AI depth map for the document (false when there's none) // AI-only commands show only when their models are installed

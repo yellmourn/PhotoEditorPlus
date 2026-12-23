@@ -71,6 +71,10 @@ void load()
         }
         p.target = o.value("target").toString();
         p.os = o.value("os").toString();
+        p.bundled = o.value("bundled").toBool();
+        p.old = o.value("old").toBool();
+        p.extra = o.value("extra").toBool();
+        p.replaces = o.value("replaces").toString();
         if (!p.id.isEmpty())
             d.packs.push_back(p);
     }
@@ -283,9 +287,11 @@ bool aiAvailable()
 {
     if (!runtimeInstalled())
         return false;
-    for (const Model& m : models())
-        if (modelInstalled(m))
+    for (const Model& m : models()) {
+        const Pack* p = findPack(m.pack);
+        if (p && !p->bundled && modelInstalled(m))
             return true;
+    }
     return false;
 }
 
@@ -309,10 +315,22 @@ bool writeHardwareProfile(const QJsonObject& o)
     return f.commit();
 }
 
+QStringList tierPacks(int tier)
+{
+    QStringList ids, replaced;
+    for (const Pack& p : packs())
+        if (p.tier >= 0 && p.tier <= tier && !p.isEngine() && !p.bundled && !p.old && !p.extra) {
+            ids << p.id;
+            replaced << p.replaces;
+        }
+    ids.removeIf([&replaced](const QString& id) { return replaced.contains(id); });
+    return ids;
+}
+
 int recommendedTier(int vramMB, int ramMB, bool dx12)
 {
     // Dedicated VRAM decides the GPU tiers; shared memory doesn't count.
-    if (dx12 && vramMB >= 15 * 1024 && ramMB >= 16 * 1024)
+    if (dx12 && vramMB >= 11 * 1024 + 512 && ramMB >= 16 * 1024)
         return 3;
     if (dx12 && vramMB >= 7 * 1024 + 512 && ramMB >= 16 * 1024)
         return 2;

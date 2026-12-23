@@ -14,7 +14,13 @@
 #include <mutex>
 #include <unordered_map>
 
+namespace AiCatalog {
+struct Model;
+}
+
 namespace Ai {
+
+struct Object3d; // Rotate Object's model (Object3d.cpp)
 
 struct Job {
     QString task;          // AiCatalog task name
@@ -22,6 +28,7 @@ struct Job {
     QJsonObject params;
     QImage image;          // RGBA8888 (unpremultiplied) or Grayscale8 for masks
     QImage mask;           // Grayscale8, same size, when the task uses one
+    QImage extra;          // RGBA8888, any size: a second picture (style, reference)
     std::function<void(double)> progress;
     std::atomic<bool>* cancelled = nullptr;
 };
@@ -35,7 +42,8 @@ struct Result {
 
 class Worker {
 public:
-    explicit Worker(Runtime* rt) : m_rt(rt) {}
+    explicit Worker(Runtime* rt);
+    ~Worker();
     Result run(Job& job);
     void cancel();              // from another thread
     void unloadAll();           // idle: give the memory back
@@ -43,6 +51,7 @@ public:
 
     // Opens (or reuses) a model file; at most one model stays loaded at a time.
     Session* session(const QString& modelId, const QString& path, QString* why);
+    void dropSession(const QString& path); // gives one file's memory back while the model stays in use
 
 private:
     Result subject(Job& job);
@@ -52,6 +61,21 @@ private:
     Result depth(Job& job);
     Result scene(Job& job);
     Result generate(Job& job);
+    // Flux.cpp
+    Result edit(Job& job);
+    Result fluxFill(Job& job, const AiCatalog::Model& m);
+    QImage fluxRun(Job& job, const AiCatalog::Model& m, const QString& prompt, const QSize& size, const QList<QImage>& refs,
+                   const QImage& keep, const QImage& hole, QString* why);
+    // Neural.cpp
+    Result harmonize(Job& job);
+    Result colorize(Job& job);
+    Result faces(Job& job);
+    Result face(Job& job);
+    Result restoreFace(Job& job);
+    Result style(Job& job);
+    Result names(Job& job);
+    // Object3d.cpp
+    Result object3d(Job& job);
 
     Runtime* m_rt;
     QString m_activeModel;
@@ -61,6 +85,10 @@ private:
     // Object Selection: what the encoder made of the last picture, so pointing at things is quick.
     QByteArray m_seenKey;
     std::vector<Tensor> m_seen;
+    // Describe a Change: the last sentence, so more versions of it start sooner.
+    QByteArray m_textKey;
+    Tensor m_text;
+    std::unique_ptr<Object3d> m_object;
 };
 
 namespace detail {
@@ -68,6 +96,8 @@ QRect contextRect(const QRect& r, const QRect& bounds, double grow, int minMargi
 QImage blurMask(const QImage& m, int radius);
 QImage growMask(const QImage& m, int radius);
 QRect maskBounds(const QImage& m, int threshold = 8);
+float jnum(const QJsonObject& o, const char* key, float def);
+QSize inputSize(const QJsonObject& input, QSize fallback);
 } // namespace detail
 
 // Image <-> tensor helpers shared by the tasks (exposed for the self-checks).

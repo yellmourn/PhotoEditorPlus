@@ -106,8 +106,11 @@ private:
         const int w = j.value("w").toInt(), h = j.value("h").toInt();
         if (!msg.blobs.isEmpty())
             job->image = AiProtocol::blobImage(msg.blobs[0], w, h, j.value("fmt").toString("rgba8"));
-        if (msg.blobs.size() > 1)
-            job->mask = AiProtocol::blobImage(msg.blobs[1], w, h, "gray8");
+        int next = 1;
+        if (j.value("mask").toBool() && msg.blobs.size() > next)
+            job->mask = AiProtocol::blobImage(msg.blobs[next++], w, h, "gray8");
+        if (j.contains("extraW") && msg.blobs.size() > next)
+            job->extra = AiProtocol::blobImage(msg.blobs[next], j.value("extraW").toInt(), j.value("extraH").toInt(), "rgba8");
         m_busy = true;
         m_running = id;
         m_cancel = false;

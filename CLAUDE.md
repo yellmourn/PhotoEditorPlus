@@ -251,5 +251,15 @@
   `m_unattended` > 0 = collect problems instead of showing windows. Tool bar: `toolGroups()` is the current layout (`ToolLayout`,
   QSettings toolbar/layout; last group may be `extra` = under the ⋯ button), `defaultToolGroups()` the standard one: tools go by name.
   Checks: `tests/WebChecks.cpp` (`PEP_ONLY_WEB=1`), `tests/AutomationChecks.cpp` (`PEP_ONLY_AUTO=1`).
+- Batch V (more offline AI): worker tasks "edit" + "generate" with spec engine "flux2" (`aiworker/Flux.cpp`, FLUX.2 klein 4B, 4 steps, Qwen tokenizer),
+  harmonize/colorize/faces/face/restoreface/style/names (`aiworker/Neural.cpp`), object3d (`aiworker/Object3d.cpp`, TripoSR + own mesh drawing);
+  a job can carry a second picture (`AiClient::run(..., extra)`). `src/ai/AiMake` = everything between helper and document, always through a `Runner`
+  (`withProgress` = window, `Quiet` = previews that keep the dialog alive), so checks can pass a stand-in. Windows: `dialogs/NeuralDialog`,
+  `dialogs/RotateObjectDialog`, the rest in `MainWindowNeural.cpp`; `LayerCleanup` = Layer > Clean Up Layers. AI menu entries with data "runtime" show
+  whenever the helper is installed and offer Local Models when their pack is missing (`wantsAiPack`).
+  Packs: `AiCatalog::tierPacks` decides what setup installs; pack flags `bundled` (aimodels/builtin, shipped in Models/packs/builtin), `old` (SD 1.5/2),
+  `extra` (Rotate Object, Local Models only), `replaces`. resources/ai/names.bin = `tools/ai/make_names.py`; resources/ai/styles = our own style pictures.
+  Half-precision models are ~100x slower on the processor: tier 0 models must be fp32 or int8. FLUX needs ~11 GB of memory when tried on the processor.
+  Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

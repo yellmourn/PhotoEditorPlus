@@ -233,7 +233,8 @@ void LocalModelsPage::refreshPacks()
     const int ram = int(hp.value("ramMB").toDouble(-1));
     const bool nvidia = hp.value("nvidia").toBool();
     for (const AiCatalog::Pack& p : AiCatalog::packs()) {
-        if (!p.forThisOs())
+        // Packs a better one took the place of show only on PCs that have them (they still work).
+        if (!p.forThisOs() || p.bundled || (p.old && !AiCatalog::packInstalled(p.id)))
             continue;
         auto* it = new QTreeWidgetItem(m_packs);
         it->setText(0, p.name);

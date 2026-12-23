@@ -2,6 +2,30 @@
  "version": 1,
  "packs": [
   {
+   "id": "builtin",
+   "tier": 0,
+   "name": "Built in",
+   "description": "Harmonize and finding faces.",
+   "minVramMB": 0,
+   "minRamMB": 4096,
+   "bundled": true,
+   "license": "MIT, MPL-2.0",
+   "files": [
+    {
+     "name": "pctnet/pctnet.onnx",
+     "url": "",
+     "size": 19408746,
+     "sha256": "1ea18a6265a73c2c619fb211436a8286ffaed3880d0c12679d111683f481d6fc"
+    },
+    {
+     "name": "yunet/yunet.onnx",
+     "url": "",
+     "size": 232589,
+     "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+    }
+   ]
+  },
+  {
    "id": "t0",
    "tier": 0,
    "name": "Tier 0 - Essentials (processor)",
@@ -90,6 +114,71 @@
    ]
   },
   {
+   "id": "t0n",
+   "tier": 0,
+   "name": "Tier 0 - Neural Filters (processor)",
+   "description": "Colorize, Smile and Gaze, Style Transfer, Photo Restoration and JPEG repair, and naming layers by what they show.",
+   "minVramMB": 0,
+   "minRamMB": 8192,
+   "license": "Apache-2.0, MIT",
+   "files": [
+    {
+     "name": "ddcolor/ddcolor_tiny.fp32.onnx",
+     "url": "https://huggingface.co/asdfljku/ddcolor-tiny-onnx/resolve/51f36fd774ede5a02d4e0014714df35950e281ea/ddcolor_tiny.fp32.onnx",
+     "size": 242173952,
+     "sha256": "bb14beee0a19180946f5830b8de5403235e2c936eb7ec8048ac78d51d20e7b45"
+    },
+    {
+     "name": "liveportrait/appearance_feature_extractor.onnx",
+     "url": "https://huggingface.co/myn0908/Live-Portrait-ONNX/resolve/fa152db8e3bf2f40ed4108d19acb1c30cec73014/appearance_feature_extractor.onnx",
+     "size": 3355896,
+     "sha256": "e9cd2bd864a970f25bbe660e132778fc7f81a4f32945a97940a6225c8b2dafb0"
+    },
+    {
+     "name": "liveportrait/motion_extractor.onnx",
+     "url": "https://huggingface.co/myn0908/Live-Portrait-ONNX/resolve/fa152db8e3bf2f40ed4108d19acb1c30cec73014/motion_extractor.onnx",
+     "size": 112593241,
+     "sha256": "6be4dcb59827a5c9af587c8d7eb07bc9f5128ea01856e9b78cf7db316787cf86"
+    },
+    {
+     "name": "liveportrait/stitching.onnx",
+     "url": "https://huggingface.co/myn0908/Live-Portrait-ONNX/resolve/fa152db8e3bf2f40ed4108d19acb1c30cec73014/stitching.onnx",
+     "size": 182363,
+     "sha256": "28b5fd0b97f3cee29b37b24937f2fa294d1548799b8a16d3cfe70fab1f49c785"
+    },
+    {
+     "name": "liveportrait/generator_fix_grid.onnx",
+     "url": "https://huggingface.co/myn0908/Live-Portrait-ONNX/resolve/fa152db8e3bf2f40ed4108d19acb1c30cec73014/generator_fix_grid.onnx",
+     "size": 421238874,
+     "sha256": "44effc5f2129c03353feb56bb8db7828346c36e81ffbacb4ab0622b3d91d2c77"
+    },
+    {
+     "name": "gfpgan/GFPGANv1.4.onnx",
+     "url": "https://huggingface.co/neurobytemind/GFPGANv1.4.onnx/resolve/e3fd467e3a83420614abb9bf0b1c2c3addd359bc/GFPGANv1.4.onnx",
+     "size": 340256686,
+     "sha256": "cd7311b8d9e13cdb1e208b12363182da58c7bf45e26d1aa67bbeac4751aae92e"
+    },
+    {
+     "name": "fbcnn/fbcnn_color.onnx",
+     "url": "https://huggingface.co/julienkay/FBCNN-onnx/resolve/9997127800319aa40154b0cb29b7b6da2932ba6c/onnx/fbcnn_color.onnx",
+     "size": 143889548,
+     "sha256": "4d53e114e77f8245985efdc42fb66cc79e6028930ba1d2570b0093dc399cd499"
+    },
+    {
+     "name": "magenta-style/style_transfer.onnx",
+     "url": "https://huggingface.co/nkyygitt/magenta-style-transfer-onnx/resolve/f47bce259076120cf397eada62e02d974e645f58/style_transfer.onnx",
+     "size": 92811533,
+     "sha256": "e2ab8d62713c150060cbd4cfde0dcd5ee5da19271351e8b405d376eaad0c8c33"
+    },
+    {
+     "name": "clip/vision_model_quantized.onnx",
+     "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model_quantized.onnx",
+     "size": 89117001,
+     "sha256": "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299"
+    }
+   ]
+  },
+  {
    "id": "t1",
    "tier": 1,
    "name": "Tier 1 - Quality (4 GB graphics card)",
@@ -139,10 +228,11 @@
   {
    "id": "t2",
    "tier": 2,
-   "name": "Tier 2 - Generative (8 GB graphics card)",
+   "name": "Older Tier 2 - Stable Diffusion 1.5 (8 GB graphics card)",
    "description": "Generative Fill and Generative Expand at 512 pixels, and depth maps for Relight. Uses the graphics card heavily.",
    "minVramMB": 7680,
    "minRamMB": 16384,
+   "old": true,
    "license": "Apache-2.0, CreativeML-OpenRAIL-M",
    "files": [
     {
@@ -192,10 +282,11 @@
   {
    "id": "t3",
    "tier": 3,
-   "name": "Tier 3 - Generative HD (16 GB graphics card)",
+   "name": "Older Tier 3 - Stable Diffusion 2 (16 GB graphics card)",
    "description": "Generative Fill and Expand with the larger Stable Diffusion 2 model (better detail and prompt following).",
    "minVramMB": 15360,
    "minRamMB": 16384,
+   "old": true,
    "license": "CreativeML-OpenRAIL++-M",
    "files": [
     {
@@ -233,6 +324,155 @@
      "url": "https://huggingface.co/RanaLLC/stable-diffusion-2-inpainting-onnx-fp16/resolve/ecf7f939685f7e00db351ffdde2583e85cc6957b/vae_decoder/model.onnx",
      "size": 99093889,
      "sha256": "99e90cbf50fcc39e8701206be456c2e872cee4ff72f5ed63a64307ece88be1d3"
+    }
+   ]
+  },
+  {
+   "id": "t2e",
+   "tier": 2,
+   "name": "Tier 2 - Generative (8 GB graphics card)",
+   "description": "Describe a Change, Generative Fill and Expand, Remove Reflections and depth maps for Relight. Uses the graphics card heavily.",
+   "minVramMB": 7680,
+   "minRamMB": 16384,
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "klein/tokenizer.json",
+     "url": "https://huggingface.co/hlhc/FLUX.2-klein-4B-onnx-int4/resolve/41667f618148856aeca7722a080f21e4a49db4fa/tokenizer/tokenizer.json",
+     "size": 11422650,
+     "sha256": "be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506"
+    },
+    {
+     "name": "klein/vae_encoder.onnx",
+     "url": "https://huggingface.co/hlhc/FLUX.2-klein-4B-onnx-int4/resolve/41667f618148856aeca7722a080f21e4a49db4fa/vae_encoder.onnx",
+     "size": 137811547,
+     "sha256": "d64bb37f97bffb9162cd00ab833ca85d4bc23ad7ec62145756a2b58616ae44fe"
+    },
+    {
+     "name": "klein/vae_decoder.onnx",
+     "url": "https://huggingface.co/hlhc/FLUX.2-klein-4B-onnx-int4/resolve/41667f618148856aeca7722a080f21e4a49db4fa/vae_decoder.onnx",
+     "size": 198603667,
+     "sha256": "20817bfe5cc1a81043bc3dc320c4d4944d5ac3f10f7573e42e0e8379fcc39c3b"
+    },
+    {
+     "name": "klein/text_encoder/model.onnx",
+     "url": "https://huggingface.co/moonbox-dev/FLUX.2-klein-4B-ONNX/resolve/a4db7ae1209a26a46de5a06fcb71eb03c0c59263/int4/text_encoder/model.onnx",
+     "size": 3126339,
+     "sha256": "86d5368cc146272b3f87226e51ed316e044d118c2868a4a701f6606a4a7fa940"
+    },
+    {
+     "name": "klein/text_encoder/model.onnx.data",
+     "url": "https://huggingface.co/moonbox-dev/FLUX.2-klein-4B-ONNX/resolve/a4db7ae1209a26a46de5a06fcb71eb03c0c59263/int4/text_encoder/model.onnx.data",
+     "size": 2353571840,
+     "sha256": "e7e2c5ebec1806d7e62e562567ff25694c2b9f84aaacb6bbf6d72b87bfeb787a"
+    },
+    {
+     "name": "klein/transformer/model.onnx",
+     "url": "https://huggingface.co/moonbox-dev/FLUX.2-klein-4B-ONNX/resolve/a4db7ae1209a26a46de5a06fcb71eb03c0c59263/int4/transformer/model.onnx",
+     "size": 4853673,
+     "sha256": "63c197f6719a4a42f72d621736c974eba1fb5495e8716558c1aff65f7555e210"
+    },
+    {
+     "name": "klein/transformer/model.onnx.data",
+     "url": "https://huggingface.co/moonbox-dev/FLUX.2-klein-4B-ONNX/resolve/a4db7ae1209a26a46de5a06fcb71eb03c0c59263/int4/transformer/model.onnx.data",
+     "size": 2483447808,
+     "sha256": "f85c0804458d3f821900c21b711ea0daa7ecca3a049b54b2584f4dcdb0e79705"
+    },
+    {
+     "name": "depth-small/model.onnx",
+     "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx",
+     "size": 99060839,
+     "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+    }
+   ]
+  },
+  {
+   "id": "t3e",
+   "tier": 3,
+   "name": "Tier 3 - Generative HD (12 GB graphics card)",
+   "description": "The same generative tools with a finer version of the model: closer to what you ask for, with cleaner detail.",
+   "minVramMB": 11776,
+   "minRamMB": 16384,
+   "replaces": "t2e",
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "klein/tokenizer.json",
+     "url": "https://huggingface.co/hlhc/FLUX.2-klein-4B-onnx-int4/resolve/41667f618148856aeca7722a080f21e4a49db4fa/tokenizer/tokenizer.json",
+     "size": 11422650,
+     "sha256": "be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506"
+    },
+    {
+     "name": "klein/vae_encoder.onnx",
+     "url": "https://huggingface.co/hlhc/FLUX.2-klein-4B-onnx-int4/resolve/41667f618148856aeca7722a080f21e4a49db4fa/vae_encoder.onnx",
+     "size": 137811547,
+     "sha256": "d64bb37f97bffb9162cd00ab833ca85d4bc23ad7ec62145756a2b58616ae44fe"
+    },
+    {
+     "name": "klein/vae_decoder.onnx",
+     "url": "https://huggingface.co/hlhc/FLUX.2-klein-4B-onnx-int4/resolve/41667f618148856aeca7722a080f21e4a49db4fa/vae_decoder.onnx",
+     "size": 198603667,
+     "sha256": "20817bfe5cc1a81043bc3dc320c4d4944d5ac3f10f7573e42e0e8379fcc39c3b"
+    },
+    {
+     "name": "klein/text_encoder/model.onnx",
+     "url": "https://huggingface.co/moonbox-dev/FLUX.2-klein-4B-ONNX/resolve/a4db7ae1209a26a46de5a06fcb71eb03c0c59263/int8/text_encoder/model.onnx",
+     "size": 3107508,
+     "sha256": "9105098d8a45436b3d70b05eb621880b683f371e72d5f7d8a36638e29916d119"
+    },
+    {
+     "name": "klein/text_encoder/model.onnx.data",
+     "url": "https://huggingface.co/moonbox-dev/FLUX.2-klein-4B-ONNX/resolve/a4db7ae1209a26a46de5a06fcb71eb03c0c59263/int8/text_encoder/model.onnx.data",
+     "size": 3673487360,
+     "sha256": "f08c2364a203f3699962007d113dacb30a2681357d047eb2784bd56f05416369"
+    },
+    {
+     "name": "klein/transformer/model.onnx",
+     "url": "https://huggingface.co/moonbox-dev/FLUX.2-klein-4B-ONNX/resolve/a4db7ae1209a26a46de5a06fcb71eb03c0c59263/int8/transformer/model.onnx",
+     "size": 4843395,
+     "sha256": "2782451f5d713f84f894da220bed3c9423ea26fe13330a7eb3bada496af5536b"
+    },
+    {
+     "name": "klein/transformer/model.onnx.data",
+     "url": "https://huggingface.co/moonbox-dev/FLUX.2-klein-4B-ONNX/resolve/a4db7ae1209a26a46de5a06fcb71eb03c0c59263/int8/transformer/model.onnx.data",
+     "size": 4277999616,
+     "sha256": "094e10544e8eb09da9d4e4c143847a44cbcac635e45029f1fd5fe1755e4b7975"
+    },
+    {
+     "name": "depth-small/model.onnx",
+     "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx",
+     "size": 99060839,
+     "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+    }
+   ]
+  },
+  {
+   "id": "t0o",
+   "tier": 0,
+   "name": "Extra - Rotate Object (processor)",
+   "description": "Edit > Rotate Object: turns a cut-out object in 3D. 3.4 GB; needs 16 GB of memory, a graphics card isn't needed.",
+   "minVramMB": 0,
+   "minRamMB": 15360,
+   "extra": true,
+   "license": "MIT",
+   "files": [
+    {
+     "name": "triposr/triplane.onnx",
+     "url": "https://huggingface.co/Heliosoph/triposr-onnx/resolve/0dcd0930a76734c7d21cea67ad04121f58effb83/triplane.onnx",
+     "size": 937887,
+     "sha256": "70740d13d9c240df1f97e55c08d588fe3c930c5adbab64c2bea3d023fb07494f"
+    },
+    {
+     "name": "triposr/triplane.onnx_data",
+     "url": "https://huggingface.co/Heliosoph/triposr-onnx/resolve/0dcd0930a76734c7d21cea67ad04121f58effb83/triplane.onnx_data",
+     "size": 3349149696,
+     "sha256": "3c9725a9279127ea7828a4aa025eb58fac9c841cd77f9d5241367613b3286cae"
+    },
+    {
+     "name": "triposr/nerf.onnx",
+     "url": "https://huggingface.co/Heliosoph/triposr-onnx/resolve/0dcd0930a76734c7d21cea67ad04121f58effb83/nerf.onnx",
+     "size": 180763,
+     "sha256": "3800e60cff68c45d6a299154d5daa50831ca3204ee245407da500fc2a01fbe7b"
     }
    ]
   },
@@ -299,6 +539,30 @@
   }
  ],
  "models": [
+  {
+   "id": "harmonize-pctnet",
+   "pack": "builtin",
+   "task": "harmonize",
+   "label": "PCT-Net",
+   "quality": 10,
+   "vramMB": 300,
+   "size": 256,
+   "files": {
+    "model": "pctnet/pctnet.onnx"
+   }
+  },
+  {
+   "id": "faces-yunet",
+   "pack": "builtin",
+   "task": "faces",
+   "label": "YuNet",
+   "quality": 10,
+   "vramMB": 200,
+   "size": 640,
+   "files": {
+    "model": "yunet/yunet.onnx"
+   }
+  },
   {
    "id": "subject-birefnet-lite",
    "pack": "t0",
@@ -548,6 +812,100 @@
    }
   },
   {
+   "id": "colorize-ddcolor-tiny",
+   "pack": "t0n",
+   "task": "colorize",
+   "label": "DDColor tiny",
+   "quality": 10,
+   "vramMB": 1000,
+   "files": {
+    "model": "ddcolor/ddcolor_tiny.fp32.onnx"
+   },
+   "size": 512,
+   "colorScale": 0.85,
+   "maxChroma": 45
+  },
+  {
+   "id": "face-liveportrait",
+   "pack": "t0n",
+   "task": "face",
+   "label": "LivePortrait",
+   "quality": 10,
+   "vramMB": 1500,
+   "files": {
+    "appearance": "liveportrait/appearance_feature_extractor.onnx",
+    "motion": "liveportrait/motion_extractor.onnx",
+    "stitching": "liveportrait/stitching.onnx",
+    "generator": "liveportrait/generator_fix_grid.onnx"
+   }
+  },
+  {
+   "id": "restoreface-gfpgan",
+   "pack": "t0n",
+   "task": "restoreface",
+   "label": "GFPGAN 1.4",
+   "quality": 10,
+   "vramMB": 1500,
+   "files": {
+    "model": "gfpgan/GFPGANv1.4.onnx"
+   }
+  },
+  {
+   "id": "jpeg-fbcnn",
+   "pack": "t0n",
+   "task": "jpeg",
+   "label": "FBCNN",
+   "quality": 10,
+   "vramMB": 1500,
+   "scale": 1,
+   "tile": 256,
+   "overlap": 16,
+   "multiple": 8,
+   "files": {
+    "model": "fbcnn/fbcnn_color.onnx"
+   },
+   "input": {},
+   "output": {
+    "range": 1
+   }
+  },
+  {
+   "id": "style-magenta",
+   "pack": "t0n",
+   "task": "style",
+   "label": "Magenta arbitrary style",
+   "quality": 10,
+   "vramMB": 800,
+   "files": {
+    "model": "magenta-style/style_transfer.onnx"
+   },
+   "tile": 256
+  },
+  {
+   "id": "names-clip",
+   "pack": "t0n",
+   "task": "names",
+   "label": "CLIP ViT-B/32",
+   "quality": 10,
+   "vramMB": 300,
+   "files": {
+    "model": "clip/vision_model_quantized.onnx"
+   },
+   "input": {
+    "size": 224,
+    "mean": [
+     0.48145466,
+     0.4578275,
+     0.40821073
+    ],
+    "std": [
+     0.26862954,
+     0.26130258,
+     0.27577711
+    ]
+   }
+  },
+  {
    "id": "subject-birefnet",
    "pack": "t1",
    "task": "subject",
@@ -705,6 +1063,150 @@
     "betaEnd": 0.012,
     "prediction": "epsilon"
    }
+  },
+  {
+   "id": "generate-klein-int4",
+   "pack": "t2e",
+   "task": "generate",
+   "engine": "flux2",
+   "label": "FLUX.2 klein 4B (int4)",
+   "quality": 40,
+   "vramMB": 6000,
+   "files": {
+    "tokenizer": "klein/tokenizer.json",
+    "text": "klein/text_encoder/model.onnx",
+    "transformer": "klein/transformer/model.onnx",
+    "vaeEncoder": "klein/vae_encoder.onnx",
+    "vaeDecoder": "klein/vae_decoder.onnx"
+   },
+   "size": 768,
+   "steps": 4
+  },
+  {
+   "id": "edit-klein-int4",
+   "pack": "t2e",
+   "task": "edit",
+   "engine": "flux2",
+   "label": "FLUX.2 klein 4B (int4)",
+   "quality": 40,
+   "vramMB": 6000,
+   "files": {
+    "tokenizer": "klein/tokenizer.json",
+    "text": "klein/text_encoder/model.onnx",
+    "transformer": "klein/transformer/model.onnx",
+    "vaeEncoder": "klein/vae_encoder.onnx",
+    "vaeDecoder": "klein/vae_decoder.onnx"
+   },
+   "size": 768,
+   "steps": 4
+  },
+  {
+   "id": "depth-anything-small-t2e",
+   "pack": "t2e",
+   "task": "depth",
+   "label": "Depth Anything V2 small",
+   "quality": 21,
+   "vramMB": 800,
+   "files": {
+    "model": "depth-small/model.onnx"
+   },
+   "input": {
+    "size": 518,
+    "multiple": 14,
+    "keepAspect": true,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "output": {
+    "normalize": "minmax"
+   }
+  },
+  {
+   "id": "generate-klein-int8",
+   "pack": "t3e",
+   "task": "generate",
+   "engine": "flux2",
+   "label": "FLUX.2 klein 4B (int8)",
+   "quality": 50,
+   "vramMB": 9000,
+   "files": {
+    "tokenizer": "klein/tokenizer.json",
+    "text": "klein/text_encoder/model.onnx",
+    "transformer": "klein/transformer/model.onnx",
+    "vaeEncoder": "klein/vae_encoder.onnx",
+    "vaeDecoder": "klein/vae_decoder.onnx"
+   },
+   "size": 1024,
+   "steps": 4
+  },
+  {
+   "id": "edit-klein-int8",
+   "pack": "t3e",
+   "task": "edit",
+   "engine": "flux2",
+   "label": "FLUX.2 klein 4B (int8)",
+   "quality": 50,
+   "vramMB": 9000,
+   "files": {
+    "tokenizer": "klein/tokenizer.json",
+    "text": "klein/text_encoder/model.onnx",
+    "transformer": "klein/transformer/model.onnx",
+    "vaeEncoder": "klein/vae_encoder.onnx",
+    "vaeDecoder": "klein/vae_decoder.onnx"
+   },
+   "size": 1024,
+   "steps": 4
+  },
+  {
+   "id": "depth-anything-small-t3e",
+   "pack": "t3e",
+   "task": "depth",
+   "label": "Depth Anything V2 small",
+   "quality": 22,
+   "vramMB": 800,
+   "files": {
+    "model": "depth-small/model.onnx"
+   },
+   "input": {
+    "size": 518,
+    "multiple": 14,
+    "keepAspect": true,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "output": {
+    "normalize": "minmax"
+   }
+  },
+  {
+   "id": "object3d-triposr",
+   "pack": "t0o",
+   "task": "object3d",
+   "label": "TripoSR",
+   "quality": 10,
+   "vramMB": 6000,
+   "files": {
+    "model": "triposr/triplane.onnx",
+    "field": "triposr/nerf.onnx"
+   },
+   "size": 512,
+   "level": 25
   }
  ]
 }
