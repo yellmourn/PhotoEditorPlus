@@ -35,6 +35,17 @@ else()
     target_compile_options(lcms2 PRIVATE -w)
 endif()
 
+# libmypaint (ISC), its brush engine only, vendored in third_party/libmypaint: the MyPaint Brush tool.
+file(GLOB MYPAINT_SOURCES third_party/libmypaint/*.c)
+add_library(mypaint STATIC ${MYPAINT_SOURCES})
+target_include_directories(mypaint PUBLIC third_party/libmypaint)
+set_target_properties(mypaint PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF)
+if(MSVC)
+    target_compile_options(mypaint PRIVATE /W0)
+else()
+    target_compile_options(mypaint PRIVATE -w)
+endif()
+
 # Hunspell (MPL 1.1 / GPL 2 / LGPL 2.1), vendored in third_party/hunspell: Check Spelling.
 file(GLOB HUNSPELL_SOURCES third_party/hunspell/src/*.cxx)
 add_library(hunspell STATIC ${HUNSPELL_SOURCES})
@@ -50,10 +61,10 @@ endif()
 # Everything except main.cpp goes into one object library shared by the app and the dev tools.
 file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/ai.qrc resources/aistyles.qrc resources/spell.qrc resources/script.qrc resources/templates.qrc)
+add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/ai.qrc resources/aistyles.qrc resources/spell.qrc resources/script.qrc resources/templates.qrc resources/mypaint.qrc)
 target_include_directories(pepcore PUBLIC src setup)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(pepcore PUBLIC lcms2 libraw hunspell Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
+target_link_libraries(pepcore PUBLIC lcms2 libraw hunspell mypaint Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
 
 # GPU drawing (Direct3D 11/12, Vulkan, OpenGL) goes through Qt's RHI, public from Qt 6.6 on.
 # Older Qt (local Linux checks use 6.4) builds without it: the canvas then always draws with the processor.

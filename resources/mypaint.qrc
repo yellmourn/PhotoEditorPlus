@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/mypaint">
+        <file alias="brushes.json">mypaint/brushes.json</file>
+        <file alias="previews.jpg">mypaint/previews.jpg</file>
+    </qresource>
+</RCC>

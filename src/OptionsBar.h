@@ -113,6 +113,7 @@ private:
     QWidget* buildArtHistoryPage();
     QWidget* buildMaskBrushPage(ToolId id);
     QWidget* buildAutoColorPage();
+    QWidget* buildMyPaintPage();
     QWidget* buildComicPage();
     QWidget* buildGuidePage();
     struct TypeControls {

@@ -71,6 +71,7 @@ enum class ToolId {
     AutoColor,       // rough strokes color line art
     ComicPanel,      // cuts comic panels apart and joins them
     DrawingGuide,    // rulers, ellipses, curves and grids that brush strokes follow
+    MyPaint,         // the brushes of MyPaint
 };
 
 struct ToolInfo {
@@ -105,6 +106,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::Pencil,      "Pencil Tool",              ":/icons/pencil.svg",     QKeySequence("B"), true, false},
         {ToolId::ColorReplace,"Color Replacement Tool",   ":/icons/color-replace.svg", QKeySequence("B"), true, false},
         {ToolId::MixerBrush,  "Mixer Brush Tool",         ":/icons/mixer-brush.svg", QKeySequence("B"), true, false},
+        {ToolId::MyPaint,     "MyPaint Brush Tool",       ":/icons/mypaint.svg", QKeySequence("B"), true, false},
         {ToolId::BgEraser,    "Background Eraser Tool",   ":/icons/eraser-bg.svg",  QKeySequence("E"), true, false},
         {ToolId::MagicEraser, "Magic Eraser Tool",        ":/icons/eraser-magic.svg", QKeySequence("E"), true, false},
         {ToolId::CloneStamp,  "Clone Stamp Tool",         ":/icons/clone-stamp.svg", QKeySequence("S"), true, false},
@@ -221,6 +223,7 @@ inline const std::vector<ToolGroup>& defaultToolGroups()
           {"Pencil Tool", ":/icons/pencil.svg", "B", ToolId::Pencil, 0, true},
           {"Color Replacement Tool", ":/icons/color-replace.svg", "B", ToolId::ColorReplace, 0, true},
           {"Mixer Brush Tool", ":/icons/mixer-brush.svg", "B", ToolId::MixerBrush, 0, true},
+          {"MyPaint Brush Tool", ":/icons/mypaint.svg", "B", ToolId::MyPaint, 0, true},
           {"Adjustment Brush Tool", ":/icons/adjustment-brush.svg", "B", ToolId::AdjustmentBrush, 0, true}}, false},
         {{{"Clone Stamp Tool", ":/icons/clone-stamp.svg", "S", ToolId::CloneStamp, 0, true},
           {"Pattern Stamp Tool", ":/icons/pattern-stamp.svg", "S", ToolId::PatternStamp, 0, true}}, false},

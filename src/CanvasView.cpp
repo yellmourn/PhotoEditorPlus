@@ -34,6 +34,7 @@
 #include "tools/MaskBrushTools.h"
 #include "tools/ToneBrushTool.h"
 #include "tools/AutoColorTool.h"
+#include "tools/MyPaintTool.h"
 #include "tools/ComicPanelTool.h"
 #include "tools/DrawGuideTool.h"
 #include "tools/AiTools.h"
@@ -497,6 +498,7 @@ Tool* CanvasView::currentTool()
     case ToolId::ObjectSelect: t = std::make_unique<ObjectSelectTool>(this, m_settings); break;
     case ToolId::ToneBrush: t = std::make_unique<ToneBrushTool>(this, m_settings); break;
     case ToolId::AutoColor: t = std::make_unique<AutoColorTool>(this, m_settings); break;
+    case ToolId::MyPaint: t = std::make_unique<MyPaintTool>(this, m_settings); break;
     case ToolId::ComicPanel: t = std::make_unique<ComicPanelTool>(this, m_settings); break;
     case ToolId::DrawingGuide: t = std::make_unique<DrawGuideTool>(this, m_settings); break;
     case ToolId::RemoveTool: t = std::make_unique<RemoveTool>(this, m_settings); break;

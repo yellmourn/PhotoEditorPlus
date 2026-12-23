@@ -16,6 +16,7 @@
 #include "CanvasView.h"
 #include "Perspective.h"
 #include "Comic.h"
+#include "MyPaintPicker.h"
 #include "DrawGuides.h"
 #include "ScrubField.h"
 #include "Patterns.h"
@@ -1924,6 +1925,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: case ToolId::RemoveTool:
     case ToolId::ToneBrush: w = buildMaskBrushPage(id); break;
     case ToolId::AutoColor: w = buildAutoColorPage(); break;
+    case ToolId::MyPaint: w = buildMyPaintPage(); break;
     case ToolId::ComicPanel: w = buildComicPage(); break;
     case ToolId::DrawingGuide: w = buildGuidePage(); break;
     default: w = buildPlaceholderPage(QString("The %1 is coming in Step 4.").arg(toolInfo(id).name)); break;
@@ -2417,6 +2419,23 @@ QWidget* OptionsBar::buildAutoColorPage()
     button("Clear Strokes", "draw:autoColorClear", "Starts again with an empty drawing");
     button("Finish", "draw:autoColorFinish", "Keeps the colors as a normal layer and removes the strokes");
     lay->addWidget(hintLabel("Paint rough strokes in the colors you want; the areas fill up to the lines. Alt takes strokes away.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildMyPaintPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto* picker = new MyPaintPicker(m_settings, w);
+    lay->addWidget(picker);
+    connect(picker, &MyPaintPicker::picked, this, [this] { refresh(); });
+    m_refreshers.push_back([picker] { picker->refresh(); });
+    BrushParams& b = m_settings->brushFor(int(ToolId::MyPaint));
+    lay->addWidget(intControl(w, "Size:", 1, 2500, " px", &b.size, true, m_refreshers));
+    lay->addWidget(intControl(w, "Opacity:", 1, 100, "%", &b.opacity, true, m_refreshers));
+    lay->addWidget(boolControl(w, "Erase", &m_settings->myPaintErase, m_refreshers));
+    lay->addWidget(hintLabel("Click the picture to choose one of the MyPaint brushes. They are made for pen pressure. Alt: erase.", w));
     lay->addStretch();
     return w;
 }

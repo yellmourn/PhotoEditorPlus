@@ -28,6 +28,7 @@
 #include "Comic.h"
 #include "DrawGuides.h"
 #include "LineArt.h"
+#include "MyPaint.h"
 #include "LayerStyle.h"
 #include "tools/AutoColorTool.h"
 #include "tools/ComicPanelTool.h"
@@ -858,6 +859,56 @@ static void colorChecks()
     CHECK(a.count >= 4);
 }
 
+static void myPaintChecks()
+{
+    const auto& all = MyPaint::presets();
+    CHECK(all.size() >= 196 && !all[0].preview.isNull() && all[0].size() > 0);
+    // Every brush paints without trouble; most leave a mark on white paper.
+    int marks = 0;
+    QImage sheet(14 * 96, 14 * 96, QImage::Format_ARGB32_Premultiplied);
+    sheet.fill(Qt::white);
+    QPainter p(&sheet);
+    for (size_t i = 0; i < 196 && i < all.size(); ++i) {
+        const QImage s = MyPaint::sample(all[i].settings, {96, 96});
+        QImage white(96, 96, QImage::Format_ARGB32_Premultiplied);
+        white.fill(Qt::white);
+        marks += s != white;
+        p.drawImage(int(i % 14) * 96, int(i / 14) * 96, s);
+    }
+    p.end();
+    s_shot(sheet, "mypaint-samples");
+    QTextStream(stdout) << "  brushes that leave a mark: " << marks << "\n";
+    CHECK(marks > 150);
+    QJsonObject old;
+    QString why;
+    CHECK(MyPaint::read("version 2\nopaque 0.8 | pressure 0.0 0.0, 1.0 0.5\nradius_logarithmic 1.5\nhardness 0.3\n", &old, &why) && old.size() == 3);
+    CHECK(!MyPaint::read("hello", &old, &why) && !why.isEmpty());
+
+    Document d(QSize(600, 400));
+    ToolSettings s;
+    CanvasView v(&d, &s);
+    v.setTool(ToolId::MyPaint);
+    s.myPaintBrush = "Classic/Brush";
+    CHECK(MyPaint::preset(s.myPaintBrush).name == "Brush");
+    s.brushFor(int(ToolId::MyPaint)).size = 30;
+    s.foreground = QColor(200, 30, 30);
+    d.addLayer("Paint");
+    d.setSelection([] {
+        QImage m(600, 400, QImage::Format_Grayscale8);
+        m.fill(0);
+        QPainter q(&m);
+        q.fillRect(0, 0, 300, 400, Qt::white);
+        return m;
+    }());
+    const int steps = d.historyIndex();
+    mouse(v, {50, 200}, {550, 200}, {}, 60);
+    CHECK(d.historyIndex() == steps + 1);
+    const QImage img = d.image();
+    CHECK(qAlpha(img.pixel(200, 200)) > 200 && qRed(img.pixel(200, 200)) > 150 && qAlpha(img.pixel(400, 200)) == 0);
+    d.undo();
+    CHECK(qAlpha(d.image().pixel(200, 200)) == 0);
+}
+
 static void comicChecks()
 {
     QImage paper(1000, 1400, QImage::Format_ARGB32_Premultiplied);
@@ -1048,6 +1099,7 @@ int runStudioChecks()
     part("panels", StudioChecks::panels);
     part("pdf", StudioChecks::pdf);
     part("color", colorChecks);
+    part("mypaint", myPaintChecks);
     part("comic", comicChecks);
     part("guides", guideChecks);
     return s_failed;

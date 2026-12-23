@@ -177,5 +177,6 @@
         <file>icons/comic-panel.svg</file>
         <file>icons/auto-color.svg</file>
         <file>icons/tone-brush.svg</file>
+        <file>icons/mypaint.svg</file>
     </qresource>
 </RCC>

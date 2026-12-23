@@ -274,6 +274,8 @@ struct ToolSettings {
     int autoColorGap = 20;          // ... openings up to this many pixels count as closed
     bool autoColorEmpty = false;    // ... strokes keep their area empty
     bool autoColorShow = true;      // ... show the strokes
+    QString myPaintBrush = "Deevad/2B pencil"; // MyPaint Brush: MyPaint::Preset::id()
+    bool myPaintErase = false;      // ... takes paint away
     int comicLayout = 4;            // Comic Panel: Comic::layouts()
     int comicGutter = 24, comicMargin = 60, comicBorder = 6; // px
     int guideKind = 0;              // Drawing Guide: DrawGuides::Kind of the next one
