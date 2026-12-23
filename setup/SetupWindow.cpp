@@ -520,7 +520,7 @@ QWidget* SetupWindow::pageAi()
     m_aiGroup = new QButtonGroup(this);
     auto add = [&](const QString& title, int id) {
         auto* c = new Card(title, QString());
-        c->setFixedSize(320, 46);
+        c->setFixedSize(280, 46);
         m_aiGroup->addButton(c, id);
         list->addWidget(c);
         m_aiCards << c;
@@ -537,7 +537,7 @@ QWidget* SetupWindow::pageAi()
     m_aiDetail->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     m_aiDetail->setStyleSheet(QString("color:%1; font-size:13px; background:%2; border:1px solid %3; border-radius:8px; padding:12px 14px;")
                                   .arg(kText.name(), kCard.name(), kBorder.name()));
-    m_aiDetail->setFixedWidth(332); // (its height: updateAiCards)
+    m_aiDetail->setFixedWidth(372); // (its height: updateAiCards)
     cols->addWidget(m_aiDetail);
     v->addLayout(cols);
     v->addSpacing(4);
@@ -896,6 +896,11 @@ QString SetupWindow::layoutProblem()
     showCheck();
     updateDiskRow();
     go(PAi);
+    const QString shots = qEnvironmentVariable("PEP_SETUP_SHOTS"); // folder for a picture of every state
+    auto shoot = [&](const QString& name) {
+        if (!shots.isEmpty() && QDir().mkpath(shots))
+            grab().save(shots + "/" + name + ".png");
+    };
     QStringList problems;
     for (QAbstractButton* b : m_aiGroup->buttons()) {
         b->setChecked(true);
@@ -906,6 +911,11 @@ QString SetupWindow::layoutProblem()
             problems << QString("AI choice %1 is cut off").arg(m_aiGroup->id(b));
         if (need > height())
             problems << QString("AI choice %1 needs %2 of %3 px").arg(m_aiGroup->id(b)).arg(need).arg(height());
+        shoot(QString("ai-%1").arg(m_aiGroup->id(b)));
+    }
+    for (int i = PCheck; i <= PDone; ++i) {
+        go(i);
+        shoot(QString("page-%1").arg(i));
     }
     return problems.join("; ");
 }

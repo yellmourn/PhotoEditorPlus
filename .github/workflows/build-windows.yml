@@ -164,10 +164,20 @@ jobs:
       - name: Installer check (install, find, uninstall)
         shell: pwsh
         run: |
-          $env:QT_QPA_PLATFORM = "offscreen"
+          # Drawn by Windows itself (not "offscreen"), so the page sizes are measured with the real fonts.
+          $env:PEP_SETUP_SHOTS = Join-Path $env:RUNNER_TEMP "setup-pages"
           $dir = Join-Path $env:RUNNER_TEMP "PEPInstallTest"
           & dist\PhotoEditorPlus\PEPSetup.exe --selftest $dir | Out-Host
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::installer check failed"; exit 1 }
+
+      - name: Upload pictures of the installer pages
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-pages
+          path: ${{ runner.temp }}/setup-pages
+          retention-days: 7
 
       - name: Build installer
         shell: pwsh

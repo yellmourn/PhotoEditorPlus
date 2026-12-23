@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFontInfo>
 #include <QMessageBox>
 #include <QSettings>
 #include <QProcess>
@@ -36,6 +37,7 @@ int selfTest(const QString& dir)
         w.show();
         QApplication::processEvents();
         const QString problem = w.layoutProblem();
+        out << "Font: " << QFontInfo(w.font()).family() << " " << QFontInfo(w.font()).pixelSize() << " px\n";
         expect(problem.isEmpty(), "setup pages fit in the window " + problem);
     }
     Setup::Options o;
