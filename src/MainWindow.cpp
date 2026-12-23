@@ -2109,8 +2109,8 @@ void MainWindow::definePattern()
         QMessageBox::information(this, "Define Pattern", "Patterns can be up to 1500 × 1500 pixels. Select a smaller area.");
         return;
     }
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, "Pattern Name", "Name:", QLineEdit::Normal, "Pattern", &ok);
+    bool ok = ActionManager::get().playing(); // (an action doesn't stop to ask for the name)
+    const QString name = ok ? QString("Pattern") : QInputDialog::getText(this, "Pattern Name", "Name:", QLineEdit::Normal, "Pattern", &ok);
     if (!ok)
         return;
     Patterns::add(name, d->image().copy(r));

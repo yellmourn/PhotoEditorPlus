@@ -1,5 +1,8 @@
 // Checks for presets from other programs, the brush engine, version history, templates and guides.
 #include "Adjustments.h"
+#include "LayerStyle.h"
+#include "Channels.h"
+#include "dialogs/AdjustmentDialogs.h"
 #include "Actions.h"
 #include "BrushLibrary.h"
 #include "CanvasView.h"
@@ -31,6 +34,7 @@
 #include <QJsonArray>
 #include <QDirIterator>
 #include <QFileDialog>
+#include <QJsonDocument>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -108,7 +112,7 @@ void MainWindowChecks::playActions(const QString& folder)
                 const ActionItem& act = set.actions[a];
                 if (!only.isEmpty() && !act.name.contains(only, Qt::CaseInsensitive))
                     continue;
-                QImage pic(480, 360, QImage::Format_ARGB32_Premultiplied);
+                QImage pic(480, 360, QImage::Format_RGB32); // (a photo: it has a Background layer)
                 QPainter p(&pic);
                 QLinearGradient g(0, 0, 480, 360);
                 g.setColorAt(0, QColor(250, 190, 90));
@@ -141,10 +145,21 @@ void MainWindowChecks::playActions(const QString& folder)
                 for (; i < act.steps.size() && why.isEmpty(); ++i) {
                     if (!act.steps[i].enabled) {
                         ++off;
+                        if (!only.isEmpty())
+                            out << "        off: " << act.steps[i].name << "\n";
                         continue;
                     }
                     why = w.playStep(act.steps[i], &set);
                     QApplication::processEvents();
+                    if (!only.isEmpty() && w.currentView()) { // one action: every step and the layers after it
+                        Document* now = w.currentView()->document();
+                        if (!shots.isEmpty())
+                            now->composite8().save(shots + QString("/step%1.png").arg(i + 1, 2, 10, QChar('0')));
+                        out << "        " << act.steps[i].name << " " << act.steps[i].id << " " << QString::fromUtf8(QJsonDocument(act.steps[i].params).toJson(QJsonDocument::Compact)).left(420) << " ->";
+                        for (const auto& l : now->root()->children)
+                            out << (l.get() == now->activeLayer() ? " [" : " ") << l->name << (l.get() == now->activeLayer() ? "]" : "");
+                        out << "\n";
+                    }
                 }
                 (why.isEmpty() ? fine : broken)++;
                 out << (why.isEmpty() ? "ok    " : "STOPS ") << QFileInfo(f).completeBaseName() << " / " << act.name << ": " << act.steps.size() << " steps, " << off << " off, "
@@ -343,6 +358,49 @@ static void greysStayGrey()
         proc.apply(r, g, b);
         CHECK(qAbs(r - grey) < 0.002f && qAbs(g - grey) < 0.002f && qAbs(b - grey) < 0.002f);
     }
+}
+
+// Recorded Photoshop steps on a plain photo (one Background layer).
+static void recordedSteps()
+{
+    QImage pic(60, 40, QImage::Format_RGB32);
+    pic.fill(QColor(200, 100, 50));
+    QPainter(&pic).fillRect(0, 0, 10, 40, Qt::blue);
+    Document doc(pic);
+    PsEvents::Host host;
+    host.doc = &doc;
+    host.color = [](bool fg) { return fg ? QColor(Qt::black) : QColor(Qt::white); };
+    const QVariantList layer{QVariantMap{{"class", "Lyr "}, {"form", "Enmr"}, {"value", "Trgt"}}};
+    CHECK(PsEvents::play("Flip", {{"null", layer}, {"Axis", "Hrzn"}}, host).isEmpty());
+    CHECK(doc.image().pixelColor(55, 20) == QColor(Qt::blue) && doc.image().pixelColor(5, 20) != QColor(Qt::blue));
+
+    // A channel in front: "move the layer" moves the channel, and what it leaves behind is black.
+    AlphaChannel c;
+    c.name = "edge";
+    c.image = QImage(doc.size(), QImage::Format_Grayscale8);
+    c.image.fill(255);
+    ChannelList list = Channels::list(&doc);
+    list.list.push_back(c);
+    Channels::setList(&doc, list);
+    doc.commit("Channel");
+    doc.setActiveChannel(Channels::kAlphaBase);
+    const QImage before = doc.image().copy();
+    const QVariantMap by{{"_class", "Pnt "}, {"Hrzn", 10}, {"_uHrzn", "#Pxl"}, {"Vrtc", 0}, {"_uVrtc", "#Pxl"}};
+    CHECK(PsEvents::play("Trnf", {{"null", layer}, {"Pstn", by}, {"Rltv", true}}, host).isEmpty());
+    const QImage moved = Channels::list(&doc).list[0].image;
+    CHECK(moved.pixelColor(5, 20).red() == 0 && moved.pixelColor(12, 20).red() == 255);
+    CHECK(doc.image() == before);
+    doc.setActiveChannel(Channels::kComposite);
+
+    // A new layer the way very old actions say it, and a shadow that only gives its size.
+    const QVariantMap make{{"Nw  ", QVariantMap{{"_class", "Lyr "}, {"Md  ", "Lghn"}}}};
+    CHECK(PsEvents::knows("Mk  ", make) && PsEvents::play("Mk  ", make, host).isEmpty());
+    CHECK(doc.root()->children.size() == 2 && doc.activeLayer()->blend == BlendMode::Lighten);
+    LayerStyle s;
+    CHECK(LayerStyles::fromDescriptor({{"_class", "Lefx"}, {"DrSh", QVariantMap{{"_class", "DrSh"}, {"Dstn", 16}, {"blur", 15}}}}, s));
+    CHECK(s.dropShadow.on && s.dropShadow.distance == 16);
+    LayerStyle off;
+    CHECK(LayerStyles::fromDescriptor({{"_class", "Lefx"}, {"DrSh", QVariantMap{{"_class", "DrSh"}, {"enab", false}}}}, off) && !off.dropShadow.on);
 }
 
 static void turnedView()
@@ -678,6 +736,46 @@ void MainWindowChecks::windows()
     CHECK(c.newSize().height() == 800);
     unit->setCurrentIndex(0);
 
+    // Image > Adjustments on a layer mask and on an alpha channel; the picture itself stays.
+    {
+        MainWindow w;
+        QImage pic(80, 60, QImage::Format_RGB32);
+        pic.fill(QColor(90, 140, 200));
+        w.addDocument(new Document(pic), true);
+        Document* d = w.currentView()->document();
+        Layer* l = d->addLayer("L");
+        l->image = pic.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        l->mask.image = QImage(80, 60, QImage::Format_Grayscale8);
+        l->mask.image.fill(100);
+        d->commit("Mask");
+        d->setMaskEditing(true);
+        const QJsonObject levels{{"rgb", QJsonArray{0, 200, 1.0, 0, 255}}};
+        w.applyAdjustmentStep(int(AdjKind::Levels), levels, false);
+        l = d->activeLayer();
+        CHECK(std::abs(l->mask.valueAt(20, 20) - 128) <= 1 && l->image.pixelColor(20, 20) == QColor(90, 140, 200));
+        {
+            AdjustmentEditDialog dlg(d, AdjKind::Threshold, nullptr);
+            dlg.reject(); // Cancel puts the mask back
+        }
+        CHECK(std::abs(d->activeLayer()->mask.valueAt(20, 20) - 128) <= 1);
+        d->setMaskEditing(false);
+        AlphaChannel c;
+        c.name = "A";
+        c.image = QImage(80, 60, QImage::Format_Grayscale8);
+        c.image.fill(60);
+        ChannelList list = Channels::list(d);
+        list.list.push_back(c);
+        Channels::setList(d, list);
+        d->commit("Channel");
+        d->setActiveChannel(Channels::kAlphaBase);
+        w.applyAdjustmentStep(int(AdjKind::Invert), {}, false);
+        CHECK(std::abs(Channels::list(d).list[0].image.pixelColor(5, 5).red() - 195) <= 1);
+        CHECK(d->activeLayer()->image.pixelColor(20, 20) == QColor(90, 140, 200));
+        d->undo();
+        CHECK(Channels::list(d).list[0].image.pixelColor(5, 5).red() == 60);
+        d->setModified(false);
+    }
+
     // Levels: dragging the triangles under the histogram.
     QImage grey(64, 64, QImage::Format_ARGB32_Premultiplied);
     grey.fill(QColor(128, 128, 128));
@@ -735,6 +833,7 @@ int runPolishChecks()
         MainWindowChecks::playActions(qEnvironmentVariable("PEP_PS_ACTIONS"));
     CHECK(BrushLibrary::instance()->presets().size() > 20);
     greysStayGrey();
+    recordedSteps();
     templates();
     turnedView();
     perspective();

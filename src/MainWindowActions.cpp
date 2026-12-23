@@ -1,5 +1,6 @@
 // Actions panel: recording and playing commands, and File > Automate > Batch.
 #include "MainWindow.h"
+#include "tools/Tool.h"
 #include "PsEvents.h"
 #include "DocArea.h"
 #include "ExportFiles.h"
@@ -142,9 +143,14 @@ void MainWindow::applyAdjustmentStep(int k, const QJsonObject& params, bool dial
     Document* d = v->document();
     if (!AdjustmentDialog::canAdjust(d, this))
         return;
-    Layer* l = d->activeLayer();
-    l->image = Adjustments::apply(l->image, AdjustmentData{kind, params.isEmpty() ? Adjustments::defaults(kind) : params}, l, d);
-    HighBit::adopt(l);
+    const AdjustmentData a{kind, params.isEmpty() ? Adjustments::defaults(kind) : params};
+    if (const LayerPtr grey = ToolUtil::greyTarget(d)) { // a mask or an alpha channel
+        ToolUtil::setGreyTarget(d, Adjustments::apply(grey->image, a, grey.get(), d));
+    } else {
+        Layer* l = d->activeLayer();
+        l->image = Adjustments::apply(l->image, a, l, d);
+        HighBit::adopt(l);
+    }
     d->commit(Adjustments::name(kind));
 }
 
@@ -186,6 +192,8 @@ QString MainWindow::playStep(const ActionStep& st, const ActionSet* set, int dep
                 a = c.action;
         if (!a || !a->isEnabled())
             return QString("The command \"%1\" isn't available now.").arg(st.id.isEmpty() ? st.name : st.id);
+        if (st.id == "File/Close" && st.params.value("save").toString() == "no" && currentView())
+            currentView()->document()->setModified(false); // the action was recorded with "don't save"
         const NormalCursor c;
         m.setPlayback(st.params, st.dialog);
         a->trigger();

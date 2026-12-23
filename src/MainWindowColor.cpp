@@ -1,6 +1,7 @@
 // Image > Mode, Edit > Color Settings / profiles, View > Proof Colors, Select > Save / Load Selection,
 // and the Channels panel.
 #include "MainWindow.h"
+#include "tools/Tool.h"
 #include "HighBit.h"
 
 #include "CanvasView.h"
@@ -663,7 +664,8 @@ void MainWindow::autoAdjust(int which)
     Document* d = v->document();
     if (!AdjustmentDialog::canAdjust(d, this))
         return;
-    Layer* l = d->activeLayer();
+    const LayerPtr grey = ToolUtil::greyTarget(d); // a mask or an alpha channel
+    Layer* l = grey ? grey.get() : d->activeLayer();
     // Histograms of the layer (red, green, blue, and all together).
     std::array<std::array<qint64, 256>, 4> hist{};
     qint64 n = 0;
@@ -722,7 +724,11 @@ void MainWindow::autoAdjust(int which)
             a.params[keys[k]] = QJsonArray({lo, hi, gamma, 0, 255});
         }
     }
-    l->image = Adjustments::apply(l->image, a, l, d);
-    HighBit::adopt(l);
+    if (grey) {
+        ToolUtil::setGreyTarget(d, Adjustments::apply(l->image, a, l, d));
+    } else {
+        l->image = Adjustments::apply(l->image, a, l, d);
+        HighBit::adopt(l);
+    }
     d->commit(which == 0 ? "Auto Tone" : which == 1 ? "Auto Contrast" : "Auto Color");
 }

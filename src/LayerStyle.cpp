@@ -1066,11 +1066,12 @@ int num(const QVariantMap& m, const char* k, int def) { return m.contains(k) ? i
 
 void readShadow(const QVariantMap& m, ShadowFx& s)
 {
-    s.on = m.value("enab").toBool();
+    // (short recorded steps leave out what is as usual: switched on, light from the shared angle)
+    s.on = m.value("enab", true).toBool();
     s.blend = psdBlend(m.value("Md  "), s.blend);
     s.color = psdColor(m.value("Clr "), s.color);
     s.opacity = num(m, "Opct", s.opacity);
-    s.globalLight = m.value("uglg").toBool();
+    s.globalLight = m.value("uglg", !m.contains("lagl")).toBool();
     s.angle = m.value("lagl", s.angle).toDouble();
     s.distance = num(m, "Dstn", s.distance);
     s.spread = num(m, "Ckmt", s.spread);
@@ -1084,7 +1085,7 @@ void readShadow(const QVariantMap& m, ShadowFx& s)
 
 void readGlow(const QVariantMap& m, GlowFx& g)
 {
-    g.on = m.value("enab").toBool();
+    g.on = m.value("enab", true).toBool();
     g.blend = psdBlend(m.value("Md  "), g.blend);
     g.color = psdColor(m.value("Clr "), g.color);
     g.opacity = num(m, "Opct", g.opacity);
@@ -1196,7 +1197,7 @@ bool fromDescriptor(const QVariantMap& m, LayerStyle& s)
     if (m.contains("ebbl")) {
         const QVariantMap b = m.value("ebbl").toMap();
         BevelFx& e = s.bevel;
-        e.on = b.value("enab").toBool();
+        e.on = b.value("enab", true).toBool();
         e.highlightBlend = psdBlend(b.value("hglM"), e.highlightBlend);
         e.highlightColor = psdColor(b.value("hglC"), e.highlightColor);
         e.highlightOpacity = num(b, "hglO", e.highlightOpacity);
@@ -1207,7 +1208,7 @@ bool fromDescriptor(const QVariantMap& m, LayerStyle& s)
         e.technique = tech == "PrBL" ? 1 : tech == "Slmt" ? 2 : 0;
         const QString style = b.value("bvlS").toString();
         e.style = style == "OtrB" ? 0 : style == "Embs" ? 2 : style == "PlEb" ? 3 : style == "strokeEmboss" ? 4 : 1;
-        e.globalLight = b.value("uglg").toBool();
+        e.globalLight = b.value("uglg", !b.contains("lagl")).toBool();
         e.angle = b.value("lagl", e.angle).toDouble();
         e.altitude = b.value("Lald", e.altitude).toDouble();
         e.depth = num(b, "srgR", e.depth);
@@ -1235,7 +1236,7 @@ bool fromDescriptor(const QVariantMap& m, LayerStyle& s)
     }
     if (m.contains("ChFX")) {
         const QVariantMap c = m.value("ChFX").toMap();
-        s.satin.on = c.value("enab").toBool();
+        s.satin.on = c.value("enab", true).toBool();
         s.satin.blend = psdBlend(c.value("Md  "), s.satin.blend);
         s.satin.color = psdColor(c.value("Clr "), s.satin.color);
         s.satin.invert = c.value("Invr").toBool();
@@ -1247,19 +1248,19 @@ bool fromDescriptor(const QVariantMap& m, LayerStyle& s)
         s.satin.contour = psdContour(c.value("MpgS"));
     }
     auto readSolid = [](const QVariantMap& c, OverlayFx& f) {
-        f.on = c.value("enab").toBool();
+        f.on = c.value("enab", true).toBool();
         f.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
         f.opacity = num(c, "Opct", 100);
         f.fill.color = psdColor(c.value("Clr "), Qt::red);
     };
     auto readGrad = [](const QVariantMap& c, OverlayFx& f) {
-        f.on = c.value("enab").toBool();
+        f.on = c.value("enab", true).toBool();
         f.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
         f.opacity = num(c, "Opct", 100);
         readGradient(c, f.fill);
     };
     auto readFrame = [](const QVariantMap& c, StrokeFx& f) {
-        f.on = c.value("enab").toBool();
+        f.on = c.value("enab", true).toBool();
         const QString pos = c.value("Styl").toString();
         f.position = pos == "InsF" ? 1 : pos == "CtrF" ? 2 : 0;
         f.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
@@ -1277,7 +1278,7 @@ bool fromDescriptor(const QVariantMap& m, LayerStyle& s)
         readGrad(m.value("GrFl").toMap(), s.gradientOverlay);
     if (m.contains("patternFill")) {
         const QVariantMap c = m.value("patternFill").toMap();
-        s.patternOverlay.on = c.value("enab").toBool();
+        s.patternOverlay.on = c.value("enab", true).toBool();
         s.patternOverlay.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
         s.patternOverlay.opacity = num(c, "Opct", 100);
         readPattern(c, s.patternOverlay.fill);

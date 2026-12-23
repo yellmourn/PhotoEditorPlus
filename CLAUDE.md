@@ -286,5 +286,8 @@
   msg-*.svg). User-visible words use American spelling (color, center).
   Checks: `tests/PolishChecks.cpp` (`PEP_ONLY_POLISH=1`, `PEP_PS_FILES`/`PEP_PS_ACTIONS=<folder>` with real preset files;
   `PEP_TOUR=<folder>` opens every window in the menus and keeps a picture of each, `PEP_TOUR_ONLY=<menu part>`).
+  Image > Adjustments also work on a layer mask or alpha channel in front (`ToolUtil::greyTarget`/`setGreyTarget`). Recorded Photoshop steps
+  leave out what is "as usual" (effects on, no "null" target, legacy contrast): `PEP_PS_ACTIONS=<folder> PEP_ACTION=<name>
+  PEP_ACTION_SHOTS=<dir>` plays one action and keeps a picture after every step.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

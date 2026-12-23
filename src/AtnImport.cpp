@@ -226,7 +226,7 @@ bool mapEvent(const QString& ev, const QVariantMap& given, ActionStep& out)
         out = adjust(AdjKind::Posterize, {{"levels", int(num(d, "Lvls", 4))}});
     else if (is(ev, {"BrgC", "brightnessEvent"}))
         out = adjust(AdjKind::BrightnessContrast, {{"brightness", int(num(d, "Brgh", 0))}, {"contrast", int(num(d, "Cntr", 0))},
-                                                   {"legacy", d.value("useLegacy").toBool()}});
+                                                   {"legacy", d.value("useLegacy", true).toBool()}});
     else if (is(ev, {"Lvls", "levels"}) && d.value("Auto").toBool())
         out = menu("Image/Auto Tone");
     else if (is(ev, {"Lvls", "levels"}) && d.value("AuCo").toBool())
@@ -256,7 +256,12 @@ bool mapEvent(const QString& ev, const QVariantMap& given, ActionStep& out)
     else if (is(ev, {"save"}))
         out = menu("File/Save");
     else if (is(ev, {"Cls ", "close"}))
+    {
         out = menu("File/Close");
+        const QString save = d.value("Svng", d.value("saving")).toString();
+        if (save == "N   " || save == "no")
+            out.params["save"] = "no"; // recorded as "don't save"
+    }
     else if (PsEvents::filterStep(ev, d, out))
         return true;
     else if (PsEvents::knows(ev, d)) {

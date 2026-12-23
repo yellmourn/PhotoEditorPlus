@@ -187,9 +187,14 @@ void MainWindow::runAdjustmentDialog(int k)
     if (!AdjustmentDialog::canAdjust(d, this))
         return;
     if (!Adjustments::hasDialog(kind)) {
-        Layer* l = d->activeLayer();
-        l->image = Adjustments::apply(l->image, AdjustmentData{kind, Adjustments::defaults(kind)}, l, d);
-        HighBit::adopt(l);
+        const AdjustmentData a{kind, Adjustments::defaults(kind)};
+        if (const LayerPtr grey = ToolUtil::greyTarget(d)) { // a mask or an alpha channel
+            ToolUtil::setGreyTarget(d, Adjustments::apply(grey->image, a, grey.get(), d));
+        } else {
+            Layer* l = d->activeLayer();
+            l->image = Adjustments::apply(l->image, a, l, d);
+            HighBit::adopt(l);
+        }
         d->commit(Adjustments::name(kind));
         ActionManager::get().record({"adjust", QString::number(k), Adjustments::name(kind), Adjustments::defaults(kind), true, false});
         return;

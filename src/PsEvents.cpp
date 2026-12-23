@@ -119,6 +119,13 @@ BlendMode blendOf(const QString& id, BlendMode def = BlendMode::Normal)
     return ok ? m : def;
 }
 
+// Steps that name no pattern mean the one in use: the last one defined.
+int patternOf(const QVariantMap& p)
+{
+    const int i = Patterns::find(str(p, "Idnt"), str(p, "Nm  "));
+    return i >= 0 ? i : std::max(0, p.isEmpty() ? Patterns::latest() : 0);
+}
+
 class Player
 {
 public:
@@ -471,7 +478,7 @@ QString Player::fill()
     std::function<QRgb(int, int)> at;
     if (with == "Ptrn") {
         const QVariantMap p = map(d, "Ptrn");
-        const int i = std::max(0, Patterns::find(str(p, "Idnt"), str(p, "Nm  ")));
+        const int i = patternOf(p);
         if (Patterns::all().empty())
             return "There is no pattern to fill with.";
         const QImage tile = Patterns::at(i).image.convertToFormat(QImage::Format_ARGB32);
@@ -564,13 +571,15 @@ void Player::copySelected(const QPoint& by)
 QString Player::transform()
 {
     const QVariantMap off = map(d, "Ofst");
-    const QPointF by(px(off, "Hrzn", doc->width()), px(off, "Vrtc", doc->height()));
+    QPointF by(px(off, "Hrzn", doc->width()), px(off, "Vrtc", doc->height()));
     const bool outline = ref.key == "fsel"; // Select > Transform Selection
     const bool selected = doc->hasSelection();
     Layer* l = ref.cls == "Lyr " ? layerOf(ref.all[0].toMap()) : active();
     if (!l)
         return "That layer isn't here.";
-    if (!outline && (l->isBackground ? !selected : l->isLocked(Layer::LockPosition)))
+    // With an alpha channel in front, "the layer" of a recorded step is that channel.
+    const int alpha = !outline && (ref.isEmpty() || ref.target()) ? doc->editingAlpha() : -1;
+    if (alpha < 0 && !outline && (l->isBackground ? !selected : l->isLocked(Layer::LockPosition)))
         return l->isBackground ? "The Background layer can't be moved. Double-click it in the Layers panel to make it a normal layer first."
                                : QString("\"%1\" is locked in place.").arg(l->name);
     const QRectF box = selected ? QRectF(doc->selectionBounds())
@@ -582,6 +591,11 @@ QString Player::transform()
     QPointF c(box.x() + box.width() * k.x(), box.y() + box.height() * k.y());
     if (const QVariantMap pos = map(d, "Pstn"); !pos.isEmpty() && str(d, "FTcs") == "Qcsi")
         c = QPointF(px(pos, "Hrzn", doc->width()), px(pos, "Vrtc", doc->height()));
+    else if (!pos.isEmpty() && off.isEmpty()) { // old actions: the new place, or how far to go
+        by = QPointF(px(pos, "Hrzn", doc->width()), px(pos, "Vrtc", doc->height()));
+        if (!d.value("Rltv").toBool())
+            by -= c;
+    }
     double sx = d.contains("Wdth") ? num(d, "Wdth", 100) / 100 : 1, sy = d.contains("Hght") ? num(d, "Hght", 100) / 100 : 1;
     if (str(d, "_uWdth") != "#Prc" && d.contains("Wdth") && box.width() > 0)
         sx = px(d, "Wdth", 1) / box.width();
@@ -612,6 +626,31 @@ QString Player::transform()
     if (outline) {
         if (selected)
             doc->setSelection(moved(doc->selection()), "Transform Selection");
+        return {};
+    }
+    if (alpha >= 0) {
+        ChannelList list = Channels::list(doc);
+        QImage& img = list.list[size_t(alpha)].image;
+        const QImage before = img, sel = selected ? doc->selection() : QImage(), at = moved(before), put = selected ? moved(sel) : QImage();
+        const int empty = 0; // a channel's own background is black
+        const bool copy = d.value("Cpy ").toBool();
+        QImage all(img.size(), QImage::Format_Grayscale8);
+        all.fill(255);
+        const QImage cover = selected ? put : moved(all);
+        for (int y = 0; y < img.height(); ++y) {
+            uchar* o = img.scanLine(y);
+            const uchar *from = at.constScanLine(y), *c = cover.constScanLine(y), *cut = selected ? sel.constScanLine(y) : nullptr;
+            for (int x = 0; x < img.width(); ++x) {
+                const int k = copy ? 0 : cut ? cut[x] : 255; // what is taken away here
+                const int left = (o[x] * (255 - k) + empty * k + 127) / 255;
+                // (a moved picture without a selection is already mixed with nothing at its edge)
+                o[x] = uchar(std::min(255, (left * (255 - c[x]) + (selected ? from[x] * c[x] : from[x] * 255) + 127) / 255));
+            }
+        }
+        Channels::setList(doc, list);
+        if (selected)
+            doc->setSelection(put, {}, false);
+        doc->commit("Transform Channel");
         return {};
     }
     if (selected && !l->isGroup) {
@@ -676,7 +715,7 @@ bool Player::fillOf(const QVariantMap& type, FillData* f) const
         const QVariantMap p = map(type, "Ptrn");
         if (Patterns::all().empty())
             return false;
-        const Pattern& pat = Patterns::at(std::max(0, Patterns::find(str(p, "Idnt"), str(p, "Nm  "))));
+        const Pattern& pat = Patterns::at(patternOf(p));
         f->type = FillData::Pattern;
         f->pattern = pat.image;
         f->patternName = pat.name;
@@ -951,6 +990,11 @@ QString Player::run(const QString& ev)
             doc->addGuide(vertical, px(nw, "Pstn", vertical ? doc->width() : doc->height()));
             return {};
         }
+        if (tc.isEmpty() && cls == "Lyr ") { // the way very old actions say it
+            QVariantMap as = nw;
+            as.remove("_class");
+            return applyLayer(doc->addLayer(str(nw, "Nm  ")), as, true);
+        }
         if (tc == "Lyr ") {
             Layer* n = doc->addLayer(str(use, "Nm  "));
             if (d.value("below").toBool() && n->indexInParent() > 1)
@@ -1056,6 +1100,8 @@ QString Player::run(const QString& ev)
             if (!t)
                 return "That layer isn't here.";
             Layer* n = doc->duplicateLayer(t);
+            if (n && !n->visible) // the copy of a hidden layer shows
+                doc->setLayerVisible(n, true);
             if (n && !str(d, "Nm  ").isEmpty())
                 applyLayer(n, {{"Nm  ", str(d, "Nm  ")}}, true);
             return {};
@@ -1156,7 +1202,9 @@ QString Player::run(const QString& ev)
     if (ev == "Grdn")
         return gradientStroke();
     if (ev == "Flip" || ev == "Rtte") {
-        const bool all = tc == "Dcmn" || tc.isEmpty();
+        // A photo that is nothing but its Background turns as a whole.
+        const bool photo = l && l->isBackground && doc->root()->children.size() == 1 && !doc->hasSelection() && doc->editingAlpha() < 0;
+        const bool all = tc == "Dcmn" || tc.isEmpty() || (tc == "Lyr " && photo);
         const bool horiz = shortName(str(d, "Axis")) == "Hrzn";
         const double a = num(d, "Angl", 90);
         if (all) {
@@ -1509,7 +1557,7 @@ int adjustment(const QString& what, const QVariantMap& given, QJsonObject* out)
         const int k = start(AdjKind::BrightnessContrast);
         (*out)["brightness"] = num(d, "Brgh");
         (*out)["contrast"] = num(d, "Cntr");
-        (*out)["legacy"] = d.value("useLegacy").toBool();
+        (*out)["legacy"] = d.value("useLegacy", true).toBool(); // (older versions only knew this way and don't say so)
         return k;
     }
     if (ev == "Exps") {
@@ -1749,7 +1797,7 @@ bool knows(const QString& event, const QVariantMap& settings)
     if (ev == "Mk  ") {
         static const QStringList can{"SnpS", "Lyr ", "layerSection", "AdjL", "contentLayer", "TxLr", "BckL", "Dcmn"};
         const QString cls = shortName(d.value("Nw  ").typeId() == QMetaType::QString ? str(d, "Nw  ") : str(map(d, "Nw  "), "_class"));
-        return can.contains(r.cls) || cls == "Chnl" || cls == "Gd  " || cls == "Dcmn";
+        return can.contains(r.cls) || cls == "Chnl" || cls == "Gd  " || cls == "Dcmn" || (r.isEmpty() && cls == "Lyr ");
     }
     if (ev == "setd") {
         const QString to = shortName(str(map(d, "T   "), "_class"));

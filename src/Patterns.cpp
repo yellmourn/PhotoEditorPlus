@@ -159,6 +159,14 @@ const Pattern& at(int index)
     return lib[size_t(std::clamp(index, 0, int(lib.size()) - 1))];
 }
 
+int latest()
+{
+    for (int i = int(library().size()) - 1; i >= 0; --i)
+        if (!library()[size_t(i)].builtIn && library()[size_t(i)].id.isEmpty())
+            return i;
+    return -1;
+}
+
 int add(const QString& name, const QImage& image, const QString& id)
 {
     const int have = id.isEmpty() ? -1 : find(id, {});
