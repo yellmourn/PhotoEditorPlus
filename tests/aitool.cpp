@@ -34,7 +34,7 @@ int main(int argc, char* argv[])
         for (const QString& task : {QString(AiCatalog::kSubject), QString(AiCatalog::kUpscale), QString(AiCatalog::kInpaint), QString(AiCatalog::kDepth),
                                     QString(AiCatalog::kScene), QString(AiCatalog::kDenoise), QString(AiCatalog::kHarmonize), QString(AiCatalog::kFaces),
                                     QString(AiCatalog::kColorize), QString(AiCatalog::kJpeg), QString(AiCatalog::kStyle), QString(AiCatalog::kNames),
-                                    QString(AiCatalog::kRestoreFace), QString(AiCatalog::kGenerate), QString(AiCatalog::kEdit)}) {
+                                    QString(AiCatalog::kRestoreFace), QString(AiCatalog::kObject), QString(AiCatalog::kGenerate), QString(AiCatalog::kEdit)}) {
             if (!AiCatalog::bestModel(task, 3))
                 continue;
             QElapsedTimer t;
@@ -45,14 +45,17 @@ int main(int argc, char* argv[])
                 params = {{"scale", 2}};
             else if (task == AiCatalog::kRestoreFace)
                 params = {{"points", QJsonArray{30, 20, 60, 20, 45, 32, 34, 44, 56, 44}}};
+            else if (task == AiCatalog::kObject)
+                params = {{"points", QJsonArray{QJsonArray{48, 32, 1}}}, {"box", QJsonArray{30, 14, 36, 36}}};
             else if (task == AiCatalog::kGenerate || task == AiCatalog::kEdit)
                 params = {{"prompt", "abc def"}};
             const AiResult r = AiClient::runWithProgress(nullptr, task, task, img, wantsHole ? hole : QImage(), params, QString(),
                                                          task == AiCatalog::kStyle ? img : QImage());
             ++ran;
-            fails += !r.ok || (r.image.isNull() && r.info.isEmpty());
+            const bool moved = r.info.value("ranOnProcessor").toBool(); // the card failed and the processor took over
+            fails += !r.ok || moved || (r.image.isNull() && r.info.isEmpty());
             out << (r.ok ? "ok   " : "FAIL ") << task << " in " << t.elapsed() << " ms, engine " << AiClient::instance()->engineInUse()
-                << (r.ok ? QString() : " (" + r.error + ")") << "\n";
+                << (r.ok ? QString(moved ? " (the graphics card failed, done on the processor)" : "") : " (" + r.error + ")") << "\n";
             out.flush();
         }
         AiClient::instance()->stop();

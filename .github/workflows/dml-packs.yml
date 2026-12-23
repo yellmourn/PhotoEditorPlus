@@ -1,6 +1,5 @@
 name: DirectML probe
-on: workflow_dispatch
-xon:
+on:
   push:
     branches: ['claude/project-thread-6n30j4']
 permissions:
@@ -12,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        packs: ['test', 't0', 't0s', 't0n', 't1']
+        packs: ['t0', 't1', 'depth']
     env:
       QT_VERSION: '6.8.3'
     steps:
@@ -49,8 +48,6 @@ jobs:
           $env:PEP_AI_ENGINES = (Resolve-Path eng).Path
           $env:PEP_AI_WORKER = (Resolve-Path build\PhotoEditorPlus.AIWorker.exe).Path
           $env:PEP_AI_ENGINE = "dml"
-          Write-Host "== without the software card"
-          .\build\aitool.exe --selftest | Out-Host
           Write-Host "== software card"
           $env:PEP_AI_SOFTWARE = "1"
           .\build\aitool.exe --selftest | Out-Host

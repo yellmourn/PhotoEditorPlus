@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace AiCatalog {
 struct Model;
@@ -55,6 +56,7 @@ public:
     void dropSession(const QString& path); // gives one file's memory back while the model stays in use
 
 private:
+    Result runOnce(Job& job);
     Result subject(Job& job);
     Result object(Job& job);
     Result inpaint(Job& job);
@@ -82,6 +84,7 @@ private:
     QString m_activeModel;
     bool m_activeOnProcessor = false, m_onProcessor = false;
     std::unordered_map<std::string, std::unique_ptr<Session>> m_sessions; // path -> session
+    std::unordered_set<std::string> m_cardFailed; // models the graphics card couldn't run
     std::mutex m_mutex;
     Session* m_running = nullptr;
     // Object Selection: what the encoder made of the last picture, so pointing at things is quick.
