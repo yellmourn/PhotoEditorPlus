@@ -12,6 +12,9 @@ class QSpinBox;
 class ScrubField;
 class QToolButton;
 class QAction;
+class QLineEdit;
+class QLabel;
+class QHBoxLayout;
 
 // Tree that turns drag-and-drop into layer moves on the document.
 class LayerTree : public QTreeWidget
@@ -34,6 +37,10 @@ public:
     void setDocument(Document* doc);
     void setAdjustmentMenus(QMenu* fill, QMenu* adjustment);
     void setStyleMenu(QMenu* style);
+    // Shows only the selected layers in the list (Select > Isolate Layers); again shows all.
+    void toggleIsolate();
+    bool isolating() const;
+    void findLayers(); // Select > Find Layers: puts the cursor in the name search
 
 signals:
     void editTextRequested(Layer* layer); // double-click on a type layer's thumbnail
@@ -46,8 +53,14 @@ protected:
     bool eventFilter(QObject* obj, QEvent* event) override;
 
 private:
+    enum FilterKind { Kind, Name, Effect, Mode, Attribute, Label, Selected };
     void rebuild();
     void syncControls();
+    void buildFilterRow(QHBoxLayout* row);
+    void buildLockRow(QHBoxLayout* row);
+    void filterKindChanged();
+    void applyFilter();
+    bool matchesFilter(const Layer& l) const;
     void addItems(Layer* group, QTreeWidgetItem* parentItem);
     QPixmap thumbnail(const Layer& layer) const;
     QPixmap maskThumbnail(const Layer& layer) const;
@@ -58,6 +71,15 @@ private:
 
     QPointer<Document> m_doc;
     QComboBox* m_blend = nullptr;
+    QComboBox* m_filterKind = nullptr;
+    QComboBox* m_filterValue = nullptr;   // effect, blend mode, attribute or colour label
+    QLineEdit* m_filterName = nullptr;
+    QList<QToolButton*> m_filterTypes;    // pixel, adjustment, type, shape, smart object
+    QLabel* m_filterNote = nullptr;
+    QToolButton* m_filterSwitch = nullptr;
+    bool m_filterOn = false;
+    std::vector<quint64> m_isolated;
+    QList<QToolButton*> m_locks;          // transparency, pixels, position, all
     ScrubField* m_opacity = nullptr;
     ScrubField* m_fill = nullptr;
     bool m_pendingOpacity = false;

@@ -723,10 +723,11 @@ void MainWindow::maskCommand(CanvasView* view, const QString& c)
         if (l->isSpecial() || l->image.isNull())
             return;
         QImage img = l->image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const LayerMask baked = l->mask.baked(); // with its density and feather
         for (int y = 0; y < img.height(); ++y) {
             QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
             for (int x = 0; x < img.width(); ++x) {
-                const int m = l->mask.enabled ? l->mask.valueAt(x + l->offset.x(), y + l->offset.y()) : 255;
+                const int m = l->mask.enabled ? baked.valueAt(x + l->offset.x(), y + l->offset.y()) : 255;
                 const QRgb p = line[x];
                 line[x] = qRgba(qRed(p) * m / 255, qGreen(p) * m / 255, qBlue(p) * m / 255, qAlpha(p) * m / 255);
             }

@@ -205,6 +205,8 @@ struct FilterJob {
         }
         layer->image = filterArea(img, full.topLeft(), area, def, params, ctx, doc, deep.isNull() ? nullptr : &deep);
         layer->offset = full.topLeft();
+        if (!layer->isBackground && layer->isLocked(Layer::LockTransparency))
+            ImageOps::restoreTransparency(layer->image, layer->offset, baseImage, baseOffset);
         if (!deep.isNull())
             HighBit::setHi(layer, deep, bits);
         return full.united(before);

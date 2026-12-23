@@ -291,7 +291,7 @@ inline bool hasMask(const Layer& l)
 }
 inline float maskAt(const Layer& l, int x, int y)
 {
-    float v = l.mask.enabled ? l.mask.valueAt(x, y) / 255.f : 1.f;
+    float v = l.mask.enabled ? l.mask.shownAt(x, y) : 1.f;
     if (l.vmask && l.vmask->enabled)
         v *= l.vmask->at(x, y);
     return v;
@@ -441,6 +441,8 @@ void prepare(const Layer& layer)
     }
     if (layer.style && layer.visible)
         LayerStyles::prepare(layer, s_docSize);
+    if (layer.mask.enabled && layer.mask.feather > 0)
+        layer.mask.prepareSoft();
     for (const auto& c : layer.children)
         prepare(*c);
 }
@@ -799,7 +801,7 @@ void gpuChildren(GpuSteps& g, const Layer& group)
         if (!layer.visible || layer.timeOpacity <= 0.f || (isClipped && !baseVisible))
             continue;
         if (layer.adjustment || layer.fill || layer.style || layer.isArtboard() || (layer.vmask && layer.vmask->enabled) ||
-            layer.blendIfActive() || layer.linearBlend || HighBit::has(layer) || layer.timeFx.active()) {
+            layer.blendIfActive() || layer.linearBlend || HighBit::has(layer) || layer.timeFx.active() || (layer.mask.enabled && layer.mask.isSoft())) {
             g.ok = false;
             return;
         }
@@ -873,6 +875,8 @@ void hashLayer(quint64& h, const Layer& l, bool pixels = true)
     if (pixels)
         hashMix(h, quint64(l.mask.image.cacheKey()));
     hashMix(h, quint64(quint32(l.mask.offset.x())) << 32 | quint32(l.mask.offset.y()) | quint64(l.mask.defaultColor) << 24);
+    if (l.mask.isSoft())
+        hashMix(h, quint64(l.mask.density) << 40 ^ quint64(l.mask.feather * 16.0));
     hashMix(h, quint64(quintptr(l.adjustment.get())));
     hashMix(h, quint64(quintptr(l.fill.get())));
     hashMix(h, quint64(quintptr(l.style.get())));

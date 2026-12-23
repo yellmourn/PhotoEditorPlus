@@ -39,6 +39,27 @@ struct LayerMask {
     QPoint offset;
     uchar defaultColor = 255; // value outside the mask image
     bool enabled = true;
+    // Properties panel: Density (255 = the mask as painted, 0 = no effect) and Feather (blur in pixels).
+    // The painted mask itself stays as it is.
+    uchar density = 255;
+    double feather = 0;
+    bool isSoft() const { return density != 255 || feather > 0; }
+    // The mask as it shows (feathered and thinned), 0..1. Call prepareSoft() first, from one thread.
+    void prepareSoft() const;
+    float shownAt(int x, int y) const
+    {
+        float v;
+        if (feather > 0 && !m_soft.isNull()) {
+            const int lx = x - m_softOffset.x(), ly = y - m_softOffset.y();
+            v = lx < 0 || ly < 0 || lx >= m_soft.width() || ly >= m_soft.height() ? defaultColor / 255.f
+                                                                                 : m_soft.constScanLine(ly)[lx] / 255.f;
+        } else {
+            v = valueAt(x, y) / 255.f;
+        }
+        return density == 255 ? v : 1.f - (1.f - v) * density / 255.f;
+    }
+    // A plain mask that looks the same (density and feather worked into the pixels).
+    LayerMask baked() const;
 
     bool isNull() const { return image.isNull() && defaultColor == 255; }
     QRect bounds() const { return QRect(offset, image.size()); }
@@ -51,6 +72,13 @@ struct LayerMask {
             return defaultColor;
         return image.constScanLine(ly)[lx];
     }
+
+private:
+    mutable QImage m_soft;
+    mutable QPoint m_softOffset;
+    mutable qint64 m_softKey = 0;
+    mutable double m_softFeather = 0;
+    mutable uchar m_softDefault = 0;
 };
 
 struct TextData;
@@ -62,6 +90,7 @@ struct VectorMask;
 struct PathList;
 struct ChannelList;
 struct ColorSetup;
+struct PsdKeep;
 namespace Adjustments { class Processor; }
 class Layer;
 
@@ -76,6 +105,7 @@ struct FillData {
     bool reverse = false;
     QImage pattern;             // tile (ARGB32 premultiplied)
     QString patternName;
+    QString patternId;          // the pattern's id inside a PSD file
     // Colour at a document position (not premultiplied).
     QRgb colorAt(double x, double y, const QSize& docSize) const;
 };
@@ -113,6 +143,11 @@ public:
     int frameShape = 0;         // Frame tool: 0 not a frame, 1 rectangle, 2 ellipse
     QRect frameRect;            // the frame's area (document coordinates)
     LayerMask mask;
+    // Locks (Layers panel): bits of LockFlag.
+    enum LockFlag { LockTransparency = 1, LockPixels = 2, LockPosition = 4, LockAll = 8 };
+    int locks = 0;
+    // The lock counts when it is set here, on "lock all", or on a group around the layer.
+    bool isLocked(int flag) const;
     QString unsupportedNote;    // e.g. "Adjustment layer" for content we can't edit yet
     std::shared_ptr<const TextData> text; // type layer contents (pixels are the rendered text); null otherwise
     std::shared_ptr<const AdjustmentData> adjustment; // adjustment layer settings; null otherwise
@@ -124,6 +159,7 @@ public:
     std::shared_ptr<const PathList> paths;            // root layer only: the document's paths (Paths panel)
     std::shared_ptr<const ChannelList> channels;      // root layer only: alpha channels (Channels panel)
     std::shared_ptr<const ColorSetup> colorSetup;     // root layer only: colour mode / depth / profile
+    std::shared_ptr<const PsdKeep> psdKeep;           // what the layer's PSD record held, for saving it back (PsdKeep.h)
     std::shared_ptr<const QJsonObject> anim;          // root layer only: frame animation (Timeline panel)
     // Video timeline: how much of the layer shows at the playhead (0 hidden, <1 fading). Set by
     // Video::apply, not saved and not part of the layer's own settings.

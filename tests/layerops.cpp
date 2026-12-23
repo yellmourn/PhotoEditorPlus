@@ -91,6 +91,9 @@ static int failures = 0;
 
 static QRgb px(const Document& d, int x, int y) { return d.image().pixel(x, y); }
 
+int runPsdChecks(const QString& fixtures); // PsdChecks.cpp
+int runBasicsChecks();                     // BasicsChecks.cpp
+
 int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -3854,6 +3857,13 @@ int main(int argc, char* argv[])
         QTextStream(stdout) << "decoded " << fmt << " " << why << "\n";
         CHECK(!img.isNull() && img.save(qEnvironmentVariable("PEP_DECODE_OUT")));
     }
+
+#ifdef PEP_FIXTURES
+    failures += runPsdChecks(PEP_FIXTURES);
+#else
+    failures += runPsdChecks(QString());
+#endif
+    failures += runBasicsChecks();
 
     QTextStream(stdout) << (failures ? "FAILED " : "ALL PASSED ") << failures << "\n";
     return failures ? 1 : 0;

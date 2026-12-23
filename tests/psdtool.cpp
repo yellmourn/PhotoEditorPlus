@@ -9,6 +9,8 @@
 #include "tools/TextTool.h"
 #include "Document.h"
 #include "Layer.h"
+#include "PsdFormat.h"
+#include "SmartObject.h"
 
 #include <QGuiApplication>
 #include <QElapsedTimer>
@@ -25,6 +27,8 @@ int main(int argc, char* argv[])
         out << "usage: psdtool <input> <composite.png> [resaved.psd]\n";
         return 2;
     }
+    // PEP_FOREIGN=1: read the file without our own data blocks, as another program would.
+    Psd::setIgnoreOwnData(qEnvironmentVariableIsSet("PEP_FOREIGN"));
     QString error;
     QElapsedTimer timer;
     timer.start();
@@ -43,8 +47,21 @@ int main(int argc, char* argv[])
                     TextData d = TextTool::currentData(c.get());
                     TextTool::renderInto(doc, c.get(), d);
                 }
+                if (c->shape)
+                    Shapes::render(c.get(), Shapes::current(*c), doc->size());
+                if (c->smart)
+                    SmartObjects::refresh(c.get(), doc->size());
                 walk(c.get());
             }
+        };
+        walk(doc->root());
+    }
+    if (qEnvironmentVariableIsSet("PEP_NATIVE")) {
+        // Forget how the file stored its layers, so that saving writes everything anew.
+        std::function<void(Layer*)> walk = [&](Layer* g) {
+            g->psdKeep.reset();
+            for (auto& c : g->children)
+                walk(c.get());
         };
         walk(doc->root());
     }

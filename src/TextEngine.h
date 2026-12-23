@@ -43,6 +43,7 @@ struct CharStyle {
     int openType = 3;
     int stylisticSet = 0;
     QString axes;
+    QString psName;       // the font's name inside the PSD file it came from (kept for fonts that aren't installed)
 
     bool operator==(const CharStyle& o) const;
     bool operator!=(const CharStyle& o) const { return !(*this == o); }
@@ -240,5 +241,7 @@ QImage warpImage(const QImage& src, const TextWarp& warp, QPointF* offset);
 // Where the point (x, y) of a W x H box lands under the warp style.
 QPointF warpPoint(const TextWarp& warp, double W, double H, double x, double y);
 // Parses Photoshop's type layer block (TySh): text, transform and the main style.
+// Index of a Photoshop warp style name ("warpArc") in WarpStyle, 0 when unknown.
+int warpStyleFromPsd(const QString& name);
 bool parsePsdText(const QByteArray& tysh, TextData& out, double dpi);
 }

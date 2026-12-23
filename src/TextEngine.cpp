@@ -1,4 +1,5 @@
 #include "TextEngine.h"
+#include "PsdNative.h"
 #include <QLocale>
 #include <QDateTime>
 #include <QTextList>
@@ -63,6 +64,8 @@ QJsonObject CharStyle::toJson() const
         o["ss"] = stylisticSet;
     if (!axes.isEmpty())
         o["axes"] = axes;
+    if (!psName.isEmpty())
+        o["ps"] = psName;
     return o;
 }
 
@@ -86,14 +89,15 @@ CharStyle CharStyle::fromJson(const QJsonObject& o)
     s.openType = o["ot"].toInt(3);
     s.stylisticSet = std::clamp(o["ss"].toInt(0), 0, 20);
     s.axes = o["axes"].toString();
+    s.psName = o["ps"].toString();
     return s;
 }
 
 void applyCharField(CharStyle& s, CharField f, const QVariant& v)
 {
     switch (f) {
-    case CharField::Family: s.family = v.toString(); break;
-    case CharField::Style: s.style = v.toString(); break;
+    case CharField::Family: s.family = v.toString(); s.psName.clear(); break;
+    case CharField::Style: s.style = v.toString(); s.psName.clear(); break;
     case CharField::Size: s.size = std::clamp(v.toDouble(), 0.1, 1296.0); break;
     case CharField::Leading: s.leading = std::max(0.0, v.toDouble()); break;
     case CharField::Kerning: s.kerning = v.toInt(); break;
@@ -1603,10 +1607,11 @@ void fontFromPostScript(const QString& ps, CharStyle& s)
         base = ps.left(dash);
         style = ps.mid(dash + 1);
     }
+    s.psName = ps;
     for (const char* suffix : {"PSMT", "MT", "PS"}) {
         if (style.endsWith(suffix))
             style.chop(int(strlen(suffix)));
-        if (base.endsWith(suffix) && style.isEmpty())
+        if (base.endsWith(suffix)) // "TimesNewRomanPS-BoldMT" too
             base.chop(int(strlen(suffix)));
     }
     const QString key = base.toLower();
@@ -1617,6 +1622,25 @@ void fontFromPostScript(const QString& ps, CharStyle& s)
         if (f == key) {
             found = fam;
             break;
+        }
+    }
+    if (found.isEmpty() && key.size() >= 4) {
+        // The PostScript name can differ from the family name ("MyriadPro-Light"): ask the likely fonts.
+        for (const QString& fam : QFontDatabase::families()) {
+            QString f = fam.toLower();
+            f.remove(' ');
+            if (f.left(4) != key.left(4))
+                continue;
+            for (const QString& st : QFontDatabase::styles(fam)) {
+                CharStyle probe;
+                probe.family = fam;
+                probe.style = st;
+                if (PsdNative::postScriptName(probe).compare(ps, Qt::CaseInsensitive) == 0) {
+                    s.family = fam;
+                    s.style = st;
+                    return;
+                }
+            }
         }
     }
     s.family = found.isEmpty() ? base : found;
@@ -1675,6 +1699,15 @@ void applyStyleSheet(const QVariantMap& m, const QStringList& fonts, double dpi,
 
 } // namespace
 
+int warpStyleFromPsd(const QString& name)
+{
+    static const QStringList keys = {"warpNone", "warpArc", "warpArcLower", "warpArcUpper", "warpArch",
+                                     "warpBulge", "warpShellLower", "warpShellUpper", "warpFlag", "warpWave",
+                                     "warpFish", "warpRise", "warpFisheye", "warpInflate", "warpSqueeze",
+                                     "warpTwist"};
+    return std::max(0, int(keys.indexOf(name)));
+}
+
 bool parsePsdText(const QByteArray& tysh, TextData& out, double dpi)
 {
     DescReader r{tysh};
@@ -1698,12 +1731,7 @@ bool parsePsdText(const QByteArray& tysh, TextData& out, double dpi)
     if (r.u16() == 1 && r.u32() == 16) {
         const QVariantMap w = r.descriptor();
         if (r.ok) {
-            static const QStringList keys = {"warpNone", "warpArc", "warpArcLower", "warpArcUpper", "warpArch",
-                                             "warpBulge", "warpShellLower", "warpShellUpper", "warpFlag", "warpWave",
-                                             "warpFish", "warpRise", "warpFisheye", "warpInflate", "warpSqueeze",
-                                             "warpTwist"};
-            const int idx = int(keys.indexOf(w.value("warpStyle").toString()));
-            d.warp.style = WarpStyle(std::max(0, idx));
+            d.warp.style = WarpStyle(warpStyleFromPsd(w.value("warpStyle").toString()));
             d.warp.bend = int(std::lround(w.value("warpValue").toDouble()));
             d.warp.hDistort = int(std::lround(w.value("warpPerspective").toDouble()));
             d.warp.vDistort = int(std::lround(w.value("warpPerspectiveOther").toDouble()));

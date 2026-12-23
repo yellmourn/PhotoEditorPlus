@@ -15,6 +15,7 @@
 
 #include "CanvasView.h"
 #include "Document.h"
+#include "ImageOps.h"
 #include "Layer.h"
 #include "Patterns.h"
 #include "RetouchOps.h"
@@ -78,6 +79,15 @@ inline void copyDeep(const uchar* from, uchar* to, int x, bool fl)
     std::memcpy(to + size_t(x) * n, from + size_t(x) * n, n);
 }
 inline PxF pxScale(PxF p, float k) { return {p.r * k, p.g * k, p.b * k, p.a * k}; }
+// The colour of `now` with the transparency of `was` (locked transparent pixels).
+inline PxF keepAlpha(const PxF& now, const PxF& was)
+{
+    if (was.a <= 0.f || now.a <= 0.f)
+        return was;
+    PxF out = pxScale(now, was.a / now.a);
+    out.a = was.a;
+    return out;
+}
 inline PxF pxLerp(PxF a, PxF b, float t)
 {
     const float k = 1.f - t;
@@ -301,6 +311,10 @@ void PaintTool::beginStroke(const ToolEvent& e)
         layer = ToolUtil::paintableLayer(m_view, d);
         if (!layer)
             return;
+        if (m_kind == ToolId::BgEraser && !layer->isBackground && layer->isLocked(Layer::LockTransparency)) {
+            status("Transparent pixels are locked on this layer, so they can't be erased. Unlock them in the Layers panel.");
+            return;
+        }
         ToolUtil::ensureCoversCanvas(layer, d->size());
         if (m_kind == ToolId::BgEraser && layer->isBackground) {
             // Erasing to transparency needs a normal layer.
@@ -309,6 +323,7 @@ void PaintTool::beginStroke(const ToolEvent& e)
         }
     }
     m_layer = layer;
+    m_keepAlpha = !m_quickMaskLayer && !layer->isBackground && layer->isLocked(Layer::LockTransparency);
     // The history usually has its own copy of these pixels already: use that as the "before" picture and
     // paint straight into the layer. Copying a big layer for every stroke makes painting stutter.
     m_base = m_quickMaskLayer ? layer->image : d->beginStrokePixels(layer);
@@ -358,7 +373,7 @@ void PaintTool::beginStroke(const ToolEvent& e)
     m_smudgeBuf.clear();
     m_reservoir = 1.f;
 
-    const bool erasesToBg = m_kind == ToolId::Eraser && (layer->isBackground || m_quickMaskLayer);
+    const bool erasesToBg = m_kind == ToolId::Eraser && (layer->isBackground || m_quickMaskLayer || m_keepAlpha);
     m_color = erasesToBg ? m_settings->background : m_settings->foreground;
     if (m_quickMaskLayer) {
         const int g = qGray(m_color.rgb());
@@ -1009,6 +1024,13 @@ void PaintTool::smudgeDab(const QPointF& center, double radius, float strength)
                     out[k] = px[k] + (paint - px[k]) * t * mixFlow;
                 }
             }
+            if (m_keepAlpha) {
+                const PxF kept = keepAlpha(PxF{out[0], out[1], out[2], out[3]}, dp);
+                out[0] = kept.r;
+                out[1] = kept.g;
+                out[2] = kept.b;
+                out[3] = kept.a;
+            }
             if (t > 0.f && deep) {
                 row[lx] = pxToDeep(PxF{out[0], out[1], out[2], out[3]}, row16, lx, fl);
                 touched |= QRect(lx, ly, 1, 1);
@@ -1043,7 +1065,7 @@ void PaintTool::composite(QRect layerRect)
     const bool hasSel = d->hasSelection() && !qm;
     const QImage& sel = d->selection();
     const float cr = m_color.red(), cg = m_color.green(), cb = m_color.blue();
-    const bool eraseAlpha = (m_kind == ToolId::Eraser && !m_layer->isBackground && !qm) || m_kind == ToolId::BgEraser;
+    const bool eraseAlpha = (m_kind == ToolId::Eraser && !m_layer->isBackground && !qm && !m_keepAlpha) || m_kind == ToolId::BgEraser;
     const int range = m_settings->toneRange;
     const QColor fg = m_settings->foreground;
     float fgH = 0, fgS = 0, fgL = 0;
@@ -1075,7 +1097,10 @@ void PaintTool::composite(QRect layerRect)
                     copyDeep(b16, o16, x, fl);
                 continue;
             }
-            const PxF p = deep ? pxFromDeep(b16, x, fl) : pxFrom8(b[x]);
+            const PxF was = deep ? pxFromDeep(b16, x, fl) : pxFrom8(b[x]);
+            PxF p = was;
+            if (m_keepAlpha && p.a > 0.f) // locked transparency: paint as if the pixel was solid
+                p = pxScale(p, 255.f / p.a);
             PxF out = p;
             switch (m_kind) {
             case ToolId::Brush:
@@ -1247,6 +1272,8 @@ void PaintTool::composite(QRect layerRect)
                 break;
             }
             }
+            if (m_keepAlpha)
+                out = keepAlpha(out, was);
             if (deep) {
                 o[x] = pxToDeep(out, o16, x, fl);
             } else {
@@ -1389,6 +1416,8 @@ void PaintTool::endStroke()
         } else {
             RetouchOps::heal(m_layer->image, m_base, src, mask, layerBounds);
         }
+        if (m_keepAlpha)
+            ImageOps::restoreTransparency(m_layer->image, m_layer->offset, m_base, m_layer->offset);
         if (m_quickMaskLayer)
             updateQuickMask(region);
         else

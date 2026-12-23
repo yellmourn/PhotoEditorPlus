@@ -564,6 +564,7 @@ void ArtHistoryBrushTool::dab(const QPointF& at)
     };
     const auto& st = styles[std::clamp(style, 0, 9)];
     const bool loose = style == 3 || style == 4 || style >= 8;
+    const ImageOps::KeepTransparency keep(m_layer); // (ends after the painter)
     QPainter p(&m_layer->image);
     p.translate(-m_layer->offset);
     p.setRenderHint(QPainter::Antialiasing);

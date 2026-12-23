@@ -25,7 +25,8 @@ void registerMenus(QMenuBar* bar);
 const QList<MenuCommand>& menuCommands();
 // Commands that aren't in a menu (swap colours, command search...): ids start with "Keys/".
 void registerExtra(const QString& id, QAction* action);
-QAction* findCommand(const QString& id); // by id ("Edit/Free Transform"), whatever the menus look like now
+QAction* findCommand(const QString& id);
+QList<QAction*> commandsUnder(const QString& prefix); // every command of a menu, e.g. "Filter/" // by id ("Edit/Free Transform"), whatever the menus look like now
 
 // Workspace style (UiStyle): each style has its own default keys, and its own saved changes.
 // Styles other than Standard pick tools directly by key (no Shift+letter cycling through a group).

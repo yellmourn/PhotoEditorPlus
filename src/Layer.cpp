@@ -232,6 +232,96 @@ QRgb FillData::colorAt(double x, double y, const QSize& docSize) const
     return stops.last().second.rgba();
 }
 
+bool Layer::isLocked(int flag) const
+{
+    if (locks & (flag | LockAll))
+        return true;
+    for (const Layer* l = parent; l; l = l->parent) // a group locked with "all" protects what's inside
+        if (l->locks & LockAll)
+            return true;
+    return false;
+}
+
+void LayerMask::prepareSoft() const
+{
+    if (feather <= 0 || image.isNull()) {
+        m_soft = QImage();
+        m_softKey = 0;
+        return;
+    }
+    if (m_softKey == image.cacheKey() && m_softFeather == feather && m_softDefault == defaultColor && !m_soft.isNull()) {
+        return;
+    }
+    // Three box blurs, close to a Gaussian with sigma = feather.
+    const double sigma = feather;
+    const int radius = std::max(1, int(std::lround(std::sqrt(4.0 * sigma * sigma + 1.0) / 2.0)));
+    const int pad = std::min(3 * radius + 1, 3000);
+    const int w = image.width() + 2 * pad, h = image.height() + 2 * pad;
+    std::vector<uchar> a(size_t(w) * h, defaultColor), b(size_t(w) * h);
+    for (int y = 0; y < image.height(); ++y)
+        std::memcpy(a.data() + size_t(y + pad) * w + pad, image.constScanLine(y), size_t(image.width()));
+    const int n = 2 * radius + 1;
+    const quint64 scale = ((quint64(1) << 32) + n / 2) / quint64(n);
+    auto mean = [scale](quint64 sum) { return uchar(std::min<quint64>(255, (sum * scale + (quint64(1) << 31)) >> 32)); };
+    for (int pass = 0; pass < 3; ++pass) {
+        for (int y = 0; y < h; ++y) {
+            const uchar* s = a.data() + size_t(y) * w;
+            uchar* o = b.data() + size_t(y) * w;
+            quint64 sum = quint64(defaultColor) * quint64(radius);
+            for (int x = 0; x <= radius; ++x)
+                sum += x < w ? s[x] : defaultColor;
+            for (int x = 0; x < w; ++x) {
+                o[x] = mean(sum);
+                sum += x + radius + 1 < w ? s[x + radius + 1] : defaultColor;
+                sum -= x - radius >= 0 ? s[x - radius] : defaultColor;
+            }
+        }
+        // Down the columns, a whole row at a time.
+        std::vector<quint32> sums(size_t(w), quint32(defaultColor) * quint32(radius));
+        for (int y = 0; y <= radius; ++y)
+            for (int x = 0; x < w; ++x)
+                sums[size_t(x)] += y < h ? b[size_t(y) * w + x] : defaultColor;
+        for (int y = 0; y < h; ++y) {
+            uchar* o = a.data() + size_t(y) * w;
+            const uchar* add = y + radius + 1 < h ? b.data() + size_t(y + radius + 1) * w : nullptr;
+            const uchar* sub = y - radius >= 0 ? b.data() + size_t(y - radius) * w : nullptr;
+            for (int x = 0; x < w; ++x) {
+                o[x] = mean(sums[size_t(x)]);
+                sums[size_t(x)] += (add ? add[x] : defaultColor);
+                sums[size_t(x)] -= (sub ? sub[x] : defaultColor);
+            }
+        }
+    }
+    QImage soft(w, h, QImage::Format_Grayscale8);
+    for (int y = 0; y < h; ++y)
+        std::memcpy(soft.scanLine(y), a.data() + size_t(y) * w, size_t(w));
+    m_soft = soft;
+    m_softOffset = offset - QPoint(pad, pad);
+    m_softKey = image.cacheKey();
+    m_softFeather = feather;
+    m_softDefault = defaultColor;
+}
+
+LayerMask LayerMask::baked() const
+{
+    if (!isSoft() || isNull())
+        return *this;
+    prepareSoft();
+    LayerMask out;
+    out.enabled = enabled;
+    auto thin = [this](int v) { return uchar(std::lround(255.0 - (255.0 - v) * density / 255.0)); };
+    const QImage src = feather > 0 && !m_soft.isNull() ? m_soft : image;
+    out.offset = feather > 0 && !m_soft.isNull() ? m_softOffset : offset;
+    out.defaultColor = thin(defaultColor);
+    out.image = src.copy();
+    for (int y = 0; y < out.image.height(); ++y) {
+        uchar* l = out.image.scanLine(y);
+        for (int x = 0; x < out.image.width(); ++x)
+            l[x] = thin(l[x]);
+    }
+    return out;
+}
+
 void LayerMask::ensureCovers(const QRect& rect)
 {
     if (!image.isNull() && bounds().contains(rect))

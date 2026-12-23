@@ -95,8 +95,22 @@ public:
     void deleteSelectedLayers();
     Layer* groupSelectedLayers();
     Layer* mergeSelectedLayers();
+    // Selected layers without the ones inside a selected group, bottom to top.
+    std::vector<Layer*> selectedTopLayers() const;
+    void duplicateSelectedLayers();
+    void setSelectedBlendMode(BlendMode mode);
+    // Opacity (or Fill) of every selected layer, shown at once without a history step.
+    void previewSelectedOpacity(int value255, bool fill);
+    bool moveLayers(const std::vector<Layer*>& layers, Layer* newParent, int index);
+    enum class Arrange { Forward, Backward, Front, Back };
+    void arrangeSelected(Arrange how);
+    void ungroupSelected();
+    void setSelectedVisible(bool visible);
+    void setSelectedLocks(int flags, bool on);
     // Throws away changes made since the last history step.
     void revertToCurrentState();
+    // Takes over another document's layers, size and settings as one history step (File > Revert).
+    void replaceWith(const Document* other, const QString& historyName);
     Layer* groupLayers(Layer* layer);              // put the layer in a new group
     Layer* duplicateLayer(Layer* layer);
     void deleteLayer(Layer* layer);
@@ -218,6 +232,7 @@ public:
     HistoryEntry currentState() const { return captureState(QString()); }
 
 signals:
+    void notice(const QString& message);   // why something wasn't done (shown in the status bar)
     void modifiedChanged(bool modified);
     void imageChanged();
     void layersChanged();

@@ -1040,9 +1040,10 @@ bool write(const Document& doc, const QString& path, QString* errorMessage, QStr
         wr.patch64(ptrs, quint64(writeHierarchy(wr, raw, w, h, deep ? 8 : 4)));
         if (writeMask) {
             QImage m(w, h, QImage::Format_Grayscale8);
+            const LayerMask baked = l.mask.baked(); // no density or feather settings in .xcf
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x)
-                    m.scanLine(y)[x] = l.mask.valueAt(off.x() + x, off.y() + y);
+                    m.scanLine(y)[x] = baked.valueAt(off.x() + x, off.y() + y);
             wr.patch64(ptrs + 8, quint64(wr.pos()));
             wr.u32(quint32(w));
             wr.u32(quint32(h));

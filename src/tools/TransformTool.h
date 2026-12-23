@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tools/Tool.h"
+#include "LayerTransform.h"
 #include "SmartGuides.h"
 #include "TextEngine.h"
 #include "WarpMesh.h"
@@ -10,7 +11,7 @@
 #include <QTransform>
 
 // Free Transform (Ctrl+T): scale, rotate, skew, distort, perspective and flip the
-// active layer, the selected pixels, or (Transform Selection) the selection itself.
+// selected layers and groups, the selected pixels, or (Transform Selection) the selection itself.
 class TransformTool : public Tool
 {
 public:
@@ -55,6 +56,10 @@ private:
     QPointF center() const;
     QTransform localFrame(const QPolygonF& q) const; // local -> doc for the quad's own axes
     void finish();
+    bool beginMany(const std::vector<Layer*>& tops, Mode mode); // several layers, or a group
+    void showBox(Mode mode, const QString& message);
+    QTransform docTransform() const;   // from where things were to where the box is now
+    void previewMany(bool quick);
     QTransform srcToQuad(const QPolygonF& quad) const;
     QPointF warpMap(const QPointF& docPos) const; // a point of the original area through the warp
     int hitMeshPoint(const QPointF& viewPos) const;
@@ -67,6 +72,8 @@ private:
     QImage m_layerBefore;   // full layer image before
     QPoint m_layerOffsetBefore;
     bool m_wasBackground = false;
+    bool m_many = false;                         // several layers or a group
+    std::vector<LayerTransform::Saved> m_saved;  // every layer that moves, as it was
     QString m_nameBefore;
     QImage m_base;          // layer with the transformed pixels removed (doc-sized, offset 0)
     QImage m_src;           // pixels being transformed

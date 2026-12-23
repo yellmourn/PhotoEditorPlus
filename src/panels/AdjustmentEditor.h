@@ -42,6 +42,8 @@ private:
                 const QString& keyFn = {});
     void check(const QString& label, const QString& key);
     void color(const QString& label, const QString& key);
+    void hueSlider(const QString& label, int index, double min, double max);
+    const Adjustments::Processor* hueProcessor(); // the current Hue/Saturation settings, for the colour bars
     void channelCombo(const QStringList& names, const QStringList& keys);
 
     AdjKind m_kind;
@@ -56,5 +58,7 @@ private:
     CurveWidget* m_curve = nullptr;
     std::vector<QPointF> m_curvePoints;
     HistogramWidget* m_hist = nullptr;
+    std::shared_ptr<const Adjustments::Processor> m_hueProc;
+    QString m_shownRange;
     bool m_loading = false;
 };

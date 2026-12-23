@@ -56,6 +56,11 @@ QRect SmartGuides::contentRect(const Layer* l)
 
 void SmartGuides::collect(Document* doc, const Layer* exclude)
 {
+    collect(doc, std::vector<const Layer*>{exclude});
+}
+
+void SmartGuides::collect(Document* doc, const std::vector<const Layer*>& exclude)
+{
     m_x.clear();
     m_y.clear();
     m_lines.clear();
@@ -70,7 +75,7 @@ void SmartGuides::collect(Document* doc, const Layer* exclude)
     addRect(QRectF(0, 0, doc->width(), doc->height()));
     std::function<void(const Layer*)> walk = [&](const Layer* g) {
         for (const auto& c : g->children) {
-            if (c.get() == exclude || !c->visible)
+            if (!c->visible || std::find(exclude.begin(), exclude.end(), c.get()) != exclude.end())
                 continue;
             if (c->isGroup) {
                 walk(c.get());

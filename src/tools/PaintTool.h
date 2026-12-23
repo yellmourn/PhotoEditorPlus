@@ -58,6 +58,7 @@ private:
     int m_alphaTarget = -1;                    // alpha channel being painted (or -1)
     std::shared_ptr<Layer> m_quickMaskLayer;   // Quick Mask: paints the selection instead
     QImage m_base;                  // layer pixels before the stroke
+    bool m_keepAlpha = false; // the layer's transparent pixels are locked
     QImage m_base16, m_hi16;        // 16/32-bit documents: pixels before the stroke / painted result (RGBA64 or float premultiplied)
     QImage m_sourceF;               // deep clone / healing source (same layout as m_source), or null
     bool sourceAtDeep(int lx, int ly, float* out255) const; // deep m_sourceF pixel on the 0..255 scale

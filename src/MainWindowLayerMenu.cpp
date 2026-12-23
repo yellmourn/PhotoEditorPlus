@@ -119,6 +119,9 @@ void MainWindow::showLayerContextMenu(const QPoint& globalPos, bool labelsOnly)
     add("Layer|Duplicate Layer", "Duplicate Layer...");
     add("Layer|Delete Layer");
     add("Layer|Group Layers", "Group from Layers...", !l->isBackground);
+    if (l->isGroup)
+        add("Layer|Ungroup Layers");
+    add("Layer|Lock/Unlock Layers", l->locks ? "Unlock Layers" : "Lock Layers", !l->isBackground);
     menu.addSeparator();
     add("File|Export|Quick Export as PNG");
     add("File|Export|Export As...");

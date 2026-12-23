@@ -18,7 +18,7 @@ void shiftLayer(Layer* l, const QPoint& d)
     if (l->vmask) {
         VectorPath vp = l->vmask->path;
         vp.translate(QPointF(d));
-        l->vmask = VectorMask::make(vp, l->vmask->invert, l->vmask->enabled);
+        l->vmask = VectorMask::withPath(*l->vmask, vp);
     }
     for (auto& c : l->children)
         shiftLayer(c.get(), d);

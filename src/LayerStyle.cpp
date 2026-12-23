@@ -3,6 +3,7 @@
 #include "Compositor.h"
 #include "Patterns.h"
 #include "PsdDescriptor.h"
+#include "PsdNative.h"
 
 #include <QJsonArray>
 #include <QPainter>
@@ -52,6 +53,8 @@ QJsonObject fillToJson(const FillData& f)
     o["scale"] = f.scale;
     o["reverse"] = f.reverse;
     o["patternName"] = f.patternName;
+    if (!f.patternId.isEmpty())
+        o["patternId"] = f.patternId;
     return o;
 }
 
@@ -73,6 +76,7 @@ FillData fillFromJson(const QJsonObject& o, const FillData& def)
     f.scale = o.value("scale").toDouble(def.scale);
     f.reverse = o.value("reverse").toBool(def.reverse);
     f.patternName = o.value("patternName").toString();
+    f.patternId = o.value("patternId").toString();
     if (f.pattern.isNull() && !f.patternName.isEmpty())
         for (const Pattern& p : Patterns::all())
             if (p.name == f.patternName) {
@@ -306,10 +310,12 @@ struct Key {
     const void* fill = nullptr;
     QSize doc;
     quint64 groupSig = 0;
+    qint64 maskSoft = 0; // mask density and feather
     bool operator==(const Key& o) const
     {
         return image == o.image && mask == o.mask && offset == o.offset && maskOffset == o.maskOffset &&
-               maskOn == o.maskOn && style == o.style && fill == o.fill && doc == o.doc && groupSig == o.groupSig;
+               maskOn == o.maskOn && style == o.style && fill == o.fill && doc == o.doc && groupSig == o.groupSig &&
+               maskSoft == o.maskSoft;
     }
 };
 
@@ -335,6 +341,7 @@ quint64 groupSignature(const Layer& g)
         mix(quint64(c->opacity) << 8 | quint64(c->fillOpacity));
         mix(quint64(c->blend));
         mix(quint64(c->mask.image.cacheKey()));
+        mix(quint64(c->mask.density) << 32 | quint64(c->mask.feather * 16));
         mix(reinterpret_cast<quintptr>(c->style.get()));
         mix(reinterpret_cast<quintptr>(c->adjustment.get()));
         mix(reinterpret_cast<quintptr>(c->fill.get()));
@@ -379,6 +386,38 @@ bool LayerStyle::anyMore() const
     return on(moreDropShadows) || on(moreInnerShadows) || on(moreColorOverlays) || on(moreGradientOverlays) || on(moreStrokes);
 }
 
+LayerStyle LayerStyle::scaled(double k) const
+{
+    LayerStyle s = *this;
+    // Something that was there stays at least a pixel wide.
+    auto px = [k](int& v, int max) { v = v > 0 ? std::clamp(int(std::lround(v * k)), 1, max) : v; };
+    auto tile = [k](FillData& f) {
+        if (f.type == FillData::Pattern)
+            f.scale = std::clamp(f.scale * k, 1.0, 1000.0);
+    };
+    auto shadow = [&](ShadowFx& f) { px(f.distance, 30000); px(f.size, 250); };
+    auto glow = [&](GlowFx& f) { px(f.size, 250); };
+    auto stroke = [&](StrokeFx& f) { px(f.size, 250); tile(f.fill); };
+    shadow(s.dropShadow);
+    shadow(s.innerShadow);
+    for (auto& f : s.moreDropShadows)
+        shadow(f);
+    for (auto& f : s.moreInnerShadows)
+        shadow(f);
+    glow(s.outerGlow);
+    glow(s.innerGlow);
+    px(s.bevel.size, 250);
+    px(s.bevel.soften, 16);
+    s.bevel.textureScale = std::clamp(int(std::lround(s.bevel.textureScale * k)), 1, 1000);
+    px(s.satin.distance, 250);
+    px(s.satin.size, 250);
+    tile(s.patternOverlay.fill);
+    stroke(s.stroke);
+    for (auto& f : s.moreStrokes)
+        stroke(f);
+    return s;
+}
+
 QStringList LayerStyle::activeNames() const
 {
     QStringList l;
@@ -414,7 +453,7 @@ QJsonObject LayerStyle::toJson() const
                              {"gloss", bevel.glossContour}, {"glossAA", bevel.glossAntiAliased},
                              {"contourOn", bevel.contourOn}, {"contour", bevel.contour},
                              {"contourAA", bevel.contourAntiAliased}, {"contourRange", bevel.contourRange},
-                             {"textureOn", bevel.textureOn}, {"textureName", bevel.textureName},
+                             {"textureOn", bevel.textureOn}, {"textureName", bevel.textureName}, {"textureId", bevel.textureId},
                              {"textureScale", bevel.textureScale}, {"textureDepth", bevel.textureDepth},
                              {"textureInvert", bevel.textureInvert}, {"textureLink", bevel.textureLink}};
     o["satin"] = QJsonObject{{"on", satin.on}, {"blend", blendName(satin.blend)}, {"color", satin.color.name()},
@@ -481,6 +520,7 @@ LayerStyle LayerStyle::fromJson(const QJsonObject& o)
     s.bevel.contourRange = b.value("contourRange").toInt(50);
     s.bevel.textureOn = b.value("textureOn").toBool(false);
     s.bevel.textureName = b.value("textureName").toString();
+    s.bevel.textureId = b.value("textureId").toString();
     s.bevel.textureScale = b.value("textureScale").toInt(100);
     s.bevel.textureDepth = b.value("textureDepth").toInt(100);
     s.bevel.textureInvert = b.value("textureInvert").toBool(false);
@@ -651,6 +691,9 @@ void prepare(const Layer& layer, const QSize& docSize)
     key.mask = layer.mask.image.cacheKey();
     key.maskOffset = layer.mask.offset;
     key.maskOn = layer.mask.enabled;
+    key.maskSoft = qint64(layer.mask.density) * 1000000 + qint64(std::lround(layer.mask.feather * 100));
+    if (layer.mask.enabled)
+        layer.mask.prepareSoft();
     key.style = layer.style.get();
     key.fill = layer.fill.get();
     key.doc = docSize;
@@ -704,7 +747,7 @@ void prepare(const Layer& layer, const QSize& docSize)
                 continue;
             float a = qAlpha(line[sx]) / 255.f;
             if (useMask)
-                a *= layer.mask.valueAt(dx, dy) / 255.f;
+                a *= layer.mask.shownAt(dx, dy);
             A.at(x, y) = a;
             if (a > 0.f)
                 shape |= QRect(dx, dy, 1, 1);
@@ -996,10 +1039,15 @@ QByteArray psdBlendKey(BlendMode m)
 QColor psdColor(const QVariant& v, const QColor& def)
 {
     const QVariantMap m = v.toMap();
-    if (!m.contains("Rd  "))
-        return def;
-    return QColor(std::clamp(int(m.value("Rd  ").toDouble()), 0, 255), std::clamp(int(m.value("Grn ").toDouble()), 0, 255),
-                  std::clamp(int(m.value("Bl  ").toDouble()), 0, 255));
+    const QColor c = PsdNative::color(m);
+    return c.isValid() ? c : def;
+}
+
+// Contour curves are matched by name with ours ("$$$/Contours/Defaults/Cone=Cone").
+int psdContour(const QVariant& v)
+{
+    const QString name = v.toMap().value("Nm  ").toString().section('=', -1);
+    return std::max(0, int(contourNames().indexOf(name)));
 }
 
 int num(const QVariantMap& m, const char* k, int def) { return m.contains(k) ? int(std::lround(m.value(k).toDouble())) : def; }
@@ -1015,6 +1063,9 @@ void readShadow(const QVariantMap& m, ShadowFx& s)
     s.distance = num(m, "Dstn", s.distance);
     s.spread = num(m, "Ckmt", s.spread);
     s.size = num(m, "blur", s.size);
+    s.noise = num(m, "Nose", 0);
+    s.antiAliased = m.value("AntA").toBool();
+    s.contour = psdContour(m.value("TrnS"));
     if (m.contains("layerConceals"))
         s.knockout = m.value("layerConceals").toBool();
 }
@@ -1028,6 +1079,18 @@ void readGlow(const QVariantMap& m, GlowFx& g)
     g.spread = num(m, "Ckmt", g.spread);
     g.size = num(m, "blur", g.size);
     g.fromCenter = m.value("glwS").toString() == "SrcC";
+    g.noise = num(m, "Nose", 0);
+    g.antiAliased = m.value("AntA").toBool();
+    g.contour = psdContour(m.value("TrnS"));
+    g.range = num(m, "Inpr", g.range);
+}
+
+void readPattern(const QVariantMap& m, FillData& f)
+{
+    f.type = FillData::Pattern;
+    f.scale = m.value("Scl ", 100).toDouble();
+    f.patternName = m.value("Ptrn").toMap().value("Nm  ").toString();
+    f.patternId = m.value("Ptrn").toMap().value("Idnt").toString();
 }
 
 void readGradient(const QVariantMap& m, FillData& f)
@@ -1070,6 +1133,14 @@ void readGradient(const QVariantMap& m, FillData& f)
 
 } // namespace
 
+bool gradientFromPsd(const QVariantMap& m, FillData& f)
+{
+    if (m.value("Grad").toMap().value("Clrs").toList().isEmpty())
+        return false;
+    readGradient(m, f);
+    return true;
+}
+
 bool fromPsd(const QByteArray& data, LayerStyle& s)
 {
     PsdDescReader r{data, 8}; // version (4) + descriptor version (4)
@@ -1108,6 +1179,24 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
         e.size = num(b, "blur", e.size);
         e.up = b.value("bvlD").toString() != "Out ";
         e.soften = num(b, "Sftn", e.soften);
+        e.glossContour = psdContour(b.value("TrnS"));
+        e.glossAntiAliased = b.value("antialiasGloss").toBool();
+        e.contourOn = b.value("useShape").toBool();
+        if (b.contains("MpgS")) {
+            e.contour = psdContour(b.value("MpgS"));
+            e.contourAntiAliased = b.value("AntA").toBool();
+            e.contourRange = num(b, "Inpr", e.contourRange);
+        }
+        e.textureOn = b.value("useTexture").toBool();
+        if (b.contains("Ptrn")) {
+            const QVariantMap p = b.value("Ptrn").toMap();
+            e.textureName = p.value("Nm  ").toString();
+            e.textureId = p.value("Idnt").toString();
+            e.textureScale = num(b, "Scl ", e.textureScale);
+            e.textureDepth = num(b, "textureDepth", e.textureDepth);
+            e.textureInvert = b.value("InvT").toBool();
+            e.textureLink = b.value("Algn", true).toBool();
+        }
     }
     if (m.contains("ChFX")) {
         const QVariantMap c = m.value("ChFX").toMap();
@@ -1119,6 +1208,8 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
         s.satin.angle = c.value("lagl", s.satin.angle).toDouble();
         s.satin.distance = num(c, "Dstn", s.satin.distance);
         s.satin.size = num(c, "blur", s.satin.size);
+        s.satin.antiAliased = c.value("AntA").toBool();
+        s.satin.contour = psdContour(c.value("MpgS"));
     }
     auto readSolid = [](const QVariantMap& c, OverlayFx& f) {
         f.on = c.value("enab").toBool();
@@ -1142,6 +1233,8 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
         f.fill.color = psdColor(c.value("Clr "), Qt::black);
         if (c.value("PntT").toString() == "GrFl")
             readGradient(c, f.fill);
+        else if (c.value("PntT").toString() == "Ptrn")
+            readPattern(c, f.fill);
     };
     if (m.contains("SoFi"))
         readSolid(m.value("SoFi").toMap(), s.colorOverlay);
@@ -1152,8 +1245,7 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
         s.patternOverlay.on = c.value("enab").toBool();
         s.patternOverlay.blend = psdBlend(c.value("Md  "), BlendMode::Normal);
         s.patternOverlay.opacity = num(c, "Opct", 100);
-        s.patternOverlay.fill.scale = c.value("Scl ", 100).toDouble();
-        s.patternOverlay.fill.patternName = c.value("Ptrn").toMap().value("Nm  ").toString();
+        readPattern(c, s.patternOverlay.fill);
     }
     if (m.contains("FrFX"))
         readFrame(m.value("FrFX").toMap(), s.stroke);
@@ -1179,133 +1271,170 @@ bool fromPsd(const QByteArray& data, LayerStyle& s)
     return true;
 }
 
-QByteArray toPsd(const LayerStyle& s)
+QByteArray toPsd(const LayerStyle& s, bool all)
 {
-    PsdDescWriter w;
-    w.u32(0);
-    w.u32(16);
-    w.begin("null", 11);
-    w.unitF("Scl ", "#Prc", 100);
-    w.boolean("masterFXSwitch", s.enabled);
-    auto shadow = [&w](const QByteArray& key, const ShadowFx& f, bool drop) {
-        w.object(key, key, drop ? 11 : 10);
-        w.boolean("enab", f.on);
-        w.enumv("Md  ", "BlnM", psdBlendKey(f.blend));
-        w.rgb("Clr ", f.color.red(), f.color.green(), f.color.blue());
-        w.unitF("Opct", "#Prc", f.opacity);
-        w.boolean("uglg", f.globalLight);
-        w.unitF("lagl", "#Ang", f.angle);
-        w.unitF("Dstn", "#Pxl", f.distance);
-        w.unitF("Ckmt", "#Pxl", f.spread);
-        w.unitF("blur", "#Pxl", f.size);
-        w.unitF("Nose", "#Prc", 0);
-        if (drop)
-            w.boolean("layerConceals", f.knockout);
+    auto start = [](const char* cls, bool on, BlendMode blend) {
+        return PsdObj(cls).boolean("enab", on).boolean("present", true).boolean("showInDialog", true)
+            .enumv("Md  ", "BlnM", psdBlendKey(blend));
     };
-    auto glow = [&w](const QByteArray& key, const GlowFx& g, bool inner) {
-        w.object(key, key, inner ? 8 : 7);
-        w.boolean("enab", g.on);
-        w.enumv("Md  ", "BlnM", psdBlendKey(g.blend));
-        w.rgb("Clr ", g.color.red(), g.color.green(), g.color.blue());
-        w.unitF("Opct", "#Prc", g.opacity);
-        w.enumv("GlwT", "BETE", "SfBL");
-        w.unitF("Ckmt", "#Pxl", g.spread);
-        w.unitF("blur", "#Pxl", g.size);
+    auto rgb = [](PsdObj& o, const char* key, const QColor& c) { o.rgb(key, c.red(), c.green(), c.blue()); };
+    auto curve = [](int index) {
+        std::vector<PsdObj> pts;
+        const int n = index == 0 ? 1 : index == 1 || index == 2 ? 2 : 16;
+        for (int i = 0; i <= n; ++i)
+            pts.push_back(PsdObj("CrPt").doub("Hrzn", std::round(255.0 * i / n)).doub("Vrtc", std::round(255.0 * contour(index, double(i) / n)))
+                              .boolean("Cnty", n == 16));
+        return PsdObj("ShpC").text("Nm  ", contourNames().value(index, "Linear")).list("Crv ", pts);
+    };
+    auto patternRef = [](const QImage& tile, const QString& name) {
+        return PsdObj("Ptrn").text("Nm  ", name).text("Idnt", PsdNative::patternId(tile));
+    };
+    auto shadow = [&](const char* cls, const ShadowFx& f) {
+        PsdObj o = start(cls, f.on, f.blend);
+        rgb(o, "Clr ", f.color);
+        o.unit("Opct", "#Prc", f.opacity)
+            .boolean("uglg", f.globalLight)
+            .unit("lagl", "#Ang", f.globalLight ? s.globalAngle : f.angle)
+            .unit("Dstn", "#Pxl", f.distance)
+            .unit("Ckmt", "#Pxl", f.spread)
+            .unit("blur", "#Pxl", f.size)
+            .unit("Nose", "#Prc", f.noise)
+            .boolean("AntA", f.antiAliased)
+            .obj("TrnS", curve(f.contour));
+        if (qstrcmp(cls, "DrSh") == 0)
+            o.boolean("layerConceals", f.knockout);
+        return o;
+    };
+    auto glow = [&](const char* cls, const GlowFx& g, bool inner) {
+        PsdObj o = start(cls, g.on, g.blend);
+        rgb(o, "Clr ", g.color);
+        o.unit("Opct", "#Prc", g.opacity)
+            .enumv("GlwT", "BETE", "SfBL")
+            .unit("Ckmt", "#Pxl", g.spread)
+            .unit("blur", "#Pxl", g.size)
+            .unit("ShdN", "#Prc", 0)
+            .unit("Nose", "#Prc", g.noise)
+            .boolean("AntA", g.antiAliased);
         if (inner)
-            w.enumv("glwS", "IGSr", g.fromCenter ? "SrcC" : "SrcE");
+            o.enumv("glwS", "IGSr", g.fromCenter ? "SrcC" : "SrcE");
+        o.obj("TrnS", curve(g.contour)).unit("Inpr", "#Prc", g.range);
+        return o;
     };
-    shadow("DrSh", s.dropShadow, true);
-    shadow("IrSh", s.innerShadow, false);
-    glow("OrGl", s.outerGlow, false);
-    glow("IrGl", s.innerGlow, true);
+    static const char* gradTypes[5] = {"Lnr ", "Rdl ", "Angl", "Rflc", "Dmnd"};
+    auto gradientItems = [&](PsdObj& o, const FillData& f) {
+        o.obj("Grad", PsdNative::gradient(f))
+            .unit("Angl", "#Ang", f.angle)
+            .enumv("Type", "GrdT", gradTypes[std::clamp(f.gradientStyle, 0, 4)])
+            .boolean("Rvrs", f.reverse)
+            .boolean("Algn", true)
+            .unit("Scl ", "#Prc", f.scale);
+    };
+    auto solid = [&](const OverlayFx& c) {
+        PsdObj o = start("SoFi", c.on, c.blend);
+        rgb(o, "Clr ", c.fill.color);
+        return o.unit("Opct", "#Prc", c.opacity);
+    };
+    auto grad = [&](const OverlayFx& c) {
+        PsdObj o = start("GrFl", c.on, c.blend);
+        o.unit("Opct", "#Prc", c.opacity);
+        gradientItems(o, c.fill);
+        return o;
+    };
+    auto frame = [&](const StrokeFx& c) {
+        static const char* pos[3] = {"OutF", "InsF", "CtrF"};
+        const bool pattern = c.fill.type == FillData::Pattern && !c.fill.pattern.isNull();
+        PsdObj o("FrFX");
+        o.boolean("enab", c.on).boolean("present", true).boolean("showInDialog", true)
+            .enumv("Styl", "FStl", pos[std::clamp(c.position, 0, 2)])
+            .enumv("PntT", "FrFl", c.fill.type == FillData::Gradient ? "GrFl" : pattern ? "Ptrn" : "SClr")
+            .enumv("Md  ", "BlnM", psdBlendKey(c.blend))
+            .unit("Opct", "#Prc", c.opacity)
+            .unit("Sz  ", "#Pxl", c.size);
+        rgb(o, "Clr ", c.fill.color);
+        if (c.fill.type == FillData::Gradient)
+            gradientItems(o, c.fill);
+        else if (pattern)
+            o.obj("Ptrn", patternRef(c.fill.pattern, c.fill.patternName)).unit("Scl ", "#Prc", c.fill.scale).boolean("Lnkd", true);
+        return o;
+    };
+    PsdObj w;
+    w.unit("Scl ", "#Prc", 100).boolean("masterFXSwitch", s.enabled);
+    // Effects that can be used several times are lists in the newer block, single items in the older one.
+    auto put = [&](const char* one, const char* many, const auto& make, const auto& first, const auto& more) {
+        if (!all) {
+            w.obj(one, make(first));
+            return;
+        }
+        std::vector<PsdObj> list = {make(first)};
+        for (const auto& f : more)
+            list.push_back(make(f));
+        w.list(many, list);
+    };
+    put("DrSh", "dropShadowMulti", [&](const ShadowFx& f) { return shadow("DrSh", f); }, s.dropShadow, s.moreDropShadows);
+    put("IrSh", "innerShadowMulti", [&](const ShadowFx& f) { return shadow("IrSh", f); }, s.innerShadow, s.moreInnerShadows);
+    w.obj("OrGl", glow("OrGl", s.outerGlow, false));
+    w.obj("IrGl", glow("IrGl", s.innerGlow, true));
     {
         const BevelFx& b = s.bevel;
-        w.object("ebbl", "ebbl", 16);
-        w.boolean("enab", b.on);
-        w.enumv("hglM", "BlnM", psdBlendKey(b.highlightBlend));
-        w.rgb("hglC", b.highlightColor.red(), b.highlightColor.green(), b.highlightColor.blue());
-        w.unitF("hglO", "#Prc", b.highlightOpacity);
-        w.enumv("sdwM", "BlnM", psdBlendKey(b.shadowBlend));
-        w.rgb("sdwC", b.shadowColor.red(), b.shadowColor.green(), b.shadowColor.blue());
-        w.unitF("sdwO", "#Prc", b.shadowOpacity);
         static const char* tech[3] = {"SfBL", "PrBL", "Slmt"};
-        w.enumv("bvlT", "bvlT", tech[std::clamp(b.technique, 0, 2)]);
         static const char* style[5] = {"OtrB", "InrB", "Embs", "PlEb", "strokeEmboss"};
-        w.enumv("bvlS", "BESl", style[std::clamp(b.style, 0, 4)]);
-        w.boolean("uglg", b.globalLight);
-        w.unitF("lagl", "#Ang", b.angle);
-        w.unitF("Lald", "#Ang", b.altitude);
-        w.unitF("srgR", "#Prc", b.depth);
-        w.unitF("blur", "#Pxl", b.size);
-        w.enumv("bvlD", "BESs", b.up ? "In  " : "Out ");
-        w.unitF("Sftn", "#Pxl", b.soften);
+        PsdObj o("ebbl");
+        o.boolean("enab", b.on).boolean("present", true).boolean("showInDialog", true)
+            .enumv("hglM", "BlnM", psdBlendKey(b.highlightBlend));
+        rgb(o, "hglC", b.highlightColor);
+        o.unit("hglO", "#Prc", b.highlightOpacity).enumv("sdwM", "BlnM", psdBlendKey(b.shadowBlend));
+        rgb(o, "sdwC", b.shadowColor);
+        o.unit("sdwO", "#Prc", b.shadowOpacity)
+            .enumv("bvlT", "bvlT", tech[std::clamp(b.technique, 0, 2)])
+            .enumv("bvlS", "BESl", style[std::clamp(b.style, 0, 4)])
+            .boolean("uglg", b.globalLight)
+            .unit("lagl", "#Ang", b.globalLight ? s.globalAngle : b.angle)
+            .unit("Lald", "#Ang", b.globalLight ? s.globalAltitude : b.altitude)
+            .unit("srgR", "#Prc", b.depth)
+            .unit("blur", "#Pxl", b.size)
+            .enumv("bvlD", "BESs", b.up ? "In  " : "Out ")
+            .obj("TrnS", curve(b.glossContour))
+            .boolean("antialiasGloss", b.glossAntiAliased)
+            .unit("Sftn", "#Pxl", b.soften)
+            .boolean("useShape", b.contourOn);
+        if (b.contourOn)
+            o.obj("MpgS", curve(b.contour)).boolean("AntA", b.contourAntiAliased).unit("Inpr", "#Prc", b.contourRange);
+        const bool texture = b.textureOn && !b.texture.isNull();
+        o.boolean("useTexture", texture);
+        if (texture)
+            o.boolean("InvT", b.textureInvert).boolean("Algn", b.textureLink).unit("Scl ", "#Prc", b.textureScale)
+                .unit("textureDepth", "#Prc", b.textureDepth)
+                .obj("Ptrn", patternRef(b.texture, b.textureName));
+        w.obj("ebbl", o);
     }
     {
         const SatinFx& c = s.satin;
-        w.object("ChFX", "ChFX", 8);
-        w.boolean("enab", c.on);
-        w.enumv("Md  ", "BlnM", psdBlendKey(c.blend));
-        w.rgb("Clr ", c.color.red(), c.color.green(), c.color.blue());
-        w.boolean("Invr", c.invert);
-        w.unitF("Opct", "#Prc", c.opacity);
-        w.unitF("lagl", "#Ang", c.angle);
-        w.unitF("Dstn", "#Pxl", c.distance);
-        w.unitF("blur", "#Pxl", c.size);
+        PsdObj o = start("ChFX", c.on, c.blend);
+        rgb(o, "Clr ", c.color);
+        o.boolean("AntA", c.antiAliased)
+            .boolean("Invr", c.invert)
+            .unit("Opct", "#Prc", c.opacity)
+            .unit("lagl", "#Ang", c.angle)
+            .unit("Dstn", "#Pxl", c.distance)
+            .unit("blur", "#Pxl", c.size)
+            .obj("MpgS", curve(c.contour));
+        w.obj("ChFX", o);
     }
-    {
-        const OverlayFx& c = s.colorOverlay;
-        w.object("SoFi", "SoFi", 4);
-        w.boolean("enab", c.on);
-        w.enumv("Md  ", "BlnM", psdBlendKey(c.blend));
-        w.unitF("Opct", "#Prc", c.opacity);
-        w.rgb("Clr ", c.fill.color.red(), c.fill.color.green(), c.fill.color.blue());
+    put("SoFi", "solidFillMulti", solid, s.colorOverlay, s.moreColorOverlays);
+    put("GrFl", "gradientFillMulti", grad, s.gradientOverlay, s.moreGradientOverlays);
+    if (!s.patternOverlay.fill.pattern.isNull()) {
+        const OverlayFx& c = s.patternOverlay;
+        w.obj("patternFill", start("patternFill", c.on, c.blend)
+                                 .unit("Opct", "#Prc", c.opacity)
+                                 .obj("Ptrn", patternRef(c.fill.pattern, c.fill.patternName))
+                                 .unit("Scl ", "#Prc", c.fill.scale)
+                                 .boolean("Algn", true)
+                                 .obj("phase", PsdObj("Pnt ").doub("Hrzn", 0).doub("Vrtc", 0)));
     }
-    {
-        const OverlayFx& c = s.gradientOverlay;
-        w.object("GrFl", "GrFl", 8);
-        w.boolean("enab", c.on);
-        w.enumv("Md  ", "BlnM", psdBlendKey(c.blend));
-        w.unitF("Opct", "#Prc", c.opacity);
-        w.object("Grad", "Grdn", 5);
-        w.text("Nm  ", "Custom");
-        w.enumv("GrdF", "GrdF", "CstS");
-        w.doub("Intr", 4096);
-        w.list("Clrs", int(c.fill.stops.size()));
-        for (const auto& st : c.fill.stops) {
-            w.d.append("Objc");
-            w.begin("Clrt", 4);
-            w.rgb("Clr ", st.second.red(), st.second.green(), st.second.blue());
-            w.enumv("Type", "Clry", "UsrS");
-            w.lng("Lctn", int(std::lround(st.first * 4096)));
-            w.lng("Mdpn", 50);
-        }
-        w.list("Trns", int(c.fill.stops.size()));
-        for (const auto& st : c.fill.stops) {
-            w.d.append("Objc");
-            w.begin("TrnS", 3);
-            w.unitF("Opct", "#Prc", st.second.alphaF() * 100);
-            w.lng("Lctn", int(std::lround(st.first * 4096)));
-            w.lng("Mdpn", 50);
-        }
-        w.unitF("Angl", "#Ang", c.fill.angle);
-        static const char* types[5] = {"Lnr ", "Rdl ", "Angl", "Rflc", "Dmnd"};
-        w.enumv("Type", "GrdT", types[std::clamp(c.fill.gradientStyle, 0, 4)]);
-        w.boolean("Rvrs", c.fill.reverse);
-        w.unitF("Scl ", "#Prc", c.fill.scale);
-    }
-    {
-        const StrokeFx& c = s.stroke;
-        w.object("FrFX", "FrFX", 7);
-        w.boolean("enab", c.on);
-        static const char* pos[3] = {"OutF", "InsF", "CtrF"};
-        w.enumv("Styl", "FStl", pos[std::clamp(c.position, 0, 2)]);
-        w.enumv("PntT", "FrFl", "SClr");
-        w.enumv("Md  ", "BlnM", psdBlendKey(c.blend));
-        w.unitF("Opct", "#Prc", c.opacity);
-        w.unitF("Sz  ", "#Pxl", c.size);
-        w.rgb("Clr ", c.fill.color.red(), c.fill.color.green(), c.fill.color.blue());
-    }
-    return w.d;
+    put("FrFX", "frameFXMulti", frame, s.stroke, s.moreStrokes);
+    PsdDescWriter head;
+    head.u32(0);
+    return head.d + w.versioned();
 }
 
 } // namespace LayerStyles

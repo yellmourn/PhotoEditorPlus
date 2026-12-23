@@ -48,6 +48,11 @@ void AdjustmentEditor::setParams(const QJsonObject& p)
 
 double AdjustmentEditor::get(const QString& key, int index, double def) const
 {
+    if (key.startsWith('#')) {
+        const int i = key.mid(1).toInt();
+        static const char* master[3] = {"hue", "saturation", "lightness"};
+        return m_channelKey == "master" ? get(master[i], -1, def) : get(m_channelKey, i, def);
+    }
     const QString k = key == "@" ? m_channelKey : key;
     const QJsonValue v = m_params.value(k);
     if (index < 0)
@@ -58,6 +63,12 @@ double AdjustmentEditor::get(const QString& key, int index, double def) const
 
 void AdjustmentEditor::set(const QString& key, int index, double value)
 {
+    if (key.startsWith('#')) {
+        const int i = key.mid(1).toInt();
+        static const char* master[3] = {"hue", "saturation", "lightness"};
+        m_channelKey == "master" ? set(master[i], -1, value) : set(m_channelKey, i, value);
+        return;
+    }
     const QString k = key == "@" ? m_channelKey : key;
     if (index < 0) {
         m_params[k] = value;
@@ -129,6 +140,22 @@ void AdjustmentEditor::slider(const QString& label, const QString& key, int inde
         emitChanged();
     });
     connect(spin, &QDoubleSpinBox::editingFinished, this, &AdjustmentEditor::committed);
+}
+
+// Hue/Saturation sliders write the Master value or the value of the colour range picked in the box.
+void AdjustmentEditor::hueSlider(const QString& label, int index, double min, double max)
+{
+    slider(label, "#" + QString::number(index), -1, min, max);
+}
+
+const Adjustments::Processor* AdjustmentEditor::hueProcessor()
+{
+    if (!m_hueProc) {
+        QJsonObject own = m_params;
+        own.remove("stack"); // nested adjustments aren't part of these settings
+        m_hueProc = std::make_shared<Adjustments::Processor>(AdjustmentData{m_kind, own});
+    }
+    return m_hueProc.get();
 }
 
 void AdjustmentEditor::check(const QString& label, const QString& key)
@@ -290,12 +317,52 @@ void AdjustmentEditor::build()
         slider("Vibrance", "vibrance", -1, -100, 100);
         slider("Saturation", "saturation", -1, -100, 100);
         break;
-    case AdjKind::HueSaturation:
-        slider("Hue", "hue", -1, -180, 180);
-        slider("Saturation", "saturation", -1, -100, 100);
-        slider("Lightness", "lightness", -1, -100, 100);
+    case AdjKind::HueSaturation: {
+        // "Master" changes every colour; the others only a range of hues.
+        channelCombo({"Master", "Reds", "Yellows", "Greens", "Cyans", "Blues", "Magentas"},
+                     QStringList{"master"} + Adjustments::hueRangeKeys());
+        hueSlider("Hue", 0, -180, 180);
+        hueSlider("Saturation", 1, -100, 100);
+        hueSlider("Lightness", 2, -100, 100);
         check("Colorize", "colorize");
+        auto* bar = new HueRangeBar(this);
+        m_grid->addWidget(bar, m_row++, 0, 1, 3);
+        auto* note = new QLabel(this);
+        note->setStyleSheet("color: #8c8c8c;");
+        m_grid->addWidget(note, m_row++, 0, 1, 3);
+        bar->shown = [this](double hue) {
+            const QColor c = QColor::fromHsvF(float(std::clamp(hue / 360.0, 0.0, 0.9999)), 1, 1);
+            float r = c.redF(), g = c.greenF(), b = c.blueF();
+            hueProcessor()->apply(r, g, b);
+            auto to8 = [](float v) { return int(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); };
+            return qRgb(to8(r), to8(g), to8(b));
+        };
+        auto load = [this, bar, note](bool recentre) {
+            m_hueProc.reset();
+            std::vector<double> r;
+            if (m_channelKey != "master")
+                for (int i = 3; i < 7; ++i)
+                    r.push_back(get(m_channelKey, i));
+            bar->setRange(r, recentre);
+            const bool colorize = m_params.value("colorize").toBool();
+            note->setText(colorize ? "Colorize uses the Master settings for every color."
+                                   : r.empty() ? "All colors change."
+                                               : QString("%1° / %2°  to  %3° \\ %4°").arg(r[0]).arg(r[1]).arg(r[2]).arg(r[3]));
+        };
+        m_loaders.push_back([this, load] {
+            const bool other = m_shownRange != m_channelKey;
+            m_shownRange = m_channelKey;
+            load(other);
+        });
+        connect(this, &AdjustmentEditor::changed, bar, [load] { load(false); });
+        bar->changed = [this](const std::vector<double>& r) {
+            for (int i = 0; i < 4; ++i)
+                set(m_channelKey, 3 + i, r[size_t(i)]);
+            emitChanged();
+        };
+        bar->finished = [this] { emit committed(); };
         break;
+    }
     case AdjKind::ColorBalance:
         channelCombo({"Midtones", "Shadows", "Highlights"}, {"midtones", "shadows", "highlights"});
         slider("Cyan ↔ Red", "@", 0, -100, 100);

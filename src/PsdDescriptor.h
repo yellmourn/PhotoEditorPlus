@@ -6,6 +6,8 @@
 #include <QtEndian>
 
 #include <cstring>
+#include <utility>
+#include <vector>
 
 // Reads Photoshop "descriptor" structures (type layers, adjustment layers, layer effects).
 struct PsdDescReader {
@@ -155,8 +157,9 @@ struct PsdDescReader {
             return list;
         }
         if (type == "ObAr") {
-            ok = false; // object arrays (rare in actions)
-            return {};
+            // Object array (warp mesh points): one list of numbers per key.
+            u32(); // version
+            return descriptor();
         }
         ok = false; // other rare types are not needed
         return {};
@@ -226,4 +229,108 @@ struct PsdDescWriter {
         doub("Grn ", g);
         doub("Bl  ", b);
     }
+};
+
+// A descriptor object built item by item; the item count is worked out when it is written.
+class PsdObj
+{
+public:
+    explicit PsdObj(const QByteArray& classId = "null", const QString& name = {}) : m_class(classId), m_name(name) {}
+
+    PsdObj& doub(const QByteArray& k, double v) { ++m_count; m_w.doub(k, v); return *this; }
+    PsdObj& unit(const QByteArray& k, const QByteArray& unit, double v) { ++m_count; m_w.unitF(k, unit, v); return *this; }
+    PsdObj& lng(const QByteArray& k, int v) { ++m_count; m_w.lng(k, v); return *this; }
+    PsdObj& boolean(const QByteArray& k, bool v) { ++m_count; m_w.boolean(k, v); return *this; }
+    PsdObj& enumv(const QByteArray& k, const QByteArray& type, const QByteArray& v) { ++m_count; m_w.enumv(k, type, v); return *this; }
+    PsdObj& text(const QByteArray& k, const QString& v) { ++m_count; m_w.text(k, v); return *this; }
+    PsdObj& data(const QByteArray& k, const QByteArray& v)
+    {
+        ++m_count;
+        m_w.key(k);
+        m_w.d.append("tdta");
+        m_w.u32(quint32(v.size()));
+        m_w.d.append(v);
+        return *this;
+    }
+    PsdObj& obj(const QByteArray& k, const PsdObj& o)
+    {
+        ++m_count;
+        m_w.key(k);
+        m_w.d.append("Objc");
+        m_w.d.append(o.bytes());
+        return *this;
+    }
+    PsdObj& rgb(const QByteArray& k, double r, double g, double b)
+    {
+        return obj(k, PsdObj("RGBC").doub("Rd  ", r).doub("Grn ", g).doub("Bl  ", b));
+    }
+    PsdObj& list(const QByteArray& k, const std::vector<PsdObj>& items)
+    {
+        ++m_count;
+        m_w.list(k, int(items.size()));
+        for (const PsdObj& o : items) {
+            m_w.d.append("Objc");
+            m_w.d.append(o.bytes());
+        }
+        return *this;
+    }
+    PsdObj& doubles(const QByteArray& k, const std::vector<double>& v)
+    {
+        ++m_count;
+        m_w.list(k, int(v.size()));
+        for (double x : v) {
+            m_w.d.append("doub");
+            m_w.f64(x);
+        }
+        return *this;
+    }
+    PsdObj& units(const QByteArray& k, const QByteArray& unit, const std::vector<double>& v)
+    {
+        ++m_count;
+        m_w.list(k, int(v.size()));
+        for (double x : v) {
+            m_w.d.append("UntF");
+            m_w.d.append(unit);
+            m_w.f64(x);
+        }
+        return *this;
+    }
+    // Object array of points in pixels (the mesh of a warp).
+    PsdObj& points(const QByteArray& k, const std::vector<double>& xs, const std::vector<double>& ys)
+    {
+        ++m_count;
+        m_w.key(k);
+        m_w.d.append("ObAr");
+        m_w.u32(quint32(xs.size()));
+        m_w.begin("rationalPoint", 2);
+        for (const auto& [key, v] : {std::pair<QByteArray, const std::vector<double>*>{"Hrzn", &xs}, {"Vrtc", &ys}}) {
+            m_w.key(key);
+            m_w.d.append("UnFl");
+            m_w.d.append("#Pxl");
+            m_w.u32(quint32(v->size()));
+            for (double x : *v)
+                m_w.f64(x);
+        }
+        return *this;
+    }
+    // The object itself (name, class, count, items).
+    QByteArray bytes() const
+    {
+        PsdDescWriter h;
+        h.begin(m_class, m_count, m_name);
+        return h.d + m_w.d;
+    }
+    // With the "descriptor version 16" in front, as most blocks store it.
+    QByteArray versioned() const
+    {
+        PsdDescWriter h;
+        h.u32(16);
+        return h.d + bytes();
+    }
+
+private:
+    QByteArray m_class;
+    QString m_name;
+    PsdDescWriter m_w;
+    int m_count = 0;
 };

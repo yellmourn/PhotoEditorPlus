@@ -1,4 +1,9 @@
 #include "ImageOps.h"
+#include "LayerStyle.h"
+#include "LayerTransform.h"
+#include "Resample.h"
+#include "TextEngine.h"
+#include "tools/TextTool.h"
 #include "ToolSettings.h"
 #include "Compositor.h"
 #include "Channels.h"
@@ -10,6 +15,7 @@
 #include "Layer.h"
 #include "tools/Tool.h"
 
+#include <QLineF>
 #include <QPainter>
 #include <cstring>
 #include <QTransform>
@@ -95,8 +101,57 @@ void forEachLayer(Layer* l, const std::function<void(Layer*)>& fn)
 
 // ------------------------------------------------------------------ painting helpers
 
+KeepTransparency::KeepTransparency(Layer* layer)
+{
+    if (!layer || layer->isBackground || !layer->isLocked(Layer::LockTransparency) || layer->image.isNull())
+        return;
+    m_layer = layer;
+    m_before = layer->image;
+    m_offset = layer->offset;
+    QImage solid = m_before.copy();
+    for (int y = 0; y < solid.height(); ++y) {
+        QRgb* o = reinterpret_cast<QRgb*>(solid.scanLine(y));
+        for (int x = 0; x < solid.width(); ++x)
+            if (qAlpha(o[x]) != 0 && qAlpha(o[x]) != 255)
+                o[x] = unpremul(o[x]) | 0xff000000u;
+    }
+    layer->image = solid;
+}
+
+KeepTransparency::~KeepTransparency()
+{
+    if (m_layer)
+        restoreTransparency(m_layer->image, m_layer->offset, m_before, m_offset);
+}
+
+void restoreTransparency(QImage& now, const QPoint& nowOffset, const QImage& before, const QPoint& beforeOffset)
+{
+    const QPoint d = nowOffset - beforeOffset;
+    for (int y = 0; y < now.height(); ++y) {
+        QRgb* o = reinterpret_cast<QRgb*>(now.scanLine(y));
+        const int by = y + d.y();
+        const QRgb* b = by >= 0 && by < before.height() ? reinterpret_cast<const QRgb*>(before.constScanLine(by)) : nullptr;
+        for (int x = 0; x < now.width(); ++x) {
+            const int bx = x + d.x();
+            const QRgb old = b && bx >= 0 && bx < before.width() ? b[bx] : 0;
+            const int a = qAlpha(old);
+            if (qAlpha(o[x]) == a && a != 0)
+                continue;
+            if (a == 0 || qAlpha(o[x]) == 0) {
+                o[x] = old; // nothing was here, or the colour is gone
+                continue;
+            }
+            const QRgb u = unpremul(o[x]);
+            // Unchanged colours keep their exact old value.
+            const QRgb was = unpremul(old);
+            o[x] = (u & 0xffffffu) == (was & 0xffffffu) ? old : qPremultiply(qRgba(qRed(u), qGreen(u), qBlue(u), a));
+        }
+    }
+}
+
 void fillLayer(Layer* layer, const QImage& docMask, const QColor& color, double opacity, Document* doc)
 {
+    const KeepTransparency keep(layer);
     const QPoint off = layer->offset;
     const int cr = color.red(), cg = color.green(), cb = color.blue();
     for (int dy = 0; dy < doc->height(); ++dy) {
@@ -170,6 +225,7 @@ QRgb blendPaint(QRgb p, QRgb src, float a, int mode, int x, int y)
 void fillLayerWith(Layer* layer, const QImage& docMask, const std::function<QRgb(int, int)>& colorAt, double opacity,
                    int mode, Document* doc)
 {
+    const KeepTransparency keep(layer);
     const QPoint off = layer->offset;
     for (int dy = 0; dy < doc->height(); ++dy) {
         const int ly = dy - off.y();
@@ -197,6 +253,7 @@ void drawOverLayerMode(Layer* layer, const QImage& docImage, double opacity, int
         drawOverLayer(layer, docImage, opacity, doc);
         return;
     }
+    const KeepTransparency keep(layer);
     const QPoint off = layer->offset;
     for (int dy = 0; dy < docImage.height(); ++dy) {
         const int ly = dy - off.y();
@@ -218,6 +275,7 @@ void drawOverLayerMode(Layer* layer, const QImage& docImage, double opacity, int
 
 void fillLayerMasked(Layer* layer, const QImage& docMask, const QColor& color, double opacity, const QSize& docSize)
 {
+    const KeepTransparency keep(layer);
     const QPoint off = layer->offset;
     const int cr = color.red(), cg = color.green(), cb = color.blue();
     for (int dy = 0; dy < docSize.height(); ++dy) {
@@ -241,6 +299,7 @@ void fillLayerMasked(Layer* layer, const QImage& docMask, const QColor& color, d
 
 void drawOverLayer(Layer* layer, const QImage& src, double opacity, Document* doc)
 {
+    const KeepTransparency keep(layer);
     const QPoint off = layer->offset;
     for (int dy = 0; dy < doc->height(); ++dy) {
         const int ly = dy - off.y();
@@ -285,6 +344,10 @@ bool fillSelection(Document* doc, const QColor& color, double opacity, const QSt
     }
     if (layer->isSpecial() || layer->smart)
         return false;
+    if (layer->isLocked(Layer::LockPixels)) {
+        emit doc->notice(QString("The pixels of \"%1\" are locked. Unlock them in the Layers panel to fill them.").arg(layer->name));
+        return false;
+    }
     ToolUtil::ensureCoversCanvas(layer, doc->size());
     fillLayer(layer, all, color, opacity, doc);
     doc->commit(historyName);
@@ -298,6 +361,12 @@ bool clearSelection(Document* doc, const QColor& background)
         return false;
     if (layer->isBackground)
         return fillSelection(doc, background, 1.0, "Delete");
+    if (layer->isLocked(Layer::LockPixels)) {
+        emit doc->notice(QString("The pixels of \"%1\" are locked. Unlock them in the Layers panel to clear them.").arg(layer->name));
+        return false;
+    }
+    if (layer->isLocked(Layer::LockTransparency))
+        return fillSelection(doc, background, 1.0, "Delete"); // the shape stays, so the background colour goes in
     const QPoint off = layer->offset;
     for (int y = 0; y < layer->image.height(); ++y) {
         QRgb* o = reinterpret_cast<QRgb*>(layer->image.scanLine(y));
@@ -365,8 +434,29 @@ void pasteAsLayer(Document* doc, const QImage& image, const QPoint& topLeft)
 // ------------------------------------------------------------------ image menu
 
 // Smart objects are redrawn from their contents after a canvas change, so they stay sharp.
+// Type sizes are in points, so another resolution would change how big the text is: this keeps it as it was.
+void rescaleType(TextData& d, double k)
+{
+    auto ch = [k](CharStyle& c) {
+        c.size *= k;
+        c.leading *= k;
+        c.baselineShift *= k;
+    };
+    for (StyleRun& r : d.runs)
+        ch(r.style);
+    ch(d.typingStyle);
+    for (ParaStyle& p : d.paras) {
+        p.indentLeft *= k;
+        p.indentRight *= k;
+        p.indentFirst *= k;
+        p.spaceBefore *= k;
+        p.spaceAfter *= k;
+    }
+}
+
 struct SmartRemap {
     std::vector<std::pair<Layer*, QPolygonF>> items;
+    std::vector<std::pair<Layer*, TextData>> texts;
     SmartRemap(Document* doc, const std::function<QPointF(const QPointF&)>& map)
     {
         auto mapPath = [&](VectorPath& vp) {
@@ -377,7 +467,20 @@ struct SmartRemap {
                     pt.out = map(pt.out);
                 }
         };
+        // The same change as a matrix, for type layers (they stay editable).
+        const QPointF o = map(QPointF(0, 0)), ex = map(QPointF(1, 0)) - o, ey = map(QPointF(0, 1)) - o;
+        const QTransform t(ex.x(), ex.y(), ey.x(), ey.y(), o.x(), o.y());
+        const bool moveOnly = QLineF(ex, QPointF(1, 0)).length() < 1e-9 && QLineF(ey, QPointF(0, 1)).length() < 1e-9;
         forEachLayer(doc->root(), [&](Layer* l) {
+            if (l->text && !moveOnly) { // (a moved type layer is understood from its offset)
+                TextData d = TextTool::currentData(l);
+                d.transform = d.transform * t;
+                texts.push_back({l, d});
+            }
+            if (l->frameShape)
+                l->frameRect = t.mapRect(QRectF(l->frameRect)).toRect();
+            if (l->isArtboard())
+                l->artboard = t.mapRect(QRectF(l->artboard)).toRect();
             if (l->shape) {
                 ShapeData sd = Shapes::current(*l);
                 mapPath(sd.path);
@@ -412,11 +515,15 @@ struct SmartRemap {
     void apply(Document* doc)
     {
         for (auto& [l, vp] : vmasks)
-            l->vmask = VectorMask::make(vp, l->vmask->invert, l->vmask->enabled);
+            l->vmask = VectorMask::withPath(*l->vmask, vp);
         for (auto& [l, q] : items) {
             auto d = std::make_shared<SmartObjectData>(*l->smart);
             d->quad = q;
             SmartObjects::apply(l, d, doc->size());
+        }
+        for (auto& [l, d] : texts) {
+            TextTool::renderInto(doc, l, d);
+            l->text = std::make_shared<TextData>(d);
         }
         for (auto& [l, sd] : shapes)
             Shapes::render(l, sd, doc->size());
@@ -481,6 +588,11 @@ void remapLayers(Document* doc, const QTransform& t, const QSize& size, const QC
 {
     const int bits = HighBit::depth(doc);
     forEachLayer(doc->root(), [&](Layer* l) {
+        if (!l->isBackground) {
+            // Type, shapes and smart objects stay editable; masks follow along.
+            LayerTransform::apply(doc, l, t, false);
+            return;
+        }
         bool moved = false;
         if (!l->isGroup && !l->image.isNull() && bits > 8 && HighBit::has(*l)) {
             // Deep layers: move the 16/32-bit pixels and make the 8-bit copy from them.
@@ -532,6 +644,12 @@ void remapLayers(Document* doc, const QTransform& t, const QSize& size, const QC
         p.end();
         return m.convertToFormat(QImage::Format_Grayscale8);
     });
+    if (doc->root()->paths) {
+        PathList pl = *doc->root()->paths;
+        for (NamedPath& np : pl.paths)
+            np.path.transform(t);
+        doc->root()->paths = std::make_shared<PathList>(pl);
+    }
     doc->setSelection(QImage(), "Deselect", false);
     doc->setCanvasSize(size);
 }
@@ -569,32 +687,100 @@ void cropToSelection(Document* doc, const QColor& background)
 void resizeImage(Document* doc, const QSize& size, bool smooth, const std::function<QImage(Layer*, const QSize&)>& scaler,
                  const QString& historyName)
 {
+    ResizeOptions o;
+    o.method = smooth ? Resample::Automatic : Resample::Nearest;
+    o.scaler = scaler;
+    resizeImage(doc, size, o, historyName);
+}
+
+void resizeImage(Document* doc, const QSize& size, const ResizeOptions& o, const QString& historyName)
+{
+    if (size.isEmpty())
+        return;
     const double sx = double(size.width()) / doc->width();
     const double sy = double(size.height()) / doc->height();
-    const auto mode = smooth ? Qt::SmoothTransformation : Qt::FastTransformation;
+    const double k = std::sqrt(sx * sy);
+    const int bits = HighBit::depth(doc);
+    const auto method = Resample::resolve(Resample::Method(o.method), k > 1);
+    auto scale = [&](const QImage& img, const QSize& to) { return Resample::scale(img, to, method, o.noiseReduction); };
     auto scaleRect = [&](const QRect& r) {
-        const int x0 = int(std::floor(r.left() * sx)), y0 = int(std::floor(r.top() * sy));
-        const int x1 = int(std::ceil((r.right() + 1) * sx)), y1 = int(std::ceil((r.bottom() + 1) * sy));
+        const int x0 = int(std::floor(r.left() * sx + 1e-6)), y0 = int(std::floor(r.top() * sy + 1e-6));
+        const int x1 = int(std::ceil((r.right() + 1) * sx - 1e-6)), y1 = int(std::ceil((r.bottom() + 1) * sy - 1e-6));
         return QRect(QPoint(x0, y0), QSize(std::max(1, x1 - x0), std::max(1, y1 - y0)));
     };
     SmartRemap smart(doc, [&](const QPointF& p) { return QPointF(p.x() * sx, p.y() * sy); });
     forEachLayer(doc->root(), [&](Layer* l) {
-        if (!l->isGroup && !l->image.isNull()) {
+        const bool redrawn = l->text || l->shape || (l->smart && !l->smart->source.isNull()); // by SmartRemap
+        if (!l->isGroup && !l->image.isNull() && !redrawn) {
             const QRect r = scaleRect(l->bounds());
-            QImage own = scaler ? scaler(l, r.size()) : QImage();
-            l->image = !own.isNull() ? own.convertToFormat(l->image.format()).scaled(r.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                                     : l->image.scaled(r.size(), Qt::IgnoreAspectRatio, mode);
-            l->offset = r.topLeft();
+            const QImage own = o.scaler ? o.scaler(l, r.size()) : QImage();
+            if (!own.isNull()) {
+                l->image = scale(own.convertToFormat(QImage::Format_ARGB32_Premultiplied), r.size());
+                l->hi = QImage();
+                l->offset = r.topLeft();
+            } else if (bits > 8 && HighBit::has(*l)) {
+                const QImage deep = scale(HighBit::mergedHi(*l), r.size());
+                l->offset = r.topLeft();
+                HighBit::setHi(l, deep, bits);
+            } else {
+                l->image = scale(l->image, r.size());
+                l->offset = r.topLeft();
+            }
         }
         if (!l->mask.image.isNull()) {
             const QRect r = scaleRect(l->mask.bounds());
-            l->mask.image = l->mask.image.scaled(r.size(), Qt::IgnoreAspectRatio, mode);
+            l->mask.image = scale(l->mask.image, r.size());
             l->mask.offset = r.topLeft();
         }
+        l->mask.feather *= k;
+        if (l->vmask && l->vmask->feather > 0) {
+            const VectorMask& v = *l->vmask;
+            l->vmask = VectorMask::make(v.path, v.invert, v.enabled, v.density, v.feather * k);
+        }
+        if (o.scaleStyles && l->style)
+            l->style = std::make_shared<LayerStyle>(l->style->scaled(k));
+        if (l->fill && l->fill->type == FillData::Pattern) {
+            FillData f = *l->fill;
+            f.scale *= k;
+            l->fill = std::make_shared<FillData>(f);
+        }
     });
-    Channels::remap(doc, [&size, mode](const QImage& img) { return img.scaled(size, Qt::IgnoreAspectRatio, mode); });
+    for (auto& [l, sd] : smart.shapes) {
+        sd.stroke.width *= k;
+        sd.radius *= k;
+        sd.lineWeight *= k;
+        if (sd.fill.type == FillData::Pattern)
+            sd.fill.scale *= k;
+    }
+    Channels::remap(doc, [&](const QImage& img) { return scale(img, size); });
+    std::vector<Guide> guides = doc->guides();
+    for (Guide& g : guides)
+        g.pos *= g.vertical ? sx : sy;
+    if (!guides.empty())
+        doc->setGuides(guides);
     doc->setCanvasSize(size);
+    if (o.dpi > 0 && o.dpi != doc->dpi()) {
+        for (auto& [l, d] : smart.texts)
+            rescaleType(d, doc->dpi() / o.dpi);
+        doc->setDpi(o.dpi);
+    }
     smart.apply(doc);
+    doc->commit(historyName);
+}
+
+void changeResolution(Document* doc, double dpi, const QString& historyName)
+{
+    if (dpi <= 0 || dpi == doc->dpi())
+        return;
+    const double k = doc->dpi() / dpi;
+    forEachLayer(doc->root(), [&](Layer* l) {
+        if (!l->text)
+            return;
+        auto d = std::make_shared<TextData>(*l->text);
+        rescaleType(*d, k);
+        l->text = d; // (the pixels are already right)
+    });
+    doc->setDpi(dpi);
     doc->commit(historyName);
 }
 

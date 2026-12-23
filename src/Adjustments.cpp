@@ -1,4 +1,6 @@
 #include "Adjustments.h"
+#include "Channels.h"
+#include "ColorProfiles.h"
 #include "HighBit.h"
 
 #include "Document.h"
@@ -278,6 +280,7 @@ QString psdKey(AdjKind k)
     case AdjKind::Threshold: return "thrs";
     case AdjKind::GradientMap: return "grdm";
     case AdjKind::SelectiveColor: return "selc";
+    case AdjKind::ColorLookup: return "clrL";
     default: return {};
     }
 }
@@ -304,6 +307,35 @@ QString shortcut(AdjKind k)
     case AdjKind::Desaturate: return "Shift+Ctrl+U";
     default: return {};
     }
+}
+
+const QStringList& hueRangeKeys()
+{
+    static const QStringList keys = {"reds", "yellows", "greens", "cyans", "blues", "magentas"};
+    return keys;
+}
+
+QJsonArray hueRangeDefault(int index)
+{
+    const double c = index * 60;
+    auto deg = [](double v) { return std::fmod(v + 360.0, 360.0); };
+    return arr({0, 0, 0, deg(c - 45), deg(c - 15), deg(c + 15), deg(c + 45)});
+}
+
+float hueRangeWeight(float hue, float a, float b, float c, float d)
+{
+    auto from = [a](float v) {
+        const float r = std::fmod(v - a, 360.f);
+        return r < 0 ? r + 360.f : r;
+    };
+    const float x = from(hue), lb = from(b), lc = from(c), ld = from(d);
+    if (x < lb)
+        return x / std::max(1e-3f, lb);
+    if (x <= lc)
+        return 1.f;
+    if (x < ld)
+        return (ld - x) / std::max(1e-3f, ld - lc);
+    return 0.f;
 }
 
 QJsonObject defaults(AdjKind k)
@@ -337,6 +369,8 @@ QJsonObject defaults(AdjKind k)
         o["saturation"] = 0;
         o["lightness"] = 0;
         o["colorize"] = false;
+        for (int i = 0; i < 6; ++i)
+            o[hueRangeKeys()[i]] = hueRangeDefault(i);
         break;
     case AdjKind::ColorBalance:
         o["shadows"] = arr({0, 0, 0});
@@ -679,14 +713,35 @@ Processor::Processor(const AdjustmentData& d) : m_kind(d.kind), m_p(defaults(d.k
         QColor a = color(p, "color1", Qt::black), b = color(p, "color2", Qt::white);
         if (p.value("reverse").toBool())
             std::swap(a, b);
+        // Colours between the two ends (gradients with more than two colours): [position 0..1, colour].
+        std::vector<std::pair<double, QColor>> st = {{0.0, a}};
+        for (const QJsonValue& v : p.value("stops").toArray()) {
+            const double at = v.toArray().at(0).toDouble();
+            st.push_back({p.value("reverse").toBool() ? 1.0 - at : at, QColor(v.toArray().at(1).toString())});
+        }
+        st.push_back({1.0, b});
+        std::stable_sort(st.begin(), st.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
         m_gradient.resize(256);
         for (int i = 0; i < 256; ++i) {
             const double t = i / 255.0;
-            m_gradient[size_t(i)] = qRgb(int(a.red() + (b.red() - a.red()) * t), int(a.green() + (b.green() - a.green()) * t),
-                                         int(a.blue() + (b.blue() - a.blue()) * t));
+            size_t k = 1;
+            while (k + 1 < st.size() && t > st[k].first)
+                ++k;
+            const QColor &c0 = st[k - 1].second, &c1 = st[k].second;
+            const double u = std::clamp((t - st[k - 1].first) / std::max(1e-6, st[k].first - st[k - 1].first), 0.0, 1.0);
+            m_gradient[size_t(i)] = qRgb(int(c0.red() + (c1.red() - c0.red()) * u), int(c0.green() + (c1.green() - c0.green()) * u),
+                                         int(c0.blue() + (c1.blue() - c0.blue()) * u));
         }
         break;
     }
+    case AdjKind::HueSaturation:
+        for (int i = 0; i < 6; ++i) {
+            const QJsonArray a = p.value(hueRangeKeys()[i]).toArray();
+            for (int c = 0; c < 7 && c < a.size(); ++c)
+                m_hue[size_t(i)][size_t(c)] = float(a[c].toDouble());
+            m_hueRanges |= m_hue[size_t(i)][0] != 0 || m_hue[size_t(i)][1] != 0 || m_hue[size_t(i)][2] != 0;
+        }
+        break;
     case AdjKind::BlackWhite:
         m_a[0] = num(p, "reds", 40) / 100.0;
         m_a[1] = num(p, "yellows", 60) / 100.0;
@@ -887,14 +942,28 @@ void Processor::applyOwn(float& r, float& g, float& b) const
         break;
     }
     case AdjKind::HueSaturation: {
-        const float hue = float(num(p, "hue")), sat = float(num(p, "saturation")), light = float(num(p, "lightness"));
+        float hue = float(num(p, "hue")), sat = float(num(p, "saturation")), light = float(num(p, "lightness"));
         float h, s, l;
         rgbToHsl(r, g, b, h, s, l);
+        if (m_hueRanges && s > 0.f && !p.value("colorize").toBool()) {
+            // Colour ranges: only colours of that hue change; greys have none.
+            const float chroma = std::max({r, g, b}) - std::min({r, g, b});
+            for (const auto& m : m_hue) {
+                if (m[0] == 0 && m[1] == 0 && m[2] == 0)
+                    continue;
+                const float w = hueRangeWeight(h * 360.f, m[3], m[4], m[5], m[6]);
+                hue += m[0] * w;
+                sat += m[1] * w;
+                light += m[2] * w * chroma;
+            }
+            sat = std::clamp(sat, -100.f, 100.f);
+            light = std::clamp(light, -100.f, 100.f);
+        }
         if (p.value("colorize").toBool()) {
             h = std::fmod((hue < 0 ? hue + 360.f : hue), 360.f) / 360.f;
             s = std::clamp(sat, 0.f, 100.f) / 100.f;
         } else {
-            h = std::fmod(h + hue / 360.f + 1.f, 1.f);
+            h = std::fmod(h + hue / 360.f + 4.f, 1.f);
             const float sf = sat / 100.f;
             s = clamp01(sf >= 0 ? s + (1 - s) * sf * s : s * (1 + sf));
         }
@@ -1544,6 +1613,36 @@ struct BeWriter {
 
 QString hex(int r, int g, int b) { return QColor(r, g, b).name(); }
 
+// A colour as Photoshop stores it outside descriptors: colour space + four 16-bit values.
+QColor storedColor(BeReader& r)
+{
+    const int space = r.u16();
+    const int v[4] = {r.u16(), r.u16(), r.u16(), r.u16()};
+    switch (space) {
+    case 1:
+        return QColor::fromHsvF(float(std::min(v[0] / 65535.0, 0.99999)), float(v[1] / 65535.0), float(v[2] / 65535.0)).toRgb();
+    case 2:
+        return QColor(Channels::cmykToRgb(255 - (v[0] >> 8), 255 - (v[1] >> 8), 255 - (v[2] >> 8), 255 - (v[3] >> 8)));
+    case 7:
+        return QColor(Channels::labToRgb(v[0] / 100.0, qint16(quint16(v[1])) / 100.0, qint16(quint16(v[2])) / 100.0));
+    case 8: {
+        const int g = 255 - std::clamp(int(std::lround(v[0] * 255 / 10000.0)), 0, 255);
+        return QColor(g, g, g);
+    }
+    default:
+        return QColor(v[0] >> 8, v[1] >> 8, v[2] >> 8);
+    }
+}
+
+void putColor(BeWriter& w, const QColor& c)
+{
+    w.u16(0); // RGB
+    w.u16(c.red() * 257);
+    w.u16(c.green() * 257);
+    w.u16(c.blue() * 257);
+    w.u16(0);
+}
+
 QColor descColor(const QVariant& v)
 {
     const QVariantMap m = v.toMap();
@@ -1565,9 +1664,10 @@ bool fromPsd(const QByteArray& key, const QByteArray& data, AdjustmentData& out)
         p["contrast"] = r.s16();
         p["legacy"] = true;
     } else if (key == "CgEd") {
-        r.u32(); // version
         PsdDescReader dr{data, 4};
         const QVariantMap m = dr.descriptor();
+        if (!m.contains("Brgh"))
+            return false; // the same block also remembers presets of other adjustments
         out.kind = AdjKind::BrightnessContrast;
         p["brightness"] = m.value("Brgh").toDouble();
         p["contrast"] = m.value("Cntr").toDouble();
@@ -1588,13 +1688,25 @@ bool fromPsd(const QByteArray& key, const QByteArray& data, AdjustmentData& out)
         }
     } else if (key == "curv") {
         out.kind = AdjKind::Curves;
-        r.u8();
+        const bool drawn = r.u8() != 0; // drawn with the pencil: 256 values per channel instead of points
         r.u16(); // version
         const quint32 bits = r.u32();
         const char* ch[4] = {"rgb", "r", "g", "b"};
         for (int c = 0; c < 4 && r.ok(); ++c) {
             if (!(bits & (1u << c)))
                 continue;
+            if (drawn) {
+                QJsonArray pts;
+                for (int i = 0; i < 256 && r.ok(); ++i) {
+                    const int v = r.u8();
+                    if (i % 17 == 0) {
+                        pts.append(i);
+                        pts.append(v);
+                    }
+                }
+                p[ch[c]] = pts;
+                continue;
+            }
             const int n = r.u16();
             QJsonArray pts;
             std::vector<std::pair<int, int>> v;
@@ -1618,7 +1730,14 @@ bool fromPsd(const QByteArray& key, const QByteArray& data, AdjustmentData& out)
         const int ch = r.s16(), cs = r.s16(), cl = r.s16();
         const int h = r.s16(), s = r.s16(), l = r.s16();
         p["colorize"] = colorize;
-        p["hue"] = colorize ? ch : h;
+        p["hue"] = colorize ? (ch < 0 ? ch + 360 : ch) : h;
+        for (int i = 0; i < 6 && !colorize; ++i) {
+            const int a = r.s16(), b = r.s16(), c = r.s16(), e = r.s16();
+            const int rh = r.s16(), rs = r.s16(), rl = r.s16();
+            if (r.ok())
+                p[hueRangeKeys()[i]] = arr({double(rh), double(rs), double(rl), double(a), double(b), double(c), double(e)});
+        }
+        r.pos = std::min(r.pos, int(data.size()));
         p["saturation"] = colorize ? cs : s;
         p["lightness"] = colorize ? cl : l;
     } else if (key == "expA") {
@@ -1660,13 +1779,16 @@ bool fromPsd(const QByteArray& key, const QByteArray& data, AdjustmentData& out)
         out.kind = AdjKind::PhotoFilter;
         const int ver = r.u16();
         if (ver == 3) {
-            // Lab colour as 32-bit values: approximate by keeping the default colour.
-            r.u32(); r.u32(); r.u32();
+            // XYZ (D50) as 1/32768 parts, turned into sRGB.
+            const double X = qint32(r.u32()) / 32768.0, Y = qint32(r.u32()) / 32768.0, Z = qint32(r.u32()) / 32768.0;
+            auto enc = [](double v) {
+                v = std::clamp(v, 0.0, 1.0);
+                return int(std::lround(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055)));
+            };
+            p["color"] = hex(enc(3.1338561 * X - 1.6168667 * Y - 0.4906146 * Z), enc(-0.9787684 * X + 1.9161415 * Y + 0.0334540 * Z),
+                             enc(0.0719453 * X - 0.2289914 * Y + 1.4052427 * Z));
         } else {
-            r.u16(); // colour space
-            const int c1 = r.u16(), c2 = r.u16(), c3 = r.u16();
-            r.u16();
-            p["color"] = hex(c1 >> 8, c2 >> 8, c3 >> 8);
+            p["color"] = storedColor(r).name();
         }
         p["density"] = int(r.u32());
         p["preserveLuminosity"] = r.u8() != 0;
@@ -1694,34 +1816,52 @@ bool fromPsd(const QByteArray& key, const QByteArray& data, AdjustmentData& out)
         }
     } else if (key == "grdm") {
         out.kind = AdjKind::GradientMap;
-        r.u16();
+        const int gver = r.u16();
         p["reverse"] = r.u8() != 0;
         r.u8(); // dither
+        if (gver >= 3)
+            r.u32(); // how colours mix along the gradient
         // Gradient name (unicode) then colour stops.
         const quint32 n = r.u32();
         r.pos += int(n) * 2;
         const int stops = r.u16();
-        QColor first, last;
+        std::vector<std::pair<double, QColor>> st;
         for (int i = 0; i < stops && r.ok(); ++i) {
-            r.u32(); // location
+            const double at = r.u32() / 4096.0;
             r.u32(); // midpoint
-            r.u16(); // colour space
-            const int c1 = r.u16(), c2 = r.u16(), c3 = r.u16();
+            const QColor c = storedColor(r);
             r.u16();
-            r.u16(); // pad
-            const QColor c(c1 >> 8, c2 >> 8, c3 >> 8);
-            if (i == 0)
-                first = c;
-            last = c;
+            st.push_back({at, c});
         }
-        if (first.isValid()) {
-            p["color1"] = first.name();
-            p["color2"] = last.name();
+        if (!st.empty()) {
+            p["color1"] = st.front().second.name();
+            p["color2"] = st.back().second.name();
+            QJsonArray inner;
+            for (size_t i = 0; i < st.size(); ++i)
+                if ((i > 0 && i + 1 < st.size()) || (i == 0 && st[0].first > 0.001) || (st.size() > 1 && i + 1 == st.size() && st[i].first < 0.999))
+                    inner.append(QJsonArray{st[i].first, st[i].second.name()});
+            if (!inner.isEmpty())
+                p["stops"] = inner;
         }
+    } else if (key == "clrL") {
+        out.kind = AdjKind::ColorLookup;
+        PsdDescReader dr{data, 6};
+        const QVariantMap m = dr.descriptor();
+        const QByteArray text = m.value("LUT3DFileData").toByteArray();
+        std::vector<float> table;
+        int size = 0;
+        if (text.isEmpty() || !parseLut(text, table, size))
+            return false; // no table in a form we read (e.g. only a colour profile)
+        p["look"] = "";
+        p["cube"] = QString::fromLatin1(qCompress(text).toBase64());
+        QString nm = m.value("LUT3DFileName").toString();
+        if (nm.isEmpty())
+            nm = m.value("Nm  ").toString();
+        p["cubeName"] = nm.section('/', -1).section('\\', -1);
     } else {
         return false;
     }
-    if (!r.ok() && key != "CgEd" && key != "vibA" && key != "blwh")
+    if (!r.ok() && key != "CgEd" && key != "vibA" && key != "blwh" && key != "clrL")
         return false;
     out.params = defaults(out.kind);
     for (auto it = p.begin(); it != p.end(); ++it)
@@ -1806,21 +1946,18 @@ QByteArray toPsd(const AdjustmentData& d, QByteArray* key)
         w.u8(colorize ? 1 : 0);
         w.u8(0);
         const int h = int(num(p, "hue")), s = int(num(p, "saturation")), l = int(num(p, "lightness"));
-        w.u16(colorize ? h : 0);
+        w.u16(colorize ? (h > 180 ? h - 360 : h) : 0);
         w.u16(colorize ? s : 25);
         w.u16(colorize ? l : 0);
         w.u16(colorize ? 0 : h);
         w.u16(colorize ? 0 : s);
         w.u16(colorize ? 0 : l);
-        // six colour ranges, unchanged
-        const int ranges[6][4] = {{315, 345, 15, 45}, {15, 45, 75, 105}, {75, 105, 135, 165},
-                                  {135, 165, 195, 225}, {195, 225, 255, 285}, {255, 285, 315, 345}};
-        for (const auto& rg : ranges) {
-            for (int v : rg)
-                w.u16(v);
-            w.u16(0);
-            w.u16(0);
-            w.u16(0);
+        for (int i = 0; i < 6; ++i) {
+            QJsonArray a = p.value(hueRangeKeys()[i]).toArray();
+            if (a.size() < 7)
+                a = hueRangeDefault(i);
+            for (int c : {3, 4, 5, 6, 0, 1, 2})
+                w.u16(int(std::lround(a[c].toDouble())));
         }
         return w.d;
     }
@@ -1870,10 +2007,116 @@ QByteArray toPsd(const AdjustmentData& d, QByteArray* key)
         }
         return w.d;
     }
+    case AdjKind::Vibrance: {
+        *key = "vibA";
+        return PsdObj().lng("vibrance", int(num(p, "vibrance"))).lng("Strt", int(num(p, "saturation"))).versioned();
+    }
+    case AdjKind::BlackWhite: {
+        *key = "blwh";
+        const QColor t(p.value("tintColor").toString("#e1d3b3"));
+        return PsdObj()
+            .lng("Rd  ", int(num(p, "reds", 40)))
+            .lng("Yllw", int(num(p, "yellows", 60)))
+            .lng("Grn ", int(num(p, "greens", 40)))
+            .lng("Cyn ", int(num(p, "cyans", 60)))
+            .lng("Bl  ", int(num(p, "blues", 20)))
+            .lng("Mgnt", int(num(p, "magentas", 80)))
+            .boolean("useTint", p.value("tint").toBool())
+            .rgb("tintColor", t.red(), t.green(), t.blue())
+            .lng("bwPresetKind", 1)
+            .text("blackAndWhitePresetFileName", QString())
+            .versioned();
+    }
+    case AdjKind::PhotoFilter:
+        *key = "phfl";
+        w.u16(2);
+        putColor(w, QColor(p.value("color").toString("#ec8a00")));
+        w.u32(quint32(std::clamp(int(num(p, "density", 25)), 0, 100)));
+        w.u8(p.value("preserveLuminosity").toBool(true) ? 1 : 0);
+        return w.d;
+    case AdjKind::GradientMap: {
+        *key = "grdm";
+        std::vector<std::pair<double, QColor>> st = {{0.0, QColor(p.value("color1").toString("#000000"))}};
+        for (const QJsonValue& v : p.value("stops").toArray())
+            st.push_back({v.toArray().at(0).toDouble(), QColor(v.toArray().at(1).toString())});
+        st.push_back({1.0, QColor(p.value("color2").toString("#ffffff"))});
+        std::stable_sort(st.begin(), st.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        w.u16(1);
+        w.u8(p.value("reverse").toBool() ? 1 : 0);
+        w.u8(0); // dither
+        const QString name = "Custom";
+        w.u32(quint32(name.size() + 1));
+        for (QChar c : name)
+            w.u16(c.unicode());
+        w.u16(0);
+        w.u16(int(st.size()));
+        for (const auto& s : st) {
+            w.u32(quint32(std::lround(std::clamp(s.first, 0.0, 1.0) * 4096)));
+            w.u32(50);
+            putColor(w, s.second);
+            w.u16(0);
+        }
+        w.u16(2);
+        for (int i = 0; i < 2; ++i) {
+            w.u32(quint32(i * 4096));
+            w.u32(50);
+            w.u16(255); // opaque
+        }
+        w.u16(2);
+        w.u16(4096); // smoothness
+        w.u16(32);
+        w.u16(0);
+        w.u32(0);
+        w.u16(0);
+        w.u16(0);
+        w.u32(2048);
+        w.u16(3);
+        for (int i = 0; i < 4; ++i)
+            w.u16(0);
+        for (int i = 0; i < 4; ++i)
+            w.u16(0x8000);
+        w.u16(0);
+        return w.d;
+    }
+    case AdjKind::ColorLookup: {
+        *key = "clrL";
+        const Processor proc(d);
+        const int n = proc.lookupSize();
+        const QString name = p.value("cube").toString().isEmpty() ? p.value("look").toString() : p.value("cubeName").toString();
+        QByteArray text = qUncompress(QByteArray::fromBase64(p.value("cube").toString().toLatin1()));
+        if (text.isEmpty() || !text.contains("LUT_3D_SIZE")) {
+            text = "TITLE \"" + name.toUtf8() + "\"\nLUT_3D_SIZE " + QByteArray::number(n) + "\n";
+            const std::vector<float>& t = proc.lookupTable();
+            for (size_t i = 0; i + 2 < t.size(); i += 3)
+                text += QByteArray::number(t[i], 'f', 6) + ' ' + QByteArray::number(t[i + 1], 'f', 6) + ' '
+                        + QByteArray::number(t[i + 2], 'f', 6) + '\n';
+        }
+        QString file = name.isEmpty() ? QString("Lookup") : name;
+        if (!file.endsWith(".cube", Qt::CaseInsensitive))
+            file += ".cube";
+        w.u16(1);
+        w.d += PsdObj()
+                   .enumv("lookupType", "colorLookupType", "3DLUT")
+                   .text("Nm  ", file)
+                   .boolean("Dthr", true)
+                   .data("profile", ColorProfiles::lookupProfile(proc.lookupTable(), n, file))
+                   .enumv("LUTFormat", "LUTFormatType", "LUTFormatCUBE")
+                   .enumv("dataOrder", "colorLookupOrder", "rgbOrder")
+                   .enumv("tableOrder", "colorLookupOrder", "bgrOrder")
+                   .data("LUT3DFileData", text)
+                   .text("LUT3DFileName", file)
+                   .versioned();
+        return w.d;
+    }
     default:
         key->clear();
         return {};
     }
+}
+
+bool psdKeepsAll(const AdjustmentData& d)
+{
+    return !psdKey(d.kind).isEmpty() && d.params.value("stack").toArray().isEmpty();
 }
 
 } // namespace Adjustments

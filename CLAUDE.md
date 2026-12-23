@@ -209,5 +209,17 @@
   Setup: aiTier 0 = Core-Only (skips `isAiFile`: worker + ai/), tiers from `Setup::aiTiers()` (catalog), downloads after install,
   writes hardware_profile.json (`Setup::hardwareProfile`); SystemCheck.cpp is also compiled into pepcore. Checks: layerops (catalog +
   file:// pack installs; PEP_AI_TEST=1 with tests/ai/make_test_models.py), `aitool --selftest` (CI, PEP_AI_ENGINE=cpu|dml).
+- Batch P (safe PSD files): `PsdNative` writes/reads Photoshop's own blocks (TySh type, vector shapes, smart objects, adjustments, effects,
+  locks, mask density/feather, guides); `PsdKeep.h` carries blocks we don't understand through a save; `PsdDescriptor.h` = descriptor
+  helpers. Our own meta still wins on open; `Psd::setIgnoreOwnData` tests what others see. `Psd::lostOnSave(doc)` feeds
+  `MainWindow::askAboutLosses`. `PhotoInfo` = author/EXIF/XMP kept in PSD/JPEG/PNG. `dialogs/MissingFontsDialog`.
+  Checks: `tests/PsdChecks.cpp` (in layerops), fixtures `tests/fixtures/psd-tools/`.
+- Batch Q (basics): `LayerTransform` moves/scales whole layers (pixels, type, shapes, smart, 16/32-bit, masks) and is used by the
+  Transform tool (several layers/groups at once), Image Size and canvas turns: use it rather than remapping pixels by hand.
+  `Document` multi-layer calls (`selectedTopLayers`, `setSelected...`, `arrangeSelected`, `ungroupSelected`, `replaceWith` = Revert).
+  Locks: `Layer::locks` + `isLocked(flag)` (checks parent groups); anything that paints must go through `ToolUtil::paintableLayer`
+  and `ImageOps::KeepTransparency`. Masks: read through `shownAt` after `prepareSoft()` (density/feather). `Resample` = resizing
+  methods at 8/16/32 bits. `Fade` compares the last two history states. Commands in `MainWindowBasics.cpp`; layer filter row and
+  Isolate in LayersPanel. Checks: `tests/BasicsChecks.cpp`.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

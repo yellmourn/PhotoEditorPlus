@@ -70,6 +70,7 @@ struct BevelFx {
     bool textureOn = false;
     QImage texture;           // tile
     QString textureName;
+    QString textureId;        // the pattern's id inside a PSD file
     int textureScale = 100;   // %
     int textureDepth = 100;   // -1000..1000 %
     bool textureInvert = false;
@@ -126,6 +127,8 @@ struct LayerStyle {
     QStringList activeNames() const;
     QJsonObject toJson() const;
     static LayerStyle fromJson(const QJsonObject& o);
+    // The same style with its sizes and distances multiplied by k (Scale Effects, Image Size).
+    LayerStyle scaled(double k) const;
 };
 
 namespace LayerStyles {
@@ -155,8 +158,11 @@ QStringList contourNames();
 double contour(int index, double t); // t and result in 0..1
 QImage contourIcon(int index, int size);
 
-// Photoshop "lfx2" block.
+// Photoshop "lfx2" block (or "lmfx", which lists effects used more than once).
 bool fromPsd(const QByteArray& lfx2, LayerStyle& out);
-QByteArray toPsd(const LayerStyle& s);
+// `all` = with the extra copies of effects (the "lmfx" block); otherwise the first of each.
+QByteArray toPsd(const LayerStyle& s, bool all = false);
+// A gradient with its angle, style, scale... from a Photoshop descriptor. False when it holds none.
+bool gradientFromPsd(const QVariantMap& m, FillData& f);
 
 } // namespace LayerStyles
