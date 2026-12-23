@@ -582,7 +582,7 @@ void applyOpenPolicy(Document* doc, const QByteArray& embeddedIn)
     case 2: { // convert to the working space
         convertPixels(doc, embedded, working);
         s.icc = working;
-        doc->loadWarnings() << QString("The image's colour profile (%1) was converted to the working space (%2).")
+        doc->loadWarnings() << QString("The image's color profile (%1) was converted to the working space (%2).")
                                    .arg(profileName(embedded), profileName(working));
         break;
     }

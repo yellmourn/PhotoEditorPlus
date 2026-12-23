@@ -250,7 +250,7 @@ void VersionsDialog::showVersion()
     m_canvas->setPicture(img);
     if (img.size() != before)
         m_canvas->fit();
-    QStringList about{QLocale().toString(v.when, QLocale::LongFormat)};
+    QStringList about{QLocale().toString(v.when.date(), QLocale::LongFormat) + ", " + QLocale().toString(v.when.time(), QLocale::ShortFormat)};
     if (v.size.isValid() && !v.size.isEmpty())
         about << QString("%1 × %2 pixels").arg(v.size.width()).arg(v.size.height());
     if (v.layers > 0)

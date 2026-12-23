@@ -606,7 +606,7 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
     m_background = combo(right, {"White", "Black", "Background Color", "Transparent", "Custom…"});
     m_bgSwatch = new QToolButton(right);
     m_bgSwatch->setFixedSize(30, 30);
-    m_bgSwatch->setToolTip("Pick a custom colour");
+    m_bgSwatch->setToolTip("Pick a custom color");
     auto* bgRow = new QHBoxLayout;
     bgRow->addWidget(m_background, 1);
     bgRow->addWidget(m_bgSwatch);

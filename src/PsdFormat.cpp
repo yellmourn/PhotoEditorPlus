@@ -2799,9 +2799,9 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         if (h.depth != 1 && h.depth != 8 && h.depth != 16 && h.depth != 32)
             throw ParseError(QString("%1-bit images are not supported.").arg(h.depth).toStdString());
         if (h.depth == 32 && h.mode != RGB && h.mode != Grayscale)
-            ctx.warnings << "This file is 32 bits per channel. In this colour mode it was converted to 8 bits for editing.";
+            ctx.warnings << "This file is 32 bits per channel. In this color mode it was converted to 8 bits for editing.";
         else if (h.depth == 16 && h.mode != RGB && h.mode != Grayscale && h.mode != Duotone)
-            ctx.warnings << "This file is 16 bits per channel. In this colour mode it was converted to 8 bits for editing.";
+            ctx.warnings << "This file is 16 bits per channel. In this color mode it was converted to 8 bits for editing.";
         if (h.mode == Duotone)
             ctx.warnings << "This duotone image opens as Grayscale (its ink settings aren't kept).";
         if (h.mode == Duotone)
@@ -2809,9 +2809,9 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         if (h.mode == Multichannel)
             ctx.warnings << "This multichannel image opens as Grayscale.";
         if (h.mode == Multichannel)
-            t_fileKeep->lost << "The separate colour channels of this multichannel image: it would be saved as Grayscale";
+            t_fileKeep->lost << "The separate color channels of this multichannel image: it would be saved as Grayscale";
         if (h.depth > 8 && h.mode != RGB && h.mode != Grayscale && h.mode != Duotone)
-            t_fileKeep->lost << QString("The %1-bit colour depth: in this colour mode it would be saved with 8 bits per channel").arg(h.depth);
+            t_fileKeep->lost << QString("The %1-bit color depth: in this color mode it would be saved with 8 bits per channel").arg(h.depth);
 
         // Colour mode data (palette for indexed images)
         const quint32 cmLen = r.u32();

@@ -60,6 +60,7 @@ private:
     class QComboBox* addCombo(QWidget* page, const QString& label, const QStringList& items, std::function<int&()> value);
     void changed();
     void updatePreview();
+    void resizeEvent(QResizeEvent* event) override;
     void refillPatterns();
 
     ToolSettings* m_settings;

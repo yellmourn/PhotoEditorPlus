@@ -219,7 +219,7 @@ SelectAndMaskDialog::SelectAndMaskDialog(Document* doc, QWidget* parent) : QDial
     });
     title("Output Settings");
     m_decon = new QCheckBox("Decontaminate Colors", this);
-    m_decon->setToolTip("Takes the old background's colour out of soft edges (needs a new layer or document)");
+    m_decon->setToolTip("Takes the old background's color out of soft edges (needs a new layer or document)");
     m_deconAmount = new SliderRow("Amount:", 0, 100, 100, "%", this);
     m_deconAmount->setEnabled(false);
     m_output = new QComboBox(this);

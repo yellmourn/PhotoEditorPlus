@@ -150,6 +150,8 @@ ToolbarDialog::ToolbarDialog(QWidget* parent)
     g->addLayout(middle, 2, 1);
     g->addWidget(m_extra, 2, 2);
     g->addWidget(box, 3, 0, 1, 3);
+    g->setRowStretch(2, 1);
+    g->setRowMinimumHeight(3, box->sizeHint().height() + 6);
     fill(toolGroups());
 }
 

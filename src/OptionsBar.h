@@ -136,7 +136,7 @@ private:
 
     ToolSettings* m_settings;
     class QToolButton* m_toolIcon = nullptr;
-    ToolId m_tool = ToolId::Hand;
+    ToolId m_tool = ToolId::Move;
     void fillPresetMenu(class QMenu* menu);
     class QToolButton* symmetryButton(QWidget* parent);
 public:

@@ -73,7 +73,7 @@ QImage textStyleThumb(const QString& name, bool para)
 void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QString&, const QString&, QWidget*)>& makeDock)
 {
     // Gradients
-    auto* grads = new PresetGridPanel("New gradient from the current colours", "", this);
+    auto* grads = new PresetGridPanel("New gradient from the current colors", "", this);
     grads->items = [this] {
         std::vector<PresetGridPanel::Item> v;
         const auto& all = GradientLibrary::all();

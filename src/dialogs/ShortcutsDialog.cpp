@@ -73,6 +73,7 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent)
     m_filter->setPlaceholderText("Search commands or keys");
     m_filter->setClearButtonEnabled(true);
     m_tree = new QTreeWidget(this);
+    m_tree->setStyleSheet("QTreeView::item { min-height: 21px; }");
     m_tree->setColumnCount(2);
     m_tree->setHeaderLabels({"Command", "Shortcut"});
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);

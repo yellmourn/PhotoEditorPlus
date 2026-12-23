@@ -286,7 +286,7 @@ bool exportOptions(QWidget* parent, const Document* doc, bool hasSelected, Slice
             ++n;
             mine += c.slice >= 0;
         }
-        info->setText(QString("%1 slices on this page, %2 of them made by you.").arg(n).arg(mine));
+        info->setText(QString(n == 1 ? "%1 slice on this page, %2 of them made by you." : "%1 slices on this page, %2 of them made by you.").arg(n).arg(mine));
     };
     for (QComboBox* c : {what, format})
         QObject::connect(c, &QComboBox::currentIndexChanged, &dlg, refresh);

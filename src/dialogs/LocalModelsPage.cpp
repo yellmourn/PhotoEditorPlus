@@ -101,7 +101,7 @@ LocalModelsPage::LocalModelsPage(Prefs* prefs, QWidget* parent) : QWidget(parent
     auto* pv = new QVBoxLayout(pk);
     m_packs = new QTreeWidget(pk);
     m_packs->setRootIsDecorated(false);
-    m_packs->setHeaderLabels({"Pack", "Size", "Licence", "Status"});
+    m_packs->setHeaderLabels({"Pack", "Size", "License", "Status"});
     m_packs->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_packs->setMinimumHeight(150);
     // Tick boxes that show up on the dark themes.

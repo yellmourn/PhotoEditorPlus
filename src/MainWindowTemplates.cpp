@@ -93,7 +93,7 @@ bool MainWindow::fillFrameWith(quint64 layerId, const QString& path)
 void MainWindow::chooseFramePicture(quint64 layerId)
 {
     QSettings s;
-    const QString path = QFileDialog::getOpenFileName(this, "Choose a Picture", s.value("lastDir").toString(), openFilter());
+    const QString path = QFileDialog::getOpenFileName(this, "Choose a Picture", s.value("lastDir").toString(), openFilter(), nullptr, QFileDialog::HideNameFilterDetails);
     if (path.isEmpty())
         return;
     s.setValue("lastDir", QFileInfo(path).absolutePath());

@@ -37,7 +37,7 @@ GradientBar::GradientBar(QWidget* parent) : QWidget(parent)
 {
     setMinimumSize(360, 76);
     setFocusPolicy(Qt::ClickFocus);
-    setToolTip("Click above the bar to add an opacity stop, below it to add a colour stop.\n"
+    setToolTip("Click above the bar to add an opacity stop, below it to add a color stop.\n"
                "Drag a stop away from the bar to remove it. Drag the diamonds to shift the middle of a blend.");
 }
 
@@ -403,7 +403,7 @@ GradientDialog::GradientDialog(const GradientDef& start, const QColor& fg, const
     m_smooth = new QSpinBox(solid);
     m_smooth->setRange(0, 100);
     m_smooth->setSuffix("%");
-    m_smooth->setToolTip("Rounds the changes between three or more colours");
+    m_smooth->setToolTip("Rounds the changes between three or more colors");
     m_bar = new GradientBar(solid);
     auto percent = [&](int lo) {
         auto* s = new QSpinBox(solid);
@@ -420,7 +420,7 @@ GradientDialog::GradientDialog(const GradientDef& start, const QColor& fg, const
     m_color->setIconSize(QSize(46, 16));
     m_source = new QComboBox(solid);
     m_source->addItems({"User Color", "Foreground", "Background"});
-    m_source->setToolTip("Foreground and Background follow the tool colours whenever the gradient is used");
+    m_source->setToolTip("Foreground and Background follow the tool colors whenever the gradient is used");
     auto* stops = new QGroupBox("Stops", solid);
     auto* sg = new QGridLayout(stops);
     sg->addWidget(new QLabel("Opacity:", stops), 0, 0);
@@ -455,7 +455,7 @@ GradientDialog::GradientDialog(const GradientDef& start, const QColor& fg, const
     m_model = new QComboBox(noise);
     m_model->addItems({"RGB", "HSB", "LAB"});
     m_restrict = new QCheckBox("Restrict Colors", noise);
-    m_restrict->setToolTip("Keeps the colours from getting too vivid");
+    m_restrict->setToolTip("Keeps the colors from getting too vivid");
     m_transparent = new QCheckBox("Add Transparency", noise);
     auto* dice = new QPushButton("Randomize", noise);
     dice->setAutoDefault(false);

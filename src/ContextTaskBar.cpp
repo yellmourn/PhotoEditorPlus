@@ -123,7 +123,7 @@ void ContextTaskBar::rebuild(int mode)
             toggle(style, names[i], QString("grad/style/%1").arg(i));
         button("Reverse", "grad/reverse", "Swap the ends of the gradient");
         button("Gradients", "panel/Gradients", "Pick a gradient preset (Gradients panel)");
-        button("Edit last gradient", "grad/edit", "Show the handles of the last gradient to move its ends or colours");
+        button("Edit last gradient", "grad/edit", "Show the handles of the last gradient to move its ends or colors");
     } else if (mode == Type) {
         button("Edit text", "type/edit", "Edit the text (Type tool)");
         button("Warp", "type/warp", "Bend the text (Warp Text)");
@@ -164,7 +164,7 @@ void ContextTaskBar::rebuild(int mode)
         if (AiClient::hasTask(AiCatalog::kSubject))
             button("Select subject", "ai/subject", "Select the main subject with offline AI");
         button("Select all", "select/all", "Select the whole canvas (Ctrl+A)");
-        button("Color range", "select/colorrange", "Select by colour (Select > Color Range)");
+        button("Color range", "select/colorrange", "Select by color (Select > Color Range)");
         button("Transform", "edit/transform", "Free Transform the layer (Ctrl+T)");
         QMenu* adj = menuButton("Adjustment", "Add an adjustment layer");
         if (m_fillAdjustments)

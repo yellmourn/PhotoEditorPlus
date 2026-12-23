@@ -855,19 +855,23 @@ void MainWindow::createMenus()
         QSize size;
         QPoint anchor;
         QJsonObject rec;
+        QColor extension = m_settings.background;
         if (ActionManager::get().takePlayback(&rec)) {
+            if (rec.contains("color"))
+                extension = QColor(rec.value("color").toString());
             size = QSize(rec.value("w").toInt(), rec.value("h").toInt());
             anchor = QPoint(rec.value("ax").toInt(), rec.value("ay").toInt());
         } else {
-            CanvasSizeDialog dlg(v->document()->size(), this);
+            CanvasSizeDialog dlg(v->document()->size(), v->document()->dpi(), m_settings.foreground, m_settings.background, this);
             if (dlg.exec() != QDialog::Accepted)
                 return;
             size = dlg.newSize();
             anchor = dlg.anchor();
-            ActionManager::get().setPendingParams({{"w", size.width()}, {"h", size.height()}, {"ax", anchor.x()}, {"ay", anchor.y()}});
+            extension = dlg.extension();
+            ActionManager::get().setPendingParams({{"w", size.width()}, {"h", size.height()}, {"ax", anchor.x()}, {"ay", anchor.y()}, {"color", extension.name()}});
         }
         if (!size.isEmpty() && size != v->document()->size())
-            ImageOps::resizeCanvas(v->document(), size, anchor, m_settings.background);
+            ImageOps::resizeCanvas(v->document(), size, anchor, extension);
     }));
     docAction(image->addAction("Trim…", this, [this] {
         CanvasView* v = currentView();
@@ -1201,7 +1205,7 @@ void MainWindow::createMenus()
     });
     view->addSeparator();
     view->addAction("Reference Image…", this, [this] { openReferenceImage(); })
-        ->setToolTip("Open a picture in a small floating window to look at (and pick colours from) while you work");
+        ->setToolTip("Open a picture in a small floating window to look at (and pick colors from) while you work");
     view->addSeparator();
     QAction* full = view->addAction("Full &Screen", QKeySequence("F11"), this, [this] {
         isFullScreen() ? showNormal() : showFullScreen();
@@ -1265,7 +1269,7 @@ void MainWindow::createMenus()
             "Change any of these in Edit › Keyboard Shortcuts (Alt+Shift+Ctrl+K)<br><br>"
             "<b>Type</b><br>Ctrl+Enter or Esc commits · Ctrl+drag moves the text · Shift+Ctrl+&lt; / &gt; size<br>"
             "Alt+←/→ tracking · Alt+↑/↓ leading · Shift+Ctrl+B/I/U bold/italic/underline<br><br>"
-            "<b>Colours</b><br>X swap foreground/background · D reset to black/white<br><br>"
+            "<b>Colors</b><br>X swap foreground/background · D reset to black/white<br><br>"
             "<b>View</b><br>Ctrl + / Ctrl - zoom · Ctrl+0 fit on screen · Ctrl+1 100%<br>"
             "Ctrl+scroll or Alt+scroll zooms at the cursor · Shift+scroll scrolls sideways<br>"
             "Hold Space and drag, or drag with the middle mouse button, to pan<br>"
@@ -1348,7 +1352,7 @@ void MainWindow::openDialog()
 {
     QSettings s;
     const QString dir = s.value("lastDir", QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)).toString();
-    const QStringList files = QFileDialog::getOpenFileNames(this, "Open", dir, openFilter());
+    const QStringList files = QFileDialog::getOpenFileNames(this, "Open", dir, openFilter(), nullptr, QFileDialog::HideNameFilterDetails);
     if (files.isEmpty())
         return;
     s.setValue("lastDir", QFileInfo(files.first()).absolutePath());
@@ -1885,7 +1889,7 @@ bool MainWindow::pasteColors(QImage& img, Document* d)
         return true;
     if (ColorProfiles::settings().askMismatchPaste && m_quietOpen == 0 && !ActionManager::get().playing()) {
         QMessageBox box(QMessageBox::Question, "Paste Profile Mismatch",
-                        QString("The pasted picture's colour profile (%1) doesn't match this document's (%2).")
+                        QString("The pasted picture's color profile (%1) doesn't match this document's (%2).")
                             .arg(Channels::profileName(from), Channels::profileName(to)), QMessageBox::NoButton, this);
         QPushButton* conv = box.addButton("Convert (keep the look)", QMessageBox::AcceptRole);
         QPushButton* keep = box.addButton("Don't Convert (keep the numbers)", QMessageBox::ActionRole);
@@ -1948,11 +1952,16 @@ void MainWindow::editFill()
                 p.drawImage(h->offset, h->image);
         }
         p.end();
-        ImageOps::drawOverLayer(layer, src, opacity, d);
+        ImageOps::drawOverLayerMode(layer, src, opacity, dlg.mode(), d);
     } else {
         QImage all(d->size(), QImage::Format_Grayscale8);
         all.fill(255);
-        ImageOps::fillLayer(layer, all, dlg.color(), opacity, d);
+        if (dlg.mode() == int(BlendMode::Normal)) {
+            ImageOps::fillLayer(layer, all, dlg.color(), opacity, d);
+        } else {
+            const QRgb rgb = dlg.color().rgb();
+            ImageOps::fillLayerWith(layer, all, [rgb](int, int) { return rgb; }, opacity, dlg.mode(), d);
+        }
     }
     if (dlg.preserveTransparency()) {
         // Keep each pixel's original transparency.
@@ -2024,7 +2033,24 @@ void MainWindow::editStroke()
     }
     ToolUtil::ensureCoversCanvas(layer, d->size());
     layer->image = layer->image.copy();
-    ImageOps::fillLayerMasked(layer, band, dlg.color(), dlg.opacity() / 100.0, d->size());
+    const int locks = layer->locks;
+    if (dlg.preserveTransparency())
+        layer->locks |= Layer::LockTransparency;
+    {
+        const ImageOps::KeepTransparency keep(layer);
+        if (dlg.mode() == int(BlendMode::Normal)) {
+            ImageOps::fillLayerMasked(layer, band, dlg.color(), dlg.opacity() / 100.0, d->size());
+        } else { // the line may lie outside the selection
+            const QImage kept = d->selection();
+            if (!kept.isNull())
+                d->setSelection(QImage(), {}, false);
+            const QRgb rgb = dlg.color().rgb();
+            ImageOps::fillLayerWith(layer, band, [rgb](int, int) { return rgb; }, dlg.opacity() / 100.0, dlg.mode(), d);
+            if (!kept.isNull())
+                d->setSelection(kept, {}, false);
+        }
+    }
+    layer->locks = locks;
     d->commit("Stroke");
 }
 

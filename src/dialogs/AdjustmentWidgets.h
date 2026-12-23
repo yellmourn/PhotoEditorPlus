@@ -172,6 +172,90 @@ private:
     std::array<int, 256> m_h{};
 };
 
+// The triangles under the Levels histogram: black, midtones and white (or, on a black to white bar, the two output ends).
+class LevelHandles : public QWidget
+{
+public:
+    LevelHandles(bool output, QWidget* parent) : QWidget(parent), m_output(output)
+    {
+        setFixedSize(270, output ? 26 : 13);
+        setCursor(Qt::PointingHandCursor);
+    }
+    std::function<double(int)> value;         // 0 black, 1 white, 2 gamma
+    std::function<void(int, double)> moved;
+    std::function<void()> released;
+
+protected:
+    // The bar starts 7 px in, so that the end triangles fit.
+    double x(int which) const
+    {
+        const double b = value(0), w = value(1);
+        if (which == 2)
+            return 7 + b + (w - b) * std::pow(0.5, value(2));
+        return 7 + (which ? w : b);
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const double top = m_output ? 13 : 0;
+        if (m_output) {
+            QLinearGradient g(7, 0, 262, 0);
+            g.setColorAt(0, Qt::black);
+            g.setColorAt(1, Qt::white);
+            p.fillRect(QRectF(7, 0, 256, 12), g);
+        }
+        const QColor fill[3] = {QColor(0x10, 0x10, 0x10), Qt::white, QColor(0x88, 0x88, 0x88)};
+        for (int i : m_output ? std::vector<int>{0, 1} : std::vector<int>{2, 0, 1}) {
+            const double at = x(i) + 0.5;
+            p.setPen(QPen(QColor(0xc8, 0xc8, 0xc8), 1));
+            p.setBrush(fill[i]);
+            p.drawPolygon(QPolygonF{QPointF(at, top + 1), QPointF(at + 5.5, top + 11), QPointF(at - 5.5, top + 11)});
+        }
+    }
+    void mousePressEvent(QMouseEvent* e) override
+    {
+        if (e->button() != Qt::LeftButton)
+            return;
+        m_drag = 0;
+        double best = 1e9;
+        for (int i = 0; i < (m_output ? 2 : 3); ++i) {
+            // Of two handles on one spot, the one that can still move that way.
+            const double d = std::abs(e->position().x() - x(i)) + (i == 1 && x(1) > 250 && x(0) > 250 ? 1 : 0);
+            if (d < best) {
+                best = d;
+                m_drag = i;
+            }
+        }
+        mouseMoveEvent(e);
+    }
+    void mouseMoveEvent(QMouseEvent* e) override
+    {
+        if (!(e->buttons() & Qt::LeftButton) || m_drag < 0)
+            return;
+        const double at = std::clamp(e->position().x() - 7, 0.0, 255.0), b = value(0), w = value(1);
+        if (m_output)
+            moved(m_drag, std::round(at));
+        else if (m_drag == 0)
+            moved(0, std::min(std::round(at), w - 2));
+        else if (m_drag == 1)
+            moved(1, std::max(std::round(at), b + 2));
+        else
+            moved(2, std::clamp(std::log(std::clamp((at - b) / std::max(1.0, w - b), 0.001, 0.999)) / std::log(0.5), 0.1, 9.99));
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent*) override
+    {
+        m_drag = -1;
+        if (released)
+            released();
+    }
+
+private:
+    bool m_output;
+    int m_drag = -1;
+};
+
 class CurveWidget : public QWidget
 {
 public:

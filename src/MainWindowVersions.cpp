@@ -88,5 +88,6 @@ void MainWindow::versionHistory(const QString& path)
     m_tabs->setCurrentWidget(target);
     showHome(false);
     target->document()->replaceWith(old.get(), "Version of " + when);
+    target->document()->setModified(true); // the file on disk is still the newer one: closing must ask
     statusBar()->showMessage("Back to the version of " + when + ". Save to keep it, or Undo to return.", 8000);
 }

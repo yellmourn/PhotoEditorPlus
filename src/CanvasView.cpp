@@ -1741,6 +1741,11 @@ bool CanvasView::viewportEvent(QEvent* event)
 {
     if (event->type() == QEvent::CursorChange && m_gpuWin)
         m_gpuWin->setCursor(viewport()->cursor()); // the GPU window is what the mouse is over
+    if (event->type() == QEvent::Leave)
+        if (Tool* t = currentTool(); t && !t->isBusy()) {
+            t->leave();
+            viewport()->update();
+        }
     // Pen tablets: pass pressure to the tools.
     if (event->type() == QEvent::TabletPress || event->type() == QEvent::TabletMove
         || event->type() == QEvent::TabletRelease) {

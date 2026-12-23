@@ -3,6 +3,7 @@
 #include "BrushLibrary.h"
 #include "Patterns.h"
 #include "ScrubField.h"
+#include "Theme.h"
 #include "ToolSettings.h"
 #include "dialogs/SelectDialogs.h"
 #include "panels/BrushList.h"
@@ -18,6 +19,7 @@
 #include <QPainter>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -27,9 +29,7 @@
 namespace {
 const char* kListStyle = "QListWidget { background: #262626; border: none; }"
                          "QListWidget::item { color: #cfcfcf; }"
-                         "QListWidget::item:selected { background: #4a4a4a; }"
-                         "QListWidget::indicator { width: 11px; height: 11px; }"
-                         "QListWidget::indicator:unchecked { border: 1px solid #777; background: #2a2a2a; }";
+                         "QListWidget::item:selected { background: #4a4a4a; }";
 }
 
 // ------------------------------------------------------------------ brushes panel
@@ -333,7 +333,7 @@ BrushSettingsPanel::BrushSettingsPanel(ToolSettings* settings, QWidget* parent) 
     p = page("Noise");
     p->layout()->addWidget(new QLabel("Adds random grain to the soft edges of the brush.", p));
     p = page("Wet Edges");
-    p->layout()->addWidget(new QLabel("Paint builds up along the edges of each dab, like watercolour.", p));
+    p->layout()->addWidget(new QLabel("Paint builds up along the edges of each dab, like watercolor.", p));
     p = page("Build-up");
     p->layout()->addWidget(new QLabel("Airbrush-style build-up while you hold the brush still.", p));
     p = page("Smoothing");
@@ -394,7 +394,7 @@ BrushSettingsPanel::BrushSettingsPanel(ToolSettings* settings, QWidget* parent) 
 
 QWidget* BrushSettingsPanel::page(const QString& title)
 {
-    new QListWidgetItem(title, m_sections);
+    (new QListWidgetItem(title, m_sections))->setSizeHint(QSize(100, Theme::touch(21)));
     auto* scroll = new QScrollArea(m_pages);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -495,6 +495,12 @@ void BrushSettingsPanel::changed()
 {
     updatePreview();
     emit brushChanged();
+}
+
+void BrushSettingsPanel::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    QTimer::singleShot(0, this, &BrushSettingsPanel::updatePreview); // once the preview has its new width
 }
 
 void BrushSettingsPanel::updatePreview()

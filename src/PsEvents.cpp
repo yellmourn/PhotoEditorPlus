@@ -835,7 +835,7 @@ QString Player::run(const QString& ev)
         if (tc == "Clr ") {
             const QColor c = PsdNative::color(to);
             if (!c.isValid())
-                return "This colour isn't known.";
+                return "This color isn't known.";
             host.setColor(ref.key != "BckC", c);
             return {};
         }

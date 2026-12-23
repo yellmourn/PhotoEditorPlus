@@ -1,10 +1,12 @@
 #pragma once
 
+#include <QColor>
 #include <QDialog>
 #include <QImage>
 #include <QPoint>
 #include <QSize>
 
+class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QSpinBox;
@@ -61,12 +63,27 @@ class CanvasSizeDialog : public QDialog
 {
     Q_OBJECT
 public:
-    CanvasSizeDialog(const QSize& current, QWidget* parent);
+    CanvasSizeDialog(const QSize& current, double dpi, const QColor& fg, const QColor& bg, QWidget* parent);
     QSize newSize() const;
     QPoint anchor() const { return m_anchor; }
+    QColor extension() const; // for new areas of the Background layer
 
 private:
-    QSpinBox* m_w;
-    QSpinBox* m_h;
+    double perUnit(bool vertical) const; // pixels in one of the chosen unit
+    void refresh();
+    void drawAnchor();
+
+    QSize m_current;
+    double m_dpi;
+    QColor m_fg, m_bg, m_custom = Qt::white;
+    double m_pw, m_ph; // the new size in pixels
+    QDoubleSpinBox* m_w;
+    QDoubleSpinBox* m_h;
+    QComboBox* m_unit;
+    QCheckBox* m_relative;
+    QComboBox* m_color;
+    QLabel* m_info;
+    QButtonGroup* m_group;
     QPoint m_anchor{0, 0};
+    bool m_updating = false;
 };

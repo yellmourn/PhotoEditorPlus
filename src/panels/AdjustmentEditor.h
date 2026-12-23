@@ -40,6 +40,9 @@ private:
     // controls
     void slider(const QString& label, const QString& key, int index, double min, double max, int decimals = 0,
                 const QString& keyFn = {});
+    // A small number box for one value, for values that are dragged elsewhere (Levels).
+    QWidget* number(const QString& key, int index, double min, double max, int decimals, const QString& tip);
+    void gradientBar();
     void check(const QString& label, const QString& key);
     void color(const QString& label, const QString& key);
     void hueSlider(const QString& label, int index, double min, double max);

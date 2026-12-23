@@ -6,6 +6,7 @@
 #include <QFont>
 #include <QToolTip>
 #include <QPalette>
+#include <QProxyStyle>
 #include <QRegularExpression>
 #include <QStyleFactory>
 #include <QEvent>
@@ -70,6 +71,28 @@ public:
         return false;
     }
 };
+// Fusion with flat message pictures and no little pictures on dialog buttons.
+class FlatStyle : public QProxyStyle
+{
+public:
+    FlatStyle() : QProxyStyle(QStyleFactory::create("Fusion")) {}
+    QIcon standardIcon(StandardPixmap which, const QStyleOption* option, const QWidget* widget) const override
+    {
+        switch (which) {
+        case SP_MessageBoxInformation: return QIcon(":/icons/msg-info.svg");
+        case SP_MessageBoxQuestion: return QIcon(":/icons/msg-question.svg");
+        case SP_MessageBoxWarning: return QIcon(":/icons/msg-warning.svg");
+        case SP_MessageBoxCritical: return QIcon(":/icons/msg-critical.svg");
+        default: return QProxyStyle::standardIcon(which, option, widget);
+        }
+    }
+    int styleHint(StyleHint hint, const QStyleOption* option, const QWidget* widget, QStyleHintReturn* data) const override
+    {
+        if (hint == SH_DialogButtonBox_ButtonsHaveIcons)
+            return 0;
+        return QProxyStyle::styleHint(hint, option, widget, data);
+    }
+};
 } // namespace
 
 void darkTitleBar(QWidget* w)
@@ -100,7 +123,7 @@ void apply(QApplication& app)
         filter = new DarkTitleBars(&app);
         app.installEventFilter(filter);
     }
-    app.setStyle(QStyleFactory::create("Fusion"));
+    app.setStyle(new FlatStyle);
     QFont font = app.font();
     static const double sizes[] = {8.0, 9.0, 10.5};
     font.setPointSizeF(sizes[std::clamp(Preferences::get().uiScale, 0, 2)]);
@@ -202,6 +225,28 @@ void apply(QApplication& app)
         QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { background: #262626; border: 1px solid #1c1c1c;
                        border-radius: 2px; padding: 2px 4px; min-height: 18px; }
         QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border: 1px solid #2d7de0; }
+        QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: center right; width: 18px; border: none; background: transparent; }
+        QComboBox::down-arrow { image: url(:/icons/ui-down.svg); width: 10px; height: 10px; }
+        QComboBox::down-arrow:disabled { image: url(:/icons/ui-down-off.svg); }
+        QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 16px; border: none; background: transparent; }
+        QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 16px; border: none; background: transparent; }
+        QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background: #404040; }
+        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(:/icons/ui-up.svg); width: 9px; height: 9px; }
+        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url(:/icons/ui-down.svg); width: 9px; height: 9px; }
+        QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled { image: url(:/icons/ui-up-off.svg); }
+        QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled { image: url(:/icons/ui-down-off.svg); }
+        QCheckBox::indicator, QRadioButton::indicator, QGroupBox::indicator, QAbstractItemView::indicator { width: 11px; height: 11px;
+                       border: 1px solid #8a8a8a; border-radius: 2px; background: #262626; }
+        QRadioButton::indicator { border-radius: 6px; }
+        QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #c4c4c4; }
+        QCheckBox::indicator:checked, QGroupBox::indicator:checked, QAbstractItemView::indicator:checked { image: url(:/icons/ui-check.svg); background: #4a4a4a; }
+        QCheckBox::indicator:indeterminate, QAbstractItemView::indicator:indeterminate { image: url(:/icons/ui-check-part.svg); background: #4a4a4a; }
+        QRadioButton::indicator:checked { image: url(:/icons/ui-dot.svg); background: #4a4a4a; }
+        QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { border-color: #5a5a5a; }
+        QCheckBox::indicator:checked:disabled { image: url(:/icons/ui-check-off.svg); background: #333333; }
+        QRadioButton::indicator:checked:disabled { image: url(:/icons/ui-dot-off.svg); background: #333333; }
+        QPushButton:disabled { color: #787878; background: #3a3a3a; }
+        QHeaderView::section { background: #2e2e2e; color: #c4c4c4; border: none; border-right: 1px solid #1e1e1e; border-bottom: 1px solid #1e1e1e; padding: 4px 6px; }
         QPushButton { background: #444; border: 1px solid #1c1c1c; border-radius: 3px; padding: 4px 14px; }
         QPushButton:hover { background: #4e4e4e; }
         QPushButton:pressed { background: #383838; }
@@ -229,6 +274,9 @@ void apply(QApplication& app)
         QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { min-height: 28px; }
         QPushButton { padding: 9px 18px; }
         QCheckBox::indicator, QRadioButton::indicator { width: 20px; height: 20px; }
+        QRadioButton::indicator { border-radius: 11px; }
+        QComboBox::drop-down { width: 26px; }
+        QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button { width: 26px; }
         QScrollBar:vertical { width: 20px; }
         QScrollBar:horizontal { height: 20px; }
         QScrollBar::handle { min-height: 44px; min-width: 44px; }

@@ -36,6 +36,7 @@ public:
     virtual void press(const ToolEvent&) {}
     virtual void move(const ToolEvent&) {}       // also called while hovering
     virtual void release(const ToolEvent&) {}
+    virtual void leave() {}                      // the pointer left the canvas: no brush circle there any more
     virtual bool key(QKeyEvent*) { return false; }
     virtual void paintOverlay(QPainter&) {}
     virtual QCursor cursor() const { return Qt::ArrowCursor; }

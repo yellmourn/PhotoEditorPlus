@@ -988,6 +988,9 @@ void MainWindow::newArtboard(bool fromLayers)
         form->addRow("Preset:", preset);
         form->addRow("Width:", w);
         form->addRow("Height:", h);
+    } else {
+        for (QWidget* unused : {static_cast<QWidget*>(preset), static_cast<QWidget*>(w), static_cast<QWidget*>(h)})
+            unused->hide();
     }
     form->addRow("Background:", bg);
     auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);

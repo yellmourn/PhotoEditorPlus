@@ -7,13 +7,16 @@
 #include "ImageOps.h"
 #include "dialogs/AdjustmentWidgets.h"
 #include "dialogs/ColorPickerDialog.h"
+#include "dialogs/GradientDialog.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
+#include <QPainter>
 #include <QPushButton>
 #include <QSlider>
 #include <QToolButton>
@@ -158,6 +161,91 @@ const Adjustments::Processor* AdjustmentEditor::hueProcessor()
     return m_hueProc.get();
 }
 
+QWidget* AdjustmentEditor::number(const QString& key, int index, double min, double max, int decimals, const QString& tip)
+{
+    auto* spin = new QDoubleSpinBox(this);
+    spin->setDecimals(decimals);
+    spin->setRange(min, max);
+    spin->setSingleStep(decimals ? 0.05 : 1);
+    spin->setFixedWidth(62);
+    spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    spin->setToolTip(tip);
+    m_loaders.push_back([this, spin, key, index] {
+        QSignalBlocker b(spin);
+        spin->setValue(get(key, index));
+    });
+    connect(spin, &QDoubleSpinBox::valueChanged, this, [this, key, index](double v) {
+        if (m_loading)
+            return;
+        set(key, index, v);
+        reload();
+        emitChanged();
+    });
+    connect(spin, &QDoubleSpinBox::editingFinished, this, &AdjustmentEditor::committed);
+    return spin;
+}
+
+// The gradient of a Gradient Map: color1, color2 and the colors between them in "stops"; "gradient" keeps how it was
+// made in the Gradient Editor (midpoints, smoothness) for the next time.
+void AdjustmentEditor::gradientBar()
+{
+    auto* b = new QToolButton(this);
+    b->setFixedHeight(28);
+    b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    b->setMinimumWidth(200);
+    b->setToolTip("Click to edit the gradient or pick another one. Its left end colors the dark parts of the picture.");
+    m_grid->addWidget(b, m_row++, 0, 1, 3);
+    auto stopsNow = [this] {
+        QGradientStops st{{0.0, QColor(m_params.value("color1").toString("#000000"))}};
+        for (const QJsonValue& v : m_params.value("stops").toArray())
+            st.push_back({v.toArray().at(0).toDouble(), QColor(v.toArray().at(1).toString())});
+        st.push_back({1.0, QColor(m_params.value("color2").toString("#ffffff"))});
+        std::stable_sort(st.begin(), st.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        return st;
+    };
+    auto paint = [this, b, stopsNow] {
+        QPixmap pm(240, 18);
+        QPainter p(&pm);
+        QLinearGradient g(0, 0, 240, 0);
+        g.setStops(stopsNow());
+        p.fillRect(pm.rect(), g);
+        p.end();
+        b->setIcon(pm);
+        b->setIconSize(pm.size());
+    };
+    m_loaders.push_back(paint);
+    connect(b, &QToolButton::clicked, this, [this, paint, stopsNow] {
+        const QJsonObject before = m_params;
+        GradientDef def = m_params.contains("gradient") ? GradientDef::fromJson(m_params.value("gradient").toObject())
+                                                        : GradientDef::fromStops(stopsNow());
+        auto use = [this, paint](const GradientDef& d) {
+            const QGradientStops st = d.stops();
+            if (st.isEmpty())
+                return;
+            m_params["color1"] = st.first().second.name();
+            m_params["color2"] = st.last().second.name();
+            QJsonArray between;
+            for (const auto& s : st)
+                between << QJsonArray{s.first, s.second.name()};
+            if (st.size() > 2 || st.first().first > 0 || st.last().first < 1)
+                m_params["stops"] = between;
+            else
+                m_params.remove("stops");
+            m_params["gradient"] = d.toJson();
+            paint();
+            emitChanged();
+        };
+        if (GradientDialog::edit(def, this, Qt::black, Qt::white, use)) {
+            use(def);
+            emit committed();
+        } else if (m_params != before) {
+            m_params = before;
+            reload();
+            emitChanged();
+        }
+    });
+}
+
 void AdjustmentEditor::check(const QString& label, const QString& key)
 {
     auto* c = new QCheckBox(label, this);
@@ -230,18 +318,47 @@ void AdjustmentEditor::build()
         m_hist->decorate = [this](QPainter& p) {
             p.setPen(QPen(QColor(0x2d, 0x7d, 0xe0), 1));
             const int b = int(get("@", 0)), w = int(get("@", 1, 255));
-            p.drawLine(b + 1, 0, b + 1, 130);
-            p.drawLine(w + 1, 0, w + 1, 130);
+            if (b > 0)
+                p.drawLine(b + 1, 0, b + 1, 130);
+            if (w < 255)
+                p.drawLine(w + 1, 0, w + 1, 130);
         };
         m_loaders.push_back([this] {
             const int ch = std::max(0, int(m_channelKeys.indexOf(m_channelKey)));
             m_hist->setData(ImageOps::histogram(m_histSource, ch));
         });
-        slider("Shadows (input)", "@", 0, 0, 253);
-        slider("Midtones (gamma)", "@", 2, 0.1, 9.99, 2);
-        slider("Highlights (input)", "@", 1, 2, 255);
-        slider("Output black", "@", 3, 0, 255);
-        slider("Output white", "@", 4, 0, 255);
+        auto handles = [this](bool output) {
+            auto* h = new LevelHandles(output, this);
+            const int from = output ? 3 : 0;
+            h->value = [this, from](int i) { return get("@", from + i, i == 0 ? 0 : i == 1 ? 255 : 1); };
+            h->moved = [this, from](int i, double v) {
+                set("@", from + i, v);
+                reload();
+                emitChanged();
+            };
+            h->released = [this] { emit committed(); };
+            m_loaders.push_back([h] { h->update(); });
+            m_top->addWidget(h, 0, Qt::AlignHCenter);
+        };
+        auto fields = [this](const std::vector<QWidget*>& boxes) {
+            auto* w = new QWidget(this);
+            w->setFixedWidth(270);
+            auto* row = new QHBoxLayout(w);
+            row->setContentsMargins(0, 0, 0, 6);
+            for (size_t k = 0; k < boxes.size(); ++k) {
+                if (k)
+                    row->addStretch(1);
+                row->addWidget(boxes[k]);
+            }
+            m_top->addWidget(w, 0, Qt::AlignHCenter);
+        };
+        handles(false);
+        fields({number("@", 0, 0, 253, 0, "Shadows: this and everything darker turns black"),
+                number("@", 2, 0.1, 9.99, 2, "Midtones: above 1 brighter, below 1 darker"),
+                number("@", 1, 2, 255, 0, "Highlights: this and everything brighter turns white")});
+        m_top->addWidget(new QLabel("Output Levels", this));
+        handles(true);
+        fields({number("@", 3, 0, 255, 0, "How dark black may be"), number("@", 4, 0, 255, 0, "How bright white may be")});
         auto* autoBtn = new QPushButton("Auto", this);
         m_grid->addWidget(autoBtn, m_row++, 0);
         connect(autoBtn, &QPushButton::clicked, this, [this] {
@@ -409,8 +526,7 @@ void AdjustmentEditor::build()
         break;
     }
     case AdjKind::GradientMap:
-        color("Dark color", "color1");
-        color("Light color", "color2");
+        gradientBar();
         check("Reverse", "reverse");
         break;
     case AdjKind::SelectiveColor:

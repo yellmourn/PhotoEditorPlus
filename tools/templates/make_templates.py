@@ -92,7 +92,7 @@ add("post-photo", "Photo with Title", S, 1080, 1350, "#10232b", "A tall post: on
     text(120, 1180, 840, 60, "Swipe for the full story", POP, 34, "#5b6d74"))
 
 add("post-launch", "New Arrival", S, 1080, 1350, "#e9e4ff", "Shows off one product with its name and price.",
-    path("M 0 0 L 1080 0 L 1080 560 C 760 700 380 420 0 600 Z", ["#5b3df5", "#9a6bff", 0], n="Colour field"),
+    path("M 0 0 L 1080 0 L 1080 560 C 760 700 380 420 0 600 Z", ["#5b3df5", "#9a6bff", 0], n="Color field"),
     text(80, 80, 700, 60, "NEW ARRIVAL", POP, 36, "#ffffff", st="SemiBold", tr=240),
     photo(190, 220, 700, 700, "#ffd9a0", "#ff7eb0", "leaves", r=60, n="Your product", shadow=[24, 60, 35]),
     text(80, 975, 920, 130, "Product name", POP, 92, "#241a55", "c", "Bold"),
@@ -101,7 +101,7 @@ add("post-launch", "New Arrival", S, 1080, 1350, "#e9e4ff", "Shows off one produ
     text(390, 1198, 300, 70, "$29", POP, 48, "#ffffff", "c", "Bold"))
 
 add("story-event", "Event Story", S, 1080, 1920, "#170f3a", "A full-screen story that announces an event.",
-    rect(0, 0, 1080, 1920, ["#ff4f7b", "#3a1c8f", 90], n="Background colour"),
+    rect(0, 0, 1080, 1920, ["#ff4f7b", "#3a1c8f", 90], n="Background color"),
     circle(920, 260, 330, "#ffffff", o=10, n="Circle"),
     circle(90, 1640, 420, "#ffffff", o=8, n="Circle 2"),
     text(90, 220, 900, 60, "SAVE THE DATE", POP, 42, "#ffe1ea", st="SemiBold", tr=260),
@@ -141,7 +141,7 @@ add("thumb-vlog", "Big Words", H, 1280, 720, "#ffd400", "Huge words beside a per
     text(50, 480, 660, 190, "OF THIS", "Anton", 150, "#111111"))
 
 add("thumb-tutorial", "How To", H, 1280, 720, "#0b1f3a", "A clean title card for a lesson.",
-    rect(0, 0, 1280, 720, ["#0b1f3a", "#14507a", 0], n="Background colour"),
+    rect(0, 0, 1280, 720, ["#0b1f3a", "#14507a", 0], n="Background color"),
     circle(1010, 360, 250, "#19c2b2", n="Circle"),
     photo(810, 160, 400, 400, "#bff4ea", "#157f86", "hills", round=1, n="Your photo"),
     rect(70, 110, 210, 66, "#19c2b2", r=33, n="Tag"),
@@ -149,8 +149,8 @@ add("thumb-tutorial", "How To", H, 1280, 720, "#0b1f3a", "A clean title card for
     text(70, 205, 680, 360, "Edit photos\nlike a pro", POP, 104, "#ffffff", st="Black", ld=120),
     text(70, 505, 660, 70, "Step by step, for beginners", POP, 38, "#a9d6e5"))
 
-add("thumb-gaming", "Game Night", H, 1280, 720, "#12002b", "Neon colours for game videos and streams.",
-    rect(0, 0, 1280, 720, ["#3b0a78", "#0a0118", 90], n="Background colour"),
+add("thumb-gaming", "Game Night", H, 1280, 720, "#12002b", "Neon colors for game videos and streams.",
+    rect(0, 0, 1280, 720, ["#3b0a78", "#0a0118", 90], n="Background color"),
     path("M 0 720 L 0 470 L 420 0 L 640 0 Z", "#ff2bd6", o=85, n="Slash"),
     path("M 120 720 L 660 0 L 720 0 L 230 720 Z", "#26e7ff", o=90, n="Slash 2"),
     photo(720, 70, 500, 580, "#26e7ff", "#5a10c9", "person", r=20, n="Your photo"),
@@ -173,7 +173,7 @@ add("thumb-versus", "This or That", H, 1280, 720, "#ffffff", "Two pictures compa
 # ------------------------------------------------------------------ posters (18 x 24 in)
 P = "Posters & Flyers"
 add("poster-music", "Live Music", P, 1800, 2400, "#0d0b21", "A concert poster with a glowing sunset.",
-    rect(0, 0, 1800, 2400, ["#ff7a59", "#1a1147", 90], n="Background colour"),
+    rect(0, 0, 1800, 2400, ["#ff7a59", "#1a1147", 90], n="Background color"),
     circle(900, 1010, 560, ["#ffe27a", "#ff3d81", 90], n="Sun"),
     group("Stripes across the sun", *[rect(900 - w, y, 2 * w, 14 + i * 9, "#7a2a63", n="Stripe") for i in range(5)
                                       for y in [1130 + i * 92] for w in [(560 ** 2 - (y - 1010) ** 2) ** .5 + 2]]),
@@ -241,7 +241,7 @@ add("flyer-cafe", "Café Opening Flyer", P, 1100, 1700, "#3d2b1f", "Announces a 
 # ------------------------------------------------------------------ cards
 C = "Cards & Invitations"
 add("card-clean", "Business Card, Light", C, 1050, 600, "#ffffff", "A clean business card (3.5 × 2 inches).",
-    path("M 0 0 L 330 0 L 230 600 L 0 600 Z", ["#0fa3b1", "#0b5563", 90], n="Colour field"),
+    path("M 0 0 L 330 0 L 230 600 L 0 600 Z", ["#0fa3b1", "#0b5563", 90], n="Color field"),
     circle(140, 300, 84, "#ffffff", n="Logo back"),
     text(56, 252, 168, 110, "YN", POP, 68, "#0b5563", "c", "Black"),
     text(380, 130, 640, 90, "Your Name", POP, 66, "#12262b", st="Bold"),
@@ -351,7 +351,7 @@ add("layout-collage", "Story in Three Photos", L, 1100, 1400, "#f7f7f5", "One wi
     dpi=200, scale=2)
 
 add("banner-channel", "Channel Banner", "Banners", 2560, 1440, "#101820", "The words stay inside the part every screen shows.",
-    rect(0, 0, 2560, 1440, ["#ff8a5c", "#5b2a86", 0], n="Background colour"),
+    rect(0, 0, 2560, 1440, ["#ff8a5c", "#5b2a86", 0], n="Background color"),
     path("M 0 1000 C 500 820 900 1180 1400 980 C 1850 800 2200 980 2560 860 L 2560 1440 L 0 1440 Z", "#ffffff", o=14, n="Wave"),
     path("M 0 1130 C 520 980 1000 1300 1500 1110 C 1950 940 2250 1130 2560 1010 L 2560 1440 L 0 1440 Z", "#ffffff", o=14, n="Wave 2"),
     text(507, 545, 1546, 200, "YOUR CHANNEL", POP, 160, "#ffffff", "c", "Black"),

@@ -695,7 +695,6 @@ QImage BrushLibrary::strokePreview(const QImage& tip, const BrushPreset& p, cons
     }
     const double margin = std::min(w * 0.12, base + 6.0), length = std::max(1.0, w - 2 * margin);
     const double spacing = std::max(0.8, base * 2 * std::clamp(p.spacing, 2, 1000) / 100.0);
-    const int steps = std::max(1, int(length / spacing));
     const double swing = std::max(0.0, (h / 2.0 - base - 2) * 0.75);
     auto at = [&](double t) { return QPointF(margin + t * length, h / 2.0 - std::sin(t * 6.2832) * swing); };
     double strength = 0.9;
@@ -703,8 +702,11 @@ QImage BrushLibrary::strokePreview(const QImage& tip, const BrushPreset& p, cons
         strength = 0.25;
     else if (p.flow >= 0)
         strength *= std::clamp(p.flow / 100.0, 0.15, 1.0);
-    for (int i = 0; i <= steps; ++i) {
-        const double t = double(i) / steps, pressure = std::pow(std::sin(std::clamp(t, 0.02, 0.98) * 3.14159), 0.7);
+    double t = 0, step = 0;
+    for (int i = 0; t <= 1.0; ++i, t += step) {
+        const double pressure = std::pow(std::sin(std::clamp(t, 0.02, 0.98) * 3.14159), 0.7);
+        // The dabs sit closer together where the stroke is thin, as they do on the canvas.
+        step = std::max(0.8, spacing * (p.pressureSize ? std::max(0.08, pressure) : 1.0)) / length;
         const double fade = std::max(0.0, 1.0 - double(i) / std::max(1, dyn.fadeSteps));
         auto control = [&](int c) { return c == 1 ? pressure : c == 2 ? fade : 1.0; };
         double r = base, angle = p.angle, round = p.roundness;

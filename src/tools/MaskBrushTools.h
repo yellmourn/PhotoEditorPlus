@@ -25,6 +25,7 @@ class MaskBrushBase : public Tool
 public:
     using Tool::Tool;
     void move(const ToolEvent& e) override;
+    void leave() override { m_hoverValid = false; }
     void paintOverlay(QPainter& p) override;
     QCursor cursor() const override { return Qt::CrossCursor; }
     bool isBusy() const override { return m_painting; }

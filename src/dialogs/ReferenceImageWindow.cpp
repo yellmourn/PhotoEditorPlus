@@ -186,7 +186,7 @@ ReferenceImageWindow::ReferenceImageWindow(QWidget* parent) : QWidget(parent, Qt
     pickBtn->setText("Pick");
     pickBtn->setCheckable(true);
     pickBtn->setAutoRaise(true);
-    pickBtn->setToolTip("Click the picture to take its colour (I). Alt+click also works.");
+    pickBtn->setToolTip("Click the picture to take its color (I). Alt+click also works.");
     connect(pickBtn, &QToolButton::toggled, this, [this](bool on) {
         m_view->m_pickMode = on;
         m_view->setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);

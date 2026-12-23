@@ -13,7 +13,7 @@
 
 namespace {
 
-const QSize kTile(184, 170);
+const QSize kTile(160, 160);
 
 QIcon tile(const QImage& img, qreal dpr)
 {
@@ -26,7 +26,9 @@ QIcon tile(const QImage& img, qreal dpr)
     if (!img.isNull())
         p.drawImage(QRectF((kTile.width() - s.width()) / 2, (kTile.height() - s.height()) / 2, s.width(), s.height()), img);
     p.end();
-    return QIcon(pm);
+    QIcon icon(pm);
+    icon.addPixmap(pm, QIcon::Selected); // not tinted blue
+    return icon;
 }
 
 } // namespace
@@ -34,7 +36,7 @@ QIcon tile(const QImage& img, qreal dpr)
 TemplatesDialog::TemplatesDialog(QWidget* parent) : QDialog(parent)
 {
     setWindowTitle("New from Template");
-    resize(1120, 720);
+    resize(1130, 720);
     auto* all = new QHBoxLayout(this);
     all->setContentsMargins(0, 0, 0, 0);
     all->setSpacing(0);
@@ -59,7 +61,7 @@ TemplatesDialog::TemplatesDialog(QWidget* parent) : QDialog(parent)
     m_list->setMovement(QListView::Static);
     m_list->setResizeMode(QListView::Adjust);
     m_list->setIconSize(kTile);
-    m_list->setGridSize(QSize(206, 226));
+    m_list->setGridSize(QSize(181, 212));
     m_list->setUniformItemSizes(true);
     m_list->setWordWrap(true);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);

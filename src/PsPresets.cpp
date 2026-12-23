@@ -749,8 +749,10 @@ QString add(const Loaded& l)
     QString text = done.isEmpty() ? QString("Nothing new was added: these presets are here already, or the files were empty.")
                                   : "Added " + (done.size() > 1 ? done.mid(0, done.size() - 1).join(", ") + " and " + done.last() : done.first()) + ".";
     if (n && l.unsupportedSteps)
-        text += QString("\n\n%1 action step%2 can't run here. They are listed in the Actions panel, switched off.")
-                    .arg(l.unsupportedSteps).arg(l.unsupportedSteps == 1 ? "" : "s");
+        text += QString(l.unsupportedSteps == 1
+                    ? "\n\n%1 action step can't run here. It is listed in the Actions panel, switched off."
+                    : "\n\n%1 action steps can't run here. They are listed in the Actions panel, switched off.")
+                    .arg(l.unsupportedSteps);
     if (!problems.isEmpty())
         text += "\n\nNot everything could be read:\n" + problems.join("\n");
     return text;

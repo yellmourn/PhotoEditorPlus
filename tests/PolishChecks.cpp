@@ -12,15 +12,27 @@
 #include "PsEvents.h"
 #include "Preferences.h"
 #include "Templates.h"
+#include "Filters.h"
+#include "Theme.h"
 #include "Versions.h"
 #include "TextEngine.h"
+#include "dialogs/EditDialogs.h"
+#include "dialogs/SizeDialogs.h"
+#include "panels/AdjustmentEditor.h"
 #include "tools/PaintTool.h"
 #include "tools/TextTool.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
+#include <QDoubleSpinBox>
+#include <QJsonArray>
 #include <QDirIterator>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QPushButton>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -37,6 +49,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace {
 int s_failed = 0;
@@ -56,6 +69,8 @@ class MainWindowChecks // (a friend of MainWindow)
 {
 public:
     static void playActions(const QString& folder);
+    static void windows();
+    static void windowTour(const QString& folder, const QString& only);
 };
 
 void MainWindowChecks::playActions(const QString& folder)
@@ -534,9 +549,168 @@ static void versionHistory()
     CHECK(400 - Versions::thinned(many, now, 20).size() <= 21);
 }
 
+// PEP_TOUR=<folder>: opens every window the menus can open, keeps a picture of each and closes it again
+// (PEP_TOUR_ONLY=<menu path part> for some of them). For looking at them side by side.
+void MainWindowChecks::windowTour(const QString& folder, const QString& only)
+{
+    QTextStream out(stdout);
+    QDir().mkpath(folder);
+    Theme::apply(*qApp);
+    Filters::installSmartFilterRunner();
+    Templates::loadFonts();
+    MainWindow w;
+    w.resize(1500, 900);
+    w.show();
+    QImage pic(900, 600, QImage::Format_ARGB32_Premultiplied);
+    if (QImage given(qEnvironmentVariable("PEP_TOUR_PICTURE")); !given.isNull())
+        pic = given.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    else
+        pic.fill(QColor(120, 160, 200));
+    QString name;
+    int shot = 0;
+    QTimer watch;
+    QObject::connect(&watch, &QTimer::timeout, &w, [&] {
+        QWidget* top = QApplication::activeModalWidget();
+        if (!top)
+            top = QApplication::activePopupWidget();
+        if (!top)
+            return;
+        QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        QString file = name;
+        file.replace(QRegularExpression("[^A-Za-z0-9]+"), "-");
+        const bool message = qobject_cast<QMessageBox*>(top);
+        top->grab().save(folder + "/" + file + (shot++ ? QString("-%1").arg(shot) : QString()) + ".png");
+        out << name << ": " << top->windowTitle() << " " << top->width() << "x" << top->height()
+            << (message ? " MESSAGE " + static_cast<QMessageBox*>(top)->text().left(100).replace('\n', ' ') : QString()) << "\n";
+        out.flush();
+        if (auto* d = qobject_cast<QDialog*>(top))
+            d->reject();
+        else
+            top->close();
+    });
+    std::function<void(QMenu*, const QString&)> walk = [&](QMenu* menu, const QString& path) {
+        const QList<QAction*> actions = menu->actions();
+        for (QAction* a : actions) {
+            const QString full = path + "/" + QString(a->text()).remove('&');
+            if (a->menu()) {
+                emit a->menu()->aboutToShow();
+                walk(a->menu(), full);
+                continue;
+            }
+            if (!(full.endsWith("...") || full.endsWith(QChar(0x2026))) || (!only.isEmpty() && !full.contains(only, Qt::CaseInsensitive)))
+                continue;
+            while (w.m_tabs->count()) {
+                QWidget* old = w.m_tabs->widget(0);
+                w.m_tabs->removeTab(0);
+                delete old;
+            }
+            w.addDocument(new Document(pic), true);
+            Document* d = w.currentView()->document();
+            Layer* copy = d->duplicateLayer(d->activeLayer());
+            d->setActiveLayer(copy);
+            QImage sel(pic.size(), QImage::Format_Grayscale8);
+            sel.fill(0);
+            QPainter(&sel).fillRect(QRect(150, 100, 400, 300), Qt::white);
+            d->setSelection(sel);
+            d->setModified(false);
+            QApplication::processEvents();
+            if (!a->isEnabled()) {
+                out << full << ": off\n";
+                continue;
+            }
+            name = full.mid(1);
+            shot = 0;
+            watch.start(400);
+            a->trigger();
+            for (int i = 0; i < 6; ++i) {
+                QThread::msleep(20);
+                QApplication::processEvents();
+            }
+            watch.stop();
+            if (!shot)
+                out << name << ": no window\n";
+            out.flush();
+        }
+    };
+    for (QAction* a : w.menuBar()->actions())
+        if (a->menu())
+            walk(a->menu(), "/" + QString(a->text()).remove('&'));
+}
+
+void MainWindowChecks::windows()
+{
+    // Canvas Size: units, "Relative" and the color of new areas.
+    CanvasSizeDialog c(QSize(600, 400), 100, Qt::red, Qt::blue, nullptr);
+    CHECK(c.newSize() == QSize(600, 400) && c.extension() == QColor(Qt::blue));
+    auto boxes = c.findChildren<QDoubleSpinBox*>();
+    CHECK(boxes.size() == 2);
+    auto* relative = c.findChild<QCheckBox*>();
+    relative->setChecked(true);
+    CHECK(boxes[0]->value() == 0);
+    boxes[0]->setValue(-100);
+    boxes[1]->setValue(50);
+    CHECK(c.newSize() == QSize(500, 450));
+    auto* unit = c.findChildren<QComboBox*>().first();
+    unit->setCurrentIndex(2); // inches at 100 per inch
+    CHECK(std::abs(boxes[0]->value() + 1) < 1e-6 && std::abs(boxes[1]->value() - 0.5) < 1e-6);
+    relative->setChecked(false);
+    CHECK(std::abs(boxes[0]->value() - 5) < 1e-6 && c.newSize() == QSize(500, 450));
+    unit->setCurrentIndex(1);
+    boxes[1]->setValue(200);
+    CHECK(c.newSize().height() == 800);
+    unit->setCurrentIndex(0);
+
+    // Levels: dragging the triangles under the histogram.
+    QImage grey(64, 64, QImage::Format_ARGB32_Premultiplied);
+    grey.fill(QColor(128, 128, 128));
+    AdjustmentEditor levels(AdjKind::Levels, {}, grey);
+    levels.resize(300, 500);
+    levels.show();
+    QApplication::processEvents();
+    QWidget* in = nullptr;
+    for (QWidget* w : levels.findChildren<QWidget*>())
+        if (w->size() == QSize(270, 13))
+            in = w;
+    CHECK(in);
+    if (in) {
+        QTest::mousePress(in, Qt::LeftButton, {}, QPoint(7, 6));
+        QMouseEvent m(QEvent::MouseMove, QPointF(47, 6), in->mapToGlobal(QPointF(47, 6)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(in, &m);
+        QTest::mouseRelease(in, Qt::LeftButton, {}, QPoint(47, 6));
+        const QJsonArray a = levels.params().value("rgb").toArray();
+        CHECK(a.at(0).toDouble() == 40 && a.at(1).toDouble() == 255);
+        const int mid = 7 + 40 + int(215 * std::pow(0.5, a.at(2).toDouble()));
+        QTest::mousePress(in, Qt::LeftButton, {}, QPoint(mid, 6));
+        QMouseEvent m2(QEvent::MouseMove, QPointF(mid - 40, 6), in->mapToGlobal(QPointF(mid - 40, 6)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(in, &m2);
+        QTest::mouseRelease(in, Qt::LeftButton, {}, QPoint(mid - 40, 6));
+        CHECK(levels.params().value("rgb").toArray().at(2).toDouble() > 1.2); // to the left = brighter
+    }
+
+    // Fill and Stroke with a blend mode.
+    MainWindow w;
+    w.addDocument(new Document(grey.copy()), true);
+    Document* d = w.currentView()->document();
+    QTimer::singleShot(0, [] {
+        auto* dlg = qobject_cast<FillDialog*>(QApplication::activeModalWidget());
+        CHECK(dlg);
+        if (dlg) {
+            dlg->setValues({{"contents", int(FillDialog::Gray)}, {"opacity", 100}, {"mode", "Multiply"}});
+            dlg->accept();
+        }
+    });
+    w.editFill();
+    CHECK(std::abs(qRed(d->image().pixel(30, 30)) - 64) <= 1);
+    CHECK(d->isModified());
+}
+
 int runPolishChecks()
 {
     s_failed = 0;
+    if (qEnvironmentVariableIsSet("PEP_TOUR")) {
+        MainWindowChecks::windowTour(qEnvironmentVariable("PEP_TOUR"), qEnvironmentVariable("PEP_TOUR_ONLY"));
+        return 0;
+    }
     if (qEnvironmentVariableIsSet("PEP_PS_FILES"))
         tryRealFiles(qEnvironmentVariable("PEP_PS_FILES"));
     if (qEnvironmentVariableIsSet("PEP_PS_ACTIONS"))
@@ -546,6 +720,7 @@ int runPolishChecks()
     turnedView();
     perspective();
     versionHistory();
+    MainWindowChecks::windows();
     if (qEnvironmentVariableIsSet("PEP_STROKES"))
         paintSheet(qEnvironmentVariable("PEP_STROKES"), qEnvironmentVariable("PEP_STROKES_GROUP"));
     return s_failed;

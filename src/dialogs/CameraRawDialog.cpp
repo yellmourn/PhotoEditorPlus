@@ -417,7 +417,7 @@ CameraRawDialog::CameraRawDialog(const QImage& src, QPoint offset, QSize docSize
     tools->setSpacing(4);
     const char* toolText[5] = {"Edit", "Crop", "Mask", "Spots", "Presets"};
     const char* toolTip[5] = {"Edit: the develop settings (E)", "Crop & Rotate: crop and straighten the picture (C)",
-                              "Masking: adjust parts of the picture with gradients, a brush or colour and brightness ranges (M)",
+                              "Masking: adjust parts of the picture with gradients, a brush or color and brightness ranges (M)",
                               "Spot Removal: cover dust and marks with a place that matches (B)",
                               "Presets and Snapshots: ready-made looks, and versions of your own (Shift+P)"};
     for (int i : {0, 1, 3, 2, 4}) {
@@ -1347,7 +1347,7 @@ void CameraRawDialog::buildLensControls(QVBoxLayout* l)
     m_lensOn = new QCheckBox("Use Profile Corrections", this);
     m_lensOn->setToolTip("Correct distortion and vignetting with the measured profile of the lens");
     m_caOn = new QCheckBox("Remove Chromatic Aberration", this);
-    m_caOn->setToolTip("Remove the coloured fringes at the edges of the picture (from the lens profile)");
+    m_caOn->setToolTip("Remove the colored fringes at the edges of the picture (from the lens profile)");
     l->addWidget(m_lensOn);
     l->addWidget(m_caOn);
     auto* grid = new QHBoxLayout;
@@ -1862,13 +1862,13 @@ QWidget* CameraRawDialog::buildMaskPanel()
         });
     }
     {
-        QVBoxLayout* pl = page("Click a colour in the picture; Shift-click to add more colours.");  // 5 colour
+        QVBoxLayout* pl = page("Click a color in the picture; Shift-click to add more colors.");  // 5 colour
         m_maskSetters["comp:amount"] = makeSlider(pl, "Refine", 0, 100, 50, 0, {}, [this](double v) {
             QJsonObject c = currentComp();
             c["amount"] = v;
             setCurrentComp(c);
         });
-        auto* clear = new QPushButton("Clear Colours", this);
+        auto* clear = new QPushButton("Clear Colors", this);
         pl->addWidget(clear);
         connect(clear, &QPushButton::clicked, this, [this] {
             QJsonObject c = currentComp();

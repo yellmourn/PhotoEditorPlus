@@ -136,7 +136,7 @@ OptionsBar::OptionsBar(ToolSettings* settings, QWidget* parent)
     addSeparator();
     addWidget(search);
     addWidget(m_workspaceButton);
-    setTool(ToolId::Hand);
+    setTool(ToolId::Move);
 }
 
 void OptionsBar::setWorkspaceMenu(QMenu* menu)
@@ -481,7 +481,7 @@ QWidget* OptionsBar::buildEyedropperPage()
             [this, combo](int) { m_settings->sampleRadius = combo->currentData().toInt(); });
     lay->addWidget(combo);
     lay->addWidget(comboControl(w, "Sample:", {"All Layers", "Current Layer"}, &m_settings->sampleLayers, m_refreshers));
-    lay->addWidget(hintLabel("Click to set the foreground colour, Alt+click for the background colour", w));
+    lay->addWidget(hintLabel("Click to set the foreground color, Alt+click for the background color", w));
     lay->addStretch();
     return w;
 }
@@ -746,19 +746,19 @@ QWidget* OptionsBar::buildRetouchClickPage(ToolId id)
         lay->addWidget(boolControl(w, "Contiguous", &m_settings->contiguous, m_refreshers));
         lay->addWidget(boolControl(w, "Sample All Layers", &m_settings->sampleAllLayers, m_refreshers));
         lay->addWidget(intControl(w, "Opacity:", 1, 100, "%", &m_settings->fillOpacity, true, m_refreshers));
-        lay->addWidget(hintLabel("Click a colour to erase it (and similar colours) to transparency.", w));
+        lay->addWidget(hintLabel("Click a color to erase it (and similar colors) to transparency.", w));
     } else if (id == ToolId::WireBrush) {
         lay->addWidget(intControl(w, "Size:", 4, 500, " px", &m_settings->wireSize, false, m_refreshers));
         lay->addWidget(comboControl(w, "Wires Are:", {"Darker", "Lighter", "Both"}, &m_settings->wireColor, m_refreshers));
         lay->addWidget(intControl(w, "Sensitivity:", 0, 100, "%", &m_settings->wireSensitivity, true, m_refreshers));
-        lay->addWidget(comboControl(w, "Fill:", {"Automatic", "Smooth Colour", "Copied Texture"}, &m_settings->wireFill,
+        lay->addWidget(comboControl(w, "Fill:", {"Automatic", "Smooth Color", "Copied Texture"}, &m_settings->wireFill,
                                     m_refreshers));
         lay->addWidget(hintLabel("Paint along a wire or cable; the thin line under the stroke is removed. "
                                  "[ and ] change the size.", w));
     } else if (id == ToolId::RedEye) {
         lay->addWidget(intControl(w, "Pupil Size:", 1, 100, "%", &m_settings->redEyePupil, true, m_refreshers));
         lay->addWidget(intControl(w, "Darken Amount:", 1, 100, "%", &m_settings->redEyeDarken, true, m_refreshers));
-        lay->addWidget(hintLabel("Click the centre of a red eye.", w));
+        lay->addWidget(hintLabel("Click the center of a red eye.", w));
     } else if (id == ToolId::ContentAwareMove) {
         lay->addWidget(comboControl(w, "Mode:", {"Move", "Extend"}, &m_settings->caMoveMode, m_refreshers));
         lay->addWidget(intControl(w, "Structure:", 1, 7, "", &m_settings->caMoveStructure, false, m_refreshers));
@@ -950,11 +950,11 @@ QWidget* OptionsBar::buildSelectionPage(int kind)
     refine->setToolTip("Refine the selection edge (Alt+Ctrl+R)");
     connect(refine, &QPushButton::clicked, this, &OptionsBar::selectAndMaskRequested);
     lay->addWidget(refine);
-    const char* hints[] = {"Hold Shift while dragging for a square, Alt to draw from the centre",
+    const char* hints[] = {"Hold Shift while dragging for a square, Alt to draw from the center",
                            "Drag around the area to select",
                            "Click to add corners. Double-click or click the first point to close. Backspace removes a point.",
                            "Click once, then move along an edge. Double-click or Enter closes. Backspace removes a point.",
-                           "Click a colour to select it. Shift adds, Alt subtracts.",
+                           "Click a color to select it. Shift adds, Alt subtracts.",
                            "Paint over an area to select it. Alt subtracts. [ and ] change the size.",
                            "Drag a box around an object (or click it) to select it. Shift adds, Alt subtracts."};
     lay->addWidget(hintLabel(hints[kind], w));
@@ -1149,7 +1149,7 @@ QWidget* OptionsBar::buildPenPage(bool shapeTool)
             weight->setVisible(k == 5);
             custom->setVisible(k == 6);
         });
-        lay->addWidget(hintLabel("Drag to draw. Shift: square / circle / 45°. Alt: from the centre.", w));
+        lay->addWidget(hintLabel("Drag to draw. Shift: square / circle / 45°. Alt: from the center.", w));
     } else {
         lay->addWidget(boolControl(w, "Rubber Band", &m_settings->penRubberBand, m_refreshers));
         lay->addWidget(hintLabel("Click: corner, drag: curve, click the first point to close. Ctrl: move points, "
@@ -1256,7 +1256,7 @@ QWidget* OptionsBar::buildBucketPage()
     auto* lay = rowLayout(w);
     lay->setSpacing(12);
     lay->addWidget(comboControl(w, "", {"Foreground", "Pattern"}, &m_settings->bucketSource, m_refreshers));
-    w->findChildren<QComboBox*>().last()->setToolTip("Fill with the foreground colour or a pattern");
+    w->findChildren<QComboBox*>().last()->setToolTip("Fill with the foreground color or a pattern");
     {
         // Pattern picker, used when the source is Pattern.
         auto* pat = new QToolButton(w);
@@ -1442,7 +1442,7 @@ QWidget* OptionsBar::buildTransformPage()
     connect(commit, &QPushButton::clicked, this, &OptionsBar::transformCommitRequested);
     lay->addWidget(cancel);
     lay->addWidget(commit);
-    m_tfHint = hintLabel("Drag inside to move, outside to rotate. Shift: free scale. Alt: from the centre. "
+    m_tfHint = hintLabel("Drag inside to move, outside to rotate. Shift: free scale. Alt: from the center. "
                          "Ctrl: distort. Ctrl+Shift: skew. Ctrl+Alt+Shift: perspective.", w);
     lay->addWidget(m_tfHint);
     lay->addStretch();
@@ -1507,7 +1507,7 @@ QWidget* OptionsBar::buildRelightPage()
                 auto* b = smallButton("Light Color…", w);
                 connect(b, &QPushButton::clicked, this, [this] {
                     const QColor now = QColor::fromRgba(QRgb(quint32(m_settings->relight.value("color").toDouble(double(qRgb(255, 244, 225))))));
-                    const QColor c = QColorDialog::getColor(now, this, "Light colour");
+                    const QColor c = QColorDialog::getColor(now, this, "Light color");
                     if (!c.isValid())
                         return;
                     m_settings->relight["color"] = double(c.rgba());
@@ -1698,7 +1698,7 @@ void OptionsBar::setWarpState(bool warping, const TextWarp& preset)
     m_warpBox->setVisible(warping);
     m_tfBox->setVisible(!warping);
     m_tfHint->setText(warping ? "Drag the grid, its points or the blue handles to bend. Shift keeps the drag straight."
-                              : "Drag inside to move, outside to rotate. Shift: free scale. Alt: from the centre. "
+                              : "Drag inside to move, outside to rotate. Shift: free scale. Alt: from the center. "
                                 "Ctrl: distort. Ctrl+Shift: skew. Ctrl+Alt+Shift: perspective.");
     if (warping) {
         m_warpStyle->setCurrentIndex(int(preset.style));
@@ -2007,7 +2007,7 @@ QWidget* OptionsBar::buildSamplerPage()
     auto* clear = smallButton("Clear All", w);
     connect(clear, &QPushButton::clicked, this, [this] { emit annotationRequested("clearSamplers"); });
     lay->addWidget(clear);
-    lay->addWidget(hintLabel("Click to add up to 10 sample points (their colours show in the Info panel). Drag to move, Alt+click to delete.", w));
+    lay->addWidget(hintLabel("Click to add up to 10 sample points (their colors show in the Info panel). Drag to move, Alt+click to delete.", w));
     lay->addStretch();
     return w;
 }
@@ -2064,7 +2064,7 @@ QWidget* OptionsBar::buildNotePage()
     connect(author, &QLineEdit::textChanged, this, [this](const QString& t) { m_settings->noteAuthor = t; });
     lay->addWidget(author);
     auto* color = new QToolButton(w);
-    color->setToolTip("Note colour");
+    color->setToolTip("Note color");
     auto paint = [this, color] {
         QPixmap pm(18, 18);
         pm.fill(m_settings->noteColor);
@@ -2072,7 +2072,7 @@ QWidget* OptionsBar::buildNotePage()
     };
     paint();
     connect(color, &QToolButton::clicked, this, [this, paint] {
-        const QColor c = QColorDialog::getColor(m_settings->noteColor, this, "Note colour");
+        const QColor c = QColorDialog::getColor(m_settings->noteColor, this, "Note color");
         if (c.isValid()) {
             m_settings->noteColor = c;
             paint();
@@ -2100,7 +2100,7 @@ QWidget* OptionsBar::buildCountPage()
     groups->setFocusPolicy(Qt::NoFocus);
     groups->setMinimumWidth(140);
     auto* color = new QToolButton(w);
-    color->setToolTip("Count group colour");
+    color->setToolTip("Count group color");
     auto* marker = new ScrubField("Marker Size:", 1, 10, "", true, w);
     auto* label = new ScrubField("Label Size:", 8, 72, "", true, w);
     auto sync = [this, count, groups, color, marker, label] {
@@ -2138,7 +2138,7 @@ QWidget* OptionsBar::buildCountPage()
         edit([i](Annotations::Data& a) { a.currentCount = std::clamp(i, 0, int(a.counts.size()) - 1); });
     });
     connect(color, &QToolButton::clicked, this, [this, edit] {
-        const QColor c = QColorDialog::getColor(Qt::blue, this, "Count group colour");
+        const QColor c = QColorDialog::getColor(Qt::blue, this, "Count group color");
         if (c.isValid())
             edit([c](Annotations::Data& a) { a.counts[size_t(a.currentCount)].color = c; });
     });
@@ -2446,7 +2446,7 @@ QWidget* OptionsBar::buildArtHistoryPage()
                                 &m_settings->artStyle, m_refreshers));
     lay->addWidget(intControl(w, "Area:", 1, 500, " px", &m_settings->artArea, true, m_refreshers));
     lay->addWidget(intControl(w, "Tolerance:", 0, 100, "%", &m_settings->artTolerance, true, m_refreshers));
-    lay->addWidget(hintLabel("Paints stylised strokes using the colours of the history state chosen in the History panel.", w));
+    lay->addWidget(hintLabel("Paints stylized strokes using the colors of the history state chosen in the History panel.", w));
     lay->addStretch();
     return w;
 }
