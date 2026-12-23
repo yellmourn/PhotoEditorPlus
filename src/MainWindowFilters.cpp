@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include "HighBit.h"
 #include "dialogs/CameraRawDialog.h"
+#include "dialogs/LensBlurDialog.h"
 #include "LensProfiles.h"
 #include "CameraRaw.h"
 #include "CameraRawPrep.h"
@@ -475,6 +476,17 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         }
         showDialog = false;
         deepCameraRaw = deep;
+    }
+    if (showDialog && def->id == "lensBlur") {
+        QPoint off;
+        const QImage src = sourcePixels(&off);
+        const Layer* masked = job.kind == FilterJob::Mask ? nullptr : l;
+        const auto depthFor = [&](const QString& source, QWidget* parent, QString* why) { return lensDepth(d, masked, source, parent, why); };
+        LensBlurDialog lb(src, off, d->size(), params, depthFor, this);
+        if (lb.exec() != QDialog::Accepted)
+            return;
+        params = lb.params();
+        showDialog = false;
     }
     if (showDialog && def->id == "filterGallery") {
         QPoint off;

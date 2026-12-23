@@ -1,6 +1,8 @@
 // Self-checks for the Camera Raw additions: spots, fringes, straightening, Point Color, calibration,
 // noise removal, subject masks. PEP_RAW_LAB=<folder of photos> also writes pictures to PEP_PHOTO_OUT.
 #include "CameraRaw.h"
+#include "Filters.h"
+#include "LensBlur.h"
 #include "CameraRawPrep.h"
 #include "CameraRawPresets.h"
 #include "dialogs/CameraRawDialog.h"
@@ -315,6 +317,49 @@ void window()
     CHECK(d.params().value("spots").toArray().isEmpty());
 }
 
+void lensBlur()
+{
+    // A red square in front of a grey wall with a white dot.
+    const QSize z(300, 200);
+    QImage im(z, QImage::Format_ARGB32_Premultiplied), depth(z, QImage::Format_Grayscale8);
+    im.fill(QColor(90, 100, 110));
+    depth.fill(20);
+    {
+        QPainter p(&im), q(&depth);
+        p.fillRect(100, 50, 80, 100, QColor(220, 20, 20));
+        p.fillRect(40, 40, 6, 6, Qt::white);
+        q.fillRect(100, 50, 80, 100, QColor(230, 230, 230));
+    }
+    QJsonObject p{{"engine", 2}, {"radius", 14}, {"range", 10}, {"focus", 90}, {"source", "ai"}, {"depthPng", LensBlur::encodeDepth(depth)}};
+    Filters::Context c;
+    c.docSize = z;
+    QImage o = im;
+    Filters::run("lensBlur", o, p, c);
+    CHECK(diff(o, im, QRect(104, 54, 72, 92)) < 1);
+    // The wall beside the sharp square keeps its own colour: no red halo.
+    CHECK(diff(o, im, QRect(184, 60, 30, 80)) < 1.5);
+    CHECK(diff(o, im, QRect(182, 60, 1, 80)) < 4);
+    CHECK(qGray(o.pixel(43, 43)) < 200 && qGray(o.pixel(43, 43)) > qGray(im.pixel(20, 20)) && qGray(o.pixel(52, 43)) > qGray(im.pixel(20, 20)));
+    // Focus on the wall: the square goes soft and spills over its outline.
+    p["focus"] = 8;
+    o = im;
+    Filters::run("lensBlur", o, p, c);
+    CHECK(o.pixel(43, 43) == im.pixel(43, 43) || diff(o, im, QRect(42, 42, 3, 3)) < 1);
+    CHECK(qRed(o.pixel(184, 100)) > qRed(im.pixel(184, 100)) + 30 && qRed(o.pixel(178, 100)) < 215);
+    // A flat picture stays flat with every iris, and a tall picture made in strips has no seams.
+    QImage flat(500, 1200, QImage::Format_ARGB32_Premultiplied);
+    flat.fill(QColor(70, 130, 200));
+    for (int blades : {0, 3, 6}) {
+        QImage f = flat.copy(0, 0, 120, 90);
+        Filters::run("lensBlur", f, QJsonObject{{"engine", 2}, {"radius", 25}, {"source", "none"}, {"blades", blades}, {"angle", 20}}, {});
+        CHECK(diff(f, flat.copy(0, 0, 120, 90)) < 1.01);
+    }
+    // Old settings still give the old blur.
+    QImage a = im;
+    Filters::run("lensBlur", a, QJsonObject{{"radius", 6}}, c);
+    CHECK(diff(a, im) > 0.5);
+}
+
 void lab(const QString& in, const QString& out)
 {
     QDir().mkpath(out);
@@ -354,6 +399,7 @@ int runRawChecks()
     noise();
     pictureMasks();
     presets();
+    lensBlur();
     window();
     QTextStream(stdout) << "raw checks done, " << failures << " failures\n";
     return failures;
