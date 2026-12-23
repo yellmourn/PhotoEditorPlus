@@ -48,23 +48,26 @@ for part in (["vae_encoder", "vae_decoder"] if what == "vae" else [what]):
         name = "model.onnx" if part.startswith("vae") else u.rsplit("/", 1)[1]
         subprocess.run(["curl", "-sSL", "--fail", "--retry", "4", "-o", os.path.join(d, name), u], check=True)
     model = os.path.join(d, "model.onnx")
+    raw = open(model, "rb").read()
+    old = b"\x0a\x09allowzero\x18\x01"
+    print("RESULT", part, "allowzero:", raw.count(b"allowzero"), "patched:", raw.count(old), flush=True)
+    open(model, "wb").write(raw.replace(old, old[:-1] + b"\0"))
     f, dims = feeds(part)
     refs = {}
-    for lvl in ("ORT_ENABLE_ALL", "ORT_ENABLE_BASIC"):
+    for lvl in ("ORT_ENABLE_ALL",):
         o = ort.SessionOptions()
         o.graph_optimization_level = getattr(ort.GraphOptimizationLevel, lvl)
         s = ort.InferenceSession(model, o, providers=["CPUExecutionProvider"])
         refs[lvl] = s.run(None, f)[0]
         del s
-    a, b = refs["ORT_ENABLE_ALL"], refs["ORT_ENABLE_BASIC"]
-    print("RESULT", part, "processor", a.shape, compare("basic vs all", a.astype(np.float32), b.astype(np.float32), part), flush=True)
+    a = refs["ORT_ENABLE_ALL"]
     lines = []
     for k, x in f.items():
         x.tofile(os.path.join(d, k + ".bin"))
         lines.append(" ".join([k, {"float32": "1", "int64": "7", "float16": "10"}[str(x.dtype)], os.path.join(d, k + ".bin")] + [str(n) for n in x.shape]))
     open(os.path.join(d, "in.txt"), "w").write("\n".join(lines) + "\n")
     fixed = [f"{k}={v}" for k, v in dims.items()]
-    for way, args in {"as in the app": ["all"], "fixed sizes": ["all"] + fixed, "basic": ["basic"], "none": ["none"], "fixed basic": ["basic"] + fixed}.items():
+    for way, args in {"as in the app": ["all"], "fixed sizes": ["all"] + fixed}.items():
         out = os.path.join(d, "out.bin")
         if os.path.exists(out):
             os.remove(out)
