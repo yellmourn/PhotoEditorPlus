@@ -150,6 +150,8 @@ jobs:
           if (-not $dll) { Write-Host "::error::PDFium missing"; exit 1 }
           Copy-Item $dll.FullName "$out\pdfium"
           Copy-Item installer\licenses\pdfium.txt "$out\pdfium\LICENSE.txt"
+          New-Item -ItemType Directory -Force -Path "$out\licenses" | Out-Null
+          Copy-Item installer\licenses\libmypaint.txt "$out\licenses"
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out
