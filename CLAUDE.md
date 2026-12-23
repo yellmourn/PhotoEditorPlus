@@ -261,6 +261,9 @@
   Packs: `AiCatalog::tierPacks` decides what setup installs; pack flags `bundled` (aimodels/builtin, shipped in Models/packs/builtin), `old` (SD 1.5/2),
   `extra` (Rotate Object, Local Models only), `replaces`. resources/ai/names.bin = `tools/ai/make_names.py`; resources/ai/styles = our own style pictures.
   Half-precision models are ~100x slower on the processor: tier 0 models must be fp32 or int8. FLUX needs ~11 GB of memory when tried on the processor.
+  DirectML can't do Reshape with allowzero=1 and a -1: `withoutAllowZero` (OrtRuntime.cpp) switches the mark off in memory. Its memory blocks stop at
+  4 GB (`sideThatFits` in Flux.cpp). Models up to 3500 vramMB move to the processor when the card fails (`Worker::run`, info "ranOnProcessor"; LaMa always does).
+  A DirectML check without a graphics card silently runs on the processor: set `PEP_AI_SOFTWARE=1` (WARP; real models take minutes there).
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters

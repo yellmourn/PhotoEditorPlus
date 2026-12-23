@@ -171,9 +171,11 @@ jobs:
           $env:PEP_AI_ENGINE = "cpu"
           .\build\aitool.exe --selftest | Out-Host
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::offline AI check (processor) failed"; exit 1 }
+          # Without PEP_AI_SOFTWARE the helper finds no graphics card here and quietly uses the processor.
           $env:PEP_AI_ENGINE = "dml"
+          $env:PEP_AI_SOFTWARE = "1"
           .\build\aitool.exe --selftest | Out-Host
-          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::offline AI check on DirectML (software adapter) failed" }
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::offline AI check on DirectML (software graphics card) failed"; exit 1 }
 
       - name: Installer check (install, find, uninstall)
         shell: pwsh
