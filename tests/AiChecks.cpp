@@ -394,6 +394,32 @@ void real(const QString& dir)
         CHECK(full.size() == coffee.size());
         full.save(dir + "/style.png");
     }
+    if (wanted("colorize")) {
+        NeuralDialog dlg(coffee.convertToFormat(QImage::Format_Grayscale8).convertToFormat(QImage::Format_RGB32));
+        dlg.show();
+        dlg.chooseForTest(2, {});
+        CHECK(dlg.waitForTest());
+        dlg.grab().save(dir + "/win_colorize.png");
+        lap("colorize");
+        dlg.reject();
+    }
+    if (wanted("styles")) { // every built-in style on one sheet
+        QImage sheet(4 * 384, 2 * 384, QImage::Format_RGB32);
+        QPainter p(&sheet);
+        int i = 0;
+        for (const char* name : {"oil", "watercolor", "ink", "swirl", "mosaic", "pop", "pencil", "wave"}) {
+            AiMake::Neural s;
+            s.kind = AiMake::Neural::Style;
+            s.look = QImage(QString(":/ai/styles/%1.jpg").arg(name));
+            const QImage o = AiMake::neural(coffee, s, {}, AiMake::withProgress(nullptr, "Style"), nullptr);
+            CHECK(!o.isNull());
+            p.drawImage(QRect(i % 4 * 384, i / 4 * 384, 384, 384), o);
+            ++i;
+        }
+        p.end();
+        sheet.save(dir + "/styles.png");
+        lap("styles");
+    }
     if (wanted("harmonize")) {
         std::unique_ptr<Document> d(Document::createBlank(coffee.width(), coffee.height(), Qt::white, 72, "h"));
         add(d.get(), "Coffee", coffee.convertToFormat(QImage::Format_ARGB32_Premultiplied));
