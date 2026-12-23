@@ -1192,7 +1192,7 @@ int main(int argc, char* argv[])
                 continue;
             QImage w = img.copy();
             t.start();
-            Filters::run(def.id, w, def.id == "offset" ? QJsonObject{{"h", 5}} : def.id == "lensCorrection" ? QJsonObject{{"distortion", 40}} : def.id == "cameraRaw" ? QJsonObject{{"exposure", 0.5}, {"clarity", 30}} : QJsonObject{}, c);
+            Filters::run(def.id, w, def.id == "offset" ? QJsonObject{{"h", 5}} : def.id == "lensCorrection" ? QJsonObject{{"distortion", 40}} : def.id == "cameraRaw" ? QJsonObject{{"exposure", 0.5}, {"clarity", 30}} : def.id == "rotate360" ? QJsonObject{{"yaw", 40}} : QJsonObject{}, c);
             if (t.elapsed() > 2000)
                 QTextStream(stdout) << "slow filter " << def.id << " " << t.elapsed() << " ms\n";
             CHECK(w.size() == img.size());
