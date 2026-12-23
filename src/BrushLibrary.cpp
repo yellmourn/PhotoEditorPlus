@@ -1,6 +1,10 @@
 #include "BrushLibrary.h"
 
-#include <QDataStream>
+#include "Patterns.h"
+#include "PsPresets.h"
+
+#include <QCache>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -9,11 +13,16 @@
 #include <QJsonObject>
 #include <QPainter>
 #include <QPainterPath>
+#include <QMutex>
 #include <QRandomGenerator>
+#include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
+#include <QTemporaryFile>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace {
 
@@ -109,80 +118,298 @@ QImage dryTip()
     return img;
 }
 
+std::shared_ptr<const BrushDynamics> dynamics(const std::function<void(BrushDynamics&)>& set)
+{
+    auto d = std::make_shared<BrushDynamics>();
+    set(*d);
+    return d;
+}
+
+// Two rows of bristles, for flat oil and watercolor brushes.
+QImage flatTip(int bristles, quint32 seed, double ragged)
+{
+    const int w = 128;
+    QImage img = grayCanvas(w);
+    QRandomGenerator rng(seed);
+    std::vector<double> reach;
+    for (int i = 0; i < bristles; ++i)
+        reach.push_back(1.0 - ragged * rng.generateDouble());
+    for (int y = 0; y < w; ++y) {
+        uchar* o = img.scanLine(y);
+        const double v = (y + 0.5) / w;
+        if (v < 0.03 || v > 0.97)
+            continue;
+        const double k = v * (bristles - 1);
+        const int i = std::min(bristles - 2, int(k));
+        const double r = reach[size_t(i)] + (reach[size_t(i) + 1] - reach[size_t(i)]) * (k - i);
+        const double half = 0.16 * r * std::min(1.0, std::min(v - 0.02, 0.98 - v) * 14);
+        for (int x = 0; x < w; ++x) {
+            const double u = std::abs((x + 0.5) / w - 0.5);
+            o[x] = uchar(255 * std::clamp((half - u) * 30.0 + 0.5, 0.0, 1.0));
+        }
+    }
+    return img;
+}
+
 std::vector<BrushPreset> builtIns()
 {
     std::vector<BrushPreset> v;
+    auto put = [&v](const QString& group, BrushPreset p) {
+        p.group = group;
+        v.push_back(p);
+    };
+    const QString general = "General Brushes", dry = "Dry Media", oil = "Oil Paint", water = "Watercolor", fx = "Special Effects";
     for (int s : {1, 3, 5, 9, 13, 19})
-        v.push_back({QString("Hard Round %1").arg(s), {}, s, 100});
+        put(general, {QString("Hard Round %1").arg(s), {}, s, 100});
     for (int s : {5, 9, 13, 17, 21, 27, 35, 45, 65, 100, 200, 300})
-        v.push_back({QString("Soft Round %1").arg(s), {}, s, 0});
-    v.push_back({"Airbrush Soft", {}, 60, 0, 0, 100, 10});
-    v.push_back({"Calligraphy Flat", {}, 20, 100, 45, 25, 10});
-    v.push_back({"Chalk", chalkTip(), 40, 100, 0, 100, 25});
-    v.push_back({"Spatter", spatterTip(), 50, 100, 0, 100, 30});
-    v.push_back({"Grass", grassTip(), 60, 100, 0, 100, 40});
-    v.push_back({"Star", starTip(), 40, 100, 0, 100, 60});
-    v.push_back({"Dry Brush", dryTip(), 45, 100, 0, 100, 15});
+        put(general, {QString("Soft Round %1").arg(s), {}, s, 0});
+    {
+        BrushPreset p{"Hard Round Pressure Size", {}, 30, 100, 0, 100, 10};
+        p.dyn = dynamics([](BrushDynamics& d) { d.shapeOn = true; });
+        p.pressureSize = true;
+        put(general, p);
+        p.name = "Hard Round Pressure Opacity";
+        p.pressureSize = false;
+        p.pressureOpacity = true;
+        put(general, p);
+        p.name = "Soft Round Pressure Opacity";
+        p.hardness = 0;
+        put(general, p);
+    }
+    put(general, {"Airbrush Soft", {}, 60, 0, 0, 100, 10});
+    put(general, {"Calligraphy Flat", {}, 20, 100, 45, 25, 10});
+
+    auto grain = [](BrushDynamics& d, const QString& pattern, int mode, int depth, int scale) {
+        d.textureOn = true;
+        d.pattern = std::max(0, Patterns::find({}, pattern));
+        d.textureMode = mode;
+        d.textureDepth = depth;
+        d.textureScale = scale;
+    };
+    auto textured = [&](BrushPreset p, const QString& pattern, int mode, int depth, int scale, const std::function<void(BrushDynamics&)>& more) {
+        p.dyn = dynamics([&](BrushDynamics& d) {
+            grain(d, pattern, mode, depth, scale);
+            more(d);
+        });
+        p.patternName = pattern;
+        return p;
+    };
+    {
+        BrushPreset pencil = textured({"Pencil", {}, 6, 70, 0, 100, 8}, "Sand", int(TipMix::Height), 70, 60, [](BrushDynamics& d) {
+            d.shapeOn = d.transferOn = true;
+            d.sizeJitter = 8;
+            d.minDiameter = 40;
+        });
+        pencil.pressureSize = pencil.pressureOpacity = true;
+        pencil.flow = 80;
+        put(dry, pencil);
+        BrushPreset charcoal = textured({"Charcoal", chalkTip(), 45, 100, 0, 60, 8}, "Clouds", int(TipMix::Height), 85, 35, [](BrushDynamics& d) {
+            d.shapeOn = true;
+            d.angleJitter = 12;
+            d.sizeJitter = 10;
+        });
+        charcoal.pressureOpacity = true;
+        put(dry, charcoal);
+        put(dry, {"Chalk", chalkTip(), 40, 100, 0, 100, 25});
+        put(dry, textured({"Pastel", chalkTip(), 60, 100, 0, 100, 6}, "Sand", int(TipMix::Subtract), 60, 180, [](BrushDynamics& d) {
+            d.shapeOn = true;
+            d.angleJitter = 100;
+        }));
+        put(dry, {"Dry Brush", dryTip(), 45, 100, 0, 100, 15});
+    }
+
+    auto oilBrush = [&](const QString& name, const QImage& tip, int size, int hardness, int bristles, int thick, int load, int mix, bool turns) {
+        BrushPreset p{name, tip, size, hardness, 0, 100, 4};
+        p.dyn = dynamics([&](BrushDynamics& d) {
+            d.media = 1;
+            d.oilBristles = bristles;
+            d.oilThickness = thick;
+            d.oilLoad = load;
+            d.oilMix = mix;
+            d.shapeOn = turns;
+            d.angleControl = turns ? 6 : 0;
+        });
+        p.opacity = p.flow = 100;
+        put(oil, p);
+    };
+    oilBrush("Oil Round", {}, 40, 85, 55, 50, 75, 35, false);
+    oilBrush("Oil Flat", flatTip(26, 5, 0.35), 70, 100, 70, 60, 70, 35, true);
+    oilBrush("Oil Bristle, Dry", flatTip(18, 11, 0.8), 80, 100, 100, 45, 22, 20, true);
+    oilBrush("Oil Thick Impasto", flatTip(30, 7, 0.25), 60, 100, 85, 100, 100, 20, true);
+    oilBrush("Oil Blender", {}, 70, 50, 45, 25, 100, 100, false);
+    oilBrush("Palette Knife", flatTip(4, 3, 0.05), 90, 100, 15, 80, 60, 60, true);
+
+    auto waterBrush = [&](const QString& name, const QImage& tip, int size, int hardness, int wetness, int pigment, int edges, int paper, int flow) {
+        BrushPreset p{name, tip, size, hardness, 0, 100, 8};
+        p.dyn = dynamics([&](BrushDynamics& d) {
+            d.media = 2;
+            d.waterWetness = wetness;
+            d.waterPigment = pigment;
+            d.waterEdges = edges;
+            d.waterGrain = paper;
+        });
+        p.flow = flow;
+        put(water, p);
+    };
+    waterBrush("Watercolor Round", {}, 50, 25, 45, 55, 70, 30, 40);
+    waterBrush("Watercolor Wash", {}, 160, 10, 80, 35, 50, 25, 35);
+    waterBrush("Watercolor Wet Bloom", {}, 110, 0, 100, 45, 90, 35, 25);
+    waterBrush("Watercolor Detail", {}, 12, 70, 20, 80, 60, 15, 60);
+    waterBrush("Watercolor Dry", dryTip(), 70, 100, 30, 70, 35, 90, 45);
+
+    put(fx, {"Spatter", spatterTip(), 50, 100, 0, 100, 30});
+    put(fx, {"Grass", grassTip(), 60, 100, 0, 100, 40});
+    put(fx, {"Star", starTip(), 40, 100, 0, 100, 60});
     return v;
 }
 
-// ---- .abr reading
-
-struct Reader {
-    QDataStream& in;
-    qint16 s16() { qint16 v = 0; in >> v; return v; }
-    qint32 s32() { qint32 v = 0; in >> v; return v; }
-    quint8 u8() { quint8 v = 0; in >> v; return v; }
+struct TipCache {
+    QMutex lock;
+    QCache<QString, QImage> tips{256 * 1024};  // KB
+    QHash<QString, QImage> thumbs;             // small copies, kept
 };
-
-bool readSampleData(Reader& r, QIODevice& dev, int width, int height, int depth, bool rle, QImage* out)
+TipCache& tipCache()
 {
-    if (width <= 0 || height <= 0 || width > 8000 || height > 8000)
+    static TipCache c;
+    return c;
+}
+
+constexpr int kThumb = 128; // longest side of the small copies next to the tips
+
+QString thumbPath(const QString& tipFile) { return userDir() + "/thumbs/" + tipFile; }
+
+QImage shrunk(const QImage& tip)
+{
+    if (std::max(tip.width(), tip.height()) <= kThumb)
+        return tip;
+    return tip.scaled(kThumb, kThumb, Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+}
+
+// Writes beside the target first, so two threads (or two copies of the program) never leave half a file.
+bool savePng(const QImage& img, const QString& path)
+{
+    QTemporaryFile f(path + ".XXXXXX");
+    f.setAutoRemove(false);
+    if (!f.open())
         return false;
-    const int bytes = std::max(1, depth / 8);
-    const int rowBytes = width * bytes;
-    QByteArray data(rowBytes * height, 0);
-    if (!rle) {
-        if (dev.read(data.data(), data.size()) != data.size())
-            return false;
-    } else {
-        std::vector<qint16> lens(static_cast<size_t>(height));
-        for (int i = 0; i < height; ++i)
-            lens[size_t(i)] = r.s16();
-        char* p = data.data();
-        char* end = p + data.size();
-        for (int i = 0; i < height; ++i) {
-            int j = 0;
-            while (j < quint16(lens[size_t(i)])) {
-                int n = qint8(r.u8());
-                ++j;
-                if (n < 0) {
-                    if (n == -128)
-                        continue;
-                    n = -n + 1;
-                    const char ch = char(r.u8());
-                    ++j;
-                    for (int c = 0; c < n && p < end; ++c)
-                        *p++ = ch;
-                } else {
-                    for (int c = 0; c < n + 1; ++c, ++j) {
-                        const char ch = char(r.u8());
-                        if (p < end)
-                            *p++ = ch;
-                    }
-                }
-            }
+    const bool ok = img.save(&f, "PNG", 85); // light compression: big tips would take seconds otherwise
+    f.close();
+    if (ok && (QFile::exists(path) || QFile::rename(f.fileName(), path))) {
+        QFile::remove(f.fileName());
+        return true;
+    }
+    QFile::remove(f.fileName());
+    return ok && QFile::exists(path);
+}
+
+QImage loadTip(const QString& file)
+{
+    if (file.isEmpty())
+        return {};
+    TipCache& c = tipCache();
+    {
+        QMutexLocker lock(&c.lock);
+        if (const QImage* have = c.tips.object(file))
+            return *have;
+    }
+    const QImage img = QImage(userDir() + "/" + file).convertToFormat(QImage::Format_Grayscale8);
+    QMutexLocker lock(&c.lock);
+    c.tips.insert(file, new QImage(img), int(std::max<qint64>(1, img.sizeInBytes() / 1024)));
+    return img;
+}
+
+// A small copy of the tip, for lists and previews.
+QImage smallTip(const BrushPreset& p)
+{
+    if (!p.tip.isNull())
+        return shrunk(p.tip);
+    if (p.tipFile.isEmpty())
+        return {};
+    TipCache& c = tipCache();
+    {
+        QMutexLocker lock(&c.lock);
+        const auto it = c.thumbs.constFind(p.tipFile);
+        if (it != c.thumbs.constEnd())
+            return *it;
+    }
+    QImage t = QImage(thumbPath(p.tipFile)).convertToFormat(QImage::Format_Grayscale8);
+    if (t.isNull()) { // brushes saved by older versions
+        t = shrunk(QImage(userDir() + "/" + p.tipFile).convertToFormat(QImage::Format_Grayscale8));
+        QDir().mkpath(userDir() + "/thumbs");
+        if (!t.isNull())
+            savePng(t, thumbPath(p.tipFile));
+    }
+    QMutexLocker lock(&c.lock);
+    c.thumbs.insert(p.tipFile, t);
+    return t;
+}
+
+QImage lightOnClear(const QImage& tip)
+{
+    QImage a(tip.size(), QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < tip.height(); ++y) {
+        const uchar* s = tip.constScanLine(y);
+        QRgb* o = reinterpret_cast<QRgb*>(a.scanLine(y));
+        for (int x = 0; x < tip.width(); ++x) {
+            const int v = s[x] * 230 / 255;
+            o[x] = qRgba(v, v, v, s[x]);
         }
     }
-    QImage img(width, height, QImage::Format_Grayscale8);
-    for (int y = 0; y < height; ++y) {
-        uchar* o = img.scanLine(y);
-        const uchar* s = reinterpret_cast<const uchar*>(data.constData()) + size_t(y) * rowBytes;
-        for (int x = 0; x < width; ++x)
-            o[x] = s[x * bytes]; // high byte for 16-bit tips
+    return a;
+}
+
+QJsonObject toJson(const BrushPreset& p)
+{
+    QJsonObject o{{"name", p.name}, {"size", p.size}, {"hardness", p.hardness}, {"angle", p.angle}, {"roundness", p.roundness},
+                  {"spacing", p.spacing}};
+    auto text = [&o](const char* key, const QString& v) { if (!v.isEmpty()) o[key] = v; };
+    auto flag = [&o](const char* key, bool v) { if (v) o[key] = true; };
+    text("group", p.group);
+    text("tip", p.tipFile);
+    text("dual", p.dualFile);
+    text("patternId", p.patternId);
+    text("patternName", p.patternName);
+    flag("flipX", p.flipX);
+    flag("flipY", p.flipY);
+    flag("pressureSize", p.pressureSize);
+    flag("pressureOpacity", p.pressureOpacity);
+    if (p.opacity >= 0)
+        o["opacity"] = p.opacity;
+    if (p.flow >= 0)
+        o["flow"] = p.flow;
+    if (p.dyn)
+        o["dyn"] = dynToJson(*p.dyn);
+    return o;
+}
+
+BrushPreset fromJson(const QJsonObject& o)
+{
+    BrushPreset p;
+    p.builtIn = false;
+    p.name = o["name"].toString();
+    p.size = o["size"].toInt(30);
+    p.hardness = o["hardness"].toInt(100);
+    p.angle = o["angle"].toInt();
+    p.roundness = o["roundness"].toInt(100);
+    p.spacing = o["spacing"].toInt(25);
+    p.group = o["group"].toString("My Brushes");
+    // Only plain file names: these lead to files being read and deleted.
+    p.tipFile = QFileInfo(o["tip"].toString()).fileName();
+    p.dualFile = QFileInfo(o["dual"].toString()).fileName();
+    p.patternId = o["patternId"].toString();
+    p.patternName = o["patternName"].toString();
+    p.flipX = o["flipX"].toBool();
+    p.flipY = o["flipY"].toBool();
+    p.pressureSize = o["pressureSize"].toBool();
+    p.pressureOpacity = o["pressureOpacity"].toBool();
+    p.opacity = o["opacity"].toInt(-1);
+    p.flow = o["flow"].toInt(-1);
+    if (o.contains("dyn")) {
+        auto d = std::make_shared<BrushDynamics>();
+        dynFromJson(o["dyn"].toObject(), *d);
+        p.dyn = d;
     }
-    *out = img;
-    return true;
+    return p;
 }
 
 } // namespace
@@ -199,49 +426,64 @@ BrushLibrary::BrushLibrary()
     QFile f(userDir() + "/brushes.json");
     if (!f.open(QIODevice::ReadOnly))
         return;
-    const QJsonArray arr = QJsonDocument::fromJson(f.readAll()).array();
-    for (const auto& v : arr) {
-        const QJsonObject o = v.toObject();
-        BrushPreset p;
-        p.name = o["name"].toString();
-        p.size = o["size"].toInt(30);
-        p.hardness = o["hardness"].toInt(100);
-        p.angle = o["angle"].toInt();
-        p.roundness = o["roundness"].toInt(100);
-        p.spacing = o["spacing"].toInt(25);
-        p.builtIn = false;
-        const QString tip = o["tip"].toString();
-        if (!tip.isEmpty())
-            p.tip = QImage(userDir() + "/" + tip).convertToFormat(QImage::Format_Grayscale8);
-        m_presets.push_back(p);
-    }
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    for (const auto& v : doc.isArray() ? doc.array() : doc.object().value("brushes").toArray()) // a plain list before version 2
+        m_presets.push_back(fromJson(v.toObject()));
+}
+
+QStringList BrushLibrary::groups() const
+{
+    QStringList l;
+    for (const BrushPreset& p : m_presets)
+        if (!l.contains(p.group))
+            l << p.group;
+    return l;
+}
+
+QString BrushLibrary::storeTip(const QImage& tip)
+{
+    if (tip.isNull())
+        return {};
+    const QImage img = tip.convertToFormat(QImage::Format_Grayscale8);
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    h.addData(QByteArray::number(img.width()) + "x" + QByteArray::number(img.height()));
+    for (int y = 0; y < img.height(); ++y)
+        h.addData(QByteArray::fromRawData(reinterpret_cast<const char*>(img.constScanLine(y)), img.width()));
+    const QString file = QString::fromLatin1(h.result().toHex().left(24)) + ".png";
+    QDir().mkpath(userDir() + "/thumbs");
+    if (!QFile::exists(thumbPath(file)))
+        savePng(shrunk(img), thumbPath(file));
+    if (!QFile::exists(userDir() + "/" + file) && !savePng(img, userDir() + "/" + file))
+        return {};
+    return file;
 }
 
 void BrushLibrary::saveUser()
 {
     QDir().mkpath(userDir());
     QJsonArray arr;
-    int n = 0;
-    for (const BrushPreset& p : m_presets) {
+    QSet<QString> used;
+    for (BrushPreset& p : m_presets) {
         if (p.builtIn)
             continue;
-        QJsonObject o;
-        o["name"] = p.name;
-        o["size"] = p.size;
-        o["hardness"] = p.hardness;
-        o["angle"] = p.angle;
-        o["roundness"] = p.roundness;
-        o["spacing"] = p.spacing;
-        if (!p.tip.isNull()) {
-            const QString file = QString("tip%1.png").arg(n++);
-            p.tip.save(userDir() + "/" + file);
-            o["tip"] = file;
+        if (p.tipFile.isEmpty() && !p.tip.isNull()) {
+            p.tipFile = storeTip(p.tip);
+            if (!p.tipFile.isEmpty())
+                p.tip = QImage();
         }
-        arr.append(o);
+        used << p.tipFile << p.dualFile;
+        arr.append(toJson(p));
     }
-    QFile f(userDir() + "/brushes.json");
-    if (f.open(QIODevice::WriteOnly))
-        f.write(QJsonDocument(arr).toJson());
+    QSaveFile f(userDir() + "/brushes.json");
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(QJsonObject{{"version", 2}, {"brushes", arr}}).toJson(QJsonDocument::Compact));
+        if (f.commit()) // tips no brush uses any more
+            for (const QString& file : QDir(userDir()).entryList({"*.png"}, QDir::Files))
+                if (!used.contains(file)) {
+                    QFile::remove(userDir() + "/" + file);
+                    QFile::remove(thumbPath(file));
+                }
+    }
     emit changed();
 }
 
@@ -249,9 +491,22 @@ int BrushLibrary::add(const BrushPreset& p)
 {
     BrushPreset c = p;
     c.builtIn = false;
+    if (c.group.isEmpty())
+        c.group = "My Brushes";
     m_presets.push_back(c);
     saveUser();
     return int(m_presets.size()) - 1;
+}
+
+void BrushLibrary::add(const std::vector<BrushPreset>& list)
+{
+    if (list.empty())
+        return;
+    for (BrushPreset p : list) {
+        p.builtIn = false;
+        m_presets.push_back(p);
+    }
+    saveUser();
 }
 
 void BrushLibrary::remove(int index)
@@ -259,6 +514,13 @@ void BrushLibrary::remove(int index)
     if (index < 0 || index >= int(m_presets.size()) || m_presets[size_t(index)].builtIn)
         return;
     m_presets.erase(m_presets.begin() + index);
+    saveUser();
+}
+
+void BrushLibrary::removeGroup(const QString& group)
+{
+    m_presets.erase(std::remove_if(m_presets.begin(), m_presets.end(),
+                                   [&](const BrushPreset& p) { return !p.builtIn && p.group == group; }), m_presets.end());
     saveUser();
 }
 
@@ -270,100 +532,112 @@ void BrushLibrary::rename(int index, const QString& name)
     saveUser();
 }
 
+void BrushLibrary::renameGroup(const QString& group, const QString& name)
+{
+    for (BrushPreset& p : m_presets)
+        if (!p.builtIn && p.group == group)
+            p.group = name;
+    saveUser();
+}
+
+void BrushLibrary::setGroup(int index, const QString& group)
+{
+    if (index < 0 || index >= int(m_presets.size()) || m_presets[size_t(index)].builtIn)
+        return;
+    m_presets[size_t(index)].group = group;
+    saveUser();
+}
+
 int BrushLibrary::importAbr(const QString& path, QString* error)
 {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
-        if (error) *error = f.errorString();
-        return 0;
-    }
-    QDataStream in(&f);
-    in.setByteOrder(QDataStream::BigEndian);
-    Reader r{in};
-    const int version = r.s16();
-    const QString base = QFileInfo(path).completeBaseName();
-    std::vector<BrushPreset> found;
-    auto addTip = [&](const QImage& tip, int spacing) {
-        BrushPreset p;
-        p.name = QString("%1 %2").arg(base).arg(found.size() + 1);
-        p.tip = tip;
-        p.size = std::max(tip.width(), tip.height());
-        p.spacing = spacing > 0 ? std::clamp(spacing, 1, 1000) : 25;
-        found.push_back(p);
-    };
-
-    if (version == 1 || version == 2) {
-        const int count = r.s16();
-        for (int i = 0; i < count && !in.atEnd(); ++i) {
-            const int type = r.s16();
-            const qint32 size = r.s32();
-            const qint64 next = f.pos() + size;
-            if (type == 2) {
-                r.s32(); // misc
-                const int spacing = r.s16();
-                if (version == 2) {
-                    const qint32 len = r.s32();
-                    f.seek(f.pos() + qint64(len) * 2);
-                }
-                r.u8(); // anti-aliasing
-                for (int k = 0; k < 4; ++k)
-                    r.s16();
-                const qint32 top = r.s32(), left = r.s32(), bottom = r.s32(), right = r.s32();
-                const int depth = r.s16();
-                const bool rle = r.u8() != 0;
-                QImage tip;
-                if (readSampleData(r, f, right - left, bottom - top, depth, rle, &tip))
-                    addTip(tip, spacing);
-            }
-            f.seek(next);
-        }
-    } else if (version >= 6) {
-        const int sub = r.s16();
-        // Find the "samp" section.
-        while (!in.atEnd()) {
-            char sig[4], key[4];
-            if (in.readRawData(sig, 4) != 4 || in.readRawData(key, 4) != 4)
-                break;
-            const quint32 len = quint32(r.s32());
-            if (QByteArray(sig, 4) != "8BIM")
-                break;
-            const qint64 sectionEnd = f.pos() + len;
-            if (QByteArray(key, 4) != "samp") {
-                f.seek(sectionEnd);
-                continue;
-            }
-            while (f.pos() < sectionEnd - 4) {
-                const qint32 brushLen = r.s32();
-                qint64 padded = brushLen;
-                while (padded % 4)
-                    ++padded;
-                const qint64 next = f.pos() + padded;
-                // Skip the brush's id and some unused values.
-                f.seek(f.pos() + (sub == 1 ? 47 : 301));
-                const qint32 top = r.s32(), left = r.s32(), bottom = r.s32(), right = r.s32();
-                const int depth = r.s16();
-                const bool rle = r.u8() != 0;
-                QImage tip;
-                if (readSampleData(r, f, right - left, bottom - top, depth, rle, &tip))
-                    addTip(tip, 25);
-                f.seek(next);
-            }
-            break;
-        }
-    } else {
-        if (error) *error = QString("Unsupported brush file version (%1).").arg(version);
-        return 0;
-    }
-    if (found.empty()) {
-        if (error) *error = "No sampled brushes were found in this file. Brushes made only from settings can't be imported yet.";
-        return 0;
-    }
-    for (BrushPreset& p : found) {
-        p.builtIn = false;
-        m_presets.push_back(p);
-    }
-    saveUser();
+    std::vector<Psd::PatternTile> patterns;
+    const std::vector<BrushPreset> found = PsPresets::readBrushes(path, &patterns, error);
+    for (const auto& t : patterns)
+        Patterns::add(t.name, t.image, t.id);
+    add(found);
     return int(found.size());
+}
+
+QImage BrushLibrary::tip(const BrushPreset& p)
+{
+    return !p.tip.isNull() ? p.tip : loadTip(p.tipFile);
+}
+
+void BrushLibrary::apply(const BrushPreset& p, ToolSettings& s, BrushParams* params)
+{
+    s.tip.sampled = tip(p);
+    s.tip.name = p.name;
+    s.tip.angle = p.angle;
+    s.tip.roundness = p.roundness;
+    s.tip.spacing = p.spacing;
+    s.tip.flipX = p.flipX;
+    s.tip.flipY = p.flipY;
+    // How the stroke is smoothed belongs to the hand, not to the brush.
+    const BrushDynamics old = s.dyn;
+    BrushDynamics d = p.dyn ? *p.dyn : BrushDynamics();
+    d.smoothingOn = old.smoothingOn;
+    d.smoothing = old.smoothing;
+    d.pulledString = old.pulledString;
+    d.catchUp = old.catchUp;
+    d.smoothZoom = old.smoothZoom;
+    if (d.dualOn && !p.dualFile.isEmpty())
+        d.dualTip = loadTip(p.dualFile);
+    if (d.textureOn) {
+        const int at = Patterns::find(p.patternId, p.patternName);
+        if (at >= 0)
+            d.pattern = at;
+    } else {
+        d.pattern = old.pattern;
+    }
+    s.dyn = d;
+    // Settings a preset brings along last until a preset without them is picked.
+    auto lend = [](auto& value, int& before, bool has, int wanted) {
+        if (has) {
+            if (before < 0)
+                before = int(value);
+            value = std::decay_t<decltype(value)>(wanted);
+        } else if (before >= 0) {
+            value = std::decay_t<decltype(value)>(before);
+            before = -1;
+        }
+    };
+    lend(s.pressureSize, s.beforePreset.pressureSize, p.pressureSize, 1);
+    lend(s.pressureOpacity, s.beforePreset.pressureOpacity, p.pressureOpacity, 1);
+    if (params) {
+        params->size = p.size;
+        params->hardness = p.hardness;
+        lend(params->opacity, s.beforePreset.opacity, p.opacity >= 0, p.opacity);
+        lend(params->flow, s.beforePreset.flow, p.flow >= 0, p.flow);
+    }
+}
+
+BrushPreset BrushLibrary::capture(const QString& name, const ToolSettings& s, const BrushParams* params)
+{
+    BrushPreset p;
+    p.name = name;
+    p.builtIn = false;
+    p.tip = s.tip.sampled;
+    p.size = params ? params->size : 30;
+    p.hardness = params ? params->hardness : 100;
+    p.angle = s.tip.angle;
+    p.roundness = s.tip.roundness;
+    p.spacing = s.tip.spacing;
+    p.flipX = s.tip.flipX;
+    p.flipY = s.tip.flipY;
+    p.pressureSize = s.pressureSize;
+    p.pressureOpacity = s.pressureOpacity;
+    if (params && params->flow < 100)
+        p.flow = params->flow;
+    auto d = std::make_shared<BrushDynamics>(s.dyn);
+    if (d->dualOn)
+        p.dualFile = storeTip(d->dualTip);
+    if (d->textureOn) {
+        p.patternId = Patterns::at(d->pattern).id;
+        p.patternName = Patterns::at(d->pattern).name;
+    }
+    d->dualTip = QImage();
+    p.dyn = d;
+    return p;
 }
 
 QImage BrushLibrary::thumbnail(const BrushPreset& p, int size)
@@ -373,7 +647,8 @@ QImage BrushLibrary::thumbnail(const BrushPreset& p, int size)
     QPainter g(&img);
     g.setRenderHint(QPainter::Antialiasing);
     g.setRenderHint(QPainter::SmoothPixmapTransform);
-    if (p.tip.isNull()) {
+    const QImage tip = smallTip(p);
+    if (tip.isNull()) {
         const double r = std::clamp(p.size / 2.0, 1.5, size / 2.0 - 2);
         QRadialGradient grad(QPointF(size / 2.0, size / 2.0), r);
         grad.setColorAt(0, QColor(230, 230, 230));
@@ -387,17 +662,130 @@ QImage BrushLibrary::thumbnail(const BrushPreset& p, int size)
         g.setBrush(grad);
         g.drawEllipse(QPointF(size / 2.0, size / 2.0), r, r);
     } else {
-        const QImage scaled = p.tip.scaled(size - 4, size - 4, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        QImage a(scaled.size(), QImage::Format_ARGB32_Premultiplied);
-        for (int y = 0; y < scaled.height(); ++y) {
-            const uchar* s = scaled.constScanLine(y);
-            QRgb* o = reinterpret_cast<QRgb*>(a.scanLine(y));
-            for (int x = 0; x < scaled.width(); ++x) {
-                const int v = s[x] * 230 / 255;
-                o[x] = qRgba(v, v, v, s[x]);
+        const QImage a = lightOnClear(tip.scaled(size - 4, size - 4, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                          .convertToFormat(QImage::Format_Grayscale8));
+        g.drawImage((size - a.width()) / 2, (size - a.height()) / 2, a);
+    }
+    return img;
+}
+
+QImage BrushLibrary::strokePreview(const BrushPreset& p, const QSize& size)
+{
+    return strokePreview(smallTip(p), p, size);
+}
+
+// An approximation of the real engine: an S-shaped stroke that swells and thins like a pen stroke would.
+QImage BrushLibrary::strokePreview(const QImage& tip, const BrushPreset& p, const QSize& size)
+{
+    const int w = size.width(), h = size.height();
+    QImage img(size, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    static const BrushDynamics plain;
+    const BrushDynamics& dyn = p.dyn ? *p.dyn : plain;
+    QPainter g(&img);
+    g.setRenderHint(QPainter::Antialiasing);
+    g.setRenderHint(QPainter::SmoothPixmapTransform);
+    const double base = std::clamp(double(p.size), 2.0, h * 0.62) / 2.0;
+    QRandomGenerator rng(42);
+    auto rnd = [&rng] { return rng.generateDouble(); };
+    QImage dab;
+    if (!tip.isNull()) {
+        const int side = std::max(2, int(std::ceil(base * 2)));
+        dab = lightOnClear(tip.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8));
+    }
+    const double margin = std::min(w * 0.12, base + 6.0), length = std::max(1.0, w - 2 * margin);
+    const double spacing = std::max(0.8, base * 2 * std::clamp(p.spacing, 2, 1000) / 100.0);
+    const int steps = std::max(1, int(length / spacing));
+    const double swing = std::max(0.0, (h / 2.0 - base - 2) * 0.75);
+    auto at = [&](double t) { return QPointF(margin + t * length, h / 2.0 - std::sin(t * 6.2832) * swing); };
+    double strength = 0.9;
+    if (dyn.media == 2)
+        strength = 0.25;
+    else if (p.flow >= 0)
+        strength *= std::clamp(p.flow / 100.0, 0.15, 1.0);
+    for (int i = 0; i <= steps; ++i) {
+        const double t = double(i) / steps, pressure = std::pow(std::sin(std::clamp(t, 0.02, 0.98) * 3.14159), 0.7);
+        const double fade = std::max(0.0, 1.0 - double(i) / std::max(1, dyn.fadeSteps));
+        auto control = [&](int c) { return c == 1 ? pressure : c == 2 ? fade : 1.0; };
+        double r = base, angle = p.angle, round = p.roundness;
+        const QPointF here = at(t);
+        if (p.pressureSize)
+            r *= std::max({0.08, pressure, dyn.shapeOn ? dyn.minDiameter / 100.0 : 0.0});
+        if (dyn.shapeOn) {
+            if (dyn.sizeControl >= 2)
+                r *= std::max(dyn.minDiameter / 100.0, control(dyn.sizeControl));
+            r *= std::max(dyn.minDiameter / 100.0, 1.0 - dyn.sizeJitter / 100.0 * rnd());
+            angle += (rnd() * 2 - 1) * dyn.angleJitter * 1.8;
+            if (dyn.angleControl == 6)
+                angle += QLineF(at(t - 0.01), at(t + 0.01)).angle();
+            round = std::max(double(dyn.minRoundness), round * (1.0 - dyn.roundnessJitter / 100.0 * rnd()));
+        }
+        const int count = dyn.scatterOn ? std::clamp(int(std::lround(dyn.count * (1.0 - dyn.countJitter / 100.0 * rnd()))), 1, 16) : 1;
+        for (int k = 0; k < count; ++k) {
+            QPointF c = here;
+            if (dyn.scatterOn) {
+                const double amount = std::min(h * 0.45, dyn.scatter / 100.0 * r * 2);
+                c += QPointF(dyn.bothAxes ? (rnd() * 2 - 1) * amount : 0, (rnd() * 2 - 1) * amount);
+            }
+            double alpha = strength * (p.pressureOpacity ? pressure : 1.0);
+            if (dyn.transferOn) {
+                alpha *= std::max(dyn.minOpacity / 100.0, control(dyn.opacityControl)) * std::max(dyn.minFlow / 100.0, control(dyn.flowControl));
+                alpha *= 1.0 - (dyn.opacityJitter + dyn.flowJitter) / 200.0 * rnd();
+            }
+            QColor col(230, 230, 230);
+            if (dyn.colorOn && dyn.hueJitter > 0)
+                col = QColor::fromHsvF(float(rnd() * dyn.hueJitter / 100.0), 0.6f * dyn.hueJitter / 100.f, 0.9f);
+            g.save();
+            g.translate(c);
+            g.rotate(-angle);
+            g.scale(p.flipX ? -1 : 1, (p.flipY ? -1 : 1) * std::max(1.0, round) / 100.0);
+            g.setOpacity(std::clamp(alpha, 0.0, 1.0));
+            if (!dab.isNull()) {
+                const double k2 = r * 2 / std::max(dab.width(), dab.height());
+                const QSizeF s = QSizeF(dab.size()) * k2;
+                g.drawImage(QRectF(QPointF(-s.width() / 2, -s.height() / 2), s), dab);
+            } else {
+                QRadialGradient grad(QPointF(0, 0), std::max(0.6, r));
+                const double inner = std::clamp(p.hardness / 100.0, 0.0, 0.98);
+                grad.setColorAt(0, col);
+                grad.setColorAt(inner, col);
+                grad.setColorAt(inner + (1 - inner) * 0.5, QColor(col.red(), col.green(), col.blue(), 128));
+                grad.setColorAt(1, QColor(col.red(), col.green(), col.blue(), 0));
+                g.setPen(Qt::NoPen);
+                g.setBrush(grad);
+                g.drawEllipse(QPointF(0, 0), std::max(0.6, r), std::max(0.6, r));
+            }
+            g.restore();
+        }
+    }
+    g.end();
+    const int tile = dyn.textureOn ? std::max(dyn.pattern, 0) : -1;
+    if (tile >= 0 || dyn.dualOn || dyn.media) {
+        // Texture, second tip and bristles only as a hint of what they do to the stroke.
+        for (int y = 0; y < h; ++y) {
+            QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
+            const double streak = dyn.media == 1 ? dyn.oilBristles / 100.0 * ((y * 7919 % 13) / 13.0) * 0.7 : 0.0;
+            for (int x = 0; x < w; ++x) {
+                const int a = qAlpha(o[x]);
+                if (!a)
+                    continue;
+                double k = 1.0 - streak * (0.4 + 0.6 * x / w);
+                if (tile >= 0) {
+                    double t = Patterns::grayAt(tile, x * 2, y * 2, std::max(20, dyn.textureScale) / 100.0);
+                    if (dyn.textureInvert)
+                        t = 1 - t;
+                    k *= 1.0 - dyn.textureDepth / 100.0 * (1.0 - t);
+                }
+                quint32 speck = quint32(x / 2) * 374761393u + quint32(y / 2) * 668265263u;
+                speck = (speck ^ (speck >> 13)) * 1274126177u;
+                if (dyn.dualOn && ((speck >> 16) & 255) < 110)
+                    k *= 0.3;
+                if (dyn.media == 2 && a < 110)
+                    k *= 1.0 + dyn.waterEdges / 100.0 * 1.2;
+                auto c = [k](int v) { return std::clamp(int(v * k), 0, 255); };
+                o[x] = qRgba(c(qRed(o[x])), c(qGreen(o[x])), c(qBlue(o[x])), c(a));
             }
         }
-        g.drawImage((size - a.width()) / 2, (size - a.height()) / 2, a);
     }
     return img;
 }

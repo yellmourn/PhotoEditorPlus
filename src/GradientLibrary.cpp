@@ -157,6 +157,29 @@ int add(const QString& name, const GradientDef& def)
     return int(lib().size()) - 1;
 }
 
+int add(const std::vector<std::pair<QString, GradientDef>>& list)
+{
+    int added = 0;
+    for (const auto& [name, def] : list) {
+        const QJsonObject json = def.toJson();
+        const bool have = std::any_of(lib().begin(), lib().end(), [&name = name, &json](const GradientPreset& p) {
+            return p.name == name && p.def && p.def->toJson() == json;
+        });
+        if (have)
+            continue;
+        GradientPreset p;
+        p.name = name;
+        p.def = std::make_shared<GradientDef>(def);
+        p.stops = def.stops();
+        p.builtIn = false;
+        lib().push_back(p);
+        ++added;
+    }
+    if (added)
+        save();
+    return added;
+}
+
 QImage swatch(int index, const QSize& size, const QColor& fg, const QColor& bg)
 {
     return swatch(resolve(index, fg, bg), size);

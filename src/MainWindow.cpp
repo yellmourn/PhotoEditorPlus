@@ -39,6 +39,7 @@
 #include "Preferences.h"
 #include <QPixmapCache>
 #include "Theme.h"
+#include "Versions.h"
 
 #include "HomePage.h"
 #include "tools/TransformTool.h"
@@ -51,6 +52,7 @@
 #include "dialogs/SelectDialogs.h"
 #include "dialogs/EditDialogs.h"
 #include "BrushLibrary.h"
+#include "PsPresets.h"
 #include "Patterns.h"
 #include "panels/BrushPanels.h"
 #include "panels/SwatchesPanel.h"
@@ -333,6 +335,8 @@ MainWindow::MainWindow(QWidget* parent)
             v->viewport()->update();
     };
     connect(m_brushes, &BrushesPanel::brushChanged, this, brushChanged);
+    connect(m_brushes, &BrushesPanel::importRequested, this, [this] { importPresets({}, PsPresets::Brushes); });
+    connect(m_optionsBar, &OptionsBar::brushPicked, this, brushChanged);
     connect(m_brushSettings, &BrushSettingsPanel::brushChanged, this, [this] {
         m_optionsBar->refresh();
         m_brushes->refresh();
@@ -411,6 +415,7 @@ QWidget* MainWindow::createWelcomePage()
     connect(m_home, &HomePage::cloudRequested, this, [this] { openFromCloud(); });
     connect(m_home, &HomePage::openFileRequested, this, [this](const QString& path) { openFile(path); });
     connect(m_home, &HomePage::backRequested, this, [this] { showHome(false); });
+    connect(m_home, &HomePage::versionsRequested, this, [this](const QString& path) { versionHistory(path); });
     connect(m_home, &HomePage::clearRecentRequested, this, [this] {
         QSettings().remove("recentFiles");
         rebuildRecentMenus();
@@ -592,6 +597,8 @@ void MainWindow::createMenus()
     QMenu* importMenu = file->addMenu("&Import");
     importMenu->addAction("Video Frames to Layers…", this, [this] { importVideo(); });
     importMenu->addAction("Audio…", this, [this] { addAudio(); });
+    importMenu->addSeparator();
+    importMenu->addAction("Presets from Photoshop…", this, [this] { importPresets(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
     docAction(file->addAction("&Close", QKeySequence("Ctrl+W"), this, [this] { closeTab(m_tabs->currentIndex()); }));
     docAction(file->addAction("Close A&ll", QKeySequence("Alt+Ctrl+W"), this, [this] { closeAll(); }));
@@ -601,6 +608,7 @@ void MainWindow::createMenus()
     docAction(file->addAction("Save a Cop&y…", QKeySequence("Alt+Ctrl+S"), this, [this] { saveDocumentAs(currentView(), true); }));
     docAction(file->addAction("Save to Cloud…", this, [this] { saveToCloud(currentView()); }))->setProperty("pepSelfRecord", true);
     docAction(file->addAction("Re&vert", QKeySequence("F12"), this, [this] { revertDocument(); }));
+    file->addAction("Version Histor&y…", this, [this] { versionHistory(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
     createExportMenu(file);
     createGenerateMenu(file);
@@ -1310,8 +1318,14 @@ void MainWindow::openDialog()
     openFiles(files);
 }
 
-void MainWindow::openFiles(const QStringList& paths)
+void MainWindow::openFiles(const QStringList& all)
 {
+    // Preset files (brushes, patterns, actions...) go to the panels.
+    QStringList paths, presets;
+    for (const QString& p : all)
+        (PsPresets::kindOf(p) ? presets : paths) << p;
+    if (!presets.isEmpty() && m_unattended == 0)
+        importPresets(presets);
     // Two or more RAW photos share one Camera Raw window.
     QStringList raws, others;
     for (const QString& p : paths)
@@ -1625,7 +1639,7 @@ bool MainWindow::saveDocument(CanvasView* view)
         quality = QSettings().value("jpegQuality", 92).toInt();
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
-    const bool ok = doc->save(doc->filePath(), quality, &error);
+    const bool ok = saveFile(doc, doc->filePath(), quality, &error);
     QApplication::restoreOverrideCursor();
     if (!ok) {
         QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
@@ -1716,7 +1730,7 @@ bool MainWindow::writeDocumentAs(CanvasView* view, QString path, bool asCopy)
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
-    const bool ok = doc->save(path, quality, &error, asCopy);
+    const bool ok = asCopy ? doc->save(path, quality, &error, true) : saveFile(doc, path, quality, &error);
     QApplication::restoreOverrideCursor();
     if (!ok) {
         QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
@@ -2005,6 +2019,7 @@ void MainWindow::defineBrush()
     BrushLibrary::instance()->add(p);
     m_settings.tip.sampled = tip;
     m_settings.tip.name = name;
+    m_optionsBar->refresh();
     statusBar()->showMessage("Brush added to the Brushes panel.", 3000);
     m_brushes->refresh();
     m_brushSettings->refresh();
@@ -2414,6 +2429,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         }
     }
     finishUploads();
+    Versions::instance()->waitForCopies();
     // Don't remember the panels as hidden just because the Home screen is showing.
     for (QWidget* w : m_hiddenForHome)
         if (w)

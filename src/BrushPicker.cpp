@@ -1,10 +1,11 @@
 #include "BrushPicker.h"
 
+#include "BrushLibrary.h"
 #include "ScrubField.h"
 #include "ToolSettings.h"
+#include "panels/BrushList.h"
 
 #include <QFrame>
-#include <QGridLayout>
 #include <QLabel>
 #include <QPainter>
 #include <QRadialGradient>
@@ -19,21 +20,16 @@ namespace {
 // Slider positions map to sizes on a curve so small sizes get most of the travel.
 int sizeToSlider(int size) { return int(std::lround(std::pow((size - 1) / 4999.0, 1.0 / 3.0) * 1000)); }
 int sliderToSize(int pos) { return 1 + int(std::lround(std::pow(pos / 1000.0, 3.0) * 4999)); }
-
-struct Preset { int size, hardness; };
-const Preset kPresets[] = {
-    {1, 100}, {3, 100}, {5, 100}, {9, 100}, {13, 100}, {19, 100}, {30, 100}, {45, 100}, {65, 100}, {100, 100},
-    {5, 0},   {9, 0},   {13, 0},  {19, 0},  {30, 0},   {45, 0},   {65, 0},   {100, 0},  {200, 0},  {300, 0},
-};
 } // namespace
 
-BrushPicker::BrushPicker(BrushParams* params, QWidget* parent)
+BrushPicker::BrushPicker(BrushParams* params, ToolSettings* settings, QWidget* parent)
     : QToolButton(parent)
     , m_params(params)
+    , m_settings(settings)
 {
     setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     setFocusPolicy(Qt::NoFocus);
-    setToolTip("Brush size and hardness");
+    setToolTip("Brush size, hardness and presets");
     setFixedSize(44, 38);
     setStyleSheet("QToolButton { font-size: 9px; padding: 0; border: none; }"
                   "QToolButton:hover { background: #3a3a3a; }");
@@ -41,8 +37,16 @@ BrushPicker::BrushPicker(BrushParams* params, QWidget* parent)
     updateIcon();
 }
 
-QPixmap BrushPicker::tipPixmap(int size, int hardness, int box, qreal dpr)
+QPixmap BrushPicker::tipPixmap(int box, qreal dpr) const
 {
+    const int size = m_params->size, hardness = m_params->hardness;
+    if (!m_settings->tip.sampled.isNull()) {
+        BrushPreset b;
+        b.tip = m_settings->tip.sampled;
+        QPixmap pm = QPixmap::fromImage(BrushLibrary::thumbnail(b, int(box * dpr)));
+        pm.setDevicePixelRatio(dpr);
+        return pm;
+    }
     QPixmap pm(QSize(box, box) * dpr);
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::transparent);
@@ -63,8 +67,14 @@ QPixmap BrushPicker::tipPixmap(int size, int hardness, int box, qreal dpr)
 
 void BrushPicker::updateIcon()
 {
-    setIcon(QIcon(tipPixmap(m_params->size, m_params->hardness, 22, devicePixelRatioF())));
-    setIconSize(QSize(22, 22));
+    const qint64 tip = m_settings->tip.sampled.isNull() ? 0 : m_settings->tip.sampled.cacheKey();
+    if (m_iconTip != tip || (!tip && (m_iconSize != m_params->size || m_iconHardness != m_params->hardness))) {
+        setIcon(QIcon(tipPixmap(22, devicePixelRatioF())));
+        setIconSize(QSize(22, 22));
+        m_iconTip = tip;
+        m_iconSize = m_params->size;
+        m_iconHardness = m_params->hardness;
+    }
     setText(QString::number(m_params->size));
 }
 
@@ -105,7 +115,7 @@ void BrushPicker::openPanel()
             field = new ScrubField(name, 0, max, suffix, false, m_panel);
             field->setFieldWidth(60);
             slider = new QSlider(Qt::Horizontal, m_panel);
-            slider->setFixedWidth(220);
+            slider->setMinimumWidth(220);
             lay->addWidget(field);
             lay->addWidget(slider);
         };
@@ -124,30 +134,14 @@ void BrushPicker::openPanel()
         connect(m_hardSlider, &QSlider::valueChanged, this, setHard);
 
         lay->addSpacing(8);
-        auto* grid = new QGridLayout;
-        grid->setSpacing(2);
-        int i = 0;
-        const qreal dpr = devicePixelRatioF();
-        for (const Preset& pr : kPresets) {
-            auto* b = new QToolButton(m_panel);
-            b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-            b->setIcon(QIcon(tipPixmap(pr.size, pr.hardness, 26, dpr)));
-            b->setIconSize(QSize(26, 26));
-            b->setText(QString::number(pr.size));
-            b->setToolTip(QString("%1 Round %2 px").arg(pr.hardness >= 100 ? "Hard" : "Soft").arg(pr.size));
-            b->setFixedSize(42, 44);
-            b->setStyleSheet("QToolButton { font-size: 9px; border: 1px solid #3a3a3a; background: #232323; }"
-                             "QToolButton:hover { border-color: #2d7de0; }");
-            connect(b, &QToolButton::clicked, this, [this, pr] {
-                m_params->size = pr.size;
-                m_params->hardness = pr.hardness;
-                refresh();
-                emit changed();
-            });
-            grid->addWidget(b, i / 5, i % 5);
-            ++i;
-        }
-        lay->addLayout(grid);
+        auto* list = new BrushList(m_panel);
+        list->setMinimumSize(270, 300);
+        connect(list, &BrushList::chosen, this, [this](int i) {
+            BrushLibrary::apply(BrushLibrary::instance()->presets()[size_t(i)], *m_settings, m_params);
+            refresh();
+            emit changed();
+        });
+        lay->addWidget(list, 1);
         auto* hint = new QLabel("Tip: [ and ] change size, Shift+[ and Shift+] change hardness", m_panel);
         hint->setStyleSheet("color: #8c8c8c; font-size: 10px;");
         hint->setWordWrap(true);

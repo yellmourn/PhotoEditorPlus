@@ -156,6 +156,8 @@ private:
     class CloneSourcePanel* m_cloneSourcePanel = nullptr;   // 0 in place, 1 into selection, 2 outside selection
     // MainWindowBasics.cpp
     void revertDocument();
+    bool saveFile(Document* doc, const QString& path, int quality, QString* error); // with version history
+    void versionHistory(const QString& path = QString());
     void duplicateImage();
     void fadeLastStep();
     void scaleEffects();
@@ -209,6 +211,7 @@ private:
     void fillLanguageMenu(QMenu* menu);
     void defineCustomShape();
     void refreshShapeLists();
+    void importPresets(const QStringList& files = {}, int only = 0); // PsPresets::Kind
     QPointer<class FindReplaceDialog> m_findText;
     QPointer<class SpellDialog> m_spelling;
     void warpText();

@@ -14,6 +14,7 @@
 #include "LayerStyle.h"
 #include "OptionsBar.h"
 #include "Patterns.h"
+#include "PsPresets.h"
 #include "TextEngine.h"
 #include "ToolBox.h"
 #include "ToolPresets.h"
@@ -107,6 +108,10 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
         m_settings.gradientIndex = i;
         m_optionsBar->editToolGradient();
     });
+    auto importer = [this](int kind) {
+        return [this, kind](QMenu* m) { m->addAction("Import from Photoshop…", this, [this, kind] { importPresets({}, kind); }); };
+    };
+    grads->menuExtras = importer(PsPresets::Gradients);
     m_gradientsPanel = grads;
 
     // Patterns
@@ -132,6 +137,7 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
     });
     connect(pats, &PresetGridPanel::newRequested, this, [this, pats] { definePattern(); pats->reload(); });
     connect(pats, &PresetGridPanel::deleteRequested, this, [pats](int i) { Patterns::remove(i); pats->reload(); });
+    pats->menuExtras = importer(PsPresets::PatternTiles);
     m_patternsPanel = pats;
 
     // Shapes
@@ -231,6 +237,7 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
         StyleLibrary::saveUser(user);
         styles->reload();
     });
+    styles->menuExtras = importer(PsPresets::Styles);
     m_stylesPanel = styles;
 
     // Character and Paragraph Styles (QSettings "typeStyles/char", "typeStyles/para")

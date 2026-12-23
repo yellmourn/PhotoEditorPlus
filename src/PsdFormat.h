@@ -4,6 +4,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <vector>
+
 class Document;
 class QObject;
 
@@ -23,5 +25,13 @@ void setIgnoreOwnData(bool on);
 // A quick preview: the embedded thumbnail if the file has one, otherwise the
 // flattened image. Returns a null image if the file can't be read. Thread-safe.
 QImage readThumbnail(const QString& path);
+
+// The pattern tiles stored in a "Patt" block; pattern and brush files hold the same entries. In .pat files they
+// follow each other without lengths in front (lengths = false).
+struct PatternTile {
+    QString id, name;
+    QImage image; // ARGB32_Premultiplied
+};
+std::vector<PatternTile> readPatternTiles(const QByteArray& block, bool lengths = true);
 
 } // namespace Psd

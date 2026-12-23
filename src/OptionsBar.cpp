@@ -417,8 +417,9 @@ QWidget* OptionsBar::buildBrushPage(ToolId id)
     auto* w = new QWidget(this);
     auto* lay = rowLayout(w);
     lay->setSpacing(8);
-    auto* picker = new BrushPicker(&bp, w);
+    auto* picker = new BrushPicker(&bp, m_settings, w);
     lay->addWidget(picker);
+    connect(picker, &BrushPicker::changed, this, &OptionsBar::brushPicked);
     m_refreshers.push_back([picker] { picker->refresh(); });
     auto* settingsBtn = new QToolButton(w);
     settingsBtn->setIcon(QIcon(":/icons/brush-settings.svg"));

@@ -31,26 +31,43 @@ struct BrushTip {
     bool flipX = false, flipY = false;
 };
 
-// Brush Settings panel: how each dab varies along the stroke.
+// How a texture or the second tip of a dual brush is mixed into the paint (Brush Settings > Mode).
+enum class TipMix { Multiply, Subtract, Darken, Overlay, ColorDodge, ColorBurn, LinearBurn, HardMix, LinearHeight, Height, Count };
+
+// Brush Settings panel: how each dab varies along the stroke. New int and bool settings also go into
+// PEP_DYN_FIELDS, which saves them with presets.
 struct BrushDynamics {
     bool shapeOn = false;
     int sizeJitter = 0, minDiameter = 0, angleJitter = 0, roundnessJitter = 0, minRoundness = 25;
     int sizeControl = 1;    // 0 off, 1 pen pressure, 2 fade, 3 pen tilt, 4 stylus wheel
     int angleControl = 0;   // 0 off, 1 pen pressure, 2 fade, 3 pen tilt, 4 rotation, 5 initial direction, 6 direction
     int roundnessControl = 0; // 0 off, 1 pen pressure, 2 fade, 3 pen tilt, 4 stylus wheel, 5 rotation
+    bool flipXJitter = false, flipYJitter = false;
     int opacityControl = 0; // Transfer: 0 off, 1 pen pressure, 2 fade, 3 pen tilt, 4 stylus wheel
     int flowControl = 0;
+    int minOpacity = 0, minFlow = 0; // %, what the controls above leave at least
     int fadeSteps = 25;
     bool scatterOn = false;
     int scatter = 0, count = 1, countJitter = 0;
+    int scatterControl = 0, countControl = 0; // like sizeControl
     bool bothAxes = false;
     bool textureOn = false;
     int textureScale = 100, textureDepth = 100, pattern = 0;
     bool textureInvert = false;
+    int textureMode = 0;                      // TipMix
+    int textureBrightness = 0, textureContrast = 0; // -150..150, -50..100
+    bool textureEachTip = false;              // else the texture is laid over the whole stroke
+    int textureMinDepth = 0, textureDepthJitter = 0, textureDepthControl = 0; // with textureEachTip
     bool dualOn = false;
-    int dualSize = 25, dualSpacing = 25, dualScatter = 0;
+    int dualSize = 25;                        // % of the main tip
+    int dualSpacing = 25, dualScatter = 0, dualCount = 1;
+    bool dualBothAxes = false;
+    int dualMode = 0;                         // TipMix
+    int dualHardness = 100, dualAngle = 0, dualRoundness = 100;
+    QImage dualTip;                           // Grayscale8, null = round
     bool colorOn = false;
-    int fgBgJitter = 0, hueJitter = 0, satJitter = 0, brightJitter = 0, purity = 0;
+    int fgBgJitter = 0, fgBgControl = 0, hueJitter = 0, satJitter = 0, brightJitter = 0, purity = 0;
+    bool colorPerTip = true;                  // else one colour for the whole stroke
     bool transferOn = false;
     int opacityJitter = 0, flowJitter = 0;
     bool noise = false, wetEdges = false, buildup = false, smoothingOn = true;
@@ -58,7 +75,27 @@ struct BrushDynamics {
     // Smoothing options: pulled string (the brush only moves when the string is taut), finish the
     // stroke at the pointer on release, and a string length that follows the zoom.
     bool pulledString = false, catchUp = true, smoothZoom = true;
+    // Natural media (Brush Settings > Oil and Watercolor): how the paint itself behaves.
+    int media = 0;                            // 0 plain paint, 1 oil, 2 watercolor
+    int oilBristles = 60, oilThickness = 50, oilLoad = 70, oilMix = 40;            // %
+    int waterWetness = 60, waterPigment = 60, waterEdges = 60, waterGrain = 35;    // %
 };
+
+#define PEP_DYN_FIELDS(X) \
+    X(shapeOn) X(sizeJitter) X(minDiameter) X(angleJitter) X(roundnessJitter) X(minRoundness) X(sizeControl) \
+    X(angleControl) X(roundnessControl) X(flipXJitter) X(flipYJitter) X(opacityControl) X(flowControl) X(minOpacity) \
+    X(minFlow) X(fadeSteps) X(scatterOn) X(scatter) X(count) X(countJitter) X(scatterControl) X(countControl) X(bothAxes) \
+    X(textureOn) X(textureScale) X(textureDepth) X(pattern) X(textureInvert) X(textureMode) X(textureBrightness) \
+    X(textureContrast) X(textureEachTip) X(textureMinDepth) X(textureDepthJitter) X(textureDepthControl) X(dualOn) \
+    X(dualSize) X(dualSpacing) X(dualScatter) X(dualCount) X(dualBothAxes) X(dualMode) X(dualHardness) X(dualAngle) \
+    X(dualRoundness) X(colorOn) X(fgBgJitter) X(fgBgControl) X(hueJitter) X(satJitter) X(brightJitter) X(purity) \
+    X(colorPerTip) X(transferOn) X(opacityJitter) X(flowJitter) X(noise) X(wetEdges) X(buildup) X(smoothingOn) \
+    X(smoothing) X(pulledString) X(catchUp) X(smoothZoom) X(media) X(oilBristles) X(oilThickness) X(oilLoad) X(oilMix) \
+    X(waterWetness) X(waterPigment) X(waterEdges) X(waterGrain)
+
+QJsonObject dynToJson(const BrushDynamics& d);
+// Settings missing in `o` stay as they are in `d`.
+void dynFromJson(const QJsonObject& o, BrushDynamics& d);
 
 enum class SelectionMode { New, Add, Subtract, Intersect };
 enum class MarqueeShape { Rectangle, Ellipse, SingleRow, SingleColumn };
@@ -105,6 +142,8 @@ struct ToolSettings {
 
     // Brush tip and dynamics shared by the painting tools (Brush Settings panel).
     BrushTip tip;
+    // What brush presets with settings of their own replaced; back when a plain brush is picked (BrushLibrary::apply).
+    struct { int opacity = -1, flow = -1, pressureSize = -1, pressureOpacity = -1; } beforePreset;
     BrushDynamics dyn;
     // Per-tool size/hardness/opacity/flow for the other brush-based tools.
     std::map<int, BrushParams> toolBrushes;

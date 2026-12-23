@@ -85,6 +85,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     addSpin(f, "Recent file list contains:", &Prefs::recentFiles, 0, 100, " files");
     addCheck(f, "Save in background", &Prefs::saveInBackground);
     addSpin(f, "Automatically save recovery information every:", &Prefs::autoSaveMinutes, 0, 60, " minutes");
+    addCheck(f, "Keep earlier versions of files when saving (File > Version History)", &Prefs::keepVersions);
+    addSpin(f, "Space for earlier versions, at most:", &Prefs::versionsMaxGB, 1, 500, " GB");
 
     f = addPage("Performance");
     buildPerformance(f);

@@ -53,6 +53,8 @@ struct Prefs {
     int recentFiles = 20;
     bool saveInBackground = true;
     int autoSaveMinutes = 10;       // 0 = off
+    bool keepVersions = true;       // File > Version History
+    int versionsMaxGB = 10;
     // Cursors
     int paintCursor = 3;            // 0 standard, 1 precise, 2 normal brush tip, 3 full size brush tip
     bool crosshairInBrush = false;

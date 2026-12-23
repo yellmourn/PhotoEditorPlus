@@ -102,6 +102,7 @@ int runRawChecks();                        // RawChecks.cpp
 int runWebChecks();                        // WebChecks.cpp
 int runAutomationChecks();                 // AutomationChecks.cpp
 int runAiChecks();                         // AiChecks.cpp
+int runPolishChecks();                     // PolishChecks.cpp
 int runCloudChecks();
 int runTypeChecks();                       // TypeChecks.cpp
 
@@ -129,6 +130,8 @@ int main(int argc, char* argv[])
         return fileChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_RAW")) // just the Camera Raw checks
         return runRawChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_POLISH")) // just presets, brushes, versions, templates and guides
+        return runPolishChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_AI")) // just the newer offline AI tools
         return runAiChecks() ? 1 : 0;
     QTemporaryDir tmp;
@@ -3903,6 +3906,7 @@ int main(int argc, char* argv[])
     failures += runTypeChecks();
     failures += runWebChecks();
     failures += runAiChecks();
+    failures += runPolishChecks();
     failures += runAutomationChecks();
     failures += runCloudChecks();
 

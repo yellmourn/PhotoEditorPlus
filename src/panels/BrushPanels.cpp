@@ -5,10 +5,10 @@
 #include "ScrubField.h"
 #include "ToolSettings.h"
 #include "dialogs/SelectDialogs.h"
+#include "panels/BrushList.h"
 
 #include <QCheckBox>
 #include <QComboBox>
-#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -16,11 +16,12 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
-#include <QRandomGenerator>
+#include <QScrollArea>
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -37,15 +38,7 @@ BrushesPanel::BrushesPanel(ToolSettings* settings, QWidget* parent) : QWidget(pa
 {
     m_size = new ScrubField("Size:", 1, 5000, " px", true, this);
     m_size->setSliderMax(1000);
-    m_list = new QListWidget(this);
-    m_list->setViewMode(QListView::IconMode);
-    m_list->setIconSize(QSize(40, 40));
-    m_list->setGridSize(QSize(54, 62));
-    m_list->setResizeMode(QListView::Adjust);
-    m_list->setMovement(QListView::Static);
-    m_list->setWordWrap(true);
-    m_list->setStyleSheet(kListStyle);
-    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_list = new BrushList(this);
 
     auto button = [this](const QString& icon, const QString& tip) {
         auto* b = new QToolButton(this);
@@ -54,9 +47,9 @@ BrushesPanel::BrushesPanel(ToolSettings* settings, QWidget* parent) : QWidget(pa
         b->setAutoRaise(true);
         return b;
     };
-    auto* import = button(":/icons/folder.svg", "Import brushes (.abr)");
+    auto* import = button(":/icons/folder.svg", "Import brushes (.abr), also straight from Photoshop");
     auto* create = button(":/icons/layer-new.svg", "Save the current brush as a preset");
-    auto* del = button(":/icons/trash.svg", "Delete brush preset");
+    auto* del = button(":/icons/trash.svg", "Delete the brush or folder");
 
     auto* bottom = new QHBoxLayout;
     bottom->addStretch();
@@ -75,79 +68,102 @@ BrushesPanel::BrushesPanel(ToolSettings* settings, QWidget* parent) : QWidget(pa
             emit brushChanged();
         }
     });
-    connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) { apply(m_list->row(item)); });
-    connect(import, &QToolButton::clicked, this, [this] {
-        const QStringList files = QFileDialog::getOpenFileNames(this, "Import Brushes", {}, "Brushes (*.abr)");
-        int total = 0;
-        QStringList errors;
-        for (const QString& f : files) {
-            QString err;
-            const int n = BrushLibrary::instance()->importAbr(f, &err);
-            total += n;
-            if (!n)
-                errors << QFileInfo(f).fileName() + ": " + err;
-        }
-        if (!errors.isEmpty())
-            QMessageBox::warning(this, "Import Brushes", errors.join("\n"));
-        else if (total)
-            m_list->scrollToBottom();
-    });
-    connect(create, &QToolButton::clicked, this, [this] {
-        bool ok = false;
-        const QString name = QInputDialog::getText(this, "New Brush Preset", "Name:", QLineEdit::Normal, "Brush", &ok);
-        if (!ok)
-            return;
-        BrushPreset p;
-        p.name = name;
-        p.tip = m_settings->tip.sampled;
-        p.size = m_params ? m_params->size : 30;
-        p.hardness = m_params ? m_params->hardness : 100;
-        p.angle = m_settings->tip.angle;
-        p.roundness = m_settings->tip.roundness;
-        p.spacing = m_settings->tip.spacing;
-        BrushLibrary::instance()->add(p);
-    });
-    connect(del, &QToolButton::clicked, this, [this] {
-        const int row = m_list->currentRow();
-        if (row < 0)
-            return;
-        if (BrushLibrary::instance()->presets()[size_t(row)].builtIn) {
-            QMessageBox::information(this, "Delete Brush", "Built-in brushes can't be deleted.");
-            return;
-        }
-        BrushLibrary::instance()->remove(row);
-    });
-    connect(m_list, &QListWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
-        QListWidgetItem* item = m_list->itemAt(pos);
-        if (!item)
-            return;
-        const int row = m_list->row(item);
-        if (BrushLibrary::instance()->presets()[size_t(row)].builtIn)
-            return;
+    connect(m_list, &BrushList::chosen, this, &BrushesPanel::apply);
+    connect(import, &QToolButton::clicked, this, &BrushesPanel::importRequested);
+    connect(create, &QToolButton::clicked, this, &BrushesPanel::newPreset);
+    connect(del, &QToolButton::clicked, this, &BrushesPanel::removeCurrent);
+    connect(m_list, &BrushList::menuRequested, this, [this](const QPoint& global) {
         QMenu menu(this);
-        menu.addAction("Rename Brush…", [this, row] {
-            bool ok = false;
-            const QString n = QInputDialog::getText(this, "Rename Brush", "Name:", QLineEdit::Normal,
-                                                    BrushLibrary::instance()->presets()[size_t(row)].name, &ok);
-            if (ok)
-                BrushLibrary::instance()->rename(row, n);
-        });
-        menu.addAction("Delete Brush", [row] { BrushLibrary::instance()->remove(row); });
-        menu.exec(m_list->viewport()->mapToGlobal(pos));
+        fillPanelMenu(&menu);
+        menu.exec(global);
     });
-    connect(BrushLibrary::instance(), &BrushLibrary::changed, this, &BrushesPanel::rebuild);
-    rebuild();
 }
 
-void BrushesPanel::rebuild()
+void BrushesPanel::newPreset()
 {
-    m_list->clear();
-    for (const BrushPreset& p : BrushLibrary::instance()->presets()) {
-        auto* item = new QListWidgetItem(QIcon(QPixmap::fromImage(BrushLibrary::thumbnail(p, 40))),
-                                         QString::number(p.size), m_list);
-        item->setToolTip(p.name);
-        item->setTextAlignment(Qt::AlignHCenter);
+    bool ok = false;
+    const QString suggested = m_settings->tip.name.isEmpty() ? QString("Brush") : m_settings->tip.name;
+    const QString name = QInputDialog::getText(this, "New Brush Preset", "Name:", QLineEdit::Normal, suggested, &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+    BrushPreset p = BrushLibrary::capture(name.trimmed(), *m_settings, m_params);
+    // Next to the brush that is selected, when that is one of the user's folders.
+    const QString group = m_list->currentGroup();
+    const auto& all = BrushLibrary::instance()->presets();
+    if (std::any_of(all.begin(), all.end(), [&](const BrushPreset& o) { return !o.builtIn && o.group == group; }))
+        p.group = group;
+    BrushLibrary::instance()->add(p);
+    m_list->showGroup(p.group.isEmpty() ? "My Brushes" : p.group);
+}
+
+void BrushesPanel::removeCurrent()
+{
+    BrushLibrary* lib = BrushLibrary::instance();
+    const int i = m_list->current();
+    const QString group = m_list->currentGroup();
+    if (i < 0 && group.isEmpty())
+        return;
+    const auto& all = lib->presets();
+    if (i >= 0) {
+        if (all[size_t(i)].builtIn)
+            QMessageBox::information(this, "Delete Brush", "Built-in brushes can't be deleted.");
+        else
+            lib->remove(i);
+        return;
     }
+    const auto n = std::count_if(all.begin(), all.end(), [&](const BrushPreset& p) { return !p.builtIn && p.group == group; });
+    if (!n)
+        QMessageBox::information(this, "Delete Folder", "The built-in brushes can't be deleted.");
+    else if (QMessageBox::question(this, "Delete Folder", QString("Delete the folder “%1” with its %2 brush%3?").arg(group).arg(n)
+                                                             .arg(n == 1 ? "" : "es")) == QMessageBox::Yes)
+        lib->removeGroup(group);
+}
+
+void BrushesPanel::fillPanelMenu(QMenu* menu)
+{
+    BrushLibrary* lib = BrushLibrary::instance();
+    const int i = m_list->current();
+    const QString group = m_list->currentGroup();
+    const bool own = i >= 0 && !lib->presets()[size_t(i)].builtIn;
+    menu->addAction("New Brush Preset…", this, &BrushesPanel::newPreset);
+    menu->addAction("Import Brushes…", this, &BrushesPanel::importRequested);
+    menu->addSeparator();
+    if (i >= 0) {
+        menu->addAction("Rename Brush…", this, [this, lib, i] {
+            bool ok = false;
+            const QString n = QInputDialog::getText(this, "Rename Brush", "Name:", QLineEdit::Normal, lib->presets()[size_t(i)].name, &ok).trimmed();
+            if (ok && !n.isEmpty())
+                lib->rename(i, n);
+        })->setEnabled(own);
+        QMenu* to = menu->addMenu("Move to Folder");
+        to->setEnabled(own);
+        QStringList folders;
+        for (const BrushPreset& p : lib->presets())
+            if (!p.builtIn && !folders.contains(p.group))
+                folders << p.group;
+        for (const QString& f : folders)
+            to->addAction(QString(f).replace("&", "&&"), this, [lib, i, f] { lib->setGroup(i, f); })->setEnabled(f != group);
+        to->addSeparator();
+        to->addAction("New Folder…", this, [this, lib, i] {
+            const QString n = QInputDialog::getText(this, "New Folder", "Name:").trimmed();
+            if (!n.isEmpty())
+                lib->setGroup(i, n);
+        });
+        menu->addAction("Delete Brush", this, &BrushesPanel::removeCurrent)->setEnabled(own);
+        menu->addSeparator();
+    } else if (!group.isEmpty()) {
+        const auto& all = lib->presets();
+        const bool any = std::any_of(all.begin(), all.end(), [&](const BrushPreset& p) { return !p.builtIn && p.group == group; });
+        menu->addAction("Rename Folder…", this, [this, lib, group] {
+            bool ok = false;
+            const QString n = QInputDialog::getText(this, "Rename Folder", "Name:", QLineEdit::Normal, group, &ok).trimmed();
+            if (ok && !n.isEmpty())
+                lib->renameGroup(group, n);
+        })->setEnabled(any);
+        menu->addAction("Delete Folder…", this, &BrushesPanel::removeCurrent)->setEnabled(any);
+        menu->addSeparator();
+    }
+    m_list->fillViewMenu(menu);
 }
 
 void BrushesPanel::apply(int index)
@@ -155,16 +171,7 @@ void BrushesPanel::apply(int index)
     const auto& presets = BrushLibrary::instance()->presets();
     if (index < 0 || index >= int(presets.size()))
         return;
-    const BrushPreset& p = presets[size_t(index)];
-    m_settings->tip.sampled = p.tip;
-    m_settings->tip.name = p.name;
-    m_settings->tip.angle = p.angle;
-    m_settings->tip.roundness = p.roundness;
-    m_settings->tip.spacing = p.spacing;
-    if (m_params) {
-        m_params->size = p.size;
-        m_params->hardness = p.hardness;
-    }
+    BrushLibrary::apply(presets[size_t(index)], *m_settings, m_params);
     refresh();
     emit brushChanged();
 }
@@ -198,6 +205,10 @@ BrushSettingsPanel::BrushSettingsPanel(ToolSettings* settings, QWidget* parent) 
 
     BrushTip& tip = m_settings->tip;
     BrushDynamics& dyn = m_settings->dyn;
+
+    const QStringList controls{"Off", "Pen Pressure", "Fade", "Pen Tilt", "Stylus Wheel"};
+    const QStringList modes{"Multiply", "Subtract", "Darken", "Overlay", "Color Dodge", "Color Burn", "Linear Burn", "Hard Mix",
+                            "Linear Height", "Height"}; // TipMix
 
     // Brush Tip Shape
     QWidget* p = page("Brush Tip Shape");
@@ -233,31 +244,77 @@ BrushSettingsPanel::BrushSettingsPanel(ToolSettings* settings, QWidget* parent) 
     addCombo(p, "Roundness Control", {"Off", "Pen Pressure", "Fade", "Pen Tilt", "Stylus Wheel", "Rotation"},
              [&dyn]() -> int& { return dyn.roundnessControl; });
     addSlider(p, "Minimum Roundness", 1, 100, "%", [&dyn]() -> int& { return dyn.minRoundness; });
+    addCheck(p, "Flip X Jitter", [&dyn]() -> bool& { return dyn.flipXJitter; });
+    addCheck(p, "Flip Y Jitter", [&dyn]() -> bool& { return dyn.flipYJitter; });
 
     p = page("Scattering");
     addSlider(p, "Scatter", 0, 1000, "%", [&dyn]() -> int& { return dyn.scatter; });
     addCheck(p, "Both Axes", [&dyn]() -> bool& { return dyn.bothAxes; });
+    addCombo(p, "Control", controls, [&dyn]() -> int& { return dyn.scatterControl; });
     addSlider(p, "Count", 1, 16, "", [&dyn]() -> int& { return dyn.count; });
     addSlider(p, "Count Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.countJitter; });
+    addCombo(p, "Count Control", controls, [&dyn]() -> int& { return dyn.countControl; });
 
     p = page("Texture");
-    {
-        QStringList names;
-        for (const auto& pt : Patterns::all())
-            names << pt.name;
-        addCombo(p, "Pattern", names, [&dyn]() -> int& { return dyn.pattern; });
-    }
+    m_patterns = addCombo(p, "Pattern", {}, [&dyn]() -> int& { return dyn.pattern; });
+    m_patterns->setIconSize(QSize(24, 24));
+    refillPatterns();
     addCheck(p, "Invert", [&dyn]() -> bool& { return dyn.textureInvert; });
     addSlider(p, "Scale", 1, 1000, "%", [&dyn]() -> int& { return dyn.textureScale; });
+    addSlider(p, "Brightness", -150, 150, "", [&dyn]() -> int& { return dyn.textureBrightness; });
+    addSlider(p, "Contrast", -50, 100, "", [&dyn]() -> int& { return dyn.textureContrast; });
+    addCheck(p, "Texture Each Tip", [&dyn]() -> bool& { return dyn.textureEachTip; });
+    addCombo(p, "Mode", modes, [&dyn]() -> int& { return dyn.textureMode; });
     addSlider(p, "Depth", 0, 100, "%", [&dyn]() -> int& { return dyn.textureDepth; });
+    addSlider(p, "Minimum Depth", 0, 100, "%", [&dyn]() -> int& { return dyn.textureMinDepth; });
+    addSlider(p, "Depth Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.textureDepthJitter; });
+    addCombo(p, "Control", controls, [&dyn]() -> int& { return dyn.textureDepthControl; });
 
     p = page("Dual Brush");
-    addSlider(p, "Size", 1, 200, "%", [&dyn]() -> int& { return dyn.dualSize; });
+    addCombo(p, "Mode", modes, [&dyn]() -> int& { return dyn.dualMode; });
+    {
+        auto* pick = new QToolButton(p);
+        pick->setText("Second Tip…");
+        pick->setToolTip("Choose the tip that breaks up the first one");
+        pick->setPopupMode(QToolButton::InstantPopup);
+        connect(pick, &QToolButton::clicked, this, [this, pick] {
+            auto* popup = new QFrame(pick, Qt::Popup);
+            popup->setAttribute(Qt::WA_DeleteOnClose);
+            popup->setStyleSheet("QFrame { background: #2b2b2b; }");
+            auto* l = new QVBoxLayout(popup);
+            l->setContentsMargins(6, 6, 6, 6);
+            auto* list = new BrushList(popup);
+            l->addWidget(list);
+            popup->resize(280, 360);
+            connect(list, &BrushList::chosen, this, [this, popup](int i) {
+                const BrushPreset& b = BrushLibrary::instance()->presets()[size_t(i)];
+                BrushDynamics& d = m_settings->dyn;
+                d.dualTip = BrushLibrary::tip(b);
+                d.dualHardness = b.hardness;
+                d.dualAngle = b.angle;
+                d.dualRoundness = b.roundness;
+                d.dualSpacing = b.spacing;
+                d.dualSize = std::clamp(b.size * 100 / std::max(1, m_params ? m_params->size : 30), 1, 1000);
+                d.dualOn = true;
+                popup->close();
+                refresh();
+                emit brushChanged();
+            });
+            popup->move(pick->mapToGlobal(QPoint(0, pick->height())));
+            popup->show();
+        });
+        p->layout()->addWidget(pick);
+    }
+    addSlider(p, "Size", 1, 1000, "%", [&dyn]() -> int& { return dyn.dualSize; });
     addSlider(p, "Spacing", 1, 1000, "%", [&dyn]() -> int& { return dyn.dualSpacing; });
     addSlider(p, "Scatter", 0, 1000, "%", [&dyn]() -> int& { return dyn.dualScatter; });
+    addCheck(p, "Both Axes", [&dyn]() -> bool& { return dyn.dualBothAxes; });
+    addSlider(p, "Count", 1, 16, "", [&dyn]() -> int& { return dyn.dualCount; });
 
     p = page("Color Dynamics");
+    addCheck(p, "Apply Per Tip", [&dyn]() -> bool& { return dyn.colorPerTip; });
     addSlider(p, "Foreground/Background Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.fgBgJitter; });
+    addCombo(p, "Control", controls, [&dyn]() -> int& { return dyn.fgBgControl; });
     addSlider(p, "Hue Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.hueJitter; });
     addSlider(p, "Saturation Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.satJitter; });
     addSlider(p, "Brightness Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.brightJitter; });
@@ -267,9 +324,11 @@ BrushSettingsPanel::BrushSettingsPanel(ToolSettings* settings, QWidget* parent) 
     addSlider(p, "Opacity Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.opacityJitter; });
     addCombo(p, "Opacity Control", {"Off", "Pen Pressure", "Fade", "Pen Tilt", "Stylus Wheel"},
              [&dyn]() -> int& { return dyn.opacityControl; });
+    addSlider(p, "Minimum Opacity", 0, 100, "%", [&dyn]() -> int& { return dyn.minOpacity; });
     addSlider(p, "Flow Jitter", 0, 100, "%", [&dyn]() -> int& { return dyn.flowJitter; });
     addCombo(p, "Flow Control", {"Off", "Pen Pressure", "Fade", "Pen Tilt", "Stylus Wheel"},
              [&dyn]() -> int& { return dyn.flowControl; });
+    addSlider(p, "Minimum Flow", 0, 100, "%", [&dyn]() -> int& { return dyn.minFlow; });
 
     p = page("Noise");
     p->layout()->addWidget(new QLabel("Adds random grain to the soft edges of the brush.", p));
@@ -280,9 +339,27 @@ BrushSettingsPanel::BrushSettingsPanel(ToolSettings* settings, QWidget* parent) 
     p = page("Smoothing");
     addSlider(p, "Smoothing", 0, 100, "%", [&dyn]() -> int& { return dyn.smoothing; });
 
+    p = page("Oil and Watercolor");
+    addCombo(p, "Paint", {"Plain", "Oil", "Watercolor"}, [&dyn]() -> int& { return dyn.media; });
+    auto heading = [&p](const QString& text) {
+        auto* l = new QLabel("<b>" + text + "</b>", p);
+        l->setContentsMargins(0, 6, 0, 0);
+        p->layout()->addWidget(l);
+    };
+    heading("Oil");
+    addSlider(p, "Bristles", 0, 100, "%", [&dyn]() -> int& { return dyn.oilBristles; });
+    addSlider(p, "Thickness", 0, 100, "%", [&dyn]() -> int& { return dyn.oilThickness; });
+    addSlider(p, "Paint Load", 0, 100, "%", [&dyn]() -> int& { return dyn.oilLoad; });
+    addSlider(p, "Mix With Canvas", 0, 100, "%", [&dyn]() -> int& { return dyn.oilMix; });
+    heading("Watercolor");
+    addSlider(p, "Wetness", 0, 100, "%", [&dyn]() -> int& { return dyn.waterWetness; });
+    addSlider(p, "Pigment", 0, 100, "%", [&dyn]() -> int& { return dyn.waterPigment; });
+    addSlider(p, "Dark Edges", 0, 100, "%", [&dyn]() -> int& { return dyn.waterEdges; });
+    addSlider(p, "Paper Grain", 0, 100, "%", [&dyn]() -> int& { return dyn.waterGrain; });
+
     // Section on/off checkboxes.
     bool* toggles[] = {nullptr, &dyn.shapeOn, &dyn.scatterOn, &dyn.textureOn, &dyn.dualOn, &dyn.colorOn,
-                       &dyn.transferOn, &dyn.noise, &dyn.wetEdges, &dyn.buildup, &dyn.smoothingOn};
+                       &dyn.transferOn, &dyn.noise, &dyn.wetEdges, &dyn.buildup, &dyn.smoothingOn, nullptr};
     for (int i = 0; i < m_sections->count(); ++i) {
         QListWidgetItem* item = m_sections->item(i);
         if (toggles[i]) {
@@ -318,12 +395,17 @@ BrushSettingsPanel::BrushSettingsPanel(ToolSettings* settings, QWidget* parent) 
 QWidget* BrushSettingsPanel::page(const QString& title)
 {
     new QListWidgetItem(title, m_sections);
-    auto* w = new QWidget(m_pages);
+    auto* scroll = new QScrollArea(m_pages);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* w = new QWidget(scroll);
     auto* lay = new QVBoxLayout(w);
-    lay->setContentsMargins(4, 0, 0, 0);
+    lay->setContentsMargins(4, 0, 4, 0);
     lay->setSpacing(4);
     lay->setAlignment(Qt::AlignTop);
-    m_pages->addWidget(w);
+    scroll->setWidget(w);
+    m_pages->addWidget(scroll);
     return w;
 }
 
@@ -355,7 +437,7 @@ void BrushSettingsPanel::addCheck(QWidget* page, const QString& label, std::func
     m_refreshers.push_back([c, value] { QSignalBlocker b(c); c->setChecked(value()); });
 }
 
-void BrushSettingsPanel::addCombo(QWidget* page, const QString& label, const QStringList& items, std::function<int&()> value)
+QComboBox* BrushSettingsPanel::addCombo(QWidget* page, const QString& label, const QStringList& items, std::function<int&()> value)
 {
     auto* row = new QWidget(page);
     auto* lay = new QHBoxLayout(row);
@@ -375,6 +457,22 @@ void BrushSettingsPanel::addCombo(QWidget* page, const QString& label, const QSt
         changed();
     });
     m_refreshers.push_back([c, value] { QSignalBlocker b(c); c->setCurrentIndex(value()); });
+    return c;
+}
+
+// Patterns come and go (Define Pattern, imported presets).
+void BrushSettingsPanel::refillPatterns()
+{
+    const auto& all = Patterns::all();
+    bool same = m_patterns->count() == int(all.size());
+    for (int i = 0; same && i < m_patterns->count(); ++i)
+        same = m_patterns->itemText(i) == all[size_t(i)].name;
+    if (same)
+        return;
+    QSignalBlocker b(m_patterns);
+    m_patterns->clear();
+    for (int i = 0; i < int(all.size()); ++i)
+        m_patterns->addItem(QIcon(QPixmap::fromImage(Patterns::thumbnail(i, 24))), all[size_t(i)].name);
 }
 
 void BrushSettingsPanel::setTarget(BrushParams* params)
@@ -385,6 +483,7 @@ void BrushSettingsPanel::setTarget(BrushParams* params)
 
 void BrushSettingsPanel::refresh()
 {
+    refillPatterns();
     m_refreshing = true;
     for (auto& f : m_refreshers)
         f();
@@ -398,81 +497,28 @@ void BrushSettingsPanel::changed()
     emit brushChanged();
 }
 
-// A sample stroke drawn with the current tip and dynamics (an approximation of the real engine).
 void BrushSettingsPanel::updatePreview()
 {
-    const int w = std::max(200, m_preview->width() - 2), h = 68;
-    QImage img(w, h, QImage::Format_ARGB32_Premultiplied);
-    img.fill(QColor(29, 29, 29));
-    QPainter p(&img);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    const BrushTip& tip = m_settings->tip;
-    const BrushDynamics& dyn = m_settings->dyn;
-    const int size = m_params ? m_params->size : 30;
-    const int hardness = m_params ? m_params->hardness : 100;
-    const double base = std::clamp(size, 2, 40) / 2.0;
-    QRandomGenerator rng(42);
-    const double spacing = std::max(1.0, base * 2 * tip.spacing / 100.0);
-    QImage tipImg;
-    if (!tip.sampled.isNull()) {
-        const QImage t = tip.sampled.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        tipImg = QImage(t.size(), QImage::Format_ARGB32_Premultiplied);
-        for (int y = 0; y < t.height(); ++y) {
-            const uchar* s = t.constScanLine(y);
-            QRgb* o = reinterpret_cast<QRgb*>(tipImg.scanLine(y));
-            for (int x = 0; x < t.width(); ++x)
-                o[x] = qRgba(s[x] * 225 / 255, s[x] * 225 / 255, s[x] * 225 / 255, s[x]);
-        }
+    const qreal dpr = devicePixelRatioF();
+    BrushPreset p;
+    p.size = m_params ? m_params->size : 30;
+    p.hardness = m_params ? m_params->hardness : 100;
+    p.flow = m_params ? m_params->flow : 100;
+    p.angle = m_settings->tip.angle;
+    p.roundness = m_settings->tip.roundness;
+    p.spacing = m_settings->tip.spacing;
+    p.flipX = m_settings->tip.flipX;
+    p.flipY = m_settings->tip.flipY;
+    p.pressureSize = m_settings->pressureSize;
+    p.pressureOpacity = m_settings->pressureOpacity;
+    p.dyn = std::make_shared<BrushDynamics>(m_settings->dyn);
+    // The tip can be thousands of pixels wide: one small copy does for as long as it stays the same.
+    const QImage& tip = m_settings->tip.sampled;
+    if (m_smallTipKey != tip.cacheKey()) {
+        m_smallTipKey = tip.cacheKey();
+        m_smallTip = std::max(tip.width(), tip.height()) > 128 ? tip.scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation) : tip;
     }
-    const int steps = int((w - 40) / spacing);
-    for (int i = 0; i <= steps; ++i) {
-        const double t = double(i) / std::max(1, steps);
-        const double pressure = std::sin(t * 3.14159);
-        QPointF c(20 + t * (w - 40), h / 2.0 + std::sin(t * 6.283) * (h / 2.0 - base - 4) * 0.6);
-        double r = base;
-        double angle = tip.angle, round = tip.roundness;
-        if (dyn.shapeOn) {
-            if (dyn.sizeControl == 1)
-                r *= std::max(dyn.minDiameter / 100.0, pressure);
-            else if (dyn.sizeControl == 2)
-                r *= std::max(0.0, 1.0 - double(i) / std::max(1, dyn.fadeSteps));
-            r *= 1.0 - dyn.sizeJitter / 100.0 * rng.generateDouble();
-            angle += (rng.generateDouble() * 2 - 1) * dyn.angleJitter * 1.8;
-            round = std::max(double(dyn.minRoundness), round * (1.0 - dyn.roundnessJitter / 100.0 * rng.generateDouble()));
-        }
-        int count = dyn.scatterOn ? std::max(1, dyn.count) : 1;
-        for (int k = 0; k < count; ++k) {
-            QPointF pc = c;
-            if (dyn.scatterOn)
-                pc += QPointF(dyn.bothAxes ? (rng.generateDouble() * 2 - 1) * dyn.scatter / 100.0 * base * 2 : 0,
-                              (rng.generateDouble() * 2 - 1) * dyn.scatter / 100.0 * base * 2);
-            double alpha = 0.9;
-            if (dyn.transferOn)
-                alpha *= 1.0 - (dyn.opacityJitter + dyn.flowJitter) / 200.0 * rng.generateDouble();
-            QColor col(225, 225, 225);
-            if (dyn.colorOn)
-                col = QColor::fromHsvF(float(rng.generateDouble() * dyn.hueJitter / 100.0), 0.6f * dyn.hueJitter / 100.f,
-                                       float(0.9 - dyn.brightJitter / 100.0 * rng.generateDouble() * 0.6));
-            p.save();
-            p.translate(pc);
-            p.rotate(-angle);
-            p.scale(1, round / 100.0);
-            p.setOpacity(alpha);
-            if (!tipImg.isNull()) {
-                p.drawImage(QRectF(-r, -r, 2 * r, 2 * r), tipImg);
-            } else {
-                QRadialGradient g(QPointF(0, 0), r);
-                g.setColorAt(0, col);
-                g.setColorAt(std::clamp(hardness / 100.0, 0.0, 0.98), col);
-                g.setColorAt(1, QColor(col.red(), col.green(), col.blue(), 0));
-                p.setPen(Qt::NoPen);
-                p.setBrush(g);
-                p.drawEllipse(QPointF(0, 0), r, r);
-            }
-            p.restore();
-        }
-    }
-    p.end();
-    m_preview->setPixmap(QPixmap::fromImage(img));
+    QPixmap pm = QPixmap::fromImage(BrushLibrary::strokePreview(m_smallTip, p, QSize(std::max(200, m_preview->width() - 2), 68) * dpr));
+    pm.setDevicePixelRatio(dpr);
+    m_preview->setPixmap(pm);
 }

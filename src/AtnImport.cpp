@@ -272,15 +272,9 @@ struct Reader {
 
 } // namespace
 
-bool read(const QByteArray& data, ActionSet* out, QString* why, int* unsupported)
+static bool readSet(Reader& r, ActionSet* out, QString* why, int* unsupported)
 {
-    Reader r{data};
-    const quint32 version = r.u32();
-    if (!r.ok || (version != 16 && version != 12)) {
-        if (why)
-            *why = "This isn't a Photoshop actions file this program can read.";
-        return false;
-    }
+    const QByteArray& data = r.d;
     ActionSet set;
     set.name = r.unicode();
     r.u8(); // expanded
@@ -352,10 +346,77 @@ bool read(const QByteArray& data, ActionSet* out, QString* why, int* unsupported
     if (set.name.isEmpty())
         set.name = "Imported Actions";
     if (unsupported)
-        *unsupported = skipped;
+        *unsupported += skipped;
     if (!r.ok && why)
         *why = "Part of the file could not be read; the actions before that point were imported.";
     *out = set;
+    return true;
+}
+
+bool readAll(const QByteArray& data, std::vector<ActionSet>* out, QString* why, int* unsupported)
+{
+    Reader r{data};
+    const quint32 version = r.u32();
+    if (!r.ok || (version != 16 && version != 12)) {
+        if (why)
+            *why = "This isn't a Photoshop actions file this program can read.";
+        return false;
+    }
+    // The palette file starts with the number of sets, a .atn file with its set's name. Both are numbers, so
+    // try the first reading and fall back when it doesn't fit.
+    const int start = r.pos;
+    auto sets = [&](quint32 count, std::vector<ActionSet>* found, QString* w, int* skipped) {
+        for (quint32 i = 0; i < count; ++i) {
+            ActionSet s;
+            if (!readSet(r, &s, w, skipped))
+                return false;
+            found->push_back(s);
+            if (!r.ok)
+                return false;
+        }
+        return true;
+    };
+    std::vector<ActionSet> found;
+    QString w;
+    int skipped = 0;
+    const bool one = sets(1, &found, &w, &skipped);
+    if (!one || found.empty() || r.pos < data.size() - 64) {
+        std::vector<ActionSet> all;
+        QString w2;
+        int skipped2 = 0;
+        r.pos = start;
+        r.ok = true;
+        const quint32 count = r.u32();
+        if (count > 0 && count < 10000)
+            sets(count, &all, &w2, &skipped2);
+        size_t a = 0, b = 0;
+        for (const ActionSet& s : found)
+            a += s.actions.size();
+        for (const ActionSet& s : all)
+            b += s.actions.size();
+        if (b > a) {
+            found = all;
+            w = w2;
+            skipped = skipped2;
+        }
+    }
+    if (why && !w.isEmpty())
+        *why = w;
+    if (unsupported)
+        *unsupported += skipped;
+    out->insert(out->end(), found.begin(), found.end());
+    return !found.empty();
+}
+
+bool read(const QByteArray& data, ActionSet* out, QString* why, int* unsupported)
+{
+    std::vector<ActionSet> all;
+    int skipped = 0;
+    if (!readAll(data, &all, why, &skipped))
+        return false;
+    *out = all.front();
+    if (unsupported)
+        *unsupported = skipped;
     return true;
 }
 

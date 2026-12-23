@@ -53,6 +53,7 @@ signals:
     void blurGalleryRequested(int what); // same numbers, for the on-canvas Blur Gallery
     void warpToggled(bool on);
     void warpPresetEdited(const TextWarp& w);
+    void brushPicked();           // a preset, size or hardness from the brush popup
     void gradientEdited();        // the Gradient Editor changed the tool's gradient
     void selectAndMaskRequested();
     void brushSettingsRequested();

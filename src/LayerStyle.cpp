@@ -1160,7 +1160,11 @@ bool gradientFromPsd(const QVariantMap& m, FillData& f)
 bool fromPsd(const QByteArray& data, LayerStyle& s)
 {
     PsdDescReader r{data, 8}; // version (4) + descriptor version (4)
-    const QVariantMap m = r.descriptor();
+    return fromDescriptor(r.descriptor(), s);
+}
+
+bool fromDescriptor(const QVariantMap& m, LayerStyle& s)
+{
     if (m.isEmpty())
         return false;
     s = LayerStyle();

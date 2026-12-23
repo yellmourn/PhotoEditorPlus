@@ -39,7 +39,7 @@ qint64 Preferences::installedMemoryMB()
     X(interpolation) X(showHomeOnLaunch) X(zoomWithWheel) X(zoomToClicked) X(beepWhenDone) X(resizeOnPaste) X(theme)   \
     X(uiScale) X(uiStyle) X(showToolTips) X(showTransformValues) X(useShiftForToolSwitch) X(overscroll) X(historyStates) X(historyFirstSnapshot) X(historySnapshotOnSave) X(historyNonLinear) X(historyNewSnapshotDialog)         \
     X(memoryPercent) X(cacheLevels) X(cacheTileKB) X(useGpu) X(gpuApi) X(aiEngine) X(aiDevice) X(aiIdleMinutes) X(aiMaxTier) X(gpuDrawingMode) X(gpuAntialiasGuides) X(multithreadedCompositing) X(scratchDisks) X(lowerCaseExtension)                     \
-    X(maximizeCompatibility) X(recentFiles) X(saveInBackground) X(autoSaveMinutes) X(paintCursor) X(crosshairInBrush)  \
+    X(maximizeCompatibility) X(recentFiles) X(saveInBackground) X(autoSaveMinutes) X(keepVersions) X(versionsMaxGB) X(paintCursor) X(crosshairInBrush)  \
     X(otherCursor) X(checkerSize) X(checkerColors) X(rulerUnits) X(typeUnits) X(guideColor) X(guideStyle) X(gridColor) \
     X(gridStyle) X(gridEvery) X(gridUnits) X(gridSubdivisions) X(pluginFolder) X(smartQuotes) X(fontNamesInEnglish)    \
     X(fontPreviewSize) X(smartGuideColor) X(tabletDriver) X(penPressureCurve) X(penEraserSwitch) X(penBarrelRightClick) X(touchGestures)

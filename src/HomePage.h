@@ -30,6 +30,7 @@ signals:
     void openFileRequested(const QString& path);
     void backRequested();
     void clearRecentRequested();
+    void versionsRequested(const QString& path);
 
 private:
     struct Entry {

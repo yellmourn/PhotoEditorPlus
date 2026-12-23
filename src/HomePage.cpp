@@ -230,11 +230,14 @@ HomePage::HomePage(QWidget* parent)
         QMenu menu(this);
         QListWidgetItem* it = m_list->itemAt(pos);
         QAction* open = it ? menu.addAction("Open") : nullptr;
+        QAction* versions = it ? menu.addAction("Version History…") : nullptr;
         menu.addSeparator();
         QAction* clear = menu.addAction("Clear Recent File List");
         QAction* chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
         if (chosen && chosen == open)
             emit openFileRequested(it->data(Qt::UserRole).toString());
+        else if (chosen && chosen == versions)
+            emit versionsRequested(it->data(Qt::UserRole).toString());
         else if (chosen == clear)
             emit clearRecentRequested();
     });

@@ -734,13 +734,14 @@ thread_local std::shared_ptr<PsdKeep> t_fileKeep; // what belongs to the whole f
 thread_local QHash<QString, QByteArray> t_patternRaw; // their entries as stored, by id
 
 // Global pattern blocks (Patt / Pat2 / Pat3): pattern fills and pattern overlays use them.
-void parsePatterns(const QByteArray& block)
+// Every readable entry goes to `found` with its bytes as stored.
+void eachPattern(const QByteArray& block, bool lengths, const std::function<void(const Psd::PatternTile&, const QByteArray&)>& found)
 {
     PsdDescReader r{block, 0};
     while (r.pos + 4 <= block.size()) {
-        const int len = int(r.u32());
+        const int len = lengths ? int(r.u32()) : 0;
         const int start = r.pos;
-        if (len <= 0 || start + len > block.size())
+        if (lengths && (len <= 0 || start + len > block.size()))
             break;
         const int version = int(r.u32());
         const int mode = int(r.u32());
@@ -748,7 +749,6 @@ void parsePatterns(const QByteArray& block)
         const QString name = r.unicode();
         const int idLen = [&r] { const QByteArray b1 = r.bytes(1); return b1.isEmpty() ? 0 : int(uchar(b1[0])); }();
         const QString id = QString::fromLatin1(r.bytes(idLen));
-        t_patternRaw.insert(id, block.mid(start, len));
         std::vector<QRgb> palette;
         if (mode == 2) {
             for (int i = 0; i < 256; ++i) {
@@ -762,6 +762,8 @@ void parsePatterns(const QByteArray& block)
         r.u32(); // version 3
         const int vlen = int(r.u32());
         const int vend = r.pos + vlen;
+        if (!r.ok || vlen < 0 || vend > block.size())
+            break;
         r.bytes(16); // rectangle
         const int nch = int(r.u32());
         std::vector<std::vector<uchar>> planes;
@@ -783,10 +785,11 @@ void parsePatterns(const QByteArray& block)
             const int comp = [&r] { const QByteArray b1 = r.bytes(1); return b1.isEmpty() ? 0 : int(uchar(b1[0])); }();
             const int cw = right - left, chh = bottom - top;
             std::vector<uchar> plane;
-            if (depth == 8 && cw > 0 && chh > 0 && cw * qint64(chh) < 64 * 1024 * 1024) {
-                plane.assign(size_t(cw) * chh, 0);
+            if ((depth == 8 || depth == 16) && cw > 0 && chh > 0 && cw * qint64(chh) < 64 * 1024 * 1024) {
+                const int bytes = depth / 8;
+                plane.assign(size_t(cw) * chh * size_t(bytes), 0);
                 if (comp == 0) {
-                    const QByteArray raw = r.bytes(std::min(cw * chh, cend - r.pos));
+                    const QByteArray raw = r.bytes(int(std::min<qint64>(qint64(plane.size()), cend - r.pos)));
                     std::memcpy(plane.data(), raw.constData(), size_t(raw.size()));
                 } else {
                     std::vector<int> counts;
@@ -794,9 +797,14 @@ void parsePatterns(const QByteArray& block)
                         counts.push_back(r.u16());
                     for (int y = 0; y < chh && r.ok; ++y) {
                         const QByteArray row = r.bytes(counts[size_t(y)]);
-                        unpackBits(reinterpret_cast<const uchar*>(row.constData()), row.size(), plane.data() + size_t(y) * cw, cw);
+                        unpackBits(reinterpret_cast<const uchar*>(row.constData()), row.size(), plane.data() + size_t(y) * cw * bytes, qint64(cw) * bytes);
                     }
                 }
+            }
+            if (depth == 16) { // the high bytes are enough for a pattern
+                for (size_t i = 0; i < plane.size() / 2; ++i)
+                    plane[i] = plane[i * 2];
+                plane.resize(plane.size() / 2);
             }
             planes.push_back(std::move(plane));
             r.pos = cend;
@@ -825,15 +833,25 @@ void parsePatterns(const QByteArray& block)
                 }
             }
         }
-        if (!img.isNull()) {
-            t_patterns.insert("id:" + id, img);
-            t_patterns.insert("name:" + name, img);
-        }
+        found({id, name, img}, lengths ? block.mid(start, len) : QByteArray());
         r.ok = true;
-        r.pos = start + len;
+        r.pos = lengths ? start + len : vend;
+        if (!lengths)
+            continue;
         while (r.pos % 4)
             ++r.pos;
     }
+}
+
+void parsePatterns(const QByteArray& block)
+{
+    eachPattern(block, true, [](const Psd::PatternTile& t, const QByteArray& raw) {
+        t_patternRaw.insert(t.id, raw);
+        if (!t.image.isNull()) {
+            t_patterns.insert("id:" + t.id, t.image);
+            t_patterns.insert("name:" + t.name, t.image);
+        }
+    });
 }
 
 QImage findPattern(const QString& id, const QString& name)
@@ -3823,6 +3841,16 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         return false;
     }
     return true;
+}
+
+std::vector<PatternTile> readPatternTiles(const QByteArray& block, bool lengths)
+{
+    std::vector<PatternTile> v;
+    eachPattern(block, lengths, [&v](const PatternTile& t, const QByteArray&) {
+        if (!t.image.isNull())
+            v.push_back(t);
+    });
+    return v;
 }
 
 } // namespace Psd

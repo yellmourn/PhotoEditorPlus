@@ -144,6 +144,8 @@ struct PsdDescReader {
                     item["class"] = id();
                     item["value"] = int(u32());
                 } else if (form == "Idnt" || form == "indx") {
+                    unicode();
+                    item["class"] = id();
                     item["value"] = int(u32());
                 } else if (form == "name") {
                     unicode();
@@ -168,7 +170,9 @@ struct PsdDescReader {
     {
         QVariantMap m;
         unicode();
-        id();
+        const QString cls = id();
+        if (cls != "null")
+            m.insert("_class", cls); // what kind of object this is ("RGBC", "Grup"...)
         const quint32 n = u32();
         for (quint32 i = 0; i < n && ok && n < 100000; ++i) {
             const QString key = id();

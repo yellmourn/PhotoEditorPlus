@@ -160,6 +160,7 @@ QImage contourIcon(int index, int size);
 
 // Photoshop "lfx2" block (or "lmfx", which lists effects used more than once).
 bool fromPsd(const QByteArray& lfx2, LayerStyle& out);
+bool fromDescriptor(const QVariantMap& effects, LayerStyle& out); // the same, already taken apart (styles files, actions)
 // `all` = with the extra copies of effects (the "lmfx" block); otherwise the first of each.
 QByteArray toPsd(const LayerStyle& s, bool all = false);
 // A gradient with its angle, style, scale... from a Photoshop descriptor. False when it holds none.
