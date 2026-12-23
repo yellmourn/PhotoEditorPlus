@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [text, transformer, vae]
+        part: [small]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,7 +22,7 @@ jobs:
           arch: x64
       - shell: pwsh
         run: |
-          python -m pip install --quiet numpy onnxruntime==1.24.4
+          python -m pip install --quiet numpy onnx onnxruntime==1.24.4
           foreach ($p in @("microsoft.ml.onnxruntime.directml/1.24.4", "microsoft.ai.directml/1.15.4")) {
             $id, $v = $p.Split("/")
             Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/$id/$v/$id.$v.nupkg" -OutFile p.zip
@@ -33,4 +33,5 @@ jobs:
           copy nu\bin\x64-win\DirectML.dll x
           cl /nologo /std:c++17 /EHsc /O2 /Inu\build\native\include /Inu\include tests\ai\dml_probe.cpp /Fe:x\dml_probe.exe /link nu\runtimes\win-x64\native\onnxruntime.lib nu\bin\x64-win\DirectML.lib d3d12.lib dxgi.lib
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ("${{ matrix.part }}" -eq "small") { python tests\ai\dml_small.py $env:RUNNER_TEMP\m x\dml_probe.exe; exit $LASTEXITCODE }
           python tests\ai\dml_probe.py $env:RUNNER_TEMP\m ${{ matrix.part }} x\dml_probe.exe
