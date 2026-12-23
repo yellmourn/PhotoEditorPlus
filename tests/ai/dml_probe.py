@@ -1,7 +1,6 @@
 """Runs a real FLUX.2 klein part on DirectML in several ways and compares it with the processor.
-usage: dml_probe.py <folder> <text|transformer|vae>            (everything; each way in its own process)
-       dml_probe.py <folder> <part> <way>                      (one way)"""
-import os, subprocess, sys, time
+usage: dml_probe.py <folder> <text|transformer|vae> <dml_probe.exe>"""
+import os, subprocess, sys
 import numpy as np
 
 HF = "https://huggingface.co/"
@@ -11,7 +10,6 @@ Q = os.environ.get("QUANT", "int8")
 FILES = {"text": [MB + Q + "/text_encoder/model.onnx", MB + Q + "/text_encoder/model.onnx.data"],
          "transformer": [MB + Q + "/transformer/model.onnx", MB + Q + "/transformer/model.onnx.data"],
          "vae_encoder": [HL + "vae_encoder.onnx"], "vae_decoder": [HL + "vae_decoder.onnx"]}
-WAYS = ["cpu", "dml", "dml-noopt", "dml-basic", "dml-fixed"]
 
 
 def feeds(part):
@@ -35,58 +33,46 @@ def feeds(part):
     return {"latents": r.standard_normal((1, 128, 16, 20)).astype(np.float32)}, {"n": 1, "lh": 16, "lw": 20}
 
 
-def one(folder, part, way):
-    import onnxruntime as ort
-    o = ort.SessionOptions()
-    o.log_severity_level = 3
-    f, dims = feeds(part)
-    prov = ["CPUExecutionProvider"]
-    if way != "cpu":
-        prov = ["DmlExecutionProvider", "CPUExecutionProvider"]
-        o.enable_mem_pattern = False
-        o.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    if "noopt" in way:
-        o.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
-    if "basic" in way:
-        o.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
-    if "fixed" in way:
-        for k, v in dims.items():
-            o.add_free_dimension_override_by_name(k, v)
+def compare(name, a, b, part):
+    if part == "text":
+        a, b = a[:, :40], b[:, :40]
+    return f"{name} off by {np.sqrt(((a - b) ** 2).mean()) / np.sqrt((a ** 2).mean()) * 100:.2f}%, finite {np.isfinite(b).all()}"
+
+
+folder, what, exe = sys.argv[1:4]
+import onnxruntime as ort
+for part in (["vae_encoder", "vae_decoder"] if what == "vae" else [what]):
     d = os.path.join(folder, part)
-    t = time.time()
-    s = ort.InferenceSession(os.path.join(d, "vae.onnx" if part.startswith("vae") else "model.onnx"), o, providers=prov)
-    t1 = time.time()
-    out = s.run(None, f)[0].astype(np.float32)
-    t2 = time.time()
-    out2 = s.run(None, f)[0].astype(np.float32)
-    msg = f"RESULT {part} {way}: opened {t1 - t:.1f}s, run {t2 - t1:.1f}s, again {time.time() - t2:.1f}s, providers {s.get_providers()}, finite {np.isfinite(out).all()}"
-    ref = os.path.join(d, "ref.npy")
-    if way == "cpu":
-        np.save(ref, out)
-    elif os.path.exists(ref):
-        a = np.load(ref)
-        if part == "text":
-            a, out, out2 = a[:, :40], out[:, :40], out2[:, :40]
-        rms = np.sqrt((a ** 2).mean())
-        msg += f", off by {np.sqrt(((a - out) ** 2).mean()) / rms * 100:.2f}% / {np.sqrt(((a - out2) ** 2).mean()) / rms * 100:.2f}%"
-    print(msg, flush=True)
-
-
-if len(sys.argv) > 3:
-    one(*sys.argv[1:4])
-else:
-    folder, what = sys.argv[1:3]
-    for part in (["vae_encoder", "vae_decoder"] if what == "vae" else [what]):
-        d = os.path.join(folder, part)
-        os.makedirs(d, exist_ok=True)
-        for u in FILES[part]:
-            name = "vae.onnx" if part.startswith("vae") else u.rsplit("/", 1)[1]
-            subprocess.run(["curl", "-sSL", "--fail", "--retry", "4", "-o", os.path.join(d, name), u], check=True)
-        for way in WAYS:
-            try:
-                p = subprocess.run([sys.executable, __file__, folder, part, way], capture_output=True, text=True, timeout=1500)
-                print(p.stdout[-1500:], flush=True)
-                if p.returncode:
-                    print(f"RESULT {part} {way}: FAILED {p.returncode}\n{p.stderr[-1500:]}", flush=True)
-            except subprocess.TimeoutExpired:
-                print(f"RESULT {part} {way}: too slow", flush=True)
+    os.makedirs(d, exist_ok=True)
+    for u in FILES[part]:
+        name = "model.onnx" if part.startswith("vae") else u.rsplit("/", 1)[1]
+        subprocess.run(["curl", "-sSL", "--fail", "--retry", "4", "-o", os.path.join(d, name), u], check=True)
+    model = os.path.join(d, "model.onnx")
+    f, dims = feeds(part)
+    refs = {}
+    for lvl in ("ORT_ENABLE_ALL", "ORT_ENABLE_BASIC"):
+        o = ort.SessionOptions()
+        o.graph_optimization_level = getattr(ort.GraphOptimizationLevel, lvl)
+        s = ort.InferenceSession(model, o, providers=["CPUExecutionProvider"])
+        refs[lvl] = s.run(None, f)[0]
+        del s
+    a, b = refs["ORT_ENABLE_ALL"], refs["ORT_ENABLE_BASIC"]
+    print("RESULT", part, "processor", a.shape, compare("basic vs all", a.astype(np.float32), b.astype(np.float32), part), flush=True)
+    lines = []
+    for k, x in f.items():
+        x.tofile(os.path.join(d, k + ".bin"))
+        lines.append(" ".join([k, {"float32": "1", "int64": "7", "float16": "10"}[str(x.dtype)], os.path.join(d, k + ".bin")] + [str(n) for n in x.shape]))
+    open(os.path.join(d, "in.txt"), "w").write("\n".join(lines) + "\n")
+    fixed = [f"{k}={v}" for k, v in dims.items()]
+    for way, args in {"as in the app": ["all"], "fixed sizes": ["all"] + fixed, "basic": ["basic"], "none": ["none"], "fixed basic": ["basic"] + fixed}.items():
+        out = os.path.join(d, "out.bin")
+        if os.path.exists(out):
+            os.remove(out)
+        try:
+            p = subprocess.run([exe, model, os.path.join(d, "in.txt"), out] + args, capture_output=True, text=True, timeout=600)
+            print(f"RESULT {part} [{way}] exit {p.returncode}: {(p.stdout + p.stderr)[-900:].strip()}", flush=True)
+        except subprocess.TimeoutExpired as e:
+            print(f"RESULT {part} [{way}] too slow: {e.stdout}", flush=True)
+        if os.path.exists(out):
+            got = np.fromfile(out, a.dtype).reshape(a.shape).astype(np.float32)
+            print("RESULT      ", "; ".join(compare(k, r.astype(np.float32), got, part) for k, r in refs.items()), flush=True)
