@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QProgressDialog>
+#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
@@ -54,9 +55,12 @@ void MainWindow::setupCloud()
     statusBar()->addPermanentWidget(m_cloudStatus);
 
     CloudSync* sync = CloudSync::instance();
-    sync->setInUse([this](const QString& path) {
-        for (int i = 0; i < m_tabs->count(); ++i)
-            if (static_cast<CanvasView*>(m_tabs->widget(i))->document()->filePath() == path)
+    sync->setInUse([window = QPointer<MainWindow>(this)](const QString& path) {
+        if (!window) // closed; uploads can still be finishing
+            return false;
+        DocArea* tabs = window->m_tabs;
+        for (int i = 0; i < tabs->count(); ++i)
+            if (static_cast<CanvasView*>(tabs->widget(i))->document()->filePath() == path)
                 return true;
         return false;
     });
