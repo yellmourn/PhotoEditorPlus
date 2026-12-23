@@ -426,6 +426,108 @@ void gradients()
 }
 } // namespace
 
+// Type and warps next to Photoshop's own (the numbers were read off its pictures of the same files).
+void likePhotoshop()
+{
+    auto near = [](const QPointF& p, double x, double y) { return std::hypot(p.x() - x * 400, p.y() - y * 240) < 1.0; };
+    auto grid = [](WarpStyle style, int bend, int h = 0, int v = 0, bool vertical = false) {
+        TextWarp w;
+        w.style = style;
+        w.bend = bend;
+        w.hDistort = h;
+        w.vDistort = v;
+        w.vertical = vertical;
+        return TextEngine::warpGrid(w, 400, 240);
+    };
+    auto g = grid(WarpStyle::Arc, 50);
+    CHECK(near(g[0], -0.424, 0.294) && near(g[1], 0.086, -0.556) && near(g[13], 0.276, 0.541) && near(g[15], 1, 1));
+    g = grid(WarpStyle::Arc, -30);
+    CHECK(near(g[0], 0, 0) && near(g[1], 0.314, 0.266) && near(g[4], -0.09, 0.296) && near(g[12], -0.272, 0.89));
+    g = grid(WarpStyle::Arc, 100);
+    CHECK(near(g[0], -0.6, 1) && near(g[1], -0.6, -1.444) && near(g[13], 0, -0.111));
+    g = grid(WarpStyle::Bulge, 50);
+    CHECK(near(g[1], 0.276, -0.46) && near(g[13], 0.276, 1.46));
+    g = grid(WarpStyle::ShellLower, 50);
+    CHECK(near(g[4], 0, 0.333) && near(g[8], -0.283, 0.471) && near(g[12], -0.424, 0.707) && near(g[13], 0.086, 1.556));
+    g = grid(WarpStyle::ShellLower, -30);
+    CHECK(near(g[8], -0.09, 0.704) && near(g[12], 0, 1) && near(g[13], 0.314, 0.734));
+    g = grid(WarpStyle::Flag, 50);
+    CHECK(near(g[1], 0.333, -1) && near(g[2], 0.667, 1));
+    g = grid(WarpStyle::Rise, -30);
+    CHECK(near(g[0], 0, -0.6) && near(g[1], 0.333, -0.6) && near(g[2], 0.667, 0));
+    g = grid(WarpStyle::Fisheye, 50);
+    CHECK(near(g[5], 0, 0) && near(g[10], 1, 1));
+    g = grid(WarpStyle::Squeeze, 50);
+    CHECK(near(g[4], 0.167, 0.333) && near(g[5], 0.389, 0.278));
+    g = grid(WarpStyle::Twist, 50);
+    CHECK(near(g[5], 0.833, 0.333) && near(g[6], 0.667, 0.833));
+    g = grid(WarpStyle::Arc, 50, 50);
+    CHECK(near(g[0], -0.318, 0.471) && near(g[3], 1.529, 0.118));
+    g = grid(WarpStyle::Flag, 50, 30, -40);
+    CHECK(near(g[0], -0.14, 0.15) && near(g[1], 0.273, -1.31));
+    g = grid(WarpStyle::Arc, 50, 0, 0, true);
+    CHECK(near(g[0], 0.293, -1.178) && near(g[15], 1, 1));
+    CHECK(std::hypot(TextEngine::warpPoint(g, 1, 1).x() - 400, TextEngine::warpPoint(g, 1, 1).y() - 240) < 0.01);
+
+    // First and last dark column of the lines between two heights.
+    auto ink = [](const QImage& img, int y0, int y1) {
+        int a = img.width(), b = -1;
+        for (int y = y0; y < y1; ++y)
+            for (int x = 0; x < img.width(); ++x)
+                if (qGray(img.pixel(x, y)) < 140) {
+                    a = std::min(a, x);
+                    b = std::max(b, x);
+                }
+        return QPoint(a, b);
+    };
+    // Justified lines fill the box; the last line goes where its button says.
+    TextData d = makeText("The quick brown fox jumps over the lazy dog and keeps running through the forest until night.", 24);
+    d.boxText = true;
+    d.box = QSizeF(300, 200);
+    for (int align : {3, 4, 5, 6}) {
+        d.para(0).align = align;
+        const QImage img = onWhite(d, QSize(320, 220));
+        for (int line = 0; line < 3; ++line) {
+            const QPoint x = ink(img, int(line * 28.8) + 4, int(line * 28.8) + 16);
+            CHECK(x.x() <= 6 && std::abs(x.y() - 299) <= 5);
+        }
+        const QPoint last = ink(img, 90, 104);
+        CHECK(align == 3 ? last.x() <= 4 && last.y() < 150 : align == 4 ? std::abs(last.x() + last.y() - 300) <= 6 : last.y() >= 285);
+        CHECK(align != 6 || last.x() <= 4);
+        // One more word fits into the second line when the spaces shrink a little.
+        CHECK(TextLayout(d, 72).lineEnd(30) >= 53);
+    }
+    // Lines are as far apart as their own largest letters ask for.
+    auto base = [](const TextData& t, int pos) { return TextLayout(t, 72).caret(pos).y2(); };
+    d = makeText("Big one and then more small words that wrap to other lines", 20);
+    d.applyChar(0, 3, [](CharStyle& c) { c.size = 40; });
+    d.boxText = true;
+    d.box = QSizeF(200, 200);
+    const int second = TextLayout(d, 72).lineEnd(1) + 2, third = TextLayout(d, 72).lineEnd(second) + 2;
+    CHECK(std::abs(base(d, third) - base(d, second) - 24) < 1);
+    // Space after one paragraph and before the next add up.
+    d = makeText("One\nTwo", 20);
+    const double plain = base(d, 5) - base(d, 1);
+    d.para(0).spaceAfter = 6;
+    d.para(1).spaceBefore = 5;
+    CHECK(std::abs(base(d, 5) - base(d, 1) - plain - 11) < 0.6);
+    // Upright letters in a column are one em apart, and words stay whole.
+    d = makeText("Vertical box", 20);
+    d.vertical = true;
+    CHECK(std::abs(base(d, 3) - base(d, 2) - 20) < 0.1);
+    d.boxText = true;
+    d.box = QSizeF(100, 190);
+    const TextLayout col(d, 72);
+    CHECK(col.caret(9).x1() < col.caret(8).x1() - 10 && std::abs(col.caret(9).x1() - col.caret(11).x1()) < 14);
+    // Tracking grows with the horizontal scale.
+    d = makeText("HHHHHHHHHHH", 20);
+    auto width = [&] { return TextLayout(d, 72).caret(10).x1() - TextLayout(d, 72).caret(0).x1(); };
+    d.applyChar(0, 11, [](CharStyle& c) { c.hScale = 200; });
+    const double before = width();
+    d.applyChar(0, 11, [](CharStyle& c) { c.tracking = 100; });
+    CHECK(std::abs(width() - before - 40) < 1.5);
+}
+
 int runTypeChecks()
 {
     failures = 0;
@@ -439,6 +541,7 @@ int runTypeChecks()
     fonts();
     shapes();
     gradients();
+    likePhotoshop();
     QTextStream(stdout) << "TypeChecks: " << (failures ? "FAILED" : "passed") << "\n";
     return failures;
 }

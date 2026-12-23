@@ -12,6 +12,8 @@
 #include <QAbstractTextDocumentLayout>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QHash>
+#include <QMutex>
 #include <QJsonArray>
 #include <QPainter>
 #include <QPen>
@@ -597,7 +599,7 @@ void TextLayout::layoutPath()
                 c.x1 = xBase + line.cursorToX(i + 1);
                 if (c.x1 < c.x0)
                     std::swap(c.x0, c.x1);
-                c.shift = pointsToPixels(st.baselineShift);
+                c.shift = raiseOf(st);
                 c.font = fontFor(st);
                 c.color = st.color;
                 c.ch = m_data.text.at(pos);
@@ -625,7 +627,7 @@ void TextLayout::layoutPath()
                     const QList<QPointF> adv = rf.advancesForGlyphIndexes(idx);
                     for (int k = 0; k < idx.size() && k < ps.size(); ++k)
                         m_pglyphs.push_back({rf, idx[k], xBase + ps[k].x(), k < adv.size() ? adv[k].x() : 0.0, ps[k].y() - baseY,
-                                             pointsToPixels(st.baselineShift), st.color, st.fauxBold});
+                                             raiseOf(st), st.color, st.fauxBold});
                 }
                 i = j;
             }
@@ -702,20 +704,92 @@ QPolygonF TextLayout::charQuad(const PChar& c) const
 
 TextLayout::~TextLayout() = default;
 
+namespace {
+// Measurements Qt doesn't give, as a share of the type size.
+struct FontNumbers {
+    double lowest = 0.2;                      // how far the lowest letter reaches below the baseline
+    double underline = 0.106, thick = 0.073;  // middle of the underline below the baseline, and its thickness
+};
+
+FontNumbers fontNumbers(const QFont& f)
+{
+    static QHash<QString, FontNumbers> cache;
+    static QMutex mutex;
+    QMutexLocker lock(&mutex);
+    const QString key = f.family() + '|' + f.styleName() + '|' + QString::number(f.weight()) + (f.italic() ? "i" : "");
+    auto it = cache.find(key);
+    if (it != cache.end())
+        return *it;
+    FontNumbers n;
+    const QRawFont raw = QRawFont::fromFont(f);
+    const QByteArray head = raw.fontTable("head"), post = raw.fontTable("post");
+    auto num = [](const QByteArray& t, int at) { return qFromBigEndian<qint16>(reinterpret_cast<const uchar*>(t.constData() + at)); };
+    if (head.size() >= 44) {
+        const double em = std::max<int>(16, quint16(num(head, 18)));
+        n.lowest = std::clamp(-num(head, 38) / em, 0.0, 1.0);
+        if (post.size() >= 12 && num(post, 10) > 0) {
+            n.underline = std::clamp(-num(post, 8) / em, 0.0, 0.5);
+            n.thick = std::clamp(num(post, 10) / em, 0.01, 0.3);
+        }
+    }
+    return *cache.insert(key, n);
+}
+
+// Whether the font has its own letters for an OpenType feature ("smcp" = real small capitals).
+[[maybe_unused]] bool hasFeature(const QFont& f, const char* tag)
+{
+    static QHash<QString, bool> cache;
+    static QMutex mutex;
+    QMutexLocker lock(&mutex);
+    const QString key = f.family() + '|' + f.styleName() + '|' + QString::number(f.weight()) + (f.italic() ? "i|" : "|") + tag;
+    auto it = cache.find(key);
+    if (it != cache.end())
+        return *it;
+    const QByteArray t = QRawFont::fromFont(f).fontTable("GSUB");
+    bool found = false;
+    if (t.size() >= 10) {
+        auto u16 = [&t](int at) { return at + 2 <= t.size() ? int(qFromBigEndian<quint16>(reinterpret_cast<const uchar*>(t.constData() + at))) : 0; };
+        const int list = u16(6), count = u16(list);
+        for (int i = 0; i < count && !found; ++i)
+            found = t.mid(list + 2 + i * 6, 4) == QByteArray(tag);
+    }
+    cache.insert(key, found);
+    return found;
+}
+} // namespace
+
+// The gap after each letter: thousandths of the type size, stretched along with the letters.
+double TextLayout::trackingOf(const CharStyle& s) const
+{
+    return (s.tracking / 1000.0 + (s.fauxBold ? kFauxBold : 0)) * pointsToPixels(s.size) * s.hScale / 100.0;
+}
+
+// How far letters are raised, in pixels: the baseline shift plus super- or subscript.
+double TextLayout::raiseOf(const CharStyle& s) const
+{
+    const double script = s.superscript ? kScriptShift : s.subscript ? -kScriptShift : 0.0;
+    return pointsToPixels(s.baselineShift + s.size * script);
+}
+
 QFont TextLayout::fontFor(const CharStyle& s) const
 {
     QFont f = QFontDatabase::font(s.family, s.style, 12);
-    if (f.family().compare(s.family, Qt::CaseInsensitive) != 0)
+    if (f.family().compare(s.family, Qt::CaseInsensitive) != 0) {
         f = QFont(s.family);
+        // Another font stands in: it should at least be as heavy and as slanted.
+        f.setBold(s.style.contains("Bold", Qt::CaseInsensitive) || s.style.contains("Black", Qt::CaseInsensitive));
+        f.setItalic(s.style.contains("Italic", Qt::CaseInsensitive) || s.style.contains("Oblique", Qt::CaseInsensitive));
+    }
     if (s.fauxItalic) {
         f.setStyleName(QString());
         f.setItalic(true);
     }
-    f.setPointSizeF(std::max(0.1, s.size * s.vScale / 100.0) * m_dpi / TextEngine::kDeviceDpi);
+    const double small = s.superscript || s.subscript ? kScriptSize : 1.0;
+    f.setPointSizeF(std::max(0.1, s.size * small * s.vScale / 100.0) * m_dpi / TextEngine::kDeviceDpi);
     f.setStretch(std::clamp(int(std::lround(100.0 * s.hScale / std::max(1.0, s.vScale))), 1, 4000));
     f.setKerning(s.kerning != 0);
-    if (s.tracking != 0)
-        f.setLetterSpacing(QFont::AbsoluteSpacing, s.tracking / 1000.0 * pointsToPixels(s.size));
+    if (trackingOf(s) != 0)
+        f.setLetterSpacing(QFont::AbsoluteSpacing, trackingOf(s));
     f.setCapitalization(s.allCaps ? QFont::AllUppercase : s.smallCaps ? QFont::SmallCaps : QFont::MixedCase);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
     {
@@ -730,6 +804,13 @@ QFont TextLayout::fontFor(const CharStyle& s) const
         if (s.stylisticSet > 0)
             if (const auto tag = QFont::Tag::fromString(QString("ss%1").arg(s.stylisticSet, 2, 10, QChar('0'))))
                 f.setFeature(*tag, 1);
+        // Real small capitals where the font has them; a little air between all capitals where it asks for it.
+        if (s.smallCaps && !s.allCaps && hasFeature(f, "smcp")) {
+            f.setCapitalization(QFont::MixedCase);
+            f.setFeature(QFont::Tag("smcp"), 1);
+        } else if (s.allCaps) {
+            f.setFeature(QFont::Tag("cpsp"), 1);
+        }
         const QMap<QString, double> ax = parseAxes(s.axes);
         for (auto it = ax.begin(); it != ax.end(); ++it)
             if (const auto tag = QFont::Tag::fromString(it.key()))
@@ -746,6 +827,16 @@ QFont TextLayout::fontFor(const CharStyle& s) const
     return f;
 }
 
+// Upright letters in a column are stretched the other way around: their height runs along the text there.
+QFont TextLayout::verticalFont(CharStyle s, bool lying) const
+{
+    s.tracking = 0; // added between the cells instead
+    s.fauxBold = false;
+    if (!lying)
+        std::swap(s.hScale, s.vScale);
+    return fontFor(s);
+}
+
 void TextLayout::layoutHorizontal()
 {
     m_doc = std::make_unique<QTextDocument>();
@@ -756,18 +847,14 @@ void TextLayout::layoutHorizontal()
 
     auto charFormat = [this](const CharStyle& s) {
         QTextCharFormat f;
-        f.setFont(fontFor(s), QTextCharFormat::FontPropertiesAll);
+        const QFont font = fontFor(s);
+        f.setFont(font, QTextCharFormat::FontPropertiesAll);
         f.setForeground(s.color);
-        f.setFontUnderline(s.underline);
         f.setFontStrikeOut(s.strike);
-        if (s.superscript)
-            f.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
-        else if (s.subscript)
-            f.setVerticalAlignment(QTextCharFormat::AlignSubScript);
-        if (s.baselineShift != 0 && s.size > 0)
-            f.setBaselineOffset(s.baselineShift / (s.size * 1.2) * 100.0);
+        if (const double raise = raiseOf(s); raise != 0) // Qt wants it as a share of the font's height
+            f.setBaselineOffset(raise / std::max(0.1, QFontMetricsF(font, &m_device).height()) * 100.0);
         if (s.fauxBold)
-            f.setTextOutline(QPen(s.color, std::max(0.5, pointsToPixels(s.size) * 0.035), Qt::SolidLine, Qt::RoundCap,
+            f.setTextOutline(QPen(s.color, std::max(0.5, pointsToPixels(s.size) * kFauxBold), Qt::SolidLine, Qt::RoundCap,
                                   Qt::RoundJoin));
         return f;
     };
@@ -786,9 +873,17 @@ void TextLayout::layoutHorizontal()
     const int nParas = m_data.paragraphCount();
     // Text inside a shape, hyphenation and looser Asian line breaks need our own line layout.
     bool flow = m_data.boxText && !m_data.onPath && m_data.inShape;
+    auto leadingOf = [](const CharStyle& s) { return s.leading > 0 ? s.leading : s.size * s.vScale / 100.0 * 1.2; };
+    bool mixedLeading = false;
+    for (const StyleRun& run : m_data.runs)
+        mixedLeading |= std::abs(leadingOf(run.style) - leadingOf(m_data.runs.front().style)) > 0.01;
     if (m_data.boxText && !m_data.onPath)
-        for (int p = 0; p < nParas; ++p)
-            flow |= m_data.para(p).hyphenate || m_data.para(p).kinsoku < 2;
+        for (int p = 0; p < nParas; ++p) {
+            const int end = m_data.paragraphRange(p).second;
+            const bool centered = m_data.para(p).align == 1 || m_data.para(p).align == 2;
+            flow |= centered && end > 0 && m_data.text[end - 1] == ' ';
+            flow |= m_data.para(p).hyphenate || m_data.para(p).kinsoku < 2 || m_data.para(p).align >= 3 || mixedLeading;
+        }
     std::vector<TextFlow::Para> flowParas;
     int number = 0;
     const std::vector<double> spacing = asianSpacing();
@@ -806,7 +901,9 @@ void TextLayout::layoutHorizontal()
         QTextBlockFormat bf;
         static const Qt::Alignment aligns[] = {Qt::AlignLeft, Qt::AlignHCenter, Qt::AlignRight, Qt::AlignJustify,
                                                Qt::AlignJustify, Qt::AlignJustify, Qt::AlignJustify};
-        bf.setAlignment(aligns[std::clamp(ps.align, 0, 6)] | Qt::AlignAbsolute);
+        // Qt only justifies when Justify stands alone.
+        const Qt::Alignment align = aligns[std::clamp(ps.align, 0, 6)];
+        bf.setAlignment(align == Qt::AlignJustify ? align : align | Qt::AlignAbsolute);
         // Text is shaped by HarfBuzz inside Qt (joined Arabic, Indic clusters, ligatures); the paragraph
         // direction decides the order of words and where a line starts.
         if (ps.direction == 1)
@@ -816,17 +913,12 @@ void TextLayout::layoutHorizontal()
         bf.setLeftMargin(dev(pointsToPixels(ps.indentLeft)));
         bf.setRightMargin(dev(pointsToPixels(ps.indentRight)));
         bf.setTextIndent(dev(pointsToPixels(ps.indentFirst)));
-        bf.setTopMargin(p == 0 ? 0 : dev(pointsToPixels(ps.spaceBefore)));
-        bf.setBottomMargin(dev(pointsToPixels(ps.spaceAfter)));
-        // Leading: the largest in the paragraph; Auto is 120% of the largest type size.
-        double leading = 0, maxSize = 0;
-        for (int i = start; i <= std::max(start, end - 1); ++i) {
-            const CharStyle cs = m_data.styleAt(i + 1);
-            leading = std::max(leading, cs.leading);
-            maxSize = std::max(maxSize, cs.size * cs.vScale / 100.0);
-        }
-        if (leading <= 0)
-            leading = maxSize * 1.2;
+        // The two spaces add up (Qt alone would take the larger one).
+        bf.setTopMargin(p == 0 ? 0 : dev(pointsToPixels(ps.spaceBefore + m_data.para(p - 1).spaceAfter)));
+        // Leading: the largest in the paragraph (boxes with several sizes lay out line by line instead).
+        double leading = 0;
+        for (int i = start; i <= std::max(start, end - 1); ++i)
+            leading = std::max(leading, leadingOf(m_data.styleAt(i + 1)));
         if (leading > 0)
             bf.setLineHeight(dev(pointsToPixels(leading)), QTextBlockFormat::FixedHeight);
         const QTextCharFormat first = charFormat(m_data.styleAt(start + 1));
@@ -839,6 +931,13 @@ void TextLayout::layoutHorizontal()
             fp.after = pointsToPixels(ps.spaceAfter);
             fp.leading = pointsToPixels(leading);
             fp.align = bf.alignment();
+            fp.last = ps.align == 4 ? Qt::AlignHCenter : ps.align == 5 ? Qt::AlignRight : ps.align == 6 ? Qt::AlignJustify : Qt::AlignLeft;
+            fp.lineLeading = [this, leadingOf](int from, int to) {
+                double most = 0;
+                for (int i = from; i < std::max(to, from + 1); ++i)
+                    most = std::max(most, leadingOf(m_data.styleAt(i + 1)));
+                return pointsToPixels(most);
+            };
             fp.kinsoku = ps.kinsoku;
             fp.hyphenate = ps.hyphenate;
             number = ps.list == 2 ? number + 1 : 0;
@@ -883,7 +982,7 @@ void TextLayout::layoutHorizontal()
                 if (extra != 0) {
                     QFont sf = f.font();
                     sf.setLetterSpacing(QFont::AbsoluteSpacing,
-                                        r.style.tracking / 1000.0 * pointsToPixels(r.style.size) + extra);
+                                        trackingOf(r.style) + extra);
                     f.setFont(sf, QTextCharFormat::FontPropertiesAll);
                 }
                 c.insertText(m_data.text.mid(i, j - i), f);
@@ -901,6 +1000,8 @@ void TextLayout::layoutHorizontal()
         m_docOffset = QPointF(0, 0);
     } else if (m_data.boxText) {
         m_doc->setTextWidth(std::max(1.0, m_data.box.width()));
+    }
+    if (m_data.boxText && !m_data.onPath && !m_data.inShape) {
         // The tall letters of the first line touch the top of the box (as in Photoshop), without the line's extra room.
         double y = 0;
         const QTextBlock b = m_doc->begin();
@@ -914,7 +1015,7 @@ void TextLayout::layoutHorizontal()
                 y = tall - (b.layout()->position().y() + line.y() + line.ascent());
         }
         m_docOffset = QPointF(0, std::min(0.0, y));
-    } else {
+    } else if (!flow) {
         m_doc->setTextWidth(-1);
         const double w = m_doc->idealWidth();
         m_doc->setTextWidth(w + 1);
@@ -972,6 +1073,20 @@ std::vector<double> TextLayout::asianSpacing() const
     return out;
 }
 
+// A letter lying on its side is followed by its own width, closed up with the next letter as in a normal line.
+double TextLayout::lyingAdvance(int i, const QFontMetricsF& fm, QChar ch) const
+{
+    const CharStyle s = m_data.styleAt(i + 1);
+    if (s.kerning != 0 && i + 1 < int(m_data.text.size()) && m_data.text[i + 1] != '\n' && m_data.styleAt(i + 2) == s) {
+        QChar next = m_data.text[i + 1];
+        if (s.allCaps || s.smallCaps)
+            next = next.toUpper();
+        if (!AsianType::isCjk(next))
+            return fm.horizontalAdvance(QString(ch) + next) - fm.horizontalAdvance(next);
+    }
+    return fm.horizontalAdvance(ch);
+}
+
 void TextLayout::layoutVertical()
 {
     const int nParas = m_data.paragraphCount();
@@ -992,7 +1107,7 @@ void TextLayout::layoutVertical()
         const double advance = leading > 0 ? pointsToPixels(leading) : pointsToPixels(maxSize) * 1.2;
         auto newColumn = [&] {
             if (firstColumn)
-                colX -= m_data.boxText ? advance / 2 : 0;
+                colX -= m_data.boxText ? pointsToPixels(maxSize) * 0.358 : 0; // half a capital from the edge
             else
                 colX -= advance;
             firstColumn = false;
@@ -1020,14 +1135,12 @@ void TextLayout::layoutVertical()
                 break;
             }
             const CharStyle s = m_data.styleAt(i + 1);
-            const QFont f = fontFor(s);
-            const QFontMetricsF fm(f, &m_device);
             QChar ch = m_data.text[i];
             if (s.allCaps || s.smallCaps)
                 ch = ch.toUpper();
-            const double em = pointsToPixels(s.size) * s.vScale / 100.0;
-            const double track = (s.tracking / 1000.0) * pointsToPixels(s.size) + (spacing.empty() ? 0 : spacing[size_t(i)]);
-            const double shift = -pointsToPixels(s.baselineShift);
+            const double em = pointsToPixels(s.size) * s.hScale / 100.0; // along the column
+            const double track = s.tracking / 1000.0 * pointsToPixels(s.size) + (spacing.empty() ? 0 : spacing[size_t(i)]);
+            const double shift = raiseOf(s);
             const bool cjk = AsianType::isCjk(ch);
             // Tate-Chu-Yoko: neighbouring characters share one cell, side by side.
             int group = 1;
@@ -1035,25 +1148,43 @@ void TextLayout::layoutVertical()
                 while (i + group < end && m_data.styleAt(i + group + 1).tcy)
                     ++group;
             const bool lying = !s.tcy && (turned.contains(ch) ? cjk || s.rotateRoman || ch.unicode() > 0x2000 : !cjk && s.rotateRoman);
-            const double adv = (s.tcy || (cjk && !lying) ? em : lying ? fm.horizontalAdvance(ch) : fm.height()) + track;
-            if (m_data.boxText && y + adv > m_data.box.height() && i > start && m_vchars.size() > segStart) {
+            const QFont f = verticalFont(s, lying);
+            const QFontMetricsF fm(f, &m_device);
+            const double adv = (lying ? lyingAdvance(i, fm, ch) : ch == ' ' ? fm.horizontalAdvance(ch) : em) + track;
+            if (m_data.boxText && ch != ' ' && y + adv > m_data.box.height() && i > start && m_vchars.size() > segStart) {
+                // Words stay whole: back to the last space of this column, if there is one.
+                size_t keep = m_vchars.size();
+                if (!cjk)
+                    for (size_t k = m_vchars.size(); k-- > segStart + 1 && !AsianType::isCjk(m_vchars[k].ch);)
+                        if (m_vchars[k].ch == ' ') {
+                            keep = k + 1;
+                            break;
+                        }
+                if (keep < m_vchars.size()) {
+                    i = m_vchars[keep].pos - 1;
+                    y = m_vchars[keep].rect.top();
+                    m_vchars.resize(keep);
+                } else {
+                    --i;
+                }
                 align(segStart, y);
                 newColumn();
                 segStart = m_vchars.size();
                 y = 0;
+                continue;
             }
             if (s.tcy) {
                 double total = 0;
                 std::vector<double> ws;
                 for (int k = 0; k < group; ++k) {
-                    const QFontMetricsF gm(fontFor(m_data.styleAt(i + k + 1)), &m_device);
+                    const QFontMetricsF gm(verticalFont(m_data.styleAt(i + k + 1), false), &m_device);
                     ws.push_back(gm.horizontalAdvance(m_data.text[i + k]));
                     total += ws.back();
                 }
                 double x = colX - total / 2 + shift;
                 for (int k = 0; k < group; ++k) {
                     const CharStyle ks = m_data.styleAt(i + k + 1);
-                    VChar vc{QRectF(x, y, ws[size_t(k)], adv), i + k, fontFor(ks), ks.color, m_data.text[i + k], ks.fauxBold, 0, {}, true};
+                    VChar vc{QRectF(x, y, ws[size_t(k)], adv), i + k, verticalFont(ks, false), ks.color, m_data.text[i + k], ks.fauxBold, 0, {0, -track / 2}, true};
                     m_vchars.push_back(vc);
                     x += ws[size_t(k)];
                 }
@@ -1061,14 +1192,14 @@ void TextLayout::layoutVertical()
                 y += adv;
                 continue;
             }
-            const double w = lying ? em : fm.horizontalAdvance(ch);
-            VChar vc{QRectF(colX - w / 2 + shift, y, w, adv), i, f, s.color, ch, s.fauxBold, 0, {}, false};
+            const double w = lying ? pointsToPixels(s.size) * s.vScale / 100.0 : fm.horizontalAdvance(ch);
+            VChar vc{QRectF(colX - w / 2 + shift, y, w, adv), i, f, s.color, ch, s.fauxBold, 0, {0, -track / 2}, false};
             if (lying)
                 vc.rot = 90;
             else if (corner.contains(ch))
-                vc.shift = QPointF(em * 0.55, -em * 0.55);
+                vc.shift += QPointF(em * 0.55, -em * 0.55);
             else if (smallKana.contains(ch))
-                vc.shift = QPointF(em * 0.12, -em * 0.12);
+                vc.shift += QPointF(em * 0.12, -em * 0.12);
             m_vchars.push_back(vc);
             y += adv;
         }
@@ -1116,6 +1247,40 @@ QRectF TextLayout::paintBounds() const
     if (m_data.boxText)
         return frame().adjusted(-2, -2, 2, 2);
     return frame().adjusted(-m, -m, m, m);
+}
+
+QRectF TextLayout::warpBounds() const
+{
+    // Photoshop's box around the letters: from 0.858 em above the first baseline to the font's lowest point under the last.
+    QRectF box = frame();
+    if (m_data.onPath || m_data.vertical || !m_doc)
+        return box.isEmpty() ? QRectF(box.topLeft(), QSizeF(1, 1)) : box;
+    double top = 1e9, bottom = -1e9, left = 1e9, right = -1e9;
+    for (QTextBlock b = m_doc->begin(); b.isValid(); b = b.next())
+        for (int li = 0; li < b.layout()->lineCount(); ++li) {
+            const QTextLine line = b.layout()->lineAt(li);
+            const QPointF at = b.layout()->position() + line.position() + m_docOffset;
+            const double base = at.y() + line.ascent();
+            const double x0 = b.layout()->position().x() + m_docOffset.x() + line.cursorToX(line.textStart());
+            const double x1 = b.layout()->position().x() + m_docOffset.x() + line.cursorToX(line.textStart() + line.textLength());
+            left = std::min({left, x0, x1});
+            right = std::max({right, x0, x1});
+            for (int i = 0; i < std::max(1, line.textLength()); ++i) {
+                const CharStyle s = m_data.styleAt(b.position() + line.textStart() + i + 1);
+                const double em = pointsToPixels(s.size) * s.vScale / 100.0, raise = raiseOf(s);
+                top = std::min(top, base - raise - em * 0.858);
+                bottom = std::max(bottom, base - raise + em * fontNumbers(fontFor(s)).lowest);
+            }
+        }
+    if (m_data.boxText) {
+        top = std::min(top, 0.0);
+        left = 0;
+        right = m_data.box.width();
+        bottom = m_data.box.height();
+    }
+    if (right - left < 1 || bottom - top < 1)
+        return QRectF(box.topLeft(), box.size().expandedTo(QSizeF(1, 1)));
+    return QRectF(left, top, right - left, bottom - top);
 }
 
 QLineF TextLayout::caret(int pos) const
@@ -1364,9 +1529,7 @@ void TextLayout::paint(QPainter& p) const
             if (v.ch.isNull() || v.ch == '\n')
                 continue;
             const QFontMetricsF fm(v.font, p.device());
-            QPointF at(v.rect.left(), v.rect.top() + (AsianType::isCjk(v.ch) || v.tcy
-                                                          ? (v.rect.height() - fm.ascent() - fm.descent()) / 2 + fm.ascent()
-                                                          : fm.ascent()));
+            QPointF at(v.rect.left(), v.rect.top() + (v.rect.height() - fm.ascent() - fm.descent()) / 2 + fm.ascent());
             at += v.shift;
             p.save();
             if (v.rot != 0) {
@@ -1377,7 +1540,7 @@ void TextLayout::paint(QPainter& p) const
             if (v.outline) {
                 QPainterPath path;
                 path.addText(at, v.font, QString(v.ch));
-                p.setPen(QPen(v.color, std::max(0.5, v.font.pointSizeF() * m_dpi / 72.0 * 0.035)));
+                p.setPen(QPen(v.color, std::max(0.5, v.font.pointSizeF() * m_dpi / 72.0 * kFauxBold)));
                 p.setBrush(v.color);
                 p.drawPath(path);
             } else {
@@ -1392,6 +1555,27 @@ void TextLayout::paint(QPainter& p) const
         QAbstractTextDocumentLayout::PaintContext ctx;
         ctx.palette.setColor(QPalette::Text, Qt::black);
         m_doc->documentLayout()->draw(&p, ctx);
+        // Underlines, where the font wants them (Qt squeezes them right under the letters).
+        int from = 0;
+        for (const StyleRun& run : m_data.runs) {
+            const int to = from + run.length;
+            const CharStyle& s = run.style;
+            for (QTextBlock b = m_doc->findBlock(from); s.underline && b.isValid() && b.position() < to; b = b.next())
+                for (int li = 0; li < b.layout()->lineCount(); ++li) {
+                    const QTextLine line = b.layout()->lineAt(li);
+                    const int first = b.position() + line.textStart();
+                    const int a = std::max(from, first), z = std::min(to, first + line.textLength());
+                    if (a >= z)
+                        continue;
+                    const FontNumbers n = fontNumbers(fontFor(s));
+                    const double em = pointsToPixels(s.size) * s.vScale / 100.0, thick = n.thick * em;
+                    const double x0 = line.cursorToX(a - b.position()), x1 = line.cursorToX(z - b.position());
+                    const QPointF at = b.layout()->position() + QPointF(std::min(x0, x1), line.y() + line.ascent() - raiseOf(s) +
+                                                                                              n.underline * em + thick / 2);
+                    p.fillRect(QRectF(at, QSizeF(std::abs(x1 - x0), thick)), s.color);
+                }
+            from = to;
+        }
     }
     p.restore();
 }
@@ -1612,69 +1796,169 @@ QRgb sample(const QImage& img, double x, double y)
 }
 } // namespace
 
-QPointF warpPoint(const TextWarp& warp, double W, double H, double x, double y)
+// Photoshop's warp styles are one Bezier patch each: 4 x 4 points over a W x H box, row by row. These follow what it does
+// to a measured picture (all 15 styles, both bend directions, both distortions).
+std::array<QPointF, 16> warpGrid(const TextWarp& warp, double boxW, double boxH)
 {
-    const double b = warp.bend / 100.0, hd = warp.hDistort / 100.0, vd = warp.vDistort / 100.0;
-    double X = x, Y = y, w = W, h = H;
-    if (warp.vertical) {
-        std::swap(X, Y);
-        std::swap(w, h);
+    const double b = std::clamp(warp.bend / 100.0, -1.0, 1.0), a = std::abs(b);
+    const double W = warp.vertical ? boxH : boxW, H = warp.vertical ? boxW : boxH;
+    std::array<QPointF, 16> g;
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 4; ++i)
+            g[size_t(j * 4 + i)] = QPointF(W * i / 3, H * j / 3);
+    auto at = [&g](int row, int col) -> QPointF& { return g[size_t(row * 4 + col)]; };
+
+    // A ring segment whose inner edge ends at the box's bottom corners, bulging up.
+    std::array<QPointF, 16> ring = g;
+    if (a > 1e-4) {
+        const double half = a * kPi / 2, R = W / 2 / std::sin(half), k = 4.0 / 3 * std::tan(half / 2);
+        for (int j = 0; j < 4; ++j) {
+            const double rad = R + H * (3 - j) / 3;
+            const QPointF end(W / 2 - rad * std::sin(half), H + (R - rad) * std::cos(half));
+            const QPointF next = end + QPointF(std::cos(half), -std::sin(half)) * rad * k;
+            ring[size_t(j * 4)] = end;
+            ring[size_t(j * 4 + 1)] = next;
+            ring[size_t(j * 4 + 2)] = QPointF(W - next.x(), next.y());
+            ring[size_t(j * 4 + 3)] = QPointF(W - end.x(), end.y());
+        }
     }
-    const double u = (X - w / 2) / (w / 2), v = (Y - h / 2) / (h / 2);
-    double nx = X, ny = Y;
+    auto ringAt = [&](bool flipped, int row, int col) {
+        const QPointF p = ring[size_t((flipped ? 3 - row : row) * 4 + col)];
+        return flipped ? QPointF(p.x(), H - p.y()) : p;
+    };
+    // The box's own edge bent into that inner arc, up or down.
+    auto edge = [&](double y, bool up, int col) {
+        const QPointF p = ring[size_t(12 + col)];
+        return QPointF(p.x(), up ? y - (H - p.y()) : y + (H - p.y()));
+    };
+    auto between = [&](auto top, auto bottom) {
+        for (int i = 0; i < 4; ++i) {
+            const QPointF t = top(i), d = bottom(i);
+            for (int j = 0; j < 4; ++j)
+                at(j, i) = t + (d - t) * j / 3.0;
+        }
+    };
+    auto flat = [&](double y) { return [=](int col) { return QPointF(W * col / 3, y); }; };
+    auto bent = [&](double y, bool up) { return [=, &edge](int col) { return edge(y, up, col); }; };
+    const bool up = b > 0;
     switch (warp.style) {
     case WarpStyle::Arc:
-        if (std::abs(b) > 1e-4) {
-            const double R = w / (b * kPi);
-            const double th = u * b * kPi / 2;
-            const double r = R - (Y - h / 2);
-            nx = w / 2 + r * std::sin(th);
-            ny = h / 2 + R - r * std::cos(th);
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 4; ++i)
+                at(j, i) = ringAt(!up, j, i);
+        break;
+    case WarpStyle::ArcLower: between(flat(0), bent(H, !up)); break;
+    case WarpStyle::ArcUpper: between(bent(0, up), flat(H)); break;
+    case WarpStyle::Arch: between(bent(0, up), bent(H, up)); break;
+    case WarpStyle::Bulge: between(bent(0, up), bent(H, !up)); break;
+    case WarpStyle::ShellLower:
+        for (int i = 0; i < 4; ++i)
+            at(3, i) = ringAt(up, 3, i);
+        at(2, 0) = ringAt(up, 2, 0);
+        at(2, 3) = ringAt(up, 2, 3);
+        break;
+    case WarpStyle::ShellUpper:
+        for (int i = 0; i < 4; ++i)
+            at(0, i) = ringAt(!up, 0, i);
+        at(1, 0) = ringAt(!up, 1, 0);
+        at(1, 3) = ringAt(!up, 1, 3);
+        break;
+    case WarpStyle::Flag:
+        for (int j = 0; j < 4; ++j) {
+            at(j, 1).ry() -= 2 * b * H;
+            at(j, 2).ry() += 2 * b * H;
         }
         break;
-    case WarpStyle::ArcLower: ny = Y + b * (1 - u * u) * (v + 1) / 2 * h / 2; break;
-    case WarpStyle::ArcUpper: ny = Y - b * (1 - u * u) * (1 - v) / 2 * h / 2; break;
-    case WarpStyle::Arch: ny = Y - b * (1 - u * u) * h / 2; break;
-    case WarpStyle::Bulge: ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u)); break;
-    case WarpStyle::ShellLower: ny = Y + b * (1 - u * u) * std::max(v, 0.0) * h / 2 - b * u * u * std::max(-v, 0.0) * h / 4; break;
-    case WarpStyle::ShellUpper: ny = Y - b * (1 - u * u) * std::max(-v, 0.0) * h / 2 + b * u * u * std::max(v, 0.0) * h / 4; break;
-    case WarpStyle::Flag: ny = Y - b * std::sin(u * kPi) * h / 4; break;
-    case WarpStyle::Wave: ny = Y - b * std::sin(u * kPi + v * kPi / 2) * h / 4; break;
-    case WarpStyle::Fish: ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u) * (1 - u)); break;
-    case WarpStyle::Rise: ny = Y - b * u * h / 2; break;
-    case WarpStyle::Fisheye: {
-        const double f = 1 + b * std::max(0.0, 1 - (u * u + v * v) / 2) * 0.6;
-        nx = w / 2 + (X - w / 2) * f;
-        ny = h / 2 + (Y - h / 2) * f;
+    case WarpStyle::Wave:
+        for (int j = 1; j < 3; ++j) {
+            at(j, 1).ry() += b * H * 4 / 3;
+            at(j, 2).ry() -= b * H * 4 / 3;
+        }
         break;
-    }
+    case WarpStyle::Fish:
+        for (int j = 0; j < 4; ++j) {
+            const double k = 2 * b * H * (1 - 2 * j / 3.0);
+            at(j, 1).ry() -= k;
+            at(j, 2).ry() += k;
+        }
+        break;
+    case WarpStyle::Rise:
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 2; ++i)
+                at(j, i).ry() += 2 * b * H;
+        break;
+    case WarpStyle::Fisheye:
+        for (int j = 1; j < 3; ++j)
+            for (int i = 1; i < 3; ++i)
+                at(j, i) += QPointF((i == 1 ? -1 : 1) * W, (j == 1 ? -1 : 1) * H) * b * 2 / 3;
+        break;
     case WarpStyle::Inflate:
-        nx = w / 2 + (X - w / 2) * (1 + b * (1 - v * v) * 0.3);
-        ny = h / 2 + (Y - h / 2) * (1 + b * (1 - u * u) * 0.5);
-        break;
-    case WarpStyle::Squeeze: ny = h / 2 + (Y - h / 2) * (1 - b * (1 - u * u) * 0.5); break;
-    case WarpStyle::Twist: {
-        const double r = std::min(1.0, std::sqrt(u * u + v * v) / std::sqrt(2.0));
-        const double a = b * kPi / 2 * (1 - r);
-        const double dx = X - w / 2, dy = (Y - h / 2);
-        nx = w / 2 + dx * std::cos(a) - dy * std::sin(a);
-        ny = h / 2 + dx * std::sin(a) + dy * std::cos(a);
+    case WarpStyle::Squeeze: {
+        const double side = warp.style == WarpStyle::Inflate ? 1 : -1;
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 4; ++i) {
+                const bool innerRow = j == 1 || j == 2, innerCol = i == 1 || i == 2;
+                if (innerRow)
+                    at(j, i).rx() += side * (i < 2 ? -1 : 1) * b * W / (innerCol ? 9 : 3);
+                if (innerCol)
+                    at(j, i).ry() += (j < 2 ? -1 : 1) * b * H / (innerRow ? 9 : 3);
+            }
         break;
     }
+    case WarpStyle::Twist:
+        at(1, 1).rx() += b * W;
+        at(1, 2).ry() += b * H;
+        at(2, 1).ry() -= b * H;
+        at(2, 2).rx() -= b * W;
+        break;
     case WarpStyle::None: break;
     }
-    // Horizontal / vertical distortion: one side bigger than the other.
-    ny = h / 2 + (ny - h / 2) * (1 + hd * u * 0.8);
-    nx = w / 2 + (nx - w / 2) * (1 + vd * v * 0.8);
-    if (warp.vertical)
-        std::swap(nx, ny);
-    return QPointF(nx, ny);
+    if (warp.vertical) { // the same along the other axis
+        std::array<QPointF, 16> t;
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 4; ++i)
+                t[size_t(j * 4 + i)] = at(i, j).transposed();
+        g = t;
+    }
+    // Distortion: rows, then columns, get wider toward one side, each around its own middle.
+    auto scale = [&g](std::array<size_t, 4> line, double k) {
+        const QPointF mid = (g[line[0]] + g[line[3]]) / 2;
+        for (size_t i : line)
+            g[i] = mid + (g[i] - mid) * k;
+    };
+    for (size_t j = 0; j < 4 && warp.vDistort != 0; ++j)
+        scale({j * 4, j * 4 + 1, j * 4 + 2, j * 4 + 3}, 1 + warp.vDistort / 100.0 * (2 * double(j) / 3 - 1));
+    for (size_t i = 0; i < 4 && warp.hDistort != 0; ++i)
+        scale({i, i + 4, i + 8, i + 12}, 1 + warp.hDistort / 100.0 * (2 * double(i) / 3 - 1));
+    return g;
 }
 
-QImage warpImage(const QImage& src, const TextWarp& warp, QPointF* offset)
+QPointF warpPoint(const std::array<QPointF, 16>& g, double u, double v)
+{
+    auto basis = [](double t, double* o) {
+        const double s = 1 - t;
+        o[0] = s * s * s;
+        o[1] = 3 * s * s * t;
+        o[2] = 3 * s * t * t;
+        o[3] = t * t * t;
+    };
+    double bu[4], bv[4];
+    basis(u, bu);
+    basis(v, bv);
+    QPointF p;
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 4; ++i)
+            p += g[size_t(j * 4 + i)] * (bu[i] * bv[j]);
+    return p;
+}
+
+QImage warpImage(const QImage& src, const TextWarp& warp, const QRectF& box, QPointF* offset)
 {
     const double W = src.width(), H = src.height();
-    auto fwd = [&](double x, double y) { return warpPoint(warp, W, H, x, y); };
+    const auto patch = warpGrid(warp, box.width(), box.height());
+    auto fwd = [&](double x, double y) {
+        return warpPoint(patch, (x - box.left()) / box.width(), (y - box.top()) / box.height()) + box.topLeft();
+    };
 
     const int N = std::clamp(int(std::max(W, H) / 6), 8, 160);
     std::vector<QPointF> grid(size_t((N + 1) * (N + 1)));
@@ -1738,7 +2022,8 @@ TextRaster rasterize(const TextData& data, double dpi)
     if (data.text.isEmpty())
         return r;
     TextLayout L(data, dpi);
-    const QRectF tb = L.paintBounds();
+    const QRectF wb = L.warpBounds();
+    QRectF tb = L.paintBounds();
     if (tb.isEmpty())
         return r;
     if (data.onPath || data.warp.style == WarpStyle::None || (data.warp.bend == 0 && data.warp.hDistort == 0 && data.warp.vDistort == 0)) {
@@ -1753,6 +2038,11 @@ TextRaster rasterize(const TextData& data, double dpi)
         r.offset = ir.topLeft();
         return r;
     }
+    // Only a little more than the warped box: points far outside it would swing wide.
+    const double spare = wb.height() * 0.15 + 2;
+    tb = tb.intersected(wb.adjusted(-spare, -spare, spare, spare));
+    if (tb.isEmpty())
+        return r;
     const double det = std::abs(data.transform.m11() * data.transform.m22() - data.transform.m12() * data.transform.m21());
     const double s = std::clamp(std::sqrt(det), 0.05, 20.0);
     const QSize fs(int(std::ceil(tb.width() * s)) + 2, int(std::ceil(tb.height() * s)) + 2);
@@ -1767,7 +2057,7 @@ TextRaster rasterize(const TextData& data, double dpi)
         L.paint(p);
     }
     QPointF woff;
-    const QImage w = warpImage(flat, data.warp, &woff);
+    const QImage w = warpImage(flat, data.warp, QRectF((wb.topLeft() - tb.topLeft()) * s, wb.size() * s), &woff);
     const QTransform wToText = QTransform::fromTranslate(woff.x(), woff.y()) * QTransform::fromScale(1 / s, 1 / s) *
                                QTransform::fromTranslate(tb.left(), tb.top());
     const QTransform wToDoc = wToText * data.transform;
@@ -1805,9 +2095,10 @@ std::vector<std::pair<QPainterPath, QColor>> outlines(const TextData& data, doub
     auto out = L.outlines();
     const bool warped = !data.onPath && data.warp.style != WarpStyle::None &&
                         (data.warp.bend != 0 || data.warp.hDistort != 0 || data.warp.vDistort != 0);
-    const QRectF tb = L.paintBounds();
+    const QRectF tb = L.warpBounds();
+    const auto patch = warpGrid(data.warp, tb.width(), tb.height());
     auto bend = [&](const QPointF& p) {
-        return warpPoint(data.warp, tb.width(), tb.height(), p.x() - tb.left(), p.y() - tb.top()) + tb.topLeft();
+        return warpPoint(patch, (p.x() - tb.left()) / tb.width(), (p.y() - tb.top()) / tb.height()) + tb.topLeft();
     };
     for (auto& [path, color] : out) {
         Q_UNUSED(color);

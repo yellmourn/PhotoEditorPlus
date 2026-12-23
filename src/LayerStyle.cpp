@@ -927,22 +927,27 @@ void prepare(const Layer& layer, const QSize& docSize)
         Plane S(A.w, A.h);
         const double outW = s.position == 0 ? s.size : s.position == 2 ? s.size / 2.0 : 0.0;
         const double inW = s.position == 1 ? s.size : s.position == 2 ? s.size / 2.0 : 0.0;
+        // An outside stroke goes behind the layer, so half-covered pixels at the edge mix the two colors smoothly.
+        const bool behind = inW <= 0;
+        const float filled = layer.fillOpacity / 255.f;
         for (size_t i = 0; i < S.v.size(); ++i) {
             const float a = A.v[i];
             float v = 0.f;
-            if (outW > 0)
-                v = std::max(v, std::clamp(float(outW + 1.0 - dOut.v[i]), 0.f, 1.f) * (1.f - a) + (a > 0.f && a < 1.f ? a : 0.f));
+            if (outW > 0) {
+                v = std::clamp(float(outW + 1.0 - dOut.v[i]), 0.f, 1.f) * (1.f - a) + (a > 0.f && a < 1.f ? a : 0.f);
+                if (behind) // full where the layer covers the rest of the pixel, only the free part where its fill is hidden
+                    v *= (1.f - a) / std::max(1e-4f, 1.f - a * filled);
+            }
             if (inW > 0)
                 v = std::max(v, std::clamp(float(inW + 1.0 - dIn.v[i]), 0.f, 1.f) * a);
             S.v[i] = std::min(1.f, v);
         }
         if (s.fill.type == FillData::Solid)
-            add(colorImage(S, s.fill.color, s.opacity / 100.0), s.blend, false);
-        else
-{
+            add(colorImage(S, s.fill.color, s.opacity / 100.0), s.blend, behind);
+        else {
             // Gradients run across the frame including its width; patterns start where the shape does.
             const int out = s.fill.type == FillData::Gradient ? int(std::ceil(outW)) : 0;
-            add(fillImage(S, s.fill, s.opacity / 100.0, area, shape.adjusted(-out, -out, out, out)), s.blend, false);
+            add(fillImage(S, s.fill, s.opacity / 100.0, area, shape.adjusted(-out, -out, out, out)), s.blend, behind);
         }
     };
     for (auto it = st.moreStrokes.rbegin(); it != st.moreStrokes.rend(); ++it)

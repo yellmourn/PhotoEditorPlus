@@ -289,5 +289,13 @@
   Image > Adjustments also work on a layer mask or alpha channel in front (`ToolUtil::greyTarget`/`setGreyTarget`). Recorded Photoshop steps
   leave out what is "as usual" (effects on, no "null" target, legacy contrast): `PEP_PS_ACTIONS=<folder> PEP_ACTION=<name>
   PEP_ACTION_SHOTS=<dir>` plays one action and keeps a picture after every step.
+- Matches Photoshop 2023 (measured on real files, 2026-12): keep these formulas, don't "tidy" them. `LayerStyle.cpp` (shadow/glow blur =
+  two running averages, bevel as a height map, outside strokes go behind the layer), `Adjustments.cpp` (brightness, balance, vibrance, photo
+  filter...), `GradientDef::curve`, `TextEngine::warpGrid` (each warp style = one 4x4 Bezier patch), type (sub/superscript 58.3%/33.3%,
+  faux bold 0.027 em, line by line leading, justified word spaces shrink to 80%, upright vertical letters 1 em apart, box text starts at
+  the tall letters = `boxLift`). `TextFlow` lays out boxes that are justified, mix sizes, hyphenate or sit in a shape.
+  PSD: our own layer data sits in image resource 4098 (`kOwnLayersId`), never in unknown layer blocks (Photoshop warns about those); Light, Color,
+  Dehaze are saved as color tables (`clrL`); a clipped layer's effects stay inside its base; `FillData::phase` = where a pattern starts.
+  To check again: save test files, open them in Photoshop through a .jsx (File > Scripts > Browse) that saves PNGs, compare numbers.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

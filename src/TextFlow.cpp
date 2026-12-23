@@ -105,6 +105,7 @@ void TextFlow::relayout()
     m_extras.clear();
     m_overflow = false;
     double y = 0;
+    double under = -1; // room below every baseline, the same for all lines so their distances are exactly the leading
     const double bottom = m_box.height();
     for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
         const Para& p = m_paras[std::min(size_t(b.blockNumber()), m_paras.size() - 1)];
@@ -116,11 +117,22 @@ void TextFlow::relayout()
         // Qt only justifies when Justify stands alone.
         opt.setAlignment(p.align & Qt::AlignJustify ? Qt::Alignment(Qt::AlignJustify) : p.align);
         opt.setWrapMode(QTextOption::WordWrap);
+        if (!tl->formats().isEmpty())
+            tl->clearFormats();
         tl->setTextOption(opt);
         tl->setPosition(QPointF(0, 0));
         if (b.blockNumber() > 0)
             y += p.before;
-        const double lead = std::max(1.0, p.leading);
+        const bool justify = p.align & Qt::AlignJustify;
+        double lead = std::max(1.0, p.leading);
+        const bool trailing = !justify && !text.isEmpty() && text.back().isSpace(); // spaces at the end don't count
+        const bool ownLeading = p.lineLeading && m_edges.isEmpty(); // line by line
+        struct Placed {
+            int length;
+            double x, width, baseline, space; // space: added to every word space
+        };
+        std::vector<Placed> placed;
+        bool spaced = false;
 
         // The free stretches of the line at `top`, after indents.
         bool firstLine = true;
@@ -195,11 +207,42 @@ void TextFlow::relayout()
             const double w = spans[next].b - spans[next].a;
             const int rest = int(text.size()) - start;
             int natural = fits ? line.textLength() : 0;
+            double space = 0;
+            if (justify && fits && natural < rest) {
+                // Word spaces may shrink to 80% to get one more word in.
+                int wordEnd = start + natural;
+                while (wordEnd < text.size() && !text[wordEnd].isSpace())
+                    ++wordEnd;
+                opt.setWrapMode(QTextOption::WrapAnywhere);
+                opt.setAlignment(Qt::AlignLeft);
+                tl->setTextOption(opt);
+                line.setNumColumns(std::min(rest, wordEnd - start + 1), 1e6);
+                double spaces = 0;
+                int count = 0;
+                for (int i = start; i < wordEnd; ++i)
+                    if (text[i] == ' ') {
+                        spaces += std::abs(line.cursorToX(i + 1) - line.cursorToX(i));
+                        ++count;
+                    }
+                const double full = std::abs(line.cursorToX(wordEnd) - line.cursorToX(start));
+                opt.setAlignment(Qt::AlignJustify);
+                tl->setTextOption(opt);
+                if (count > 0 && full > w && full - spaces * 0.2 <= w) {
+                    while (wordEnd < text.size() && text[wordEnd].isSpace())
+                        ++wordEnd; // spaces after it hang over the edge
+                    natural = wordEnd - start;
+                    space = (w - full) / count;
+                    spaced = true;
+                }
+                line.setNumColumns(natural, space < 0 ? full + 100 : w); // (a line never gets longer than its width)
+                opt.setWrapMode(QTextOption::WordWrap);
+                tl->setTextOption(opt);
+            }
             QString hyphen;
             double hyphenWidth = 0;
             QFont hyphenFont;
             QColor hyphenColor;
-            if (!fits || (natural < rest && (p.hyphenate || p.kinsoku < 2))) {
+            if (!fits || (space == 0 && natural < rest && (p.hyphenate || p.kinsoku < 2))) {
                 // Measure further than the natural break to see what else would fit.
                 const int look = std::min(rest, natural + 200);
                 opt.setWrapMode(QTextOption::WrapAnywhere); // so a line can end where it's told to
@@ -250,8 +293,33 @@ void TextFlow::relayout()
                 opt.setWrapMode(QTextOption::WordWrap);
                 tl->setTextOption(opt);
             }
-            const double lineTop = y + lead - line.height();
-            line.setPosition(QPointF(spans[next].a + (rtl && !hyphen.isEmpty() ? hyphenWidth : 0), lineTop));
+            if (ownLeading)
+                lead = std::max(1.0, p.lineLeading(b.position() + start, b.position() + start + line.textLength()));
+            if (under < 0)
+                under = line.height() - line.ascent();
+            const double lineTop = y + lead - under - line.ascent();
+            double x = spans[next].a + (rtl && !hyphen.isEmpty() ? hyphenWidth : 0);
+            if (justify && start + line.textLength() >= text.size() && p.last != Qt::AlignLeft) {
+                int wordEnd = int(text.size());
+                while (wordEnd > start && text[wordEnd - 1].isSpace())
+                    --wordEnd;
+                const double room = w - std::abs(line.cursorToX(wordEnd) - line.cursorToX(start));
+                const int gaps = int(QStringView(text).mid(start, wordEnd - start).count(QChar(' ')));
+                if (p.last == Qt::AlignJustify && gaps > 0 && room > 0) {
+                    space = room / gaps;
+                    spaced = true;
+                } else if (p.last != Qt::AlignJustify) {
+                    x += (rtl ? -1 : 1) * room / (p.last == Qt::AlignHCenter ? 2 : 1);
+                }
+            }
+            if (trailing && (p.align & (Qt::AlignHCenter | Qt::AlignRight)) && start + line.textLength() >= text.size()) {
+                int wordEnd = int(text.size());
+                while (wordEnd > start && text[wordEnd - 1].isSpace())
+                    --wordEnd;
+                x += std::abs(line.cursorToX(int(text.size())) - line.cursorToX(wordEnd)) / (p.align & Qt::AlignHCenter ? 2 : 1);
+            }
+            line.setPosition(QPointF(x, lineTop));
+            placed.push_back({line.textLength(), x, space < 0 ? w + 0.5 : line.width(), lineTop + line.ascent(), space});
             if (y + lead > bottom + 0.5)
                 m_overflow = true;
             if (!hyphen.isEmpty()) {
@@ -274,6 +342,34 @@ void TextFlow::relayout()
             advance();
         }
         tl->endLayout();
+        if (spaced) {
+            // Again with the word spaces changed, every line ending where it was found to.
+            QList<QTextLayout::FormatRange> ranges;
+            int at = 0;
+            for (const Placed& l : placed) {
+                if (l.space != 0) {
+                    QTextLayout::FormatRange f;
+                    f.start = at;
+                    f.length = l.length;
+                    f.format.setFontWordSpacing(l.space);
+                    ranges.push_back(f);
+                }
+                at += l.length;
+            }
+            tl->setFormats(ranges);
+            opt.setAlignment(Qt::AlignJustify);
+            opt.setWrapMode(QTextOption::WrapAnywhere);
+            tl->setTextOption(opt);
+            tl->beginLayout();
+            for (const Placed& l : placed) {
+                QTextLine line = tl->createLine();
+                if (!line.isValid())
+                    break;
+                line.setNumColumns(l.length, l.width);
+                line.setPosition(QPointF(l.x, l.baseline - line.ascent()));
+            }
+            tl->endLayout();
+        }
         y += p.after;
     }
     m_size = QSizeF(m_box.width(), std::max(y, m_box.height()));
