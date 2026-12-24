@@ -18,6 +18,7 @@
 #include "ToolSettings.h"
 #include "tools/PaintTool.h"
 #include "tools/PerspectiveTool.h"
+#include "Pages.h"
 #include "Perspective.h"
 #include "tools/RetouchTools.h"
 #include "tools/TransformTool.h"
@@ -425,10 +426,13 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
         viewport()->update();
     });
     connect(doc, &Document::sizeChanged, this, [this] {
+        updateFacing();
         updateScrollBars();
         viewport()->update();
         emit viewChanged();
     });
+    connect(doc, &Document::pagesChanged, this, &CanvasView::updateFacing);
+    m_facing = Pages::facingRect(doc);
     m_antsTimer = new QTimer(this);
     m_antsTimer->setInterval(160);
     connect(m_antsTimer, &QTimer::timeout, this, [this] {
@@ -697,10 +701,38 @@ QSizeF CanvasView::scaledSize() const
     return QSizeF(m_doc->width() * m_zoom, m_doc->height() * m_zoom);
 }
 
+// Everything that is laid out in the view, in pixels of the page: the canvas, and the facing page next to it.
+QRectF CanvasView::sheet() const
+{
+    return m_doc ? QRectF(QPointF(0, 0), QSizeF(m_doc->size())).united(m_facing) : QRectF();
+}
+
+void CanvasView::updateFacing()
+{
+    const QRectF now = Pages::facingRect(m_doc);
+    if (now != m_facing) {
+        const QSizeF before = sheet().size();
+        bool wide, high;
+        overflow(&wide, &high);
+        m_facing = now;
+        // A page that was seen as a whole still is when another one lies down next to it.
+        if (m_hasBeenShown && !wide && !high && sheet().size() != before) {
+            overflow(&wide, &high);
+            if (wide || high) {
+                m_zoom = std::min(m_zoom, fitZoom());
+                emit zoomChanged(m_zoom);
+            }
+        }
+        updateScrollBars();
+        emit viewChanged();
+    }
+    viewport()->update();
+}
+
 // Whether the canvas is larger than the view. A turned canvas counts with the box it takes up on screen.
 void CanvasView::overflow(bool* wide, bool* high) const
 {
-    const QSizeF s = scaledSize();
+    const QSizeF s = sheet().size() * m_zoom;
     const QSize vp = viewport()->size();
     if (!turned()) {
         *wide = s.width() > vp.width();
@@ -719,14 +751,15 @@ QPointF CanvasView::scrollBase() const
 
 QPointF CanvasView::origin() const
 {
-    const QSizeF s = scaledSize();
+    const QRectF all = sheet();
+    const QSizeF s = all.size() * m_zoom;
     bool wide, high;
     overflow(&wide, &high);
     const QPointF base = scrollBase();
     const double x = wide ? base.x() - horizontalScrollBar()->value() : (viewport()->width() - s.width()) / 2.0;
     const double y = high ? base.y() - verticalScrollBar()->value() : (viewport()->height() - s.height()) / 2.0;
     const double dpr = viewport()->devicePixelRatioF(); // on whole screen pixels, so 100% stays sharp
-    return QPointF(std::round(x * dpr) / dpr, std::round(y * dpr) / dpr);
+    return QPointF(std::round((x - all.left() * m_zoom) * dpr) / dpr, std::round((y - all.top() * m_zoom) * dpr) / dpr);
 }
 
 QTransform CanvasView::viewTransform() const
@@ -799,7 +832,7 @@ QPointF CanvasView::imageToView(const QPointF& imagePos) const
 
 void CanvasView::updateScrollBars()
 {
-    const QSizeF s = scaledSize();
+    const QSizeF s = sheet().size() * m_zoom;
     const QSize vp = viewport()->size();
     bool wide, high;
     overflow(&wide, &high);
@@ -822,7 +855,7 @@ void CanvasView::setZoom(double zoom, const QPointF& anchorViewPos)
     updateScrollBars();
     // Put the same image point back under the anchor.
     const QPointF desiredOrigin = anchorViewPos - anchorImage * m_zoom;
-    const QPointF base = scrollBase();
+    const QPointF base = scrollBase() - sheet().topLeft() * m_zoom;
     horizontalScrollBar()->setValue(int(std::round(base.x() - desiredOrigin.x())));
     verticalScrollBar()->setValue(int(std::round(base.y() - desiredOrigin.y())));
     viewport()->update();
@@ -860,15 +893,16 @@ double CanvasView::fitZoom() const
         return 1.0;
     const QSize vp = viewport()->size();
     const double a = qDegreesToRadians(m_rotation), co = std::fabs(std::cos(a)), si = std::fabs(std::sin(a));
-    const double zx = (vp.width() - 40) / (m_doc->width() * co + m_doc->height() * si);
-    const double zy = (vp.height() - 40) / (m_doc->width() * si + m_doc->height() * co);
+    const QSizeF all = sheet().size();
+    const double zx = (vp.width() - 40) / (all.width() * co + all.height() * si);
+    const double zy = (vp.height() - 40) / (all.width() * si + all.height() * co);
     return std::clamp(std::min(zx, zy), minZoom(), maxZoom());
 }
 
 void CanvasView::fitOnScreen()
 {
     setZoomCentered(fitZoom());
-    centerOn(QPointF(m_doc->width() / 2.0, m_doc->height() / 2.0));
+    centerOn(sheet().center());
 }
 
 void CanvasView::fillScreen()
@@ -887,7 +921,7 @@ void CanvasView::actualPixels()
 void CanvasView::centerOn(const QPointF& imagePos)
 {
     const QPointF desiredOrigin = QPointF(viewport()->width() / 2.0, viewport()->height() / 2.0) - imagePos * m_zoom;
-    const QPointF base = scrollBase();
+    const QPointF base = scrollBase() - sheet().topLeft() * m_zoom;
     horizontalScrollBar()->setValue(int(std::round(base.x() - desiredOrigin.x())));
     verticalScrollBar()->setValue(int(std::round(base.y() - desiredOrigin.y())));
     viewport()->update();
@@ -1245,6 +1279,79 @@ void CanvasView::paintGpu(const QRect& rectIn)
     m_gpuWin->render(f);
 }
 
+// The other page of the spread, next to the one being worked on.
+void CanvasView::paintFacing(QPainter& p, const QRectF& rect)
+{
+    if (m_facing.isEmpty())
+        return;
+    const QRectF there(imageToView(m_facing.topLeft()), m_facing.size() * m_zoom);
+    const QRectF part = there.intersected(rect);
+    if (part.isEmpty())
+        return;
+    const QImage pic = Pages::facingPicture(m_doc);
+    if (pic.isNull())
+        return;
+    p.save();
+    if (pic.hasAlphaChannel())
+        p.fillRect(part, QBrush(checkerTile()));
+    const double sx = pic.width() / there.width(), sy = pic.height() / there.height();
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(part, pic, QRectF((part.left() - there.left()) * sx, (part.top() - there.top()) * sy, part.width() * sx, part.height() * sy));
+    p.fillRect(part, QColor(0, 0, 0, 36)); // a little darker, so it's clear which page is being worked on
+    p.restore();
+}
+
+// A thin line where the two pages meet.
+void CanvasView::paintFold(QPainter& p, const QRectF& page)
+{
+    if (m_facing.isEmpty())
+        return;
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setPen(QPen(QColor(0, 0, 0, 110), 0));
+    const double x = m_facing.left() < 0 ? page.left() : page.right();
+    p.drawLine(QPointF(x, page.top()), QPointF(x, page.bottom()));
+}
+
+// A click on the facing page works on that page. Dragging there still belongs to the tool (handles that stick out).
+bool CanvasView::facingPress(const QPointF& at, Qt::KeyboardModifiers mods, Qt::MouseButton button, Qt::MouseButtons buttons)
+{
+    m_facingHeld = false;
+    Tool* t = currentTool();
+    if (m_facing.isEmpty() || !t || t->isBusy() || !m_facing.contains(viewToImage(at)))
+        return false;
+    m_facingHeld = true;
+    m_facingAt = at;
+    m_facingEvent = std::make_unique<ToolEvent>(makeEvent(at, mods, button, buttons, 1.0));
+    return true;
+}
+
+// The pointer moved with the button down: past a few pixels it is a drag after all.
+bool CanvasView::facingMove(const QPointF& at)
+{
+    if (!m_facingHeld)
+        return false;
+    if (QLineF(at, m_facingAt).length() < 5)
+        return true;
+    m_facingHeld = false;
+    if (Tool* t = currentTool())
+        toolPress(t, *m_facingEvent);
+    return false;
+}
+
+bool CanvasView::facingRelease()
+{
+    if (!m_facingHeld)
+        return false;
+    m_facingHeld = false;
+    quint64 id = 0;
+    if (Pages::facingRect(m_doc, &id).isEmpty())
+        return true;
+    finishTool();
+    m_doc->showPage(id);
+    emit statusMessage(QString("Working on %1").arg(Pages::label(m_doc, id)));
+    return true;
+}
+
 void CanvasView::paintScene(QPainter& p, const QRect& screenRect, bool imageOnGpu)
 {
     if (!imageOnGpu)
@@ -1265,6 +1372,7 @@ void CanvasView::paintScene(QPainter& p, const QRect& screenRect, bool imageOnGp
     // Soft drop shadow around the canvas edge.
     if (!imageOnGpu)
         p.fillRect(imgRect.translated(2, 2), QColor(0, 0, 0, 90));
+    paintFacing(p, rect); // (covers the shadow that falls on it)
 
     if (!target.isEmpty()) {
         if (m_doc->hasAlpha() && !imageOnGpu)
@@ -1361,6 +1469,7 @@ void CanvasView::paintScene(QPainter& p, const QRect& screenRect, bool imageOnGp
         }
     }
 
+    paintFold(p, imgRect);
     paintGridAndGuides(p, target);
 
     if (viewOptions().extras && viewOptions().perspective && m_tool != ToolId::PerspectiveGuide)
@@ -1517,7 +1626,7 @@ bool CanvasView::initialFit()
     // Open documents fitted to the window, but never enlarged past 100%.
     m_zoom = std::min(1.0 / viewport()->devicePixelRatioF(), fitZoom());
     updateScrollBars();
-    centerOn(QPointF(m_doc->width() / 2.0, m_doc->height() / 2.0));
+    centerOn(sheet().center());
     emit zoomChanged(m_zoom);
     return true;
 }
@@ -1646,7 +1755,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event)
     }
 
     if (Tool* t = currentTool()) {
-        if (!m_tabletDown)
+        if (!m_tabletDown && !facingPress(toFlat(event->position()), event->modifiers(), event->button(), event->buttons()))
             toolPress(t, makeEvent(toFlat(event->position()), event->modifiers(), event->button(), event->buttons(), 1.0));
         return;
     }
@@ -1720,6 +1829,8 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event)
         }
         return;
     }
+    if (facingMove(m_cursorView))
+        return;
     if (!m_panning && currentTool() && !(currentTool()->isBusy())) {
         const bool overGuide = !viewOptions().lockGuides
             && (m_tool == ToolId::Move || (event->modifiers() & Qt::ControlModifier)) && guideAt(toFlat(event->position())) >= 0;
@@ -1767,6 +1878,10 @@ void CanvasView::mouseReleaseEvent(QMouseEvent* event)
             m_doc->setGuides(gs);
         }
         m_dragGuide = -1;
+        updateCursor();
+        return;
+    }
+    if (facingRelease()) {
         updateCursor();
         return;
     }
@@ -1841,11 +1956,16 @@ bool CanvasView::viewportEvent(QEvent* event)
         if (event->type() == QEvent::TabletPress && te->button() == Qt::LeftButton) {
             setFocus();
             m_tabletDown = true;
-            toolPress(t, penEvent(Qt::LeftButton, pressure));
+            if (!facingPress(toFlat(te->position()), te->modifiers(), Qt::LeftButton, te->buttons()))
+                toolPress(t, penEvent(Qt::LeftButton, pressure));
         } else if (event->type() == QEvent::TabletMove) {
             if (!m_tabletDown && (te->buttons() & (Qt::RightButton | Qt::MiddleButton))) {
                 event->ignore();
                 return false;
+            }
+            if (facingMove(toFlat(te->position()))) {
+                event->accept();
+                return true;
             }
             toolMove(t, penEvent(Qt::NoButton, m_tabletDown ? pressure : 1.0));
             const QPointF ip = viewToImage(toFlat(te->position()));
@@ -1853,6 +1973,10 @@ bool CanvasView::viewportEvent(QEvent* event)
             emit cursorMoved(px, QRect(0, 0, m_doc->width(), m_doc->height()).contains(px));
         } else if (event->type() == QEvent::TabletRelease && m_tabletDown) {
             m_tabletDown = false;
+            if (facingRelease()) {
+                event->accept();
+                return true;
+            }
             toolRelease(t, penEvent(Qt::LeftButton, pressure));
         } else if (event->type() == QEvent::TabletRelease) {
             event->ignore();

@@ -149,9 +149,9 @@ bool MainWindow::saveToCloud(CanvasView* view)
     CloudDialog dlg(CloudDialog::Save, openableSuffixes(), this);
     const QString suffix = QFileInfo(doc->filePath()).suffix().toLower();
     const bool flat = !FileFormats::keepsLayers(suffix);
-    dlg.setSaveName(ExportFiles::docBase(doc), !doc->isUntitled() && FileFormats::canWrite(suffix) && (!flat || doc->layerCount() <= 1)
+    dlg.setSaveName(ExportFiles::docBase(doc), !doc->isUntitled() && FileFormats::canWrite(suffix) && (!flat || doc->layerCount() <= 1) && (!doc->hasPages() || doc->isPsd())
                                                    ? FileFormats::bySuffix(suffix)->ext
-                                               : doc->layerCount() > 1 ? QString("psd") : QString("png"));
+                                               : doc->layerCount() > 1 || doc->hasPages() ? QString("psd") : QString("png"));
     if (sync->isLinked(doc->filePath())) {
         const CloudSync::Link l = sync->link(doc->filePath());
         dlg.goTo(CloudService::byId(l.service), l.trail);

@@ -13,6 +13,7 @@
 #include "HomePage.h"
 #include "Updates.h"
 #include "dialogs/UpdateDialog.h"
+#include "Pages.h"
 #include "dialogs/PdfDialog.h"
 #include "dialogs/PhotoBrowser.h"
 #include "dialogs/SkyDialogs.h"
@@ -116,6 +117,8 @@ bool MainWindow::openPdf(const QString& path)
         currentView()->fitOnScreen();
     };
     std::vector<LayerPtr> layers;
+    std::vector<std::unique_ptr<Document>> own; // the pages of one document
+    const bool together = dlg.asPages() && pages.size() > 1;
     QSize size;
     for (int i = 0; i < pages.size() && !wait.wasCanceled(); ++i) {
         wait.setValue(i);
@@ -131,17 +134,35 @@ bool MainWindow::openPdf(const QString& path)
         if (dlg.asLayers())
             continue;
         const QString name = pdf->pages() > 1 ? base + ", " + page : base;
+        auto doc = dlg.transparent() ? std::make_unique<Document>(img.size()) : std::make_unique<Document>(img);
         if (dlg.transparent()) {
-            auto* doc = new Document(img.size(), this);
             doc->root()->children.clear();
             doc->root()->addChild(layers.back());
             doc->setActiveLayer(layers.back().get());
-            finish(doc, name);
-        } else {
-            finish(new Document(img, this), name);
         }
+        if (together) {
+            doc->setDpi(dlg.dpi());
+            own.push_back(std::move(doc));
+            continue;
+        }
+        doc->setParent(this);
+        finish(doc.release(), name);
     }
     wait.reset();
+    if (!own.empty()) {
+        // The first page opens as a document, the others join it.
+        std::vector<Document*> rest;
+        for (size_t i = 1; i < own.size(); ++i)
+            rest.push_back(own[i].get());
+        Document* doc = own.front().release();
+        doc->setParent(this);
+        doc->setDpi(dlg.dpi());
+        Pages::insert(doc, 1, rest, "Open");
+        doc->showPage(Pages::idAt(doc, 0));
+        doc->resetHistory("Open");
+        finish(doc, base);
+        showPanel(libraryDock("Pages"));
+    }
     if (dlg.asLayers() && !layers.empty()) {
         auto* doc = new Document(size, this);
         doc->root()->children.clear();

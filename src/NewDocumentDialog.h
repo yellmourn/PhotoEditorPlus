@@ -31,6 +31,9 @@ public:
     QColor fillColor() const;
     int colorMode() const;      // ColorMode value
     QByteArray profile() const; // ICC data, empty = sRGB
+    int pages() const;
+    bool facingPages() const;
+    int panels() const { return m_panels; } // > 1: guides where the paper is folded
 
     struct Preset {
         QString name;
@@ -40,6 +43,9 @@ public:
         int icon = 0;     // PresetIcon enum in the .cpp
         QString badge;    // small label drawn on the icon (e.g. "4K")
         bool clipboard = false;
+        int pages = 1;             // documents with several pages (Pages.h)
+        bool facing = false;
+        int panels = 1;            // parts between folds: fold lines as guides
     };
 
 private:
@@ -81,5 +87,8 @@ private:
     QColor m_customColor = Qt::white;
     double m_wPx = 1920, m_hPx = 1080, m_dpi = 72;
     int m_unit = 0;
+    int m_panels = 1;
+    class QSpinBox* m_pages = nullptr;
+    class QCheckBox* m_facing = nullptr;
     bool m_updating = false;
 };

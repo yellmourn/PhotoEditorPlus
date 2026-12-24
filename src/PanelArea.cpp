@@ -1558,6 +1558,16 @@ void PanelArea::showPanel(const QString& name)
         }
         return;
     }
+    if (const auto home = m_homes.find(name); home != m_homes.end())
+        for (const QString& other : home->second)
+            if (locate(other, &a, &tab) && a.kind == 0 && !m_cols[size_t(a.col)].iconic) {
+                Group* g = groupAt(a);
+                g->panels << name;
+                g->current = int(g->panels.size()) - 1;
+                rebuild();
+                changed();
+                return;
+            }
     // Not in the workspace: it opens floating beside the panels.
     Floater f;
     f.group.panels << name;

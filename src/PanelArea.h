@@ -51,6 +51,8 @@ public:
     QJsonObject layoutJson() const;
     void setLayoutJson(const QJsonObject& o);
 
+    // Where a panel that isn't in the workspace opens: as a tab next to the first of these that is in an open column.
+    void setHome(const QString& name, const QStringList& beside) { m_homes[name] = beside; }
     void showPanel(const QString& name);       // brings it to the front (opens a flyout or floats it if needed)
     void closePanel(const QString& name);      // takes it out of the workspace
     bool isPanelOpen(const QString& name) const; // placed somewhere in the workspace
@@ -129,6 +131,7 @@ private:
     };
 
     bool locate(const QString& name, Addr* a, int* tab) const;
+    std::map<QString, QStringList> m_homes;
     void removeFromModel(const QString& name);
     void cleanup();
     void rebuild();

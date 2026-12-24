@@ -23,6 +23,7 @@
 #include "PsdFormat.h"
 
 #include <algorithm>
+#include <numeric>
 #include <QColorSpace>
 #include <QFileInfo>
 #include <QTime>
@@ -231,7 +232,13 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
     } else if (suffix == "tga") {
         ok = FileFormats::writeTga(composite8(), path, errorMessage);
     } else if (suffix == "pdf") {
-        ok = FileFormats::writePdf(composite8(), m_dpi, path, errorMessage);
+        if (hasPages()) {
+            std::vector<int> all(static_cast<size_t>(Pages::count(this)));
+            std::iota(all.begin(), all.end(), 0);
+            ok = Pages::writePdf(this, path, all, Pages::Layout::Single, errorMessage);
+        } else {
+            ok = FileFormats::writePdf(composite8(), m_dpi, path, errorMessage);
+        }
     } else {
         const bool boxed = BoxFormats::handles(suffix); // HEIC, AVIF, JPEG XL
         QImageWriter writer(path);

@@ -1,4 +1,7 @@
 #include "NewDocumentDialog.h"
+
+#include <QCheckBox>
+#include <QSpinBox>
 #include "looks/Look.h"
 #include "looks/Icons.h"
 #include "ColorProfiles.h"
@@ -65,7 +68,15 @@ QVector<Preset> builtInPresets(int category)
                 {"A4", 210, 297, Millimeters, 300, IconPrint},   {"A5", 148, 210, Millimeters, 300, IconPrint},
                 {"A6", 105, 148, Millimeters, 300, IconPrint},   {"B4", 250, 353, Millimeters, 300, IconPrint},
                 {"B5", 176, 250, Millimeters, 300, IconPrint},   {"Business Card", 3.5, 2, Inches, 300, IconPrint},
-                {"Postcard", 6, 4, Inches, 300, IconPrint},      {"Flyer, Half Letter", 5.5, 8.5, Inches, 300, IconPrint}};
+                {"Postcard", 6, 4, Inches, 300, IconPrint},      {"Flyer, Half Letter", 5.5, 8.5, Inches, 300, IconPrint},
+                {"Flyer, Two Sides, Letter", 8.5, 11, Inches, 300, IconPrint, "2", false, 2},
+                {"Flyer, Two Sides, A5", 148, 210, Millimeters, 300, IconPrint, "2", false, 2},
+                {"Booklet, Half Letter", 5.5, 8.5, Inches, 300, IconPrint, "8", false, 8, true},
+                {"Booklet, A5", 148, 210, Millimeters, 300, IconPrint, "8", false, 8, true},
+                {"Booklet, A4", 210, 297, Millimeters, 300, IconPrint, "8", false, 8, true},
+                {"Folded Brochure, Letter", 11, 8.5, Inches, 300, IconPrint, "2", false, 2, false, 3},
+                {"Folded Brochure, A4", 297, 210, Millimeters, 300, IconPrint, "2", false, 2, false, 3},
+                {"Greeting Card, Folded", 10, 7, Inches, 300, IconPrint, "2", false, 2, false, 2}};
     case Art:
         return {{"1000 pixel grid", 1000, 1000, Pixels, 300, IconGrid},  {"2000 pixel grid", 2000, 2000, Pixels, 300, IconGrid},
                 {"4000 pixel grid", 4000, 4000, Pixels, 300, IconGrid},  {"Poster", 18, 24, Inches, 300, IconCanvas},
@@ -136,14 +147,21 @@ QVector<Preset> builtInPresets(int category)
 
 QString encodePreset(const Preset& p)
 {
-    return QString("%1|%2|%3|%4|%5").arg(p.name).arg(p.w, 0, 'g', 10).arg(p.h, 0, 'g', 10).arg(p.unit).arg(p.dpi, 0, 'g', 10);
+    const QString s = QString("%1|%2|%3|%4|%5").arg(p.name).arg(p.w, 0, 'g', 10).arg(p.h, 0, 'g', 10).arg(p.unit).arg(p.dpi, 0, 'g', 10);
+    return p.pages > 1 ? s + QString("|%1|%2|%3").arg(p.pages).arg(int(p.facing)).arg(p.panels) : s;
 }
 
 bool decodePreset(const QString& s, Preset* p)
 {
     const QStringList f = s.split('|');
-    if (f.size() != 5)
+    if (f.size() != 5 && f.size() != 8)
         return false;
+    if (f.size() == 8) {
+        p->pages = std::clamp(f[5].toInt(), 1, 500);
+        p->facing = f[6].toInt() != 0;
+        p->panels = std::clamp(f[7].toInt(), 1, 12);
+        p->badge = QString::number(p->pages);
+    }
     p->name = f[0];
     p->w = f[1].toDouble();
     p->h = f[2].toDouble();
@@ -178,7 +196,8 @@ QString fmt(double v)
 
 QString describe(const Preset& p)
 {
-    return QString("%1 x %2 %3 @ %4 ppi").arg(fmt(p.w), fmt(p.h), kUnitShort[p.unit], fmt(p.dpi));
+    const QString size = QString("%1 x %2 %3 @ %4 ppi").arg(fmt(p.w), fmt(p.h), kUnitShort[p.unit], fmt(p.dpi));
+    return p.pages > 1 ? size + QString(", %1 pages").arg(p.pages) : size;
 }
 
 QRectF fitRect(double aspect, double maxW, double maxH, double cx = 36, double cy = 36)
@@ -613,6 +632,20 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
     bgRow->addWidget(m_background, 1);
     bgRow->addWidget(m_bgSwatch);
     grid->addLayout(bgRow, row++, 0, 1, 2);
+
+    grid->addWidget(caption("Pages", right), row++, 0, 1, 2);
+    m_pages = new QSpinBox(right);
+    m_pages->setRange(1, 500);
+    m_pages->setToolTip("Several pages in one file, for booklets and flyers");
+    m_facing = new QCheckBox("Facing Pages", right);
+    m_facing->setToolTip("Pages lie side by side, like in a booklet");
+    m_facing->setEnabled(false);
+    grid->addWidget(m_pages, row, 0);
+    grid->addWidget(m_facing, row++, 1);
+    connect(m_pages, qOverload<int>(&QSpinBox::valueChanged), this, [this](int n) {
+        m_facing->setEnabled(n > 1);
+        updateSizeLabel();
+    });
     grid->setColumnStretch(0, 1);
     grid->setColumnStretch(1, 1);
     r->addLayout(grid);
@@ -865,6 +898,11 @@ void NewDocumentDialog::applyPreset(const Preset& p)
     }
     m_width->setValue(p.w);
     m_height->setValue(p.h);
+    if (!p.name.isEmpty()) { // (not when only the orientation is turned)
+        m_pages->setValue(p.pages);
+        m_facing->setChecked(p.facing);
+        m_panels = p.panels;
+    }
     m_updating = false;
     updateOrientation();
     updateSizeLabel();
@@ -938,6 +976,9 @@ void NewDocumentDialog::updateBackgroundSwatch()
 void NewDocumentDialog::savePreset()
 {
     Preset p{documentName(), m_width->value(), m_height->value(), m_unit, m_dpi};
+    p.pages = pages();
+    p.facing = facingPages();
+    p.panels = m_panels;
     QVector<Preset> list = loadList("newDoc/saved");
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Preset& q) { return q.name == p.name; }), list.end());
     list.push_front(p);
@@ -948,6 +989,9 @@ void NewDocumentDialog::savePreset()
 void NewDocumentDialog::rememberRecent()
 {
     Preset p{"Custom", m_width->value(), m_height->value(), m_unit, m_dpi};
+    p.pages = pages();
+    p.facing = facingPages();
+    p.panels = m_panels;
     QVector<Preset> list = loadList("newDoc/recent");
     const QString key = describe(p);
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Preset& q) { return describe(q) == key; }), list.end());
@@ -959,6 +1003,9 @@ void NewDocumentDialog::rememberRecent()
     s.setValue("newDoc/background", m_background->currentIndex());
     s.setValue("newDoc/customColor", m_customColor);
 }
+
+int NewDocumentDialog::pages() const { return m_pages->value(); }
+bool NewDocumentDialog::facingPages() const { return m_pages->value() > 1 && m_facing->isChecked(); }
 
 QString NewDocumentDialog::documentName() const
 {

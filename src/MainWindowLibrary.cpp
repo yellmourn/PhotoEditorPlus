@@ -20,6 +20,7 @@
 #include "ToolBox.h"
 #include "ToolPresets.h"
 #include "VectorPath.h"
+#include "panels/PagesPanel.h"
 #include "panels/ScopePanels.h"
 #include "panels/LibraryPanels.h"
 #include "panels/InfoPanel.h"
@@ -382,8 +383,11 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
 
     m_histogram = new HistogramPanel(this);
     m_colorWheel = new ColorWheelPanel(this);
+    m_pagesPanel = new PagesPanel(this);
+    connectPagesPanel();
     m_libraryDocks = {
         makeDock("Histogram", "HistogramDock", m_histogram),
+        makeDock("Pages", "PagesDock", m_pagesPanel),
         makeDock("Color Wheel", "ColorWheelDock", m_colorWheel),
         makeDock("Gradients", "GradientsDock", grads),
         makeDock("Patterns", "PatternsDock", pats),

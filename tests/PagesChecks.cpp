@@ -1,11 +1,33 @@
 // Self-checks for documents with several pages: undo, master pages, page numbers, saving, booklets, PDF.
 // PEP_PAGE_SHOTS=<folder> writes pictures to look at.
+#include "CanvasView.h"
 #include "Document.h"
 #include "Layer.h"
 #include "Pages.h"
+#include "MainWindow.h"
+#include "NewDocumentDialog.h"
+#include "Preferences.h"
 #include "PsdFormat.h"
 #include "TextEngine.h"
+#include "Theme.h"
+#include "dialogs/PagesDialogs.h"
+#include "panels/PagesPanel.h"
 #include "tools/TextTool.h"
+
+#include <QAbstractScrollArea>
+#include <QApplication>
+#include <QDockWidget>
+#include <QElapsedTimer>
+#include <QLabel>
+#include <QListWidget>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPrintPreviewDialog>
+#include <QPrintPreviewWidget>
+#include <QScrollBar>
+#include <QSettings>
+#include <QTabBar>
+#include <QTimer>
 
 #include <QFile>
 #include <QImage>
@@ -79,6 +101,198 @@ Layer* typeLayer(Document* d, const QString& s, const QPointF& at)
     return l;
 }
 } // namespace
+
+// The panel, the two-page view, the menu's commands and the windows.
+class PagesUiChecks
+{
+public:
+    static void run();
+};
+
+void PagesUiChecks::run()
+{
+    QTemporaryDir tmp;
+    QSettings().setValue("pages/format", 0);
+    {
+        Prefs p = Preferences::get();
+        p.uiStyle = 0;
+        Preferences::instance()->set(p);
+    }
+    Theme::apply(*qApp);
+    MainWindow w;
+    w.applyUiStyle(0, true);
+    w.resize(1500, 940);
+    w.show();
+    Document* d = Document::createBlank(874, 1240, Qt::white, 150, "Garden booklet", &w);
+    const auto wait = [](int ms) {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < ms)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    };
+    w.addDocument(d, true);
+    CanvasView* v = w.currentView();
+    const QColor colors[] = {QColor(0x2f, 0x6f, 0x4f), QColor(0xd9, 0x8b, 0x3a), QColor(0x3a, 0x6e, 0xa5), QColor(0xb0, 0x3f, 0x5f), QColor(0x6b, 0x5b, 0x95), QColor(0x88, 0xa0, 0x3c)};
+    const QStringList titles = {"Garden", "Spring", "Summer", "Autumn", "Winter", "Thanks"};
+    w.showPanel(w.libraryDock("Pages"));
+    square(d, QRect(60, 60, 754, 620), colors[0], "Photo");
+    typeLayer(d, titles[0], QPointF(80, 800));
+    for (int i = 1; i < 6; ++i) {
+        w.pageCommand("add");
+        CHECK(Pages::current(d) == i && Pages::count(d) == i + 1);
+        square(d, i % 2 ? QRect(60, 60, 754, 500 + 20 * i) : QRect(0, 0, 874, 700), colors[i], "Photo");
+        typeLayer(d, titles[i] + "\nWhat grows now, page {page} of {pages}", QPointF(80, 860));
+    }
+    w.pageCommand("facing");
+    CHECK(d->pageList()->facing);
+    w.pageCommand("newMaster");
+    CHECK(Pages::current(d) == -1);
+    square(d, QRect(0, 1200, 874, 40), QColor(0x2f, 0x6f, 0x4f), "Band");
+    w.pageCommand("masterAll");
+    CHECK(d->pages()->pages[3]->usesMaster == d->livePage());
+    w.pageCommand("next");
+    w.pageCommand("next");
+    w.pageCommand("next");
+    CHECK(Pages::current(d) == 2);
+    CHECK(w.m_pagesPanel->window() == &w);
+    wait(100);
+    v->fitOnScreen();
+    wait(1200);
+    CHECK(w.m_pagesPanel->sizesReady());
+    CHECK(w.m_statusSize->text().contains("page 3 of 6"));
+    shot("window", w.grab().toImage());
+
+    // Both pages are in view, and a click on the other one works on it without moving anything.
+    const QRectF other = Pages::facingRect(d);
+    CHECK(other.left() < 0);
+    const QPointF there = v->imageToView(other.center());
+    CHECK(v->viewport()->rect().contains(there.toPoint()));
+    const QPointF corner = v->imageToView(QPointF(0, 0));
+    const auto mouse = [&](QEvent::Type t, const QPointF& p) {
+        QMouseEvent e(t, p, v->viewport()->mapToGlobal(p), t == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                      t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(v->viewport(), &e);
+    };
+    const int steps = int(d->history().size());
+    mouse(QEvent::MouseButtonPress, there);
+    CHECK(Pages::current(d) == 2);
+    mouse(QEvent::MouseButtonRelease, there);
+    CHECK(Pages::current(d) == 1 && int(d->history().size()) == steps);
+    CHECK(QLineF(v->imageToView(QPointF(874, 0)), corner).length() < 2);
+    // A drag that starts there still belongs to the tool.
+    v->setTool(ToolId::RectMarquee);
+    const QPointF from = v->imageToView(Pages::facingRect(d).topLeft() + QPointF(200, 200));
+    mouse(QEvent::MouseButtonPress, from);
+    mouse(QEvent::MouseMove, from + QPointF(-60, 40));
+    mouse(QEvent::MouseMove, v->imageToView(QPointF(600, 500)));
+    mouse(QEvent::MouseButtonRelease, v->imageToView(QPointF(600, 500)));
+    CHECK(Pages::current(d) == 1 && d->hasSelection());
+    d->undo();
+    v->setTool(ToolId::Move);
+    // Zoomed in, the spread scrolls from the left edge of one page to the right edge of the other.
+    v->setZoomCentered(1.0);
+    v->horizontalScrollBar()->setValue(0);
+    CHECK(v->imageToView(QPointF(0, 0)).x() > 0);
+    v->horizontalScrollBar()->setValue(v->horizontalScrollBar()->maximum());
+    CHECK(v->imageToView(QPointF(2 * 874, 0)).x() < v->viewport()->width());
+    v->fitOnScreen();
+
+    // A layer that goes on across the fold.
+    square(d, QRect(700, 900, 400, 120), QColor(0xc0, 0x20, 0x20), "Ribbon");
+    CHECK(d->activeLayer()->bounds().right() <= 873);
+    Layer* ribbon = d->addLayer();
+    ribbon->name = "Wide";
+    ribbon->image = QImage(400, 80, QImage::Format_ARGB32_Premultiplied);
+    ribbon->image.fill(QColor(0xf0, 0xc0, 0x20));
+    ribbon->offset = QPoint(674, 1040);
+    d->refresh();
+    d->commit("Wide");
+    w.pageCommand("continue");
+    CHECK(like(Pages::render(d, 2).pixelColor(100, 1080), QColor(0xf0, 0xc0, 0x20)));
+    wait(700);
+    shot("across", w.grab().toImage());
+
+    // Panel: click, drag to another place.
+    QWidget* grid = w.m_pagesPanel->findChild<QAbstractScrollArea*>()->viewport();
+    CHECK(grid->isVisible());
+    w.pageCommand("previous");
+    CHECK(Pages::current(d) == 0);
+    const quint64 first = Pages::idAt(d, 0);
+    Pages::move(d, {first}, 3);
+    CHECK(Pages::idAt(d, 2) == first && Pages::current(d) == 2);
+    d->undo();
+    CHECK(Pages::idAt(d, 0) == first);
+    QMenu menu;
+    w.m_pagesPanel->fillPanelMenu(&menu);
+    CHECK(menu.actions().size() > 12);
+    shot("panel-menu", menu.grab().toImage());
+
+    // Exporting.
+    QString why;
+    CHECK(w.writePages(d, tmp.filePath("g.png"), {0, 1, 2}, Pages::Layout::Single, 90, &why) == 3);
+    CHECK(QImage(tmp.filePath("g-02.png")).size() == QSize(874, 1240));
+    CHECK(w.writePages(d, tmp.filePath("s.jpg"), {0, 1, 2, 3}, Pages::Layout::Spreads, 90, &why) == 3);
+    CHECK(QImage(tmp.filePath("s-02.jpg")).size() == QSize(1748, 1240));
+    CHECK(w.writePages(d, tmp.filePath("b.png"), {0, 1, 2, 3, 4, 5}, Pages::Layout::Booklet, 90, &why) == 4);
+    shot("booklet-side", QImage(tmp.filePath("b-03.png")));
+    CHECK(d->save(tmp.filePath("all.pdf"), 90, &why, true));
+    {
+        QFile f(tmp.filePath("all.pdf"));
+        CHECK(f.open(QIODevice::ReadOnly) && f.readAll().count("/Type /Page\n") == 6);
+    }
+    ExportPagesDialog ex(d, &w);
+    CHECK(ex.pages().size() == 6);
+    ex.choose(ExportPagesDialog::Pdf, Pages::Layout::Booklet, "");
+    ex.show();
+    wait(50);
+    shot("export", ex.grab().toImage());
+    ex.choose(ExportPagesDialog::Png, Pages::Layout::Single, "1-9");
+    CHECK(ex.pages().empty());
+    ex.choose(ExportPagesDialog::Jpeg, Pages::Layout::Single, "2-3");
+    CHECK(ex.pages() == (std::vector<int>{1, 2}));
+    ex.hide();
+    AddPagesDialog more(d, &w);
+    CHECK(more.howMany() == 2 && more.at() == 1);
+    shot("add", more.grab().toImage());
+
+    // The print window, as a booklet.
+    QSettings().setValue("print/pages", 3);
+    QTimer::singleShot(400, &w, [&] {
+        for (QWidget* top : QApplication::topLevelWidgets())
+            if (auto* p = qobject_cast<QPrintPreviewDialog*>(top)) {
+                CHECK(p->findChild<QPrintPreviewWidget*>()->pageCount() == 4);
+                shot("print", p->grab().toImage());
+                p->reject();
+            }
+    });
+    w.printDocument(false);
+    QSettings().remove("print/pages");
+
+    // Files as pages.
+    const int had = Pages::count(d);
+    w.insertPageFiles(d, {tmp.filePath("g-01.png"), tmp.filePath("g-02.png")});
+    CHECK(Pages::count(d) == had + 2);
+    d->undo();
+    CHECK(Pages::count(d) == had);
+
+    // File > New with pages.
+    NewDocumentDialog fresh("Untitled-1", Qt::white, &w);
+    fresh.show();
+    for (QTabBar* bar : fresh.findChildren<QTabBar*>())
+        for (int i = 0; i < bar->count(); ++i)
+            if (bar->tabText(i) == "Print")
+                bar->setCurrentIndex(i);
+    for (QListWidget* list : fresh.findChildren<QListWidget*>())
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->text().startsWith("Folded Brochure, A4"))
+                list->setCurrentRow(i);
+    CHECK(fresh.pages() == 2 && fresh.panels() == 3 && !fresh.facingPages());
+    wait(100);
+    shot("new", fresh.grab().toImage());
+    fresh.hide();
+    for (Document* one : w.findChildren<Document*>())
+        one->setModified(false);
+}
 
 int runPagesChecks()
 {
@@ -225,6 +439,8 @@ int runPagesChecks()
         if (qEnvironmentVariableIsSet("PEP_PAGE_SHOTS"))
             QFile::copy(pdf, qEnvironmentVariable("PEP_PAGE_SHOTS") + QString("/out%1.pdf").arg(int(layout)));
     }
+
+    PagesUiChecks::run();
 
     // Deleting down to one page keeps an ordinary document.
     Pages::remove(d, {Pages::idAt(d, 0), Pages::idAt(d, 1), Pages::idAt(d, 2)});

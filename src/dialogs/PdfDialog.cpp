@@ -84,8 +84,8 @@ PdfDialog::PdfDialog(std::shared_ptr<Pdf> pdf, const QString& name, QWidget* par
     row->addWidget(m_size, 1);
     form->addRow("Resolution:", row);
     m_as = new QComboBox(this);
-    m_as->addItems({"A document for each page", "One document with a layer for each page"});
-    m_as->setCurrentIndex(st.value("pdf/layers", false).toBool());
+    m_as->addItems({"A document for each page", "One document with a layer for each page", "One document with all the pages"});
+    m_as->setCurrentIndex(std::clamp(st.value("pdf/as", 2).toInt(), 0, 2));
     form->addRow("Open as:", m_as);
     m_clear = new QCheckBox("Transparent paper", this);
     m_clear->setToolTip("Leaves out the white of the page, so only what is printed on it comes in");
@@ -98,7 +98,7 @@ PdfDialog::PdfDialog(std::shared_ptr<Pdf> pdf, const QString& name, QWidget* par
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
         QSettings s;
         s.setValue("pdf/dpi", m_dpi->value());
-        s.setValue("pdf/layers", m_as->currentIndex() == 1);
+        s.setValue("pdf/as", m_as->currentIndex());
         s.setValue("pdf/clear", m_clear->isChecked());
         accept();
     });
@@ -148,4 +148,5 @@ QList<int> PdfDialog::pages() const
 
 double PdfDialog::dpi() const { return m_dpi->value(); }
 bool PdfDialog::asLayers() const { return m_as->currentIndex() == 1; }
+bool PdfDialog::asPages() const { return m_as->currentIndex() == 2; }
 bool PdfDialog::transparent() const { return m_clear->isChecked(); }

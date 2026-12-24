@@ -158,6 +158,8 @@
         <file>icons/panel-glyphs.svg</file>
         <file>icons/panel-gradients.svg</file>
         <file>icons/panel-histogram.svg</file>
+        <file>icons/panel-pages.svg</file>
+        <file>icons/master-new.svg</file>
         <file>icons/panel-wheel.svg</file>
         <file>icons/panel-layers.svg</file>
         <file>icons/panel-measure.svg</file>
