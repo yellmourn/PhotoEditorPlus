@@ -523,6 +523,10 @@ void MainWindow::createFilterMenu(QMenu* filter)
             m_docActions << sub->addAction("Fog with Depth…", this, [this] { makerCommand("fog"); });
             m_docActions.last()->setToolTip("Fog that gets thicker with the distance");
         }
+        if (menu == "3D") {
+            m_docActions << sub->addAction("Texture Set…", this, [this] { textureSet(); });
+            m_docActions.last()->setToolTip("One photo of a surface becomes color, height, normal, roughness, metal and ambient occlusion maps");
+        }
         if (menu == "Other") {
             QAction* a = sub->addAction("Frequency Separation…", this, [this] { frequencySeparation(); });
             a->setToolTip("Splits a portrait into skin texture and skin tone, so that each can be retouched alone");

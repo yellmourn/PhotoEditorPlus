@@ -21,6 +21,7 @@
 #include "ToolPresets.h"
 #include "VectorPath.h"
 #include "panels/PagesPanel.h"
+#include "panels/PixelArtPanel.h"
 #include "panels/ScopePanels.h"
 #include "panels/LibraryPanels.h"
 #include "panels/InfoPanel.h"
@@ -384,10 +385,14 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
     m_histogram = new HistogramPanel(this);
     m_colorWheel = new ColorWheelPanel(this);
     m_pagesPanel = new PagesPanel(this);
+    m_pixelPanel = new PixelArtPanel(&m_settings, this);
+    connect(m_pixelPanel, &PixelArtPanel::command, this, &MainWindow::pixelCommand);
+    connect(m_pixelPanel, &PixelArtPanel::tilesPicked, this, [this] { m_toolBox->selectTool(ToolId::TileMap); });
     connectPagesPanel();
     m_libraryDocks = {
         makeDock("Histogram", "HistogramDock", m_histogram),
         makeDock("Pages", "PagesDock", m_pagesPanel),
+        makeDock("Pixel Art", "PixelArtDock", m_pixelPanel),
         makeDock("Color Wheel", "ColorWheelDock", m_colorWheel),
         makeDock("Gradients", "GradientsDock", grads),
         makeDock("Patterns", "PatternsDock", pats),
@@ -470,6 +475,17 @@ void MainWindow::annotationAction(const QString& what)
 {
     if (what.startsWith("web:")) {
         webCommand(what.mid(4));
+        return;
+    }
+    if (what == "pixel:show") {
+        showPanel(libraryDock("Pixel Art"));
+        return;
+    }
+    if (what.startsWith("pixel:")) {
+        if (what == "pixel:redraw" && currentView())
+            currentView()->viewport()->update();
+        else
+            pixelCommand(what.mid(6));
         return;
     }
     if (what.startsWith("draw:")) {

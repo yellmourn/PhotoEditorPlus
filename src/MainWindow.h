@@ -174,6 +174,7 @@ private:
     class PresetGridPanel* m_paraStylesPanel = nullptr;
     class HistogramPanel* m_histogram = nullptr;
     class PagesPanel* m_pagesPanel = nullptr;
+    class PixelArtPanel* m_pixelPanel = nullptr;
     // Documents with several pages (MainWindowPages.cpp).
     void createPagesMenu(QMenu* image);
     void connectPagesPanel();
@@ -226,6 +227,11 @@ private:
     void createSliceActions(QMenu* view);
     void webCommand(const QString& what);
     void makerCommand(const QString& what); // MainWindowMaker.cpp
+    void textureSet();                      // MainWindowGames.cpp
+    void spriteSheet();
+    void splitSpriteSheet();
+    void pixelCommand(const QString& what); // the Pixel Art panel
+    void setTileSize(const QSize& size);
     void makeQr(Layer* old);
     void collage();
     void printLayout();

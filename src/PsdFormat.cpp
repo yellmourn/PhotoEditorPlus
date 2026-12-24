@@ -1,4 +1,6 @@
 #include "PsdFormat.h"
+
+#include "PixelArt.h"
 #include "HighBit.h"
 #include "LiveFilter.h"
 #include <QBuffer>
@@ -3301,6 +3303,10 @@ static Document* readData(const uchar* mapped, qint64 fileSize, const QString& f
                 doc->root()->anim = std::make_shared<const QJsonObject>(doc->meta().value("anim").toObject());
                 doc->meta().remove("anim");
             }
+            if (doc->meta().contains("pixelArt")) {
+                PixelArt::set(doc, PixelArt::Data::fromJson(doc->meta().value("pixelArt").toObject()));
+                doc->meta().remove("pixelArt");
+            }
             if (doc->meta().contains("slices")) {
                 doc->root()->slices = std::make_shared<const SliceList>(SliceList::fromJson(doc->meta().value("slices").toObject()));
                 doc->meta().remove("slices");
@@ -3710,6 +3716,8 @@ static QByteArray toBytes(const Document& doc, bool psb, bool inside, const QByt
             meta["duotone"] = Channels::duotoneToJson(cs); // saved as Grayscale; our inks come back on open
         if (doc.root()->anim)
             meta["anim"] = *doc.root()->anim;
+        if (doc.root()->pixelArt)
+            meta["pixelArt"] = doc.root()->pixelArt->toJson();
         if (doc.root()->slices) {
             SliceList sl = Slices::list(&doc);
             for (Slice& s : sl.items)

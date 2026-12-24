@@ -700,6 +700,11 @@ QWidget* OptionsBar::buildBrushPage(ToolId id)
                                         &m_settings->dyn.buildup, m_refreshers));
         }
         lay->addSpacing(6);
+        if (id == ToolId::Pencil) {
+            auto* clean = boolControl(w, "Pixel Perfect", &m_settings->pixelPerfect, m_refreshers);
+            clean->setToolTip("Thin lines without doubled corner pixels, for pixel art");
+            lay->addWidget(clean);
+        }
         lay->addWidget(intControl(w, "Smoothing:", 0, 100, "%", &m_settings->dyn.smoothing, true, m_refreshers));
         {
             // Smoothing options, like the gear beside the familiar editor's Smoothing field.
@@ -2007,6 +2012,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: case ToolId::RemoveTool:
     case ToolId::ToneBrush: w = buildMaskBrushPage(id); break;
     case ToolId::AutoColor: w = buildAutoColorPage(); break;
+    case ToolId::TileMap: w = buildTilePage(); break;
     case ToolId::MyPaint: w = buildMyPaintPage(); break;
     case ToolId::ComicPanel: w = buildComicPage(); break;
     case ToolId::DrawingGuide: w = buildGuidePage(); break;
@@ -2812,6 +2818,23 @@ QWidget* OptionsBar::buildArtboardPage()
     lay->addWidget(color);
     lay->addWidget(commandButton("Add Artboard", "web:artboardAdd", "A new artboard of this size, to the right of the current one", w));
     lay->addWidget(hintLabel("Drag on an empty place for a new artboard. Drag one to move it, its handles to resize it, or click a plus sign.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildTilePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->addWidget(comboControl(w, "Mode:", {"Stamp", "Fill Area", "Erase"}, &m_settings->tileMode, m_refreshers));
+    lay->addWidget(commandButton("Flip Sideways", "pixel:turn:h", "Puts the tiles down as in a mirror", w));
+    lay->addWidget(commandButton("Flip Upright", "pixel:turn:v", "Puts the tiles down upside down", w));
+    lay->addWidget(commandButton("Turn", "pixel:turn:r", "Turns the tiles to the right by 90 degrees", w));
+    auto* grid = boolControl(w, "Show Grid", &m_settings->tileGrid, m_refreshers);
+    connect(grid, &QCheckBox::toggled, this, [this] { emit annotationRequested("pixel:redraw"); });
+    lay->addWidget(grid);
+    lay->addWidget(commandButton("Pixel Art Panel", "pixel:show", "The palette and the tiles of this picture", w));
+    lay->addWidget(hintLabel("Choose tiles in the Pixel Art panel and drag. Shift fills a rectangle, Alt picks tiles up from the picture. Paint on a tile with the Pencil to change it.", w));
     lay->addStretch();
     return w;
 }

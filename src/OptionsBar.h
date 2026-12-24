@@ -133,6 +133,7 @@ private:
     QWidget* buildArtHistoryPage();
     QWidget* buildMaskBrushPage(ToolId id);
     QWidget* buildAutoColorPage();
+    QWidget* buildTilePage();
     QWidget* buildMyPaintPage();
     QWidget* buildComicPage();
     QWidget* buildGuidePage();

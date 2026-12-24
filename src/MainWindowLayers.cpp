@@ -389,6 +389,7 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     const int idx = int(all.indexOf(anchor));
     QAction* before = idx >= 0 && idx + 1 < all.size() ? all[idx + 1] : nullptr;
 
+    doc(newMenu->addAction("Tile Map", this, [this] { pixelCommand("tileMap"); }))->setToolTip("A layer put together from small squares, for games and patterns");
     doc(newMenu->addAction("QR Code…", this, [this] { makerCommand("qr"); }));
     doc(newMenu->addAction("Artboard…", this, [this] { newArtboard(false); }));
     doc(newMenu->addAction("Artboard from Layers…", this, [this] { newArtboard(true); }));

@@ -303,6 +303,7 @@ void MainWindow::createExportMenu(QMenu* file)
     doc(exp->addAction("Artboards to Files…", this, [this] { exportToFiles(0); }));
     doc(exp->addAction("Layer Comps to Files…", this, [this] { exportToFiles(1); }));
     doc(exp->addAction("Layers to Files…", this, [this] { exportToFiles(2); }));
+    doc(exp->addAction("Tile Map for Games…", this, [this] { pixelCommand("tileExport"); }))->setProperty("pepSelfRecord", true);
     doc(exp->addAction("Slices as Web Page…", this, [this] { exportSlices(); }));
     exp->addSeparator();
     doc(exp->addAction("Save for &Web (Legacy)…", QKeySequence("Alt+Shift+Ctrl+S"), this, [this] { saveForWeb(); }));

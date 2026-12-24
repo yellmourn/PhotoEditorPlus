@@ -19,6 +19,7 @@
 #include "Adjustments.h"
 #include "RawMath.h"
 #include "PhotoInfo.h"
+#include "PixelArt.h"
 #include "BoxFormats.h"
 #include "PsdFormat.h"
 
@@ -632,6 +633,9 @@ bool Document::keepLockedLayers()
 void Document::structureChanged(const QString& historyName)
 {
     keepLockedLayers();
+    if (m_wholeDocument == 0 && m_historyIndex >= 0 && PixelArt::watches(this))
+        if (const HistoryEntry* before = stateAt(m_historyIndex, m_activeSnapshot))
+            PixelArt::afterChange(this, before->root.get());
     Clones::sync(this); // clone layers follow their sources
     refresh();
     setModified(true);
@@ -657,6 +661,11 @@ void Document::commitRegion(const QString& historyName, const QRect& rect, bool 
         }
     };
     walk(m_root.get());
+    if (PixelArt::watches(this)) { // the palette and the tiles can change more than the painted part
+        m_stroke = StrokeRegion();
+        structureChanged(historyName);
+        return;
+    }
     if (keepLockedLayers() || clones || rect.isEmpty() || Compositor::liveReach(*m_root) < 0) {
         structureChanged(historyName);
         return;

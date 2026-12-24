@@ -460,6 +460,8 @@ void PaintTool::beginStroke(const ToolEvent& e)
 
     const bool erasesToBg = m_kind == ToolId::Eraser && (layer->isBackground || m_quickMaskLayer || m_keepAlpha);
     m_color = erasesToBg ? m_settings->background : m_settings->foreground;
+    if (!m_quickMaskLayer && PixelArt::of(d).lock && !PixelArt::of(d).palette.empty())
+        m_color = QColor(PixelArt::nearest(m_color.rgb(), PixelArt::of(d).palette));
     if (m_quickMaskLayer) {
         const int g = qGray(m_color.rgb());
         m_color = QColor(g, g, g);
@@ -488,9 +490,14 @@ void PaintTool::beginStroke(const ToolEvent& e)
     m_pen = e;
     m_haveInitialAngle = false;
     // A tip that turns with the stroke waits until there is a direction.
-    m_awaitingDirection = turnsWithStroke();
-    if (!m_awaitingDirection)
+    m_awaitingDirection = turnsWithStroke() && !pixelLines();
+    if (pixelLines()) {
+        std::vector<QPointF> at;
+        m_line.begin(start, params().size % 2 == 0, &at);
+        pixelDabs(at, e.pressure);
+    } else if (!m_awaitingDirection) {
         dab(start, e.pressure);
+    }
     if (dual)
         strokeDual(start, start, e.pressure);
     if (start != e.pos && !m_guide.active())
@@ -740,9 +747,15 @@ void PaintTool::strokeLines(const std::vector<QPolygonF>& lines, bool simulatePr
             m_travelled = 0;
             m_dualCarry = 0;
             m_lastPressure = pressureAt(0);
-            m_awaitingDirection = turnsWithStroke();
-            if (!m_awaitingDirection)
+            m_awaitingDirection = turnsWithStroke() && !pixelLines();
+            if (pixelLines()) {
+                std::vector<QPointF> at;
+                m_line.end(&at);
+                m_line.begin(m_last, params().size % 2 == 0, &at);
+                pixelDabs(at, m_lastPressure);
+            } else if (!m_awaitingDirection) {
                 dab(m_last, m_lastPressure);
+            }
             if (m_settings->dyn.dualOn && !smudgeLike())
                 strokeDual(m_last, m_last, m_lastPressure);
         }
@@ -761,8 +774,22 @@ void PaintTool::strokeLines(const std::vector<QPolygonF>& lines, bool simulatePr
     m_strokeName.clear();
 }
 
+void PaintTool::pixelDabs(const std::vector<QPointF>& at, qreal pressure)
+{
+    for (const QPointF& p : at)
+        dab(p, pressure);
+}
+
 void PaintTool::strokeTo(const QPointF& p, qreal pressure)
 {
+    if (pixelLines()) {
+        std::vector<QPointF> at;
+        m_line.to(p, &at);
+        pixelDabs(at, pressure);
+        m_last = p;
+        m_lastPressure = pressure;
+        return;
+    }
     const QLineF line(m_last, p);
     const double len = line.length();
     const BrushParams& bp = params();
@@ -1925,6 +1952,12 @@ void PaintTool::endStroke()
     if (m_awaitingDirection) { // just a click
         m_awaitingDirection = false;
         dab(m_last, m_lastPressure);
+        composite(m_dirty);
+    }
+    if (pixelLines()) { // the last square of the line
+        std::vector<QPointF> at;
+        m_line.end(&at);
+        pixelDabs(at, m_lastPressure);
         composite(m_dirty);
     }
     m_painting = false;

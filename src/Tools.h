@@ -72,6 +72,7 @@ enum class ToolId {
     ComicPanel,      // cuts comic panels apart and joins them
     DrawingGuide,    // rulers, ellipses, curves and grids that brush strokes follow
     MyPaint,         // the brushes of MyPaint
+    TileMap,         // puts tiles on a tile layer
 };
 
 struct ToolInfo {
@@ -145,6 +146,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::SliceSelect, "Slice Select Tool",        ":/icons/slice-select.svg", QKeySequence("C"), true, false},
         {ToolId::PerspectiveGuide, "Perspective Guide Tool", ":/icons/perspective.svg", QKeySequence("I"), true, false},
         {ToolId::ToneBrush,   "Tone Brush Tool",          ":/icons/tone-brush.svg", QKeySequence("O"), true, false},
+        {ToolId::TileMap,     "Tile Map Tool",            ":/icons/tile-map.svg", QKeySequence("B"), true, false},
         {ToolId::AutoColor,   "Auto Color Tool",          ":/icons/auto-color.svg", QKeySequence("G"), true, false},
         {ToolId::ComicPanel,  "Comic Panel Tool",         ":/icons/comic-panel.svg", QKeySequence("K"), true, false},
         {ToolId::DrawingGuide, "Drawing Guide Tool",      ":/icons/drawing-guide.svg", QKeySequence("I"), true, false},
@@ -225,6 +227,7 @@ inline const std::vector<ToolGroup>& defaultToolGroups()
           {"Color Replacement Tool", ":/icons/color-replace.svg", "B", ToolId::ColorReplace, 0, true},
           {"Mixer Brush Tool", ":/icons/mixer-brush.svg", "B", ToolId::MixerBrush, 0, true},
           {"MyPaint Brush Tool", ":/icons/mypaint.svg", "B", ToolId::MyPaint, 0, true},
+          {"Tile Map Tool", ":/icons/tile-map.svg", "B", ToolId::TileMap, 0, true},
           {"Adjustment Brush Tool", ":/icons/adjustment-brush.svg", "B", ToolId::AdjustmentBrush, 0, true}}, false},
         {{{"Clone Stamp Tool", ":/icons/clone-stamp.svg", "S", ToolId::CloneStamp, 0, true},
           {"Pattern Stamp Tool", ":/icons/pattern-stamp.svg", "S", ToolId::PatternStamp, 0, true}}, false},

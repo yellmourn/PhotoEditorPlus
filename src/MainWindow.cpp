@@ -13,6 +13,7 @@
 #include "CrashLog.h"
 #include "ExtraFormats.h"
 #include "panels/ScopePanels.h"
+#include "panels/PixelArtPanel.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
@@ -350,6 +351,8 @@ MainWindow::MainWindow(QWidget* parent)
     connect(sw, &ColorSwatches::backgroundChanged, this, [this](const QColor& c) { m_settings.background = c; });
     connect(sw, &ColorSwatches::foregroundChanged, m_colorWheel, &ColorWheelPanel::setColor);
     connect(m_colorWheel, &ColorWheelPanel::colorEdited, sw, &ColorSwatches::setForeground);
+    connect(m_pixelPanel, &PixelArtPanel::colorPicked, sw, &ColorSwatches::setForeground);
+    connect(sw, &ColorSwatches::foregroundChanged, m_pixelPanel, &PixelArtPanel::refresh);
     connect(m_colorWheel, &ColorWheelPanel::backgroundPicked, sw, &ColorSwatches::setBackground);
     connect(m_colorPanel, &ColorPanel::colorEdited, sw, &ColorSwatches::setForeground);
     connect(sw, &ColorSwatches::foregroundChanged, m_swatches, &SwatchesPanel::setForeground);
@@ -706,6 +709,8 @@ void MainWindow::createMenus()
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
     automate->addAction("Collage…", this, [this] { makerCommand("collage"); })->setToolTip("Several photos on one page");
+    automate->addAction("Sprite Sheet…", this, [this] { spriteSheet(); })->setToolTip("Many pictures on one sheet, with a list for games and web pages");
+    docAction(automate->addAction("Split Sprite Sheet…", this, [this] { splitSpriteSheet(); }))->setToolTip("The pictures of a sheet as layers, an animation or files");
     docAction(automate->addAction("Mockup…", this, [this] { makerCommand("mockup"); }))->setToolTip("Shows your design on a shirt, a mug, a phone, a framed poster...");
     automate->addAction("Sort a Photo Shoot…", this, [this] { sortShoot(); })->setToolTip("Finds blurry photos, closed eyes and near-duplicates, and suggests the best ones");
     automate->addAction("Stack Night Sky Photos…", this, [this] { stackNightSky(); });
@@ -2276,6 +2281,7 @@ void MainWindow::currentTabChanged()
     m_layers->setDocument(view ? view->document() : nullptr);
     m_histogram->setDocument(view ? view->document() : nullptr);
     m_pagesPanel->setDocument(view ? view->document() : nullptr);
+    m_pixelPanel->setDocument(view ? view->document() : nullptr);
     setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {
         m_history->setDocument(view->document());

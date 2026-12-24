@@ -4,6 +4,7 @@
 #include "Channels.h"
 #include "Document.h"
 #include "Layer.h"
+#include "PixelArt.h"
 
 #include <QMessageBox>
 #include <QPainter>
@@ -168,6 +169,8 @@ void setGreyTarget(Document* doc, const QImage& gray)
 void ensureCoversCanvas(Layer* layer, const QSize& canvas)
 {
     const QRect docRect(QPoint(0, 0), canvas);
+    if (PixelArt::isMap(layer)) // its size is a number of tiles
+        return;
     if (layer->bounds().contains(docRect) && !layer->image.isNull())
         return;
     const QRect target = layer->image.isNull() ? docRect : layer->bounds().united(docRect);

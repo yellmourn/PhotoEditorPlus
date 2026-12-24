@@ -2,6 +2,7 @@
 
 #include "DrawGuides.h"
 #include "Perspective.h"
+#include "PixelArt.h"
 #include "tools/Tool.h"
 
 #include <QImage>
@@ -80,6 +81,8 @@ private:
     const QImage& sampledTip(const QImage& tip, int diameter) const;
     void clearStrokeBuffers();
     bool turnsWithStroke() const;
+    bool pixelLines() const { return m_kind == ToolId::Pencil && m_settings->pixelPerfect; }
+    void pixelDabs(const std::vector<QPointF>& at, qreal pressure);
     int media() const; // 0 plain, 1 oil, 2 watercolor: only the Brush paints with these
 
     ToolId m_kind;
@@ -123,6 +126,7 @@ private:
     double m_initialAngle = 0; // stroke direction at the start (degrees)
     bool m_haveInitialAngle = false;
     bool m_awaitingDirection = false; // the first dab waits for the stroke to go somewhere
+    PixelArt::Line m_line; // Pencil, Pixel Perfect
     double m_carry = 0;
     int m_dabIndex = 0;
     QRect m_dirty;

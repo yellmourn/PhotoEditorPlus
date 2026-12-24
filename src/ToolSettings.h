@@ -276,6 +276,11 @@ struct ToolSettings {
     bool autoColorShow = true;      // ... show the strokes
     QString myPaintBrush = "Deevad/2B pencil"; // MyPaint Brush: MyPaint::Preset::id()
     bool myPaintErase = false;      // ... takes paint away
+    bool pixelPerfect = false;      // Pencil: thin lines without corners
+    std::vector<quint32> tiles{1};  // Tile Map: what it puts down, row by row (PixelArt cells)
+    int tilesWide = 1;
+    int tileMode = 0;               // ... 0 stamp, 1 fill, 2 erase
+    bool tileGrid = true;
     int comicLayout = 4;            // Comic Panel: Comic::layouts()
     int comicGutter = 24, comicMargin = 60, comicBorder = 6; // px
     int guideKind = 0;              // Drawing Guide: DrawGuides::Kind of the next one

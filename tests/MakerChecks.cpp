@@ -6,6 +6,13 @@
 #include "Collage.h"
 #include "Mockup.h"
 #include "Watermark.h"
+#include "Filters.h"
+#include "PixelArt.h"
+#include "SpriteSheet.h"
+#include "TextureSet.h"
+#include "dialogs/GameDialogs.h"
+#include "panels/PixelArtPanel.h"
+#include "tools/TileTool.h"
 #include "QrCode.h"
 #include "CanvasView.h"
 #include "Document.h"
@@ -118,6 +125,10 @@ public:
     static void mockups();
     static void qr();
     static void share();
+    static void textures();
+    static void sprites();
+    static void pixels();
+    static void tiles();
 };
 
 void MakerChecks::portrait()
@@ -381,7 +392,7 @@ void MakerChecks::mockups()
 
 void MakerChecks::qr()
 {
-    // A code made with another program (segno, version 1-M, mask chosen by the standard's rules).
+    // (Codes in every size and look were read back with another program, zxing.)
     const Qr::Code c = Qr::encode("https://example.com/a?b=1", 1);
     CHECK(c.size == 25 && c.at(0, 0) && c.at(6, 6) && !c.at(7, 7) && c.at(8, c.size - 8));
     CHECK(Qr::encode(QByteArray(2953, 'x'), 0).size == 177 && Qr::encode(QByteArray(2954, 'x'), 0).size == 0);
@@ -603,6 +614,414 @@ void MakerChecks::photoWindows()
     CHECK(d.chosen(-1).contains(files[1]) && d.chosen(1).size() >= 2);
 }
 
+namespace {
+// Bricks, photographed in uneven light.
+QImage bricks(int w, int h)
+{
+    QImage img(w, h, QImage::Format_RGB32);
+    img.fill(QColor(150, 146, 138));
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    std::mt19937 rnd{7};
+    const int bw = w / 6, bh = h / 10;
+    for (int y = -1; y < 11; ++y)
+        for (int x = -1; x < 7; ++x) {
+            const int k = int(rnd() % 40);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(150 + k, 75 + k / 2, 55 + k / 3));
+            p.drawRoundedRect(QRectF(x * bw + (y % 2 ? bw / 2 : 0) + 4, y * bh + 4, bw - 8, bh - 8), 6, 6);
+        }
+    for (int i = 0; i < 9000; ++i) {
+        const int k = int(rnd() % 60);
+        p.setBrush(QColor(k, k, k, 60));
+        p.drawEllipse(QPointF(rnd() % unsigned(w), rnd() % unsigned(h)), 1.0 + k % 3, 1.0 + k % 3);
+    }
+    QLinearGradient sun(0, 0, w, h * 0.4);
+    sun.setColorAt(0, QColor(0, 0, 0, 0));
+    sun.setColorAt(1, QColor(0, 0, 0, 130));
+    p.fillRect(img.rect(), sun);
+    return img;
+}
+
+// How much neighbors differ across the seam between the right and the left edge, next to how much they do elsewhere.
+double seam(const QImage& img)
+{
+    double across = 0, inside = 0;
+    const int w = img.width();
+    for (int y = 0; y < img.height(); ++y) {
+        across += std::abs(qGray(img.pixel(w - 1, y)) - qGray(img.pixel(0, y)));
+        inside += std::abs(qGray(img.pixel(w / 3, y)) - qGray(img.pixel(w / 3 + 1, y))) + std::abs(qGray(img.pixel(w / 2, y)) - qGray(img.pixel(w / 2 + 1, y)));
+    }
+    return across / std::max(1.0, inside / 2);
+}
+
+void drag(CanvasView& v, const std::vector<QPointF>& way, Qt::KeyboardModifiers mods = Qt::NoModifier)
+{
+    ToolEvent e;
+    e.modifiers = mods;
+    e.button = Qt::LeftButton;
+    e.buttons = Qt::LeftButton;
+    e.pos = way.front();
+    Tool* t = v.currentTool();
+    t->press(e);
+    for (const QPointF& p : way) {
+        e.pos = p;
+        t->move(e);
+    }
+    t->release(e);
+}
+} // namespace
+
+void MakerChecks::textures()
+{
+    const QImage photo = bricks(900, 700);
+    QJsonObject s = TextureSet::defaults();
+    const TextureSet::Maps m = TextureSet::make(photo, s);
+    CHECK(m.color.size() == photo.size() && m.normal.size() == photo.size() && m.height.format() == QImage::Format_Grayscale16);
+    CHECK(seam(m.color) < 2.2 && seam(photo) > 3);
+    // The uneven light is mostly gone.
+    CHECK(std::abs(brightness(m.color, {0, 200, 200, 300}) - brightness(m.color, {600, 200, 200, 300})) <
+          std::abs(brightness(photo, {0, 200, 200, 300}) - brightness(photo, {600, 200, 200, 300})) * 0.6);
+    // Normals: up on average, of length one, and green the other way round for DirectX.
+    double sum[3] = {0, 0, 0};
+    bool one = true;
+    for (int y = 0; y < m.normal.height(); y += 3)
+        for (int x = 0; x < m.normal.width(); x += 3) {
+            const QRgb c = m.normal.pixel(x, y);
+            const double v[3] = {qRed(c) / 127.5 - 1, qGreen(c) / 127.5 - 1, qBlue(c) / 127.5 - 1};
+            one = one && std::abs(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) - 1) < 0.03;
+            for (int k = 0; k < 3; ++k)
+                sum[k] += v[k];
+        }
+    CHECK(one && std::abs(sum[0]) < sum[2] * 0.03 && std::abs(sum[1]) < sum[2] * 0.03);
+    s["directx"] = true;
+    const TextureSet::Maps dx = TextureSet::make(photo, s);
+    CHECK(std::abs(qGreen(dx.normal.pixel(300, 300)) + qGreen(m.normal.pixel(300, 300)) - 256) < 3);
+    // A bump: its left side leans left, its top leans up (more green, as OpenGL has it).
+    {
+        QImage bump(256, 256, QImage::Format_RGB32);
+        for (int y = 0; y < 256; ++y)
+            for (int x = 0; x < 256; ++x) {
+                const int g = int(60 + 150 * std::exp(-(double(x - 128) * (x - 128) + double(y - 128) * (y - 128)) / 700));
+                bump.setPixel(x, y, qRgb(g, g, g));
+            }
+        const TextureSet::Maps b = TextureSet::make(bump, {{"tile", false}, {"even", 0}});
+        CHECK(qRed(b.normal.pixel(108, 128)) < 115 && qRed(b.normal.pixel(148, 128)) > 140);
+        CHECK(qGreen(b.normal.pixel(128, 108)) > 140 && qGreen(b.normal.pixel(128, 148)) < 115);
+    }
+    // Metal by its color.
+    {
+        QImage two(200, 100, QImage::Format_RGB32);
+        two.fill(QColor(176, 180, 184));
+        QPainter p(&two);
+        p.fillRect(100, 0, 100, 100, QColor(140, 60, 30));
+        p.end();
+        const TextureSet::Maps t = TextureSet::make(two, {{"tile", false}, {"even", 0}, {"metal", 2}});
+        CHECK(qGray(t.metal.pixel(40, 50)) > 240 && qGray(t.metal.pixel(160, 50)) < 15);
+    }
+    CHECK(TextureSet::files(m, "files").size() == 6 && TextureSet::files(m, "unreal").size() == 4);
+    {
+        const auto f = TextureSet::files(m, "godot");
+        const QRgb orm = f[2].image.pixel(50, 60);
+        CHECK(qRed(orm) == qGray(m.shade.pixel(50, 60)) && qGreen(orm) == qGray(m.rough.pixel(50, 60)));
+        const auto u = TextureSet::files(m, "unity");
+        CHECK(qAlpha(u[2].image.pixel(50, 60)) == 255 - qGray(m.rough.pixel(50, 60)));
+    }
+    s["size"] = 512;
+    CHECK(TextureSet::make(photo, s).color.size() == QSize(512, 512));
+    s["metal"] = 1;
+    s["rough"] = 25;
+    shot(TextureSet::overview(m, QSize(1100, 800)), "texture-maps");
+    QImage all(1500, 1000, QImage::Format_RGB32);
+    QPainter p(&all);
+    const TextureSet::Maps shiny = TextureSet::make(photo, s);
+    for (int i = 0; i < 3; ++i) {
+        p.drawImage(i * 500, 0, TextureSet::lit(m, i, -0.5, 1.5, QSize(500, 500)));
+        p.drawImage(i * 500, 500, TextureSet::lit(shiny, i, 0.5, 1.5, QSize(500, 500)));
+    }
+    p.end();
+    shot(all, "texture-lit");
+    CHECK(brightness(all, {200, 180, 100, 100}) > brightness(all, {0, 0, 60, 60}) + 20);
+    TextureSetDialog d(photo);
+    d.show();
+    d.waitForTest();
+    shot(d.grab().toImage(), "window-textures");
+    CHECK(d.result().color.width() == photo.width());
+}
+
+void MakerChecks::sprites()
+{
+    std::vector<SpriteSheet::Sprite> list;
+    std::mt19937 rnd{3};
+    for (int i = 0; i < 24; ++i) {
+        QImage img(64 + int(rnd() % 60), 48 + int(rnd() % 80), QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setBrush(QColor::fromHsv(i * 15, 180, 230));
+        p.drawEllipse(img.rect().adjusted(6, 6, -8, -10));
+        list.push_back({QString("thing_%1").arg(i), img});
+    }
+    for (int way = 0; way < 4; ++way) {
+        const QJsonObject s{{"order", way == 1 ? 1 : 0}, {"gap", 3}, {"edge", way == 2 ? 2 : 0}, {"trim", way != 3}, {"power", way == 2}, {"square", way == 2}};
+        const SpriteSheet::Sheet sheet = SpriteSheet::pack(list, s);
+        CHECK(sheet.places.size() == list.size());
+        double area = 0;
+        for (size_t i = 0; i < list.size(); ++i) {
+            const SpriteSheet::Place& a = sheet.places[i];
+            CHECK(sheet.image.rect().contains(a.at));
+            area += a.at.width() * a.at.height();
+            for (size_t k = i + 1; k < list.size(); ++k)
+                CHECK(!a.at.adjusted(-1, -1, 1, 1).intersects(sheet.places[k].at));
+            // What is on the sheet is the picture itself.
+            const QImage was = list[i].image.copy(QRect(a.trimmed, a.at.size()));
+            CHECK(sheet.image.copy(a.at) == was);
+        }
+        if (way == 0)
+            CHECK(area > 0.75 * sheet.image.width() * sheet.image.height());
+        if (way == 2)
+            CHECK(sheet.image.width() == sheet.image.height() && (sheet.image.width() & (sheet.image.width() - 1)) == 0);
+        if (way == 0) {
+            const QByteArray json = SpriteSheet::list(sheet, "json", "a.png"), xml = SpriteSheet::list(sheet, "xml", "a.png"), css = SpriteSheet::list(sheet, "css", "a.png");
+            CHECK(json.contains("\"thing_5\"") && xml.contains("name=\"thing_5\"") && css.contains(".sprite-thing-5 "));
+            // And back again.
+            const auto parts = SpriteSheet::pieces(sheet.image, 0);
+            CHECK(parts.size() == list.size());
+            shot(sheet.image, "sprites");
+            QImage onColor(sheet.image.size(), QImage::Format_ARGB32_Premultiplied);
+            onColor.fill(QColor(255, 0, 255));
+            QPainter p(&onColor);
+            p.drawImage(0, 0, sheet.image);
+            p.end();
+            CHECK(SpriteSheet::pieces(SpriteSheet::withoutBackground(onColor), 0).size() == list.size());
+        }
+        if (way == 1) {
+            const QSize cell = sheet.places[0].at.size();
+            CHECK(SpriteSheet::grid(sheet.image, cell, 0, 3, true).size() == list.size());
+            SpriteSplitDialog d(sheet.image);
+            d.set("how", 1);
+            d.set("w", cell.width());
+            d.set("h", cell.height());
+            d.set("space", 3);
+            d.show();
+            d.waitForTest();
+            shot(d.grab().toImage(), "window-split");
+            CHECK(d.result().size() == list.size() && d.result()[4] == sheet.image.copy(sheet.places[4].at));
+        }
+    }
+    SpritePackDialog d({{"Layers of this picture", list}});
+    d.show();
+    d.waitForTest();
+    shot(d.grab().toImage(), "window-sprites");
+    CHECK(d.result().places.size() == list.size());
+}
+
+void MakerChecks::pixels()
+{
+    // Lines without corners: never three squares in an L.
+    std::vector<QPointF> at;
+    PixelArt::Line line;
+    line.begin({2.5, 2.5}, false, &at);
+    for (int i = 0; i < 60; ++i)
+        line.to({2.5 + i * 0.7, 2.5 + 14 * std::sin(i * 0.12) * std::sin(i * 0.12) + i * 0.2}, &at);
+    line.end(&at);
+    for (size_t i = 2; i < at.size(); ++i) {
+        const QPointF d = at[i] - at[i - 2];
+        CHECK(!(std::abs(d.x()) == 1 && std::abs(d.y()) == 1));
+        CHECK(std::max(std::abs(at[i].x() - at[i - 1].x()), std::abs(at[i].y() - at[i - 1].y())) == 1);
+    }
+    // Palette files: written and read again; a picture's own colors.
+    QTemporaryDir dir;
+    std::vector<QRgb> back;
+    QString why;
+    const auto& warm = PixelArt::palettes()[2].colors;
+    CHECK(PixelArt::writePalette(dir.filePath("p.gpl"), warm) && PixelArt::readPalette(dir.filePath("p.gpl"), &back, &why) && back == warm);
+    auto file = [&](const char* name, const QByteArray& data) {
+        QFile f(dir.filePath(name));
+        (void)f.open(QIODevice::WriteOnly);
+        f.write(data);
+        f.close();
+        return PixelArt::readPalette(dir.filePath(name), &back, &why);
+    };
+    CHECK(file("a.hex", "ff0000\n00ff00\r\n") && back == std::vector<QRgb>({0xffff0000, 0xff00ff00}));
+    CHECK(file("a.pal", "JASC-PAL\r\n0100\r\n2\r\n10 20 30\r\n40 50 60\r\n") && back == std::vector<QRgb>({qRgb(10, 20, 30), qRgb(40, 50, 60)}));
+    CHECK(!file("a.txt", "hello") && !why.isEmpty());
+
+    // In the program: a locked palette holds for painting and for filters.
+    MainWindow w;
+    Document* d = Document::createBlank(64, 48, Qt::white, 72, "Pixels", &w);
+    w.addDocument(d, true);
+    CanvasView* v = w.currentView();
+    d->addLayer("Drawing");
+    w.pixelCommand("palette:2");
+    w.pixelCommand("lock");
+    CHECK(PixelArt::of(d).lock && PixelArt::of(d).palette == warm);
+    w.m_settings.foreground = QColor(200, 70, 90);
+    w.m_settings.pixelPerfect = true;
+    v->setTool(ToolId::Pencil);
+    drag(*v, {{5.2, 5.2}, {20.5, 9.5}, {30.5, 30.5}});
+    auto onlyPalette = [&](const QImage& img) {
+        int n = 0;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x) {
+                const QRgb c = img.pixel(x, y);
+                if (qAlpha(c) == 0)
+                    continue;
+                if (qAlpha(c) != 255 || std::find(warm.begin(), warm.end(), c) == warm.end())
+                    return 0;
+                ++n;
+            }
+        return n;
+    };
+    const int n = onlyPalette(d->activeLayer()->image);
+    CHECK(n >= 34 && n <= 40); // one square per step, no corners
+    w.m_settings.brush = {14, 0, 60, 100};
+    v->setTool(ToolId::Brush);
+    drag(*v, {{10, 30}, {40, 20}});
+    CHECK(onlyPalette(d->activeLayer()->image) > n + 100);
+    d->undo();
+    CHECK(onlyPalette(d->activeLayer()->image) == n);
+    w.pixelCommand("lock");
+    drag(*v, {{10, 30}, {40, 20}});
+    CHECK(onlyPalette(d->activeLayer()->image) == 0);
+    w.pixelCommand("snap");
+    CHECK(onlyPalette(d->activeLayer()->image) > n + 100);
+    // Saved and opened again.
+    QString err;
+    CHECK(d->save(dir.filePath("p.psd"), 90, &err));
+    std::unique_ptr<Document> again(Document::load(dir.filePath("p.psd"), &err));
+    CHECK(again && PixelArt::of(again.get()).palette == warm);
+    // The filter.
+    QImage pic = scene(400, 300).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    Filters::Context ctx;
+    Filters::run("pixelArt", pic, {{"cell", 5}, {"colors", 12}, {"dither", 40}, {"contrast", 20}}, ctx);
+    CHECK(PixelArt::colorsOf(pic, 100).size() <= 12 && pic.pixel(200, 200) == pic.pixel(204, 204));
+    shot(pic, "pixel-filter");
+}
+
+void MakerChecks::tiles()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    Document* d = Document::createBlank(160, 128, Qt::white, 72, "Tiles", &w);
+    w.addDocument(d, true);
+    CanvasView* v = w.currentView();
+    // A small world drawn from four kinds of squares, one of them mirrored.
+    const auto cell = [](int kind) {
+        QImage t(16, 16, QImage::Format_ARGB32_Premultiplied);
+        t.fill(kind == 0 ? QColor(110, 190, 230) : kind == 1 ? QColor(90, 160, 70) : QColor(120, 80, 50));
+        QPainter p(&t);
+        if (kind == 1)
+            p.fillRect(0, 0, 16, 4, QColor(140, 210, 90));
+        if (kind >= 2)
+            p.fillRect(3, 5, 4, 3, QColor(170, 120, 80));
+        p.end();
+        if (kind == 3)
+            t = t.mirrored(true, false);
+        return t;
+    };
+    QImage world(160, 128, QImage::Format_ARGB32_Premultiplied);
+    {
+        QPainter p(&world);
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 10; ++x)
+                p.drawImage(x * 16, y * 16, cell(y < 4 ? 0 : y == 4 ? 1 : (x + y) % 2 ? 2 : 3));
+    }
+    d->insertLayer(Layer::createPixelLayer("World", world));
+    d->commit("World");
+    w.pixelCommand("tileCut");
+    CHECK(PixelArt::of(d).tiles.size() == 3); // the mirrored one is the same tile
+    Layer* l = d->activeLayer();
+    CHECK(PixelArt::isMap(l) && l->image == world);
+    CHECK(PixelArt::mapOf(l).at(3, 6) & PixelArt::FlipH || PixelArt::mapOf(l).at(4, 6) & PixelArt::FlipH);
+    // Turning: four turns are none, and it matches a picture turned by Qt.
+    {
+        QImage odd = cell(2);
+        QPainter(&odd).fillRect(10, 1, 5, 2, Qt::red);
+        PixelArt::Data one;
+        one.tiles = {odd};
+        for (quint32 start : {1u, 1u | PixelArt::FlipH, 1u | PixelArt::Swap, 1u | PixelArt::Swap | PixelArt::FlipV}) {
+            const quint32 r = PixelArt::turned(start, 'r');
+            CHECK(PixelArt::tile(one, r) == PixelArt::tile(one, start).transformed(QTransform().rotate(90)));
+            CHECK(PixelArt::turned(PixelArt::turned(PixelArt::turned(r, 'r'), 'r'), 'r') == start);
+            CHECK(PixelArt::tile(one, PixelArt::turned(start, 'h')) == PixelArt::tile(one, start).mirrored(true, false));
+        }
+    }
+    // Painting on one place changes all of its copies, the mirrored ones mirrored.
+    w.m_settings.foreground = Qt::red;
+    v->setTool(ToolId::Pencil);
+    drag(*v, {{2 * 16 + 3.5, 6 * 16 + 12.5}});
+    l = d->activeLayer();
+    int red = 0;
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 160; ++x)
+            red += l->image.pixel(x, y) == qRgb(255, 0, 0);
+    CHECK(red == 30);
+    CHECK(PixelArt::of(d).tiles.size() == 3 && l->image == PixelArt::picture(PixelArt::of(d), PixelArt::mapOf(l)));
+    d->undo();
+    CHECK(d->activeLayer()->image == world && PixelArt::of(d).tiles.size() == 3);
+    // Only one place.
+    w.pixelCommand("together");
+    drag(*v, {{2 * 16 + 3.5, 6 * 16 + 12.5}});
+    CHECK(PixelArt::of(d).tiles.size() == 4);
+    w.pixelCommand("together");
+    // The tool: stamp, rectangle, fill, pick, erase.
+    v->setTool(ToolId::TileMap);
+    w.m_settings.tiles = {2};
+    w.m_settings.tilesWide = 1;
+    drag(*v, {{8, 8}, {60, 8}});
+    auto at = [&](int x, int y) { return PixelArt::mapOf(d->activeLayer()).at(x, y); };
+    CHECK(at(0, 0) == 2 && at(3, 0) == 2 && at(4, 0) != 2);
+    CHECK(d->activeLayer()->image.pixel(40, 1) == qRgb(140, 210, 90));
+    drag(*v, {{100, 20}, {140, 50}}, Qt::ShiftModifier);
+    CHECK(at(6, 1) == 2 && at(8, 3) == 2 && at(9, 3) != 2);
+    drag(*v, {{6 * 16 + 4, 4 * 16 + 4}, {8 * 16 + 4, 5 * 16 + 4}}, Qt::AltModifier);
+    CHECK(w.m_settings.tilesWide == 3 && w.m_settings.tiles.size() == 6);
+    w.pixelCommand("turn:r");
+    CHECK(w.m_settings.tilesWide == 2);
+    w.m_settings.tiles = {3};
+    w.m_settings.tilesWide = 1;
+    w.m_settings.tileMode = 1;
+    drag(*v, {{8, 40}});
+    CHECK(at(0, 2) == 3 && at(5, 3) == 3);
+    w.m_settings.tileMode = 2;
+    drag(*v, {{8, 40}});
+    CHECK(at(0, 2) == 0 && qAlpha(d->activeLayer()->image.pixel(8, 40)) == 0);
+    w.m_settings.tileMode = 0;
+    // Painting where no tile is makes a new one.
+    v->setTool(ToolId::Pencil);
+    drag(*v, {{8, 40}});
+    CHECK(PixelArt::of(d).tiles.size() == 5 && at(0, 2) == 5);
+    // Files for games, and a round trip through a PSD.
+    QTemporaryDir dir;
+    QString why;
+    CHECK(PixelArt::exportMap(d, dir.filePath("m.tmx"), &why).size() == 2 && PixelArt::exportMap(d, dir.filePath("m.json"), &why).size() == 2
+          && PixelArt::exportMap(d, dir.filePath("m.csv"), &why).size() == 2);
+    CHECK(d->save(dir.filePath("t.psd"), 90, &why));
+    std::unique_ptr<Document> back(Document::load(dir.filePath("t.psd"), &why));
+    CHECK(back && PixelArt::of(back.get()).tiles == PixelArt::of(d).tiles);
+    if (back) {
+        const Layer* bl = back->root()->children.back().get();
+        CHECK(PixelArt::isMap(bl) && PixelArt::mapOf(bl).cells == PixelArt::mapOf(d->activeLayer()).cells && bl->image == d->activeLayer()->image);
+    }
+    w.pixelCommand("tileCopy");
+    const size_t n = PixelArt::of(d).tiles.size();
+    const QImage before = d->activeLayer()->image;
+    w.pixelCommand("tileClean");
+    CHECK(PixelArt::of(d).tiles.size() < n && d->activeLayer()->image == before);
+    CHECK(d->activeLayer()->image == PixelArt::picture(PixelArt::of(d), PixelArt::mapOf(d->activeLayer())));
+    w.show();
+    w.pixelCommand("palette:3");
+    w.showPanel(w.libraryDock("Pixel Art"));
+    v->setTool(ToolId::TileMap);
+    v->fitOnScreen();
+    ToolEvent e;
+    e.pos = {70, 30};
+    v->currentTool()->move(e);
+    QTest::qWait(400);
+    shot(w.grab().toImage(), "window-tiles");
+}
+
 int runMakerChecks()
 {
     s_failed = 0;
@@ -625,6 +1044,10 @@ int runMakerChecks()
     part("mockups", MakerChecks::mockups);
     part("qr", MakerChecks::qr);
     part("share", MakerChecks::share);
+    part("textures", MakerChecks::textures);
+    part("sprites", MakerChecks::sprites);
+    part("pixels", MakerChecks::pixels);
+    part("tiles", MakerChecks::tiles);
     part("photowindows", MakerChecks::photoWindows);
     return s_failed;
 }
