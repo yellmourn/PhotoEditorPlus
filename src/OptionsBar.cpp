@@ -111,6 +111,7 @@ private:
             }
         };
         bool caption = false;
+        QWidget* before = nullptr;
         for (int i = 0; i < count(); ++i) {
             QWidget* w = itemAt(i)->widget();
             if (!w || w->isHidden())
@@ -125,8 +126,10 @@ private:
                 continue;
             }
             const QSize want = w->sizeHint().expandedTo(w->minimumSize());
+            auto* check = qobject_cast<QCheckBox*>(w);
+            auto* number = qobject_cast<QDoubleSpinBox*>(w);
             const bool small = !hint && !w->property("pepRow").toBool()
-                && (qobject_cast<QToolButton*>(w) || qobject_cast<QPushButton*>(w)
+                && ((check && check->text().isEmpty()) || (number && number->maximumWidth() < 100) || qobject_cast<QToolButton*>(w) || qobject_cast<QPushButton*>(w)
                     || (!label && !w->findChildren<QToolButton*>().isEmpty() && w->findChildren<QLineEdit*>().isEmpty()
                         && w->findChildren<QComboBox*>().isEmpty()));
             int width = small || (label && !hint) ? std::min(want.width(), r.width()) : r.width();
@@ -137,8 +140,12 @@ private:
             if (caption && !small)
                 width = r.right() + 1 - x;
             const int height = hint ? static_cast<QLabel*>(w)->heightForWidth(width) : want.height();
-            if (place)
+            if (place) {
                 w->setGeometry(x, y, width, height);
+                if (caption && height > before->height()) // (its words stand beside the middle of what they name)
+                    before->setGeometry(before->x(), y, before->width(), height);
+                before = w;
+            }
             x += width + (small ? 2 : 6);
             rowH = std::max(rowH, height);
             caption = label && !hint;
@@ -2031,8 +2038,12 @@ void OptionsBar::applyLook()
 {
     const bool inPanel = Look::style() == UiStyle::Gimp || Look::style() == UiStyle::Krita;
     OptionLayout::s_vertical = inPanel;
-    for (auto& [key, w] : m_pages)
+    for (auto& [key, w] : m_pages) {
         turnPage(w);
+        // Another style's own pages must not make the bar wider than the window: it would leave the options out.
+        const bool other = key >= 1000 && key / 1000 != Look::style();
+        w->setSizePolicy(other ? QSizePolicy::Ignored : QSizePolicy::Preferred, QSizePolicy::Preferred);
+    }
     for (QAction* a : m_barParts)
         a->setVisible(Look::standard());
     m_toolLabel->setVisible(Look::style() == UiStyle::PaintNet);
@@ -2048,6 +2059,12 @@ void OptionsBar::applyLook()
         m_stack->setMinimumSize(0, 0);
         m_stack->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
         m_stack->show();
+        m_stack->setMinimumHeight(Look::standard() ? 0 : 1);
+        // The bar put its empty place away while the options were in a panel, and wouldn't look at it again by itself.
+        m_holder->layout()->activate();
+        m_holder->show();
+        layout()->invalidate();
+        layout()->activate();
     }
     m_stack->setCurrentWidget(page(m_tool));
     refresh();
@@ -2079,6 +2096,8 @@ void OptionsBar::refresh()
 {
     for (auto& f : m_refreshers)
         f();
+    if (OptionLayout::s_vertical)
+        emit pageChanged(); // (rows may have come or gone)
 }
 
 void OptionsBar::fillPresetMenu(QMenu* menu)

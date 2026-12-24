@@ -61,6 +61,7 @@ protected:
 private:
     friend class MainWindowChecks; // tests/PolishChecks.cpp
     friend class StudioChecks;     // tests/StudioChecks.cpp
+    friend class LooksChecks;      // tests/LooksChecks.cpp
     // setup
     void createMenus();
     void createDocks();

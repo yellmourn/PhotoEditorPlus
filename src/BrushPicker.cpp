@@ -1,4 +1,6 @@
 #include "BrushPicker.h"
+#include "UiStyle.h"
+#include "looks/Look.h"
 #include "looks/Look.h"
 
 #include "BrushLibrary.h"
@@ -35,6 +37,19 @@ BrushPicker::BrushPicker(BrushParams* params, ToolSettings* settings, QWidget* p
     setStyleSheet("QToolButton { font-size: 9px; padding: 0; border: none; }"
                   "QToolButton:hover { background: #3a3a3a; }");
     connect(this, &QToolButton::clicked, this, &BrushPicker::openPanel);
+    connect(Look::notifier(), &Look::Notifier::changed, this, &BrushPicker::applyLook);
+    applyLook();
+}
+
+void BrushPicker::applyLook()
+{
+    if (m_card)
+        return;
+    // The slim rows have no room for the size below the picture: it stands beside it.
+    const bool slim = Look::style() == UiStyle::Affinity || Look::style() == UiStyle::PaintNet;
+    setToolButtonStyle(slim ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonTextUnderIcon);
+    setFixedSize(slim ? 58 : 44, slim ? 24 : 38);
+    m_iconSize = m_iconTip = -1;
     updateIcon();
 }
 
@@ -96,7 +111,13 @@ void BrushPicker::updateIcon()
             setIcon(QIcon(card));
             setIconSize(QSize(m_card - 2, m_card - 2));
         } else {
-            setIcon(QIcon(tipPixmap(22, devicePixelRatioF())));
+            QPixmap tip = tipPixmap(22, devicePixelRatioF());
+            if (Look::light()) {
+                QPainter p(&tip);
+                p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                p.fillRect(QRect(0, 0, 22, 22), QColor(0x20, 0x20, 0x20));
+            }
+            setIcon(QIcon(tip));
             setIconSize(QSize(22, 22));
         }
         m_iconTip = tip;

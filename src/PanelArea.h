@@ -42,6 +42,7 @@ public:
     void setPanelIcon(const QString& name, const QIcon& icon) { m_panels[name].icon = icon; }
     void setPanelTitle(const QString& name, const QString& shown); // empty = its own name
     QString panelTitle(const QString& name) const;
+    void refit();                                    // panels take their place again after they became smaller or larger
     void applyLook();                                // after the workspace style changed
     void floatPanel(const QString& name);
 

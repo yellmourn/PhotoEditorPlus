@@ -26,6 +26,7 @@ signals:
 private:
     int m_card = 0;
     void openPanel();
+    void applyLook();
     void updateIcon();
     QPixmap tipPixmap(int box, qreal dpr) const;
 

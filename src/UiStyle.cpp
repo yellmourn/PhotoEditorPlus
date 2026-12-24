@@ -255,7 +255,7 @@ const ToolCells& toolCells(int style, int persona)
 {
     static const ToolCells none;
     static const QString type = "Horizontal Type Tool|Vertical Type Tool|Horizontal Type Mask Tool|Vertical Type Mask Tool";
-    static const QString heal = "Healing Brush Tool|Spot Healing Brush Tool|Patch Tool|Remove Tool|Content-Aware Move Tool|Red Eye Tool";
+    static const QString heal = "Healing Brush Tool|Spot Healing Brush Tool|Patch Tool|Remove Tool|Content-Aware Move Tool|Red Eye Tool|Remove Wire Brush Tool";
     static const ToolCells gimp{5, QSize(37, 34), 22,
         {"Move Tool|Path Selection Tool|Artboard Tool|Hand Tool|Rotate View Tool", "Rectangular Marquee Tool|Elliptical Marquee Tool|Single Row Marquee Tool|Single Column Marquee Tool",
          "Lasso Tool|Polygonal Lasso Tool|Magnetic Lasso Tool|Object Selection Tool", "Magic Wand Tool|Quick Selection Tool|Selection Brush Tool", "Crop Tool|Perspective Crop Tool|Slice Tool|Slice Select Tool",

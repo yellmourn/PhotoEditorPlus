@@ -23,6 +23,7 @@ protected:
 
 private:
     void fit();
+    QWidget* m_page = nullptr; // the options shown last
     OptionsBar* m_bar;
     QLabel* m_name;
     QScrollArea* m_scroll;

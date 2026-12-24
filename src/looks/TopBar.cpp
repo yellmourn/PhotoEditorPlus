@@ -61,6 +61,7 @@ void TopBar::setLook(int style)
     auto* grid = new QGridLayout(this);
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setSpacing(0);
+    m_menus->setSizePolicy(wide ? QSizePolicy::Fixed : QSizePolicy::Expanding, QSizePolicy::Preferred);
     if (oneRow) {
         // Laid out by the menu bar itself.
         m_menus->setCornerWidget(m_icon, Qt::TopLeftCorner);
@@ -103,7 +104,6 @@ void TopBar::setLook(int style)
     menuBox->setContentsMargins(3, 2, 2, 0);
     menuBox->addWidget(m_menus);
     grid->addLayout(menuBox, 1, 0);
-    m_menus->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     if (m_commands) {
         m_commands->setParent(this);
         grid->addWidget(m_commands, 2, 0, Qt::AlignLeft | Qt::AlignVCenter);

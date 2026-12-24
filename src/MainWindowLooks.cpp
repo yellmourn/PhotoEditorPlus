@@ -88,8 +88,10 @@ QToolButton* commandButton(QWidget* parent, const QString& iconPath, const QStri
     if (a && !a->shortcut().isEmpty())
         text += " (" + a->shortcut().toString(QKeySequence::NativeText) + ")";
     auto* b = plainButton(parent, Icons::get(iconPath), text, size);
-    if (!a)
+    if (!a) {
+        b->setProperty("pepMissing", id); // (looked for by tests/LooksChecks.cpp)
         return b;
+    }
     auto sync = [a, b] {
         b->setEnabled(a->isEnabled());
         b->setCheckable(a->isCheckable());
@@ -189,6 +191,7 @@ void MainWindow::createLooks()
         for (const auto& f : m_stripRefresh)
             f();
         m_colorPanel->refreshOpacity();
+        m_panelArea->refit(); // (other contents, other sizes)
     });
 
     m_colorPanel->setSwatches(m_toolBox->swatches());
@@ -733,6 +736,8 @@ void MainWindow::buildAffinityBar()
         for (const char* id : ids)
             if (QAction* a = Shortcuts::findCommand(id))
                 m->addAction(a);
+            else
+                b->setProperty("pepMissing", QString(id));
         b->setMenu(m);
         lay->addWidget(b);
     };
@@ -853,7 +858,7 @@ void MainWindow::buildStatusStrip(int style)
 
     switch (style) {
     case UiStyle::Krita: {
-        left->addWidget(commandButton(m_statusLeft, common("sel-shown"), "View/Show/Selection Edges", "Show the selection's outline", 17));
+        left->addWidget(commandButton(m_statusLeft, common("sel-shown"), "Select/Edit in Quick Mask Mode", "Show the selection as a mask you can paint on", 17));
         auto* brush = label(m_statusLeft);
         brush->setMinimumWidth(450);
         left->addWidget(brush);

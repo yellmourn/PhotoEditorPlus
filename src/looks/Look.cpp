@@ -123,12 +123,21 @@ QString sheet(const QString& in)
         return in;
     if (!light())
         return swapColors(in);
-    // White text only stays white on the accent color.
+    // White text only stays white on a strong color.
     QString out;
+    static const QRegularExpression ground("background(?:-color)?:\\s*(#[0-9a-fA-F]{6})");
+    auto strong = [](const QString& rule) {
+        for (auto it = ground.globalMatch(rule); it.hasNext();)
+            if (const QColor c(it.next().captured(1)); c.saturation() > 90 && c.lightness() < 170)
+                return true;
+        return false;
+    };
     static const QRegularExpression whiteText("\\bcolor:\\s*white\\b");
     for (const QString& rule : in.split('}')) {
         QString r = rule;
-        if (!r.contains(kStandardAccent.name()))
+        if (strong(r)) {
+            r.replace(QRegularExpression("\\bcolor:\\s*#(fff|ffffff)\\b"), "color: white");
+        } else if (!r.contains(kStandardAccent.name()))
             r.replace(whiteText, "color: #ffffff");
         r.replace(":/icons/ui-", ":/looks/paintnet/ui-").replace(":/icons/tab-close", ":/looks/paintnet/tab-close");
         out += swapColors(r) + '}';

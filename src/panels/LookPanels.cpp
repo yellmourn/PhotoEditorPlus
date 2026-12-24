@@ -59,7 +59,9 @@ ToolOptionsPanel::ToolOptionsPanel(OptionsBar* bar, QWidget* parent) : QWidget(p
     lay->addWidget(m_buttons);
     connect(bar, &OptionsBar::pageChanged, this, [this] {
         fit();
-        m_scroll->verticalScrollBar()->setValue(0);
+        if (m_page != m_bar->pages()->currentWidget()) // another tool
+            m_scroll->verticalScrollBar()->setValue(0);
+        m_page = m_bar->pages()->currentWidget();
     });
 }
 

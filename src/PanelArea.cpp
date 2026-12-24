@@ -500,6 +500,7 @@ public:
         c->show();
         place();
     }
+    void place();
 
 protected:
     void resizeEvent(QResizeEvent*) override { place(); }
@@ -516,33 +517,33 @@ protected:
     }
 
 private:
-    void place()
-    {
-        if (!m_content || m_placing)
-            return;
-        m_placing = true;
-        const QSize min = m_content->minimumSizeHint().expandedTo(m_content->minimumSize());
-        const bool scroll = min.height() > height();
-        const int barW = scroll ? m_bar->sizeHint().width() : 0;
-        if (scroll) {
-            m_bar->setGeometry(width() - barW, 0, barW, height());
-            m_bar->setRange(0, min.height() - height());
-            m_bar->setPageStep(height());
-            m_bar->show();
-        } else {
-            m_bar->hide();
-            m_bar->setValue(0);
-        }
-        const int w = std::max(width() - barW, min.width());
-        const int h = std::max(height(), min.height());
-        m_content->setGeometry(0, -m_bar->value(), w, h);
-        m_placing = false;
-    }
-
     QPointer<QWidget> m_content;
     QScrollBar* m_bar;
     bool m_placing = false;
 };
+
+void PanelClip::place()
+{
+    if (!m_content || m_placing || m_content->parentWidget() != this) // (it may have moved on to a newer frame)
+        return;
+    m_placing = true;
+    const QSize min = m_content->minimumSizeHint().expandedTo(m_content->minimumSize());
+    const bool scroll = min.height() > height();
+    const int barW = scroll ? m_bar->sizeHint().width() : 0;
+    if (scroll) {
+        m_bar->setGeometry(width() - barW, 0, barW, height());
+        m_bar->setRange(0, min.height() - height());
+        m_bar->setPageStep(height());
+        m_bar->show();
+    } else {
+        m_bar->hide();
+        m_bar->setValue(0);
+    }
+    const int w = std::max(width() - barW, min.width());
+    const int h = std::max(height(), min.height());
+    m_content->setGeometry(0, -m_bar->value(), w, h);
+    m_placing = false;
+}
 
 // A header button drawn by code: 1 lock, 2 float, 3 close (Krita), 4 menu (GIMP), 5 menu (Affinity), 6 close (Paint.NET).
 class HeaderButton : public QToolButton
@@ -723,6 +724,13 @@ QString PanelArea::panelTitle(const QString& name) const
 void PanelArea::applyLook()
 {
     rebuild();
+}
+
+void PanelArea::refit()
+{
+    for (const GroupView& gv : m_groupViews)
+        if (QWidget* clip = gv.w ? gv.w->findChild<QWidget*>("PanelScroll", Qt::FindDirectChildrenOnly) : nullptr)
+            static_cast<PanelClip*>(clip)->place();
 }
 
 void PanelArea::floatPanel(const QString& name)
