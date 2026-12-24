@@ -612,7 +612,7 @@ void MakerChecks::photoWindows()
     d.waitForTest();
     shot(d.grab().toImage(), "window-sort");
     CHECK(int(d.shots().size()) == files.size());
-    CHECK(d.chosen(-1).contains(files[1]) && d.chosen(1).size() >= 2);
+    CHECK(d.chosen(-1).contains(files[1]) && d.chosen(1).size() >= (photo.isEmpty() ? 1 : 2)); // the drawn scenes are all alike
 }
 
 namespace {

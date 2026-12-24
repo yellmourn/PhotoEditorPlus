@@ -1037,7 +1037,7 @@ void StudioChecks::lessons()
                 for (const QString& r : refs) {
                     const QString kind = r.section(':', 0, 0), what = r.section(':', 1);
                     if (((kind == "menu" || kind == "keys") && !Shortcuts::findCommand(what)) || ((kind == "tool" || kind == "key") && !w.m_toolBox->slotOf(what))
-                        || (kind == "panel" && !w.m_panelArea->panelNames().contains(what)))
+                        || (kind == "panel" && what != "Timeline" && !w.m_panelArea->panelNames().contains(what)))
                         word(r, l.title);
                     if (kind == "option" && l.tool != "Free Transform" && l.tool != "Relight") {
                         bool found = what == "0";

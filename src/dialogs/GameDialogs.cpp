@@ -232,7 +232,7 @@ SpriteSplitDialog::SpriteSplitDialog(const QImage& sheet, QWidget* parent)
     check("skip", "Leave out empty places", true);
     end();
     m_auto = section();
-    slider("join", "Join Pieces Closer Than", 0, 64, 2, " px", "Parts of one picture that don't touch, like a sword beside a hand");
+    slider("join", "Join Parts Within", 0, 64, 2, " px", "Parts of one picture that don't touch, like a sword beside a hand");
     end();
     check("background", "Take away the background color", true, "When the sheet has one color behind the pictures instead of see-through places");
     m_note = note("");
@@ -250,7 +250,7 @@ SpriteSplitDialog::SpriteSplitDialog(const QImage& sheet, QWidget* parent)
         if (okButton())
             okButton()->setText(goal() == Files ? "Save Files…" : "Split");
         const size_t n = parts(picture(), values()).size();
-        m_note->setText(n == 0 ? QString("No pictures found with these settings.") : QString("%1 pictures").arg(n));
+        m_note->setText(n == 0 ? QString("No pictures found with these settings.") : n == 1 ? QString("1 picture") : QString("%1 pictures").arg(n));
         if (okButton())
             okButton()->setEnabled(n > 0);
     };

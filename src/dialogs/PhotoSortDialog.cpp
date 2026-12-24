@@ -312,6 +312,7 @@ PhotoSortDialog::PhotoSortDialog(QWidget* parent) : QDialog(parent), m_round(std
     l->addLayout(keepRow);
     connect(m_keep, &QSpinBox::valueChanged, this, &PhotoSortDialog::judge);
     if (!m_faces) {
+        const QSignalBlocker quiet(m_eyes); // the buttons below don't exist yet
         m_eyes->setChecked(false);
         m_eyes->setEnabled(false);
         m_eyes->setToolTip("Needs the offline AI tools. Run setup again to add them.");
