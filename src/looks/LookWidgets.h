@@ -170,6 +170,7 @@ protected:
 // The faint band above the GIMP style's tools.
 class ToolHeader : public QWidget
 {
+    Q_OBJECT
 public:
     explicit ToolHeader(QWidget* parent = nullptr);
 
