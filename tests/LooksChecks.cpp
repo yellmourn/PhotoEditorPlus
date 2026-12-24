@@ -18,6 +18,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QDockWidget>
 #include <QFile>
 #include <QMenu>
@@ -27,6 +28,7 @@
 #include <QSettings>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QSvgRenderer>
 #include <QTextStream>
 #include <QToolButton>
 #include <QtTest/QTest>
@@ -82,6 +84,12 @@ void LooksChecks::run()
     w.resize(1700, 950);
     w.show();
     QTest::qWait(100);
+
+    // Every picture made for a style can be drawn.
+    for (QDirIterator it(":/looks", {"*.svg"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
+        const QString file = it.next();
+        CHECK_THAT(QSvgRenderer(file).isValid(), "broken picture " + file);
+    }
 
     // What the tool boxes name.
     QSet<QString> tools;

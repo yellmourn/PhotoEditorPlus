@@ -626,7 +626,7 @@ static void versionHistory()
 }
 
 // PEP_TOUR=<folder>: opens every window the menus can open, keeps a picture of each and closes it again
-// (PEP_TOUR_ONLY=<menu path part> for some of them). For looking at them side by side.
+// (PEP_TOUR_ONLY=<menu path part> for some of them, PEP_TOUR_STYLE=<1 to 4> in another workspace style). For looking at them side by side.
 void MainWindowChecks::windowTour(const QString& folder, const QString& only)
 {
     QTextStream out(stdout);
@@ -634,6 +634,11 @@ void MainWindowChecks::windowTour(const QString& folder, const QString& only)
     Theme::apply(*qApp);
     Filters::installSmartFilterRunner();
     Templates::loadFonts();
+    if (qEnvironmentVariableIsSet("PEP_TOUR_STYLE")) { // one of the other workspace styles (1 to 4)
+        Prefs p = Preferences::get();
+        p.uiStyle = qEnvironmentVariableIntValue("PEP_TOUR_STYLE");
+        Preferences::instance()->set(p);
+    }
     MainWindow w;
     w.resize(1500, 900);
     w.show();

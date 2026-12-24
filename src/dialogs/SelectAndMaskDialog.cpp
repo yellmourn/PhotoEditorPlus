@@ -12,6 +12,7 @@
 #include "dialogs/SelectDialogs.h"
 #include "tools/MaskBrushTools.h"
 #include "tools/Tool.h"
+#include "looks/Icons.h"
 
 #include <QAction>
 #include <QApplication>
@@ -87,7 +88,7 @@ SelectAndMaskDialog::SelectAndMaskDialog(Document* doc, QWidget* parent) : QDial
         {":/icons/zoom.svg", "", "Zoom (Z): click to zoom in, Alt-click to zoom out (the wheel works too)"}};
     for (int i = 0; i < 5; ++i) {
         auto* b = new QToolButton(this);
-        b->setIcon(QIcon(defs[i].icon));
+        b->setIcon(Icons::get(defs[i].icon));
         b->setIconSize(QSize(22, 22));
         b->setToolTip(defs[i].tip);
         b->setCheckable(true);
