@@ -32,8 +32,9 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
-#include <shellapi.h>
 #include <windows.h>
+// (needs windows.h first)
+#include <shellapi.h>
 #else
 #include <unistd.h>
 #endif
@@ -378,9 +379,18 @@ int main()
     LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &argc);
     std::vector<std::string> args;
     for (int i = 0; i < argc; ++i) {
-        const int n = WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, nullptr, 0, nullptr, nullptr);
+        // G'MIC opens files with plain char paths. The manifest makes those UTF-8 from Windows 10 1903 on;
+        // before that, a folder with letters outside the code page is reached through its short name.
+        std::wstring path = wide[i];
+        if (GetACP() != CP_UTF8) {
+            wchar_t brief[MAX_PATH * 4];
+            const DWORD got = GetShortPathNameW(wide[i], brief, DWORD(sizeof brief / sizeof *brief));
+            if (got > 0 && got < sizeof brief / sizeof *brief)
+                path = brief;
+        }
+        const int n = WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, nullptr, 0, nullptr, nullptr);
         std::string s(size_t(n > 0 ? n : 1), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, &s[0], n, nullptr, nullptr);
+        WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, &s[0], n, nullptr, nullptr);
         s.resize(std::strlen(s.c_str()));
         for (char& c : s)
             if (c == '\\')

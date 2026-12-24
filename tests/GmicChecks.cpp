@@ -162,6 +162,8 @@ int runGmicChecks()
     if (bw) {
         QImage a = img;
         Filters::run(bw->id, a, {}, {});
+        if (!Gmic::lastError().isEmpty())
+            QTextStream(stdout) << "G'MIC says: " << Gmic::lastError() << "\n";
         CHECK(Gmic::lastError().isEmpty());
         CHECK(a.size() == img.size() && difference(a, img) > 5);
         bool grey = true;

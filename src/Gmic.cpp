@@ -585,6 +585,8 @@ void readStatus(const QByteArray& status, Outcome& out)
 // What G'MIC says is for people who write filters: "*** Error in ./fx_x/ *** Command 'x': ...".
 QString inPlainWords(const QString& details)
 {
+    if (qEnvironmentVariableIsSet("PEP_GMIC_DEBUG"))
+        qWarning("G'MIC: %s", qUtf8Printable(details));
     if (details.contains("memory", Qt::CaseInsensitive) || details.contains("Failed to allocate", Qt::CaseInsensitive))
         return "There wasn't enough memory for this filter on a picture this large.";
     if (details.contains("https://", Qt::CaseInsensitive) || details.contains("network", Qt::CaseInsensitive))

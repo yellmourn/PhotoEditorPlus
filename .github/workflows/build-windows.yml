@@ -58,6 +58,29 @@ jobs:
         shell: pwsh
         run: cmake --build build -- -k 0  # (go on after an error, to see them all in one run)
 
+      # The G'MIC helper needs GCC: it is built by itself in MSYS2, and kept until its sources change.
+      - name: G'MIC helper from an earlier run
+        id: gmic
+        uses: actions/cache@v4
+        with:
+          path: gmic-built
+          key: gmic-${{ hashFiles('gmichost/**', 'third_party/gmic/**') }}
+
+      - name: Build the G'MIC helper
+        if: steps.gmic.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $env:MSYSTEM = "UCRT64"
+          $env:CHERE_INVOKING = "1"
+          $bash = "C:\msys64\usr\bin\bash.exe"
+          for ($i = 1; $i -le 4; $i++) {
+            & $bash -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-{gcc,fftw,zlib,libpng,libjpeg-turbo}"
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds (10 * $i)
+          }
+          & $bash -lc "bash gmichost/build-windows.sh gmic-built"
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::the G'MIC helper could not be built"; exit 1 }
+
       - name: Graphics card checks (software rendering)
         shell: pwsh
         continue-on-error: true
@@ -181,9 +204,27 @@ jobs:
           Copy-Item installer\licenses\pdfium.txt "$out\pdfium\LICENSE.txt"
           New-Item -ItemType Directory -Force -Path "$out\licenses" | Out-Null
           Copy-Item installer\licenses\libmypaint.txt "$out\licenses"
+          # G'MIC: the helper with its filters.
+          Copy-Item -Recurse gmic-built "$out\gmic"
+          if (-not (Test-Path "$out\gmic\pepgmic.exe")) { Write-Host "::error::G'MIC helper missing"; exit 1 }
+          Copy-Item installer\licenses\gmic.txt "$out\gmic\LICENSE.txt"
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out
+
+      - name: G'MIC check (filters through the helper)
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          # From a folder with letters outside English, like a user name can have.
+          $dir = Join-Path $env:RUNNER_TEMP "Zo$([char]0xEB) $([char]0x141) gmic"
+          Copy-Item -Recurse dist\PhotoEditorPlus\gmic $dir
+          $env:PEP_GMIC_HOST = Join-Path $dir "pepgmic.exe"
+          $env:PEP_GMIC_DEBUG = "1"
+          $env:QT_FORCE_STDERR_LOGGING = "1"
+          .\build\aitool.exe --gmic 2>&1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::G'MIC check failed"; exit 1 }
 
       - name: Offline AI check (test models, processor and DirectML)
         shell: pwsh
