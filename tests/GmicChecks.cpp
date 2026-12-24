@@ -3,6 +3,7 @@
 // PEP_GMIC_ONLY=<part of a name> picks some.
 #include "Filters.h"
 #include "Gmic.h"
+#include "Theme.h"
 #include "HighBit.h"
 #include "dialogs/GmicDialog.h"
 
@@ -252,6 +253,7 @@ int runGmicChecks()
         }
     }
 
+    Theme::apply(*qApp);
     // The window: preview, search, settings that come back the next time.
     {
         const auto source = [&](int) { return std::vector<Gmic::Picture>{Gmic::picture(photo(900, 600), "photo")}; };
