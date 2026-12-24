@@ -1,3 +1,7 @@
+**Workspace styles**
+- The GIMP, Krita, Affinity and Paint.NET styles now look like those programs: own colors, tool box, panels, bars and icons
+  (Edit > Preferences > Interface > Workspace style)
+
 **Photo work**
 - Live filter layers and live masks that follow the picture
 - Frequency Separation, Tone Brush, night sky stacking and 360° photos

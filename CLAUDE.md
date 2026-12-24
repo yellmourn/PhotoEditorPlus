@@ -191,9 +191,9 @@
   layer "shmd"/"mlst" read in `importPsdFrames` (when our own "anim" meta is absent) and written on save
   (`psdAnimResource`, `psdLayerStatesBlock`, lyid); fixture tests/fixtures/ps-frame-anim.psd (made with ag-psd).
 - Batch O (workspace styles): `UiStyle` (0 Standard, 1 GIMP, 2 Krita, 3 Affinity, 4 Paint.NET = installer order; menuKeys/toolKeys/
-  panelLayout/twoColumnTools), Prefs.uiStyle (falls back to QSettings setup/uiStyle; QSettings ui/appliedStyle = last laid out).
+  panelLayout(style)/toolCells), Prefs.uiStyle (falls back to QSettings setup/uiStyle; QSettings ui/appliedStyle = last laid out).
   `MainWindowStyle.cpp`: applyUiStyle, arrangeMenus (moves/renames the standard QMenus, never rebuilds them; GIMP/Krita Tools
-  menu), style bar (Paint.NET commands, Affinity personas), Krita `PopupPalette` on right-click (Shift+right-click = menu).
+  menu), Krita `PopupPalette` on right-click (Shift+right-click = menu).
   Shortcuts: per-style key maps over the standard keys (claimed keys removed from other commands), overrides saved in
   QSettings group shortcuts-style<N>, "Keys/..." extras (swap/default colours, command search, screen mode), findCommand(id)
   (use it, not menu walking: menus move). Non-Standard styles use direct tool keys (each key cycles its tools).
@@ -326,5 +326,15 @@
   `Lessons` (resources/lessons/lessons.json, format in Lessons.h; practice pictures drawn in Lessons.cpp) + `LessonCoach` (card + ring, windows of their
   own because of the GPU canvas) + `MainWindowLessons.cpp`. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
   text names a menu, panel or option that doesn't exist.
+- Workspace looks (each non-Standard style looks like the program it is named after; Standard must stay pixel for pixel as it is):
+  `src/looks/`: `Look` (write every widget in Standard's greys: `Look::ui(QColor)` and Theme's event filter translate colors and style sheets
+  per style, `/*color*/` in a sheet keeps it as written, `extraSheet()` = a style's own rules, `Look::light()` = Paint.NET, `notifier()->changed`
+  after a switch), `Icons::get/pixmap` (never `QIcon(":/icons/...")` directly; a file in `resources/looks/<gimp|krita|affinity|paintnet>/`
+  replaces the icon of the same name), `TopBar` (title, menus, picture strip), `ValueBar` (each style's number field), `LookWidgets`.
+  `MainWindowLooks.cpp`: applyLook/prepareLook, the bars and status rows of each style, `updateLook()` (one timer for all of them).
+  `UiStyle::toolCells(style, persona)` = the tool box, cell by cell; a new tool must be named there or it lands under the "more" button.
+  `OptionsBar` pages stand upright in the Tool Options panel in GIMP/Krita (`OptionLayout`), and own pages exist for the main tools (`page()`).
+  Own icons only, no logos of other programs. Checks: `tests/LooksChecks.cpp` (`PEP_ONLY_LOOKS=1`, `PEP_LOOK=<style>`,
+  `PEP_LOOK_SHOTS=<dir>` = a picture per style and tool); windows in a style: `PEP_ONLY_POLISH=1 PEP_TOUR=<dir> PEP_TOUR_STYLE=<1 to 4>`.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
