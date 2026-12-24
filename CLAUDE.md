@@ -345,5 +345,20 @@
   Bezier fits; `unit` = width of a soft edge in working pixels, every length in `Fit` is measured in it; Lines mode = thinned center lines
   with widths), `dialogs/ImageTraceDialog`, `MainWindowTrace.cpp` (layers/path from a result, action playback, File > Export > Save as SVG through
   `ImageAssets::svg` of the root). Checks: `PEP_ONLY_STUDIO=1 PEP_STUDIO=trace layerops`.
+- Several pages (`Pages`, checks `tests/PagesChecks.cpp`: `PEP_ONLY_PAGES=1 layerops`, pictures with `PEP_PAGE_SHOTS=<dir>`): `Document` always *is* one page
+  (its layers, size, guides); the others wait in `Document::pages()` as `DocPage`s that never change once they are in a `PageSet` (history steps share them).
+  `showPage(id)` swaps, `setPages(set, show, name)` is the one way to change the set with a history step. `pageList()` is quick but its entry for the live
+  page is old; `pages()` has it up to date, `preparedPages()` also the masters and page numbers. A master page shows as a locked group with `Layer::masterOf`
+  on the pages that use it, refilled in `Pages::prepared`. In a PSD the first page is the file, the others are PSDs inside our own data block.
+  Flat formats hold the page being worked on, PDF all of them. `CanvasView::sheet()` = page + facing page in pixels of the page: everything about scrolling
+  and fitting uses it, everything else the page. `PagesPanel` only shows and asks; `MainWindow::pageCommand` (MainWindowPages.cpp) does the work for panel and menu.
+  `PanelArea::setHome` = next to which tab a panel opens that isn't in the workspace.
+- G'MIC (`Gmic`, `dialogs/GmicDialog`, helper `gmichost/` + `third_party/gmic/`, our patches in its README.txt): the filters run in a process of their own
+  (`gmic/pepgmic.exe` next to the program; messages described at the top of gmichost/main.cpp). It needs GCC: CMake builds it on Linux only, CI builds it in MSYS2 with
+  `gmichost/build-windows.sh` (cached until its sources change). The list comes from the `#@gui` comments in gmic_stdlib.gmic; filter ids are `gmic:<command>`. What
+  needs a window, the internet or other programs is left out of the list, and the helper refuses it anyway: no network, no commands, files only in its own folder.
+  Checks: `PEP_ONLY_GMIC=1 layerops`, every filter once with `PEP_GMIC_ALL=1` (`PEP_GMIC_ONLY=<name part>`, `PEP_GMIC_SHOTS=<dir>`), `aitool --gmic` (CI);
+  `PEP_GMIC_HOST=<helper>` = another helper, `PEP_GMIC_DEBUG=1` = what G'MIC says when a filter fails. The Windows helper also runs in wine
+  (`env -i ... /usr/lib/wine/wine64`).
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

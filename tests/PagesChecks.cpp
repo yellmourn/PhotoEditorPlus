@@ -3,6 +3,7 @@
 #include "CanvasView.h"
 #include "Document.h"
 #include "Layer.h"
+#include "Lessons.h"
 #include "Pages.h"
 #include "MainWindow.h"
 #include "NewDocumentDialog.h"
@@ -11,6 +12,7 @@
 #include "TextEngine.h"
 #include "Theme.h"
 #include "dialogs/PagesDialogs.h"
+#include "dialogs/PdfDialog.h"
 #include "panels/PagesPanel.h"
 #include "tools/TextTool.h"
 
@@ -102,6 +104,23 @@ Layer* typeLayer(Document* d, const QString& s, const QPointF& at)
 }
 } // namespace
 
+// A practice picture that fills the rectangle.
+Layer* photo(Document* d, const QRect& r, const QString& picture)
+{
+    const auto from = Lessons::practice(picture);
+    from->refresh();
+    const QImage img = from->image().scaled(r.size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    Layer* l = d->addLayer();
+    l->name = "Photo";
+    QPainter p(&l->image);
+    p.setClipRect(r.translated(-l->offset));
+    p.drawImage(r.topLeft() - l->offset - QPoint((img.width() - r.width()) / 2, (img.height() - r.height()) / 2), img);
+    p.end();
+    d->refresh();
+    d->commit("Photo");
+    return l;
+}
+
 // The panel, the two-page view, the menu's commands and the windows.
 class PagesUiChecks
 {
@@ -132,16 +151,16 @@ void PagesUiChecks::run()
     };
     w.addDocument(d, true);
     CanvasView* v = w.currentView();
-    const QColor colors[] = {QColor(0x2f, 0x6f, 0x4f), QColor(0xd9, 0x8b, 0x3a), QColor(0x3a, 0x6e, 0xa5), QColor(0xb0, 0x3f, 0x5f), QColor(0x6b, 0x5b, 0x95), QColor(0x88, 0xa0, 0x3c)};
+    const QStringList pictures = {"scene", "sign", "scene", "dull", "logo", "layers"};
     const QStringList titles = {"Garden", "Spring", "Summer", "Autumn", "Winter", "Thanks"};
     w.showPanel(w.libraryDock("Pages"));
-    square(d, QRect(60, 60, 754, 620), colors[0], "Photo");
+    photo(d, QRect(60, 60, 754, 620), "scene");
     typeLayer(d, titles[0], QPointF(80, 800));
     for (int i = 1; i < 6; ++i) {
         w.pageCommand("add");
         CHECK(Pages::current(d) == i && Pages::count(d) == i + 1);
-        square(d, i % 2 ? QRect(60, 60, 754, 500 + 20 * i) : QRect(0, 0, 874, 700), colors[i], "Photo");
-        typeLayer(d, titles[i] + "\nWhat grows now, page {page} of {pages}", QPointF(80, 860));
+        photo(d, i % 2 ? QRect(60, 60, 754, 500 + 20 * i) : QRect(0, 0, 874, 700), pictures[i]);
+        typeLayer(d, titles[i] + "\nPage {page} of {pages}", QPointF(80, 860));
     }
     w.pageCommand("facing");
     CHECK(d->pageList()->facing);
@@ -274,6 +293,26 @@ void PagesUiChecks::run()
     CHECK(Pages::count(d) == had + 2);
     d->undo();
     CHECK(Pages::count(d) == had);
+
+    // A PDF as one document (PEP_PDFIUM=<libpdfium.so>).
+    if (qEnvironmentVariableIsSet("PEP_PDFIUM")) {
+        QSettings().remove("pdf/as");
+        QTimer::singleShot(300, &w, [&] {
+            for (QWidget* top : QApplication::topLevelWidgets())
+                if (auto* p = qobject_cast<PdfDialog*>(top)) {
+                    CHECK(p->asPages());
+                    p->findChild<QListWidget*>()->selectAll();
+                    shot("pdf", p->grab().toImage());
+                    p->accept();
+                }
+        });
+        CHECK(w.openPdf(tmp.filePath("all.pdf")));
+        Document* opened = w.currentView()->document();
+        CHECK(opened != d && Pages::count(opened) == 6 && Pages::current(opened) == 0 && opened->history().size() == 1);
+        const QImage page = Pages::render(opened, 3), was = Pages::render(d, 3);
+        CHECK(std::abs(double(page.width()) / page.height() - double(was.width()) / was.height()) < 0.01);
+        CHECK(like(page.pixelColor(page.width() / 2, page.height() - 6), was.pixelColor(was.width() / 2, was.height() - 6), 12));
+    }
 
     // File > New with pages.
     NewDocumentDialog fresh("Untitled-1", Qt::white, &w);

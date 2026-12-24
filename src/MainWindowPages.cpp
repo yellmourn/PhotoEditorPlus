@@ -21,6 +21,8 @@
 #include <QSettings>
 #include <QStatusBar>
 
+#include <functional>
+
 void MainWindow::createPagesMenu(QMenu* image)
 {
     QMenu* menu = image->addMenu("Pages");
@@ -127,6 +129,14 @@ void MainWindow::pageCommand(const QString& what)
         return fn();
     };
     const Restore restore;
+    // The first extra page: this is where the others are found from now on.
+    struct Reveal {
+        std::function<void()> fn;
+        ~Reveal() { fn(); }
+    } reveal{[&] {
+        if (!set && d->hasPages() && !ActionManager::get().playing())
+            showPanel(libraryDock("Pages"));
+    }};
 
     if (what == "add") {
         const int at = now < 0 ? n : now + 1;
