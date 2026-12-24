@@ -11,6 +11,7 @@ int main(int argc, char* argv[])
 {
     QApplication::setApplicationName("PhotoEditorPlus-lookscheck"); // (settings of its own)
     QApplication::setOrganizationName("PhotoEditorPlus-lookscheck");
+    QApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings); // as in main.cpp
     QApplication app(argc, argv);
     QApplication::setWindowIcon(QIcon(":/icons/app.png"));
     Theme::apply(app);

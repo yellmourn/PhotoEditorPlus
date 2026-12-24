@@ -616,6 +616,7 @@ void DocArea::showDropHint(QTabWidget* pane)
     if (!m_dropHint) {
         m_dropHint = new QWidget(this);
         m_dropHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_dropHint->setAttribute(Qt::WA_NativeWindow); // stays above the canvas window drawn by the graphics card
         m_dropHint->setStyleSheet("background: rgba(46, 134, 255, 90); border: 2px solid #2e86ff;");
     }
     const QPoint tl = mapFromGlobal(pane->mapToGlobal(QPoint(0, 0)));

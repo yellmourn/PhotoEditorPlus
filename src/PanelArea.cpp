@@ -1453,6 +1453,7 @@ void PanelArea::openFlyout(int col, int group)
     m_flyGroup = group;
     auto* frame = new QWidget(m_win);
     frame->setObjectName("PanelFlyout");
+    frame->setAttribute(Qt::WA_NativeWindow); // stays above the canvas window drawn by the graphics card
     frame->setAttribute(Qt::WA_StyledBackground);
     auto* outer = new QHBoxLayout(frame);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -1877,7 +1878,8 @@ void PanelArea::showHighlight(const QRect& r)
 
 bool PanelArea::eventFilter(QObject* o, QEvent* e)
 {
-    if (o == m_win && (e->type() == QEvent::Resize || e->type() == QEvent::Move)) {
+    // (The middle of the window also changes when bars and panels around it come and go.)
+    if ((e->type() == QEvent::Resize || e->type() == QEvent::Move) && (o == m_win || o == m_win->centralWidget())) {
         QTimer::singleShot(0, this, [this] {
             positionFlyout();
             placeFloats();

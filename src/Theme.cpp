@@ -113,7 +113,7 @@ void darkTitleBar(QWidget* w)
     const int state = on ? 1 : 2;
     if (!w || !w->testAttribute(Qt::WA_WState_Created) || w->property("pepDarkTitle").toInt() == state)
         return;
-    const HWND hwnd = reinterpret_cast<HWND>(w->winId());
+    const HWND hwnd = reinterpret_cast<HWND>(w->effectiveWinId()); // (winId() would tie a window of its own to it for good)
     // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (19 on Windows 10 before 20H1).
     if (FAILED(DwmSetWindowAttribute(hwnd, 20, &on, sizeof(on))))
         DwmSetWindowAttribute(hwnd, 19, &on, sizeof(on));

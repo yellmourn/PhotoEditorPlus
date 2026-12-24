@@ -113,6 +113,7 @@ int main(int argc, char* argv[])
 {
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings); // as in main.cpp
     QApplication app(argc, argv);
     if (qgetenv("PEP_ONLY") == "basics") // just layers, locks and the everyday commands
         return runBasicsChecks() ? 1 : 0;

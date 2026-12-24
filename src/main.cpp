@@ -38,6 +38,10 @@ int main(int argc, char* argv[])
     // Canvas views use OpenGL (Preferences > Performance > Use Graphics Processor) and can move
     // between windows (floating documents), so every OpenGL surface shares one set of textures.
     QApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+    // The canvas drawn by the graphics card is a window inside the window. Without this, Qt gives everything beside it
+    // (bars, docks, then every panel that moves) a window of its own too, and panels were drawn twice after a move.
+    // What floats over the canvas asks for its own window itself (Qt::WA_NativeWindow: task bar, flyouts, drop hint).
+    QApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
     CrashLog::Application app(argc, argv);
     QApplication::setApplicationVersion(APP_VERSION);
     CrashLog::install(); // first, so everything after it is covered
