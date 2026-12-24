@@ -534,6 +534,8 @@ QVariant ScriptHost::docOp(int id, const QString& op, const QVariantMap& a)
         m_app.close(d, a["how"].toInt());
     } else if (op == "duplicate") {
         Document* copy = Document::fromState(d->currentState(), a["name"].toString().isEmpty() ? d->displayName() + " copy" : a["name"].toString(), nullptr);
+        if (d->hasPages())
+            copy->takeExtras(*d);
         if (a["merged"].toBool())
             copy->flatten();
         m_app.add(copy);

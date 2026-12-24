@@ -5,6 +5,7 @@
 
 #include "BoxFormats.h"
 #include "ExportFiles.h"
+#include "Pages.h"
 #include "PhotoInfo.h"
 #include "dialogs/FileInfoDialog.h"
 
@@ -22,6 +23,7 @@
 #include <QBuffer>
 #include <QHeaderView>
 #include <QLabel>
+#include <QBoxLayout>
 #include <QTableWidget>
 #include <QTimer>
 #include <QAction>
@@ -53,6 +55,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <numeric>
 
 namespace ExportFiles {
 
@@ -293,6 +296,7 @@ void MainWindow::createExportMenu(QMenu* file)
     QMenu* exp = file->addMenu("Expor&t");
     doc(exp->addAction("Quick Export as PNG", QKeySequence("Shift+Ctrl+'"), this, [this] { quickExport(); }));
     doc(exp->addAction("&Export As…", QKeySequence("Alt+Shift+Ctrl+W"), this, [this] { exportAs(); }));
+    doc(exp->addAction("Save as SVG…", this, [this] { saveAsSvg(); }))->setProperty("pepSelfRecord", true);
     exp->addSeparator();
     doc(exp->addAction("Artboards to Files…", this, [this] { exportToFiles(0); }));
     doc(exp->addAction("Layer Comps to Files…", this, [this] { exportToFiles(1); }));
@@ -700,17 +704,59 @@ void MainWindow::printDocument(bool oneCopy)
 
     QPrinter printer(QPrinter::HighResolution);
     printer.setDocName(d->displayName());
-    printer.setPageOrientation(img.width() > img.height() ? QPageLayout::Landscape : QPageLayout::Portrait);
-    auto paint = [&img, dpi, &fit](QPrinter* p) {
-        QPainter painter(p);
+    // Documents with several pages: one after the other, spreads, or sheets to fold into a booklet.
+    enum What { ThisPage, AllPages, Spreads, Booklet };
+    const bool many = d->hasPages() && Pages::current(d) >= 0;
+    int what = many ? std::clamp(s.value("print/pages", int(AllPages)).toInt(), 0, 3) : int(ThisPage);
+    int sides = 0; // booklets: 0 = both, 1 = only the fronts, 2 = only the backs
+    const auto sheets = [&]() -> std::vector<Pages::Sheet> {
+        std::vector<int> all(size_t(Pages::count(d)));
+        std::iota(all.begin(), all.end(), 0);
+        std::vector<Pages::Sheet> list = Pages::sheets(d, all, what == Booklet ? Pages::Layout::Booklet : what == Spreads ? Pages::Layout::Spreads : Pages::Layout::Single);
+        if (what == Booklet && sides) {
+            std::vector<Pages::Sheet> half;
+            for (size_t i = size_t(sides - 1); i < list.size(); i += 2)
+                half.push_back(list[i]);
+            list = half;
+        }
+        return list;
+    };
+    const auto turn = [&](QPrinter* p, const QSizeF& size) {
+        p->setPageOrientation(size.width() > size.height() ? QPageLayout::Landscape : QPageLayout::Portrait);
+    };
+    const auto setUp = [&](QPrinter* p) {
+        turn(p, what == ThisPage ? QSizeF(img.size()) : sheets().front().inches);
+        if (many)
+            p->setDuplex(what == Booklet && !sides ? QPrinter::DuplexShortSide : QPrinter::DuplexNone);
+    };
+    setUp(&printer);
+    // Print size from the document resolution, or scaled to fit the page.
+    const auto place = [&fit](QPrinter* p, const QSizeF& inches) {
         const QRectF page = p->pageLayout().paintRectPixels(p->resolution());
-        // Print size from the document resolution, or scaled to fit the page.
-        QSizeF size(img.width() / dpi * p->resolution(), img.height() / dpi * p->resolution());
+        QSizeF size = inches * p->resolution();
         if (fit || size.width() > page.width() || size.height() > page.height())
             size.scale(page.size(), Qt::KeepAspectRatio);
-        const QRectF target(QPointF((page.width() - size.width()) / 2, (page.height() - size.height()) / 2), size);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(target, img);
+        return QRectF(QPointF((page.width() - size.width()) / 2, (page.height() - size.height()) / 2), size);
+    };
+    auto paint = [&](QPrinter* p) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        if (what == ThisPage) {
+            QPainter painter(p);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.drawImage(place(p, QSizeF(img.size()) / dpi), img);
+        } else {
+            const std::vector<Pages::Sheet> list = sheets();
+            turn(p, list.front().inches);
+            QPainter painter(p);
+            for (size_t i = 0; i < list.size(); ++i) {
+                if (i) {
+                    turn(p, list[i].inches);
+                    p->newPage();
+                }
+                Pages::paint(d, list[i], painter, place(p, list[i].inches));
+            }
+        }
+        QApplication::restoreOverrideCursor();
     };
     if (oneCopy) {
         paint(&printer);
@@ -722,16 +768,61 @@ void MainWindow::printDocument(bool oneCopy)
     preview.resize(1000, 760);
     connect(&preview, &QPrintPreviewDialog::paintRequested, this, paint);
     if (QToolBar* bar = preview.findChild<QToolBar*>()) {
+        const auto again = [&preview] {
+            if (auto* w = preview.findChild<QPrintPreviewWidget*>())
+                w->updatePreview();
+        };
         bar->addSeparator();
         QAction* fitAction = bar->addAction("Scale to Fit Media");
         fitAction->setCheckable(true);
         fitAction->setChecked(fit);
-        connect(fitAction, &QAction::toggled, &preview, [&fit, &preview](bool on) {
+        connect(fitAction, &QAction::toggled, &preview, [&fit, again](bool on) {
             fit = on;
-            if (auto* w = preview.findChild<QPrintPreviewWidget*>())
-                w->updatePreview();
+            again();
         });
+        if (many) {
+            auto* row = new QWidget(&preview);
+            auto* lay = new QHBoxLayout(row);
+            lay->setContentsMargins(8, 4, 8, 4);
+            auto* pages = new QComboBox(row);
+            pages->addItems({QString("This page (%1)").arg(Pages::current(d) + 1), "All pages", "Facing pages side by side", "Booklet, to fold and staple"});
+            pages->setCurrentIndex(what);
+            auto* side = new QComboBox(row);
+            side->addItems({"Both sides", "Front sides only", "Back sides only"});
+            side->setToolTip("For printers that print on one side: print the fronts, put the paper back in, then print the backs");
+            auto* tip = new QLabel(row);
+            tip->setStyleSheet("color: #a0a0a0;");
+            const auto explain = [=, &what] {
+                side->setVisible(what == Booklet);
+                tip->setText(what == Booklet ? "Print on both sides, flipped on the short edge, then fold in the middle." : "");
+            };
+            explain();
+            lay->addWidget(new QLabel("Print:", row));
+            lay->addWidget(pages);
+            lay->addWidget(side);
+            lay->addWidget(tip);
+            lay->addStretch();
+            connect(pages, qOverload<int>(&QComboBox::currentIndexChanged), &preview, [=, &what, &printer, &setUp](int i) {
+                what = i;
+                explain();
+                setUp(&printer);
+                again();
+            });
+            connect(side, qOverload<int>(&QComboBox::currentIndexChanged), &preview, [=, &sides, &printer, &setUp](int i) {
+                sides = i;
+                setUp(&printer);
+                again();
+            });
+            if (auto* window = qobject_cast<QDialog*>(&preview); window && window->layout()) {
+                if (auto* box = qobject_cast<QBoxLayout*>(window->layout()))
+                    box->insertWidget(1, row);
+                else
+                    bar->addWidget(row);
+            }
+        }
     }
     preview.exec();
     s.setValue("print/fit", fit);
+    if (many)
+        s.setValue("print/pages", what);
 }

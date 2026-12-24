@@ -23,9 +23,11 @@
 #include "BlurGallery.h"
 #include "OptionsBar.h"
 #include "tools/BlurGalleryTool.h"
+#include "Gmic.h"
 #include "Plugins.h"
 #include "dialogs/FilterDialog.h"
 #include "dialogs/FilterGalleryDialog.h"
+#include "dialogs/GmicDialog.h"
 #include "dialogs/LiquifyDialog.h"
 #include "dialogs/PuppetWarpDialog.h"
 #include "dialogs/VanishingPointDialog.h"
@@ -34,12 +36,14 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
 #include <QJsonDocument>
@@ -159,6 +163,46 @@ struct FilterJob {
         Channels::setList(doc, list);
     }
 
+    // The pixels of an ordinary layer as the filter gets them: `area` of `img`, which covers `full`.
+    struct Input {
+        QRect area, full;
+        QImage img, deep;
+    };
+    Input input(const Filters::Def& def) const
+    {
+        Input in;
+        in.area = filterRect(doc, QRect(baseOffset, baseImage.size()), def);
+        in.full = QRect(baseOffset, baseImage.size()).united(in.area);
+        QImage& img = in.img;
+        img = baseImage;
+        if (in.full != QRect(baseOffset, baseImage.size())) {
+            img = QImage(in.full.size(), QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::transparent);
+            if (!baseImage.isNull()) {
+                QPainter p(&img);
+                p.setCompositionMode(QPainter::CompositionMode_Source);
+                p.drawImage(baseOffset - in.full.topLeft(), baseImage);
+            }
+        }
+        QImage& deep = in.deep;
+        if (!baseHi.isNull() && bits >= 16) {
+            // The layer's deep pixels laid out like `img`.
+            const QImage f = HighBit::mergedFloat(*layer, baseImage);
+            if (in.full == QRect(baseOffset, baseImage.size())) {
+                deep = f;
+            } else {
+                deep = QImage(in.full.size(), QImage::Format_RGBA32FPx4_Premultiplied);
+                deep.fill(Qt::transparent);
+                const QPoint o = baseOffset - in.full.topLeft(); // copied by hand: values above 1.0 stay
+                for (int y = 0; y < f.height(); ++y) {
+                    const float* sl = reinterpret_cast<const float*>(f.constScanLine(y));
+                    std::copy(sl, sl + size_t(f.width()) * 4, reinterpret_cast<float*>(deep.scanLine(y + o.y())) + size_t(o.x()) * 4);
+                }
+            }
+        }
+        return in;
+    }
+
     // Applies the filter to the layer; returns the area that changed.
     QRect apply(const Filters::Def& def, const QJsonObject& params)
     {
@@ -192,35 +236,10 @@ struct FilterJob {
             setMask(m);
             return area.united(before);
         }
-        const QRect area = filterRect(doc, QRect(baseOffset, baseImage.size()), def);
-        const QRect full = QRect(baseOffset, baseImage.size()).united(area);
-        QImage img = baseImage;
-        if (full != QRect(baseOffset, baseImage.size())) {
-            img = QImage(full.size(), QImage::Format_ARGB32_Premultiplied);
-            img.fill(Qt::transparent);
-            if (!baseImage.isNull()) {
-                QPainter p(&img);
-                p.setCompositionMode(QPainter::CompositionMode_Source);
-                p.drawImage(baseOffset - full.topLeft(), baseImage);
-            }
-        }
-        QImage deep;
-        if (!baseHi.isNull() && bits >= 16) {
-            // The layer's deep pixels laid out like `img`.
-            const QImage f = HighBit::mergedFloat(*layer, baseImage);
-            if (full == QRect(baseOffset, baseImage.size())) {
-                deep = f;
-            } else {
-                deep = QImage(full.size(), QImage::Format_RGBA32FPx4_Premultiplied);
-                deep.fill(Qt::transparent);
-                const QPoint o = baseOffset - full.topLeft(); // copied by hand: values above 1.0 stay
-                for (int y = 0; y < f.height(); ++y) {
-                    const float* sl = reinterpret_cast<const float*>(f.constScanLine(y));
-                    std::copy(sl, sl + size_t(f.width()) * 4, reinterpret_cast<float*>(deep.scanLine(y + o.y())) + size_t(o.x()) * 4);
-                }
-            }
-        }
-        layer->image = filterArea(img, full.topLeft(), area, def, params, ctx, doc, deep.isNull() ? nullptr : &deep);
+        Input in = input(def);
+        const QRect area = in.area, full = in.full;
+        QImage& deep = in.deep;
+        layer->image = filterArea(in.img, full.topLeft(), area, def, params, ctx, doc, deep.isNull() ? nullptr : &deep);
         layer->offset = full.topLeft();
         if (!layer->isBackground && layer->isLocked(Layer::LockTransparency))
             ImageOps::restoreTransparency(layer->image, layer->offset, baseImage, baseOffset);
@@ -251,11 +270,193 @@ void showPluginError(QWidget* parent, const QString& name)
     box.setInformativeText(info);
     box.exec();
 }
+
+void showGmicProblem(QWidget* parent, const QString& name, const QString& why)
+{
+    QMessageBox box(QMessageBox::Information, "G'MIC", QString("\u201C%1\u201D could not finish.").arg(name), QMessageBox::Ok, parent);
+    box.setInformativeText(why.contains("not changed") ? why : why + "\n\nYour picture was not changed.");
+    box.exec();
+}
+
+// A window with a Stop button for filters that take longer than a moment.
+class GmicWait
+{
+public:
+    GmicWait(QWidget* parent, const QString& name)
+        : m_box("Working on \u201C" + name + "\u201D…", "Stop", 0, 0, parent)
+    {
+        m_box.setWindowTitle("G'MIC");
+        m_box.setWindowModality(Qt::WindowModal);
+        m_box.setAutoClose(false);
+        m_box.setAutoReset(false);
+        m_box.setMinimumDuration(1000000);
+        m_box.reset();
+        m_time.start();
+    }
+    std::function<bool(float)> asker()
+    {
+        return [this](float percent) {
+            if (!m_shown && m_time.elapsed() > 700) {
+                m_shown = true;
+                QApplication::setOverrideCursor(Qt::ArrowCursor);
+                m_box.show();
+            }
+            if (!m_shown)
+                return true;
+            if (percent >= 0 && percent <= 100) {
+                m_box.setMaximum(100);
+                m_box.setValue(int(percent));
+            }
+            QCoreApplication::processEvents();
+            m_stopped = m_box.wasCanceled();
+            return !m_stopped;
+        };
+    }
+    void finish()
+    {
+        if (m_shown)
+            QApplication::restoreOverrideCursor();
+        m_shown = false;
+        m_box.hide();
+        m_time.restart();
+    }
+    bool stopped() const { return m_stopped; }
+    ~GmicWait() { finish(); }
+
+private:
+    QProgressDialog m_box;
+    QElapsedTimer m_time;
+    bool m_shown = false, m_stopped = false;
+};
+
+// The layers with pixels a filter can work on, topmost first.
+std::vector<Layer*> gmicLayers(Document* d, Layer* active, int input)
+{
+    std::vector<Layer*> all;
+    const std::function<void(Layer*, bool)> walk = [&](Layer* parent, bool shown) {
+        for (auto it = parent->children.rbegin(); it != parent->children.rend(); ++it) {
+            Layer* x = it->get();
+            const bool on = shown && x->visible;
+            if (x->isGroup)
+                walk(x, on);
+            else if (x == active || (on && !x->isSpecial() && !x->image.isNull()))
+                all.push_back(x);
+        }
+    };
+    walk(d->root(), true);
+    if (input == GmicDialog::AllVisible)
+        return all;
+    const auto at = std::find(all.begin(), all.end(), active);
+    if (at == all.end())
+        return {active};
+    if (input == GmicDialog::ThisAndBelow && at + 1 != all.end())
+        return {active, *(at + 1)};
+    if (input == GmicDialog::ThisAndAbove && at != all.begin())
+        return {*(at - 1), active};
+    return {active};
+}
+
+bool seeThrough(const QImage& img)
+{
+    for (int y = 0; y < img.height(); ++y) {
+        const QRgb* s = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        for (int x = 0; x < img.width(); ++x)
+            if (qAlpha(s[x]) != 255)
+                return true;
+    }
+    return false;
+}
+
+// The Background can't be see-through or lie elsewhere: it becomes an ordinary layer.
+void freeBackground(Layer* l)
+{
+    l->isBackground = false;
+    if (l->name == "Background")
+        l->name = "Layer 0";
+}
+
+// Several pictures came back, or one of another size: they become layers. One history step.
+bool placeGmicLayers(Document* d, Layer* active, int input, int output, const std::vector<Gmic::Picture>& pictures, const QSize& had,
+                     const QPoint& origin, const QString& name)
+{
+    const std::vector<Layer*> from = gmicLayers(d, active, input);
+    const QPoint start = input == GmicDialog::OnlyThis ? origin : QPoint();
+    const auto where = [&](const Gmic::Picture& p) {
+        // Another size: around the same middle, unless the filter put it somewhere.
+        const QSize s = p.image.size();
+        return start + (p.pos.isNull() && s != had ? QPoint((had.width() - s.width()) / 2, (had.height() - s.height()) / 2) : p.pos);
+    };
+    const auto fill = [&](Layer* l, const Gmic::Picture& p) {
+        const QImage img = Gmic::premultiplied(p.image);
+        l->image = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        l->offset = where(p);
+        l->hi = QImage();
+        if (HighBit::depth(d) >= 16)
+            HighBit::setHi(l, img.convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied), HighBit::depth(d));
+    };
+    if (output == GmicDialog::Replace)
+        for (Layer* l : from)
+            if (d->refusesEdit(l))
+                return false;
+    // Everything on the canvas was enlarged: the canvas goes along.
+    const bool whole = output == GmicDialog::Replace && !d->hasSelection() && start.isNull() && had == d->size()
+        && (input == GmicDialog::AllVisible || (d->root()->children.size() == 1 && d->root()->children.front().get() == active));
+    QSize grown;
+    for (const Gmic::Picture& p : pictures)
+        grown = grown.expandedTo(p.image.size());
+    size_t next = 0;
+    Layer* last = active;
+    if (output == GmicDialog::Replace) {
+        for (Layer* l : from) {
+            if (next < pictures.size()) {
+                l->text.reset();
+                l->shape.reset();
+                l->smart.reset();
+                fill(l, pictures[next++]);
+                last = l;
+            } else if (l->parent) {
+                if (l == last || l == d->activeLayer())
+                    d->setActiveLayer(from.front());
+                l->parent->takeChild(l);
+            }
+        }
+    }
+    // The rest goes in below the last one that was replaced, or above the layer when all are new.
+    Layer* parent = last->parent ? last->parent : d->root();
+    int at = 0;
+    for (size_t i = 0; i < parent->children.size(); ++i)
+        if (parent->children[i].get() == last)
+            at = int(i) + (output == GmicDialog::Replace ? 0 : 1);
+    if (output == GmicDialog::Replace && last->isBackground
+        && (next < pictures.size() || last->offset != QPoint() || (last->image.size() != d->size() && !whole) || seeThrough(last->image)))
+        freeBackground(last);
+    Layer* top = nullptr;
+    for (size_t i = next; i < pictures.size(); ++i) {
+        const QString its = pictures[i].name;
+        LayerPtr l = Layer::createPixelLayer(its.isEmpty() || its == active->name ? name : its, QImage());
+        fill(l.get(), pictures[i]);
+        l->opacity = qRound(pictures[i].opacity * 255);
+        parent->addChild(l, at);
+        if (!top)
+            top = l.get();
+    }
+    if (output == GmicDialog::NewLayers && top)
+        d->setActiveLayer(top);
+    if (whole && grown != d->size() && pictures.size() >= 1) {
+        for (const auto& c : d->root()->children)
+            c->offset += QPoint((grown.width() - had.width()) / 2, (grown.height() - had.height()) / 2);
+        d->setCanvasSize(grown);
+    }
+    d->refresh();
+    d->commit(name);
+    return true;
+}
 } // namespace
 
 void MainWindow::createFilterMenu(QMenu* filter)
 {
     Plugins::scan();
+    Gmic::addFilters();
     m_lastFilterAction = filter->addAction("Last Filter", QKeySequence("Alt+Ctrl+F"), this, [this] {
         if (!m_lastFilterId.isEmpty())
             runFilter(m_lastFilterId, false, m_lastFilterParams);
@@ -318,10 +519,29 @@ void MainWindow::createFilterMenu(QMenu* filter)
             m_docActions << a;
         }
     }
+    if (Gmic::available()) {
+        QMenu* sub = filter->addMenu("G'MIC");
+        QAction* all = sub->addAction("All G'MIC Filters…", this, [this] { runFilter("gmic", true); });
+        all->setProperty("pepSelfRecord", true);
+        all->setToolTip("Hundreds of free filters with a search field and a preview");
+        m_docActions << all;
+        sub->addSeparator();
+        for (const QString& c : Gmic::categories()) {
+            QMenu* group = sub->addMenu(QString(c).replace("&", "&&"));
+            for (const Gmic::Filter& f : Gmic::filters()) {
+                if (f.category != c)
+                    continue;
+                const QString id = f.id;
+                QAction* a = group->addAction(QString(f.name).replace("&", "&&") + "…", this, [this, id] { runFilter(id, true); });
+                a->setProperty("pepSelfRecord", true);
+                m_docActions << a;
+            }
+        }
+    }
     // .8bf plug-ins, grouped by the category each plug-in names.
     QStringList pluginMenus;
     for (const Filters::Def& d : Filters::external())
-        if (!pluginMenus.contains(d.menu))
+        if (d.id.startsWith("8bf:") && !pluginMenus.contains(d.menu))
             pluginMenus << d.menu;
     std::sort(pluginMenus.begin(), pluginMenus.end());
     if (!pluginMenus.isEmpty())
@@ -344,6 +564,8 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     m_filterAccepted = false;
     CanvasView* v = currentView();
     const Filters::Def* def = Filters::find(id);
+    if (!def && id == "gmic" && !Gmic::filters().empty()) // the window with all of them
+        def = Filters::find(Gmic::filters().front().id);
     if (!v || !def)
         return;
     // Blur Gallery from the menu: on the canvas when the layer allows it.
@@ -537,6 +759,86 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         showDialog = false;
     }
 
+    const bool gmic = def->id.startsWith("gmic:");
+    if (gmic) {
+        const bool alone = job.kind != FilterJob::Pixels; // masks and smart objects have only themselves
+        // What the filter gets, topmost first. Everything but "this layer" is as large as the canvas.
+        const auto sources = [&](int input) {
+            std::vector<Gmic::Picture> out;
+            if (alone) {
+                QPoint off;
+                out.push_back(Gmic::picture(sourcePixels(&off), l->name));
+                return out;
+            }
+            if (input == GmicDialog::OnlyThis) {
+                const FilterJob::Input in = job.input(*def);
+                const QImage& img = in.deep.isNull() ? in.img : in.deep;
+                out.push_back(Gmic::picture(img.copy(in.area.translated(-in.full.topLeft())), l->name));
+                return out;
+            }
+            for (Layer* x : gmicLayers(d, l, input)) {
+                QImage page(d->size(), QImage::Format_ARGB32_Premultiplied);
+                page.fill(Qt::transparent);
+                QPainter p(&page);
+                p.drawImage(x->offset, x->image);
+                p.end();
+                out.push_back(Gmic::picture(page, x->name, {}, x->opacity / 255.0));
+            }
+            return out;
+        };
+        if (showDialog) {
+            GmicDialog dlg(id == "gmic" ? QString() : def->id, given, sources, !alone, false, this);
+            if (dlg.exec() != QDialog::Accepted)
+                return;
+            params = dlg.params();
+            def = Filters::find(dlg.filterId());
+            showDialog = false;
+        }
+        const int input = alone ? int(GmicDialog::OnlyThis) : params.value("input").toInt(GmicDialog::OnlyThis);
+        const int output = alone ? int(GmicDialog::Replace) : params.value("output").toInt();
+        const QString name = def->name;
+        GmicWait wait(this, name);
+        if (!alone) {
+            // Run here first: what comes back decides whether the layer changes or new ones are made.
+            const std::vector<Gmic::Param> ps = Gmic::params(*Gmic::find(def->id));
+            Gmic::Request r;
+            r.command = Gmic::commandLine(*Gmic::find(def->id), ps, Gmic::valuesOf(params), false);
+            r.variables = QString("_input_layers=%1 _output_mode=%2 _output_messages=0").arg(input).arg(output);
+            r.seed = quint32(params.value("seed").toDouble(1));
+            r.pictures = sources(input);
+            const Gmic::Outcome o = Gmic::run(r, wait.asker());
+            wait.finish();
+            if (!o.ok || o.pictures.empty()) {
+                if (!o.aborted)
+                    showGmicProblem(this, name, o.ok ? QString("The filter gave no picture back.") : o.error);
+                return;
+            }
+            const QSize had = r.pictures.front().image.size();
+            if (input == GmicDialog::OnlyThis && output == GmicDialog::Replace && o.pictures.size() == 1 && o.pictures[0].image.size() == had) {
+                // The usual case: like every other filter, with selection, locks and 16 bits.
+                const FilterJob::Input in = job.input(*def);
+                const QImage result = Gmic::flatten(o.pictures, had);
+                if (l->isBackground && seeThrough(result.convertToFormat(QImage::Format_ARGB32_Premultiplied))) {
+                    if (d->refusesEdit(l))
+                        return;
+                    freeBackground(l);
+                }
+                Gmic::remember(def->id, params, in.img.copy(in.area.translated(-in.full.topLeft())), result);
+            } else {
+                if (!placeGmicLayers(d, l, input, output, o.pictures, had, job.input(*def).area.topLeft(), name))
+                    return;
+                s.setValue("filters/" + def->id, QJsonDocument(params).toJson(QJsonDocument::Compact));
+                m_lastFilterId = def->id;
+                m_lastFilterParams = params;
+                m_lastFilterAction->setText("Last Filter (" + name + ")");
+                m_lastFilterAction->setEnabled(true);
+                ActionManager::get().record({"filter", def->id, name, params, true, false});
+                m_filterAccepted = true;
+                return;
+            }
+        }
+    }
+
     const QString historyName = QString(def->name).remove("…");
     if (showDialog && !def->params.empty()) {
         FilterDialog dlg(*def, params, this);
@@ -573,6 +875,11 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
                 statusBar()->showMessage("Noise was removed with the quick method: " + why, 8000);
         }
     }
+    std::unique_ptr<GmicWait> gmicWait;
+    if (gmic) {
+        gmicWait = std::make_unique<GmicWait>(this, historyName);
+        Gmic::setProgress(gmicWait->asker());
+    }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     if (deepCameraRaw || (def->id == "cameraRaw" && job.kind == FilterJob::Pixels && HighBit::has(*l) && !d->hasSelection())) {
         // 16-bit layers keep 16 bits through Camera Raw.
@@ -584,6 +891,18 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     QApplication::restoreOverrideCursor();
     if (def->id == "cameraRaw")
         CameraRaw::clearPrepCache();
+    if (gmic) {
+        Gmic::setProgress({});
+        const bool stopped = gmicWait->stopped();
+        gmicWait.reset();
+        if (!Gmic::lastError().isEmpty()) {
+            job.restore();
+            d->refresh(QRect(QPoint(), d->size()));
+            if (!stopped)
+                showGmicProblem(this, historyName, Gmic::lastError());
+            return;
+        }
+    }
     if (plugin && !Plugins::lastError().isEmpty()) {
         job.restore();
         d->refresh(QRect(QPoint(), d->size()));
@@ -592,7 +911,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     }
     d->commit(job.kind == FilterJob::Smart ? "Smart Filter: " + historyName : historyName);
     if (def->id != "liquify" && def->id != "puppetWarp")
-        s.setValue(key, QJsonDocument(params).toJson(QJsonDocument::Compact));
+        s.setValue("filters/" + def->id, QJsonDocument(params).toJson(QJsonDocument::Compact));
     m_lastFilterId = def->id;
     m_lastFilterParams = params;
     m_lastFilterAction->setText("Last Filter (" + historyName + ")");
@@ -753,6 +1072,8 @@ void MainWindow::manageSmartFilters()
                                                                          [&](const auto& prm) { return prm.key == it.key(); })))
                     if (!it.value().isArray() && !it.value().isObject())
                         lines << it.key() + ": " + it.value().toVariant().toString();
+            if (def && def->id.startsWith("gmic:"))
+                lines = Gmic::describe(def->id, params).mid(0, 14);
             settings->setText(lines.isEmpty() ? QString("No settings.") : lines.join('\n'));
             if (thumbs.count(i))
                 thumb->setPixmap(QPixmap::fromImage(thumbs.at(i)));
@@ -881,6 +1202,26 @@ void MainWindow::manageSmartFilters()
             if (g.exec() == QDialog::Accepted) {
                 QJsonObject np = oldParams;
                 np["stack"] = g.stack();
+                changeFilter(row, [&np](QJsonObject& ff) { ff["params"] = np; });
+                refreshLayer();
+            }
+            return;
+        }
+        if (def->id.startsWith("gmic:")) {
+            GmicDialog gd(def->id, oldParams, [&](int) {
+                // The picture as it comes out of the filters below this one.
+                std::vector<Gmic::Picture> out;
+                auto below = std::make_shared<SmartObjectData>(*work);
+                while (below->filters.size() > rowToIndex(row))
+                    below->filters.removeLast();
+                Layer tmp;
+                tmp.smart = below;
+                SmartObjects::apply(&tmp, below, d->size());
+                out.push_back(Gmic::picture(tmp.image, l->name));
+                return out;
+            }, false, true, &dlg);
+            if (gd.exec() == QDialog::Accepted) {
+                const QJsonObject np = gd.params();
                 changeFilter(row, [&np](QJsonObject& ff) { ff["params"] = np; });
                 refreshLayer();
             }

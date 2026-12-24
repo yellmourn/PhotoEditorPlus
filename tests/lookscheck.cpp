@@ -6,6 +6,7 @@
 #include <QIcon>
 
 int runLooksChecks();
+int runPagesUiChecks(); // PagesChecks.cpp
 
 int main(int argc, char* argv[])
 {
@@ -15,5 +16,7 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     QApplication::setWindowIcon(QIcon(":/icons/app.png"));
     Theme::apply(app);
+    if (app.arguments().contains("--pages")) // documents with several pages: both pages of a spread on the canvas
+        return runPagesUiChecks() ? 1 : 0;
     return runLooksChecks() ? 1 : 0;
 }

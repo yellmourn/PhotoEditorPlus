@@ -28,6 +28,14 @@
 #include <QVBoxLayout>
 
 namespace {
+// A state of a document with several pages brings the notes and guides of all of them.
+Document* withPages(Document* copy, const Document* from)
+{
+    if (copy && copy->hasPages())
+        copy->takeExtras(*from);
+    return copy;
+}
+
 enum Role { KindRole = Qt::UserRole + 1, IndexRole };
 enum Kind { SnapshotItem = 0, StepItem = 1, SeparatorItem = 2 };
 
@@ -293,7 +301,7 @@ void HistoryPanel::contextMenu(const QPoint& pos)
         });
         menu.addAction("New Document from This Step", [this, row] {
             if (const auto* e = m_doc->stateAt(row, -1))
-                emit newDocumentRequested(Document::fromState(*e, e->name, nullptr));
+                emit newDocumentRequested(withPages(Document::fromState(*e, e->name, nullptr), m_doc));
         });
         QAction* del = menu.addAction("Delete", [this, row] { m_doc->deleteHistoryStep(row); });
         del->setEnabled(row > 0);
@@ -304,7 +312,7 @@ void HistoryPanel::contextMenu(const QPoint& pos)
         menu.addAction("Rename Snapshot...", [this, idx] { renameSnapshot(idx); });
         menu.addAction("New Document from Snapshot", [this, idx] {
             if (const auto* e = m_doc->stateAt(-1, idx))
-                emit newDocumentRequested(Document::fromState(*e, m_doc->snapshots()[size_t(idx)].name, nullptr));
+                emit newDocumentRequested(withPages(Document::fromState(*e, m_doc->snapshots()[size_t(idx)].name, nullptr), m_doc));
         });
         menu.addAction("Delete Snapshot", [this, idx] { m_doc->deleteSnapshot(idx); });
     } else {
@@ -408,7 +416,7 @@ void HistoryPanel::newDocumentFromState()
     if (!e)
         return;
     const QString name = snap >= 0 ? m_doc->snapshots()[size_t(snap)].name : e->name;
-    emit newDocumentRequested(Document::fromState(*e, name, nullptr));
+    emit newDocumentRequested(withPages(Document::fromState(*e, name, nullptr), m_doc));
 }
 
 void HistoryPanel::renameSnapshot(int index)

@@ -23,12 +23,14 @@
 #include "PsdFormat.h"
 
 #include <algorithm>
+#include <numeric>
 #include <QColorSpace>
 #include <QFileInfo>
 #include <QTime>
 #include <QImageReader>
 #include <QImageWriter>
 #include <QPainter>
+#include <QRandomGenerator>
 
 #include <functional>
 #include <utility>
@@ -230,7 +232,13 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
     } else if (suffix == "tga") {
         ok = FileFormats::writeTga(composite8(), path, errorMessage);
     } else if (suffix == "pdf") {
-        ok = FileFormats::writePdf(composite8(), m_dpi, path, errorMessage);
+        if (hasPages()) {
+            std::vector<int> all(static_cast<size_t>(Pages::count(this)));
+            std::iota(all.begin(), all.end(), 0);
+            ok = Pages::writePdf(this, path, all, Pages::Layout::Single, errorMessage);
+        } else {
+            ok = FileFormats::writePdf(composite8(), m_dpi, path, errorMessage);
+        }
     } else {
         const bool boxed = BoxFormats::handles(suffix); // HEIC, AVIF, JPEG XL
         QImageWriter writer(path);
@@ -512,7 +520,12 @@ bool Document::refusesEdit(const Layer* layer)
     const Layer* by = layer;
     while (by->parent && !(by->locks & Layer::LockAll))
         by = by->parent;
-    if (by == layer)
+    const Layer* master = layer;
+    while (master && !master->masterOf)
+        master = master->parent;
+    if (master)
+        emit notice(QString("\"%1\" belongs to the master page. Double-click the master in the Pages panel to change it on every page.").arg(layer->name));
+    else if (by == layer)
         emit notice(QString("\"%1\" is locked. Right-click it in the Layers panel and choose Unlock Layer to edit it.").arg(layer->name));
     else
         emit notice(QString("\"%1\" is inside the locked group \"%2\". Right-click the group in the Layers panel and choose Unlock Layer.")
@@ -800,9 +813,9 @@ void Document::replaceWith(const Document* other, const QString& historyName)
     if (!other)
         return;
     restoreState(other->currentState());
-    m_meta = other->m_meta;
-    setGuides(other->m_guides);
+    takeExtras(*other);
     pushHistory(historyName);
+    emit pagesChanged();
     setModified(false);
     emit annotationsChanged();
 }
@@ -1184,6 +1197,8 @@ Document::HistoryEntry Document::captureState(const QString& name) const
     e.size = m_size;
     e.selection = m_selection;
     e.dpi = m_dpi;
+    e.pages = m_pages;
+    e.page = e.changedOn = m_livePage;
     return e;
 }
 
@@ -1195,6 +1210,13 @@ void Document::restoreState(const HistoryEntry& packedState)
     }
     const HistoryEntry e = unpacked(packedState);
     const bool resized = e.size != m_size;
+    const bool otherPages = e.pages != m_pages || e.page != m_livePage;
+    if (e.page != m_livePage)
+        switchExtras(e.page, e.pages);
+    m_pages = e.pages;
+    m_livePage = e.page;
+    m_pageChanged = true;
+    m_liveRev.clear();
     m_root = e.root->shallowClone();
     m_active = layerAtPath(m_root.get(), e.activePath);
     if (!m_active && !m_root->children.empty())
@@ -1210,6 +1232,11 @@ void Document::restoreState(const HistoryEntry& packedState)
     emit activeLayerChanged(m_active);
     emit pathsChanged();
     notifyChannelsChanged();
+    if (otherPages) {
+        emit guidesChanged();
+        emit annotationsChanged();
+        emit pagesChanged();
+    }
 }
 
 void Document::resetHistory(const QString& firstStateName)
@@ -1234,6 +1261,8 @@ void Document::resetHistory(const QString& firstStateName)
 
 void Document::pushHistory(const QString& name)
 {
+    m_pageChanged = true;
+    m_liveRev.clear();
     const StrokeRegion stroke = std::exchange(m_stroke, StrokeRegion());
     if (m_historyIndex < 0) {
         resetHistory(name);
@@ -1397,9 +1426,17 @@ void Document::jumpToHistory(int index)
 {
     if (index < 0 || index >= int(m_history.size()) || (index == m_historyIndex && m_activeSnapshot < 0))
         return;
+    // With pages, the page where something is undone or done again comes into view.
+    const quint64 where = index < m_historyIndex ? m_history[size_t(index + 1)].changedOn : m_history[size_t(index)].changedOn;
     m_historyIndex = index;
     m_activeSnapshot = -1;
-    restoreState(m_history[size_t(index)]);
+    HistoryEntry& step = m_history[size_t(index)];
+    if (step.pages && step.page != where && step.pages->find(where)) {
+        const quint64 changedOn = step.changedOn;
+        step = onPage(step, where);
+        step.changedOn = changedOn;
+    }
+    restoreState(step);
     emit historyChanged();
 }
 
@@ -1418,6 +1455,9 @@ Document* Document::fromState(const HistoryEntry& e, const QString& name, QObjec
     auto* d = new Document(e.size, parent);
     d->m_root = unpacked(e).root;
     d->m_dpi = e.dpi;
+    d->m_pages = e.pages;
+    d->m_livePage = e.page;
+    d->m_pageChanged = true;
     if (e.selection.size() == e.size)
         d->m_selection = e.selection;
     d->m_active = layerAtPath(d->m_root.get(), e.activePath);
@@ -1548,11 +1588,14 @@ const Document::HistoryEntry* Document::stateAt(int step, int snapshot) const
     if (step < 0 || step >= int(m_history.size()))
         return nullptr;
     const HistoryEntry& e = m_history[size_t(step)];
-    if (e.packed.empty())
+    // (With pages: how the page being worked on was then.)
+    const bool other = e.pages && e.page != m_livePage && e.pages->find(m_livePage);
+    if (e.packed.empty() && !other)
         return &e;
-    if (m_unpackedFor.lock() != e.root) {
-        m_unpacked = unpacked(e);
+    if (m_unpackedFor.lock() != e.root || m_unpackedPage != (other ? m_livePage : e.page)) {
+        m_unpacked = other ? onPage(e, m_livePage) : unpacked(e);
         m_unpackedFor = e.root;
+        m_unpackedPage = m_unpacked.page;
     }
     return &m_unpacked;
 }
@@ -1914,3 +1957,276 @@ Layer* Document::mergeSelectedLayers()
     emit activeLayerChanged(m_active);
     return layer.get();
 }
+
+// ------------------------------------------------------------------ pages
+
+// The page set of a state with its own page filled in from the state's layers.
+PageSetPtr Document::withLivePage(const PageSetPtr& set, const HistoryEntry& live, bool changed) const
+{
+    if (!set || !changed)
+        return set;
+    auto out = std::make_shared<PageSet>(*set);
+    for (auto* list : {&out->pages, &out->masters})
+        for (DocPagePtr& p : *list) {
+            if (p->id != live.page)
+                continue;
+            auto now = std::make_shared<DocPage>(*p);
+            now->setTree(live.packed.empty() ? live.root : unpacked(live).root);
+            now->size = live.size;
+            now->dpi = live.dpi;
+            now->activePath = live.activePath;
+            now->selection = live.selection;
+            now->codes = Pages::hasPageCodes(*live.root);
+            if (now->master && live.page == m_livePage) {
+                if (m_liveRev.isEmpty())
+                    m_liveRev = QString::number(QRandomGenerator::global()->generate64(), 36);
+                now->rev = m_liveRev;
+            }
+            p = now;
+        }
+    return out;
+}
+
+PageSetPtr Document::pages() const
+{
+    return withLivePage(m_pages, m_pageChanged ? captureState(QString()) : HistoryEntry(), m_pageChanged);
+}
+
+DocPagePtr Document::preparedPage(quint64 id) const
+{
+    if (!m_pages)
+        return nullptr;
+    if (id == m_livePage)
+        return pages()->find(id);
+    const DocPagePtr had = m_pages->find(id);
+    if (!had || had->master)
+        return had;
+    // (Only a changed master page needs the live page looked at.)
+    const bool fromLive = had->usesMaster == m_livePage && m_pageChanged;
+    const DocPagePtr p = Pages::prepared(*this, fromLive ? *pages() : *m_pages, had);
+    if (p != had) {
+        auto set = std::make_shared<PageSet>(*m_pages);
+        for (DocPagePtr& slot : set->pages)
+            if (slot->id == id)
+                slot = p;
+        m_pages = set;
+    }
+    return p;
+}
+
+PageSetPtr Document::preparedPages() const
+{
+    if (m_pages)
+        for (const DocPagePtr& p : std::vector<DocPagePtr>(m_pages->pages))
+            preparedPage(p->id);
+    return pages();
+}
+
+Document::HistoryEntry Document::onPage(const HistoryEntry& e, quint64 id) const
+{
+    HistoryEntry out = e;
+    if (!e.pages || e.page == id)
+        return out;
+    auto set = std::make_shared<PageSet>(*withLivePage(e.pages, e, true));
+    DocPagePtr to = set->find(id);
+    to = to ? Pages::prepared(*this, *set, to) : nullptr;
+    const LayerPtr tree = to ? to->tree() : nullptr;
+    if (!tree)
+        return out;
+    for (auto* list : {&set->pages, &set->masters})
+        for (DocPagePtr& p : *list)
+            if (p->id == id)
+                p = to;
+    out.packed.clear();
+    out.root = tree->shallowClone();
+    out.activePath = to->activePath;
+    out.size = to->size;
+    out.dpi = to->dpi;
+    out.selection = to->selection;
+    out.pages = set;
+    out.page = id;
+    return out;
+}
+
+// Guides and notes aren't part of the history: they are put aside for the page that goes and fetched for the one that comes.
+void Document::switchExtras(quint64 to, const PageSetPtr& set)
+{
+    m_pageExtras[m_livePage] = {m_meta, m_guides};
+    DocPage::Extras next;
+    const auto it = m_pageExtras.find(to);
+    if (it != m_pageExtras.end())
+        next = it->second;
+    else if (const DocPagePtr p = set ? set->find(to) : nullptr)
+        next = p->extras();
+    // Notes about the whole document go along.
+    for (const char* key : {"timeLapse", "imageAssets", "recoveredFrom"}) {
+        next.meta.remove(key);
+        if (m_meta.contains(key))
+            next.meta[key] = m_meta.value(key);
+    }
+    m_pageExtras.erase(to);
+    m_meta = next.meta;
+    m_guides = next.guides;
+}
+
+DocPage::Extras Document::extrasOf(quint64 id) const
+{
+    if (id == m_livePage)
+        return {m_meta, m_guides};
+    const auto it = m_pageExtras.find(id);
+    if (it != m_pageExtras.end())
+        return it->second;
+    const DocPagePtr p = m_pages ? m_pages->find(id) : nullptr;
+    return p ? p->extras() : DocPage::Extras();
+}
+
+void Document::takeExtras(const Document& from)
+{
+    m_meta = from.m_meta;
+    m_pageExtras = from.m_pageExtras;
+    setGuides(from.m_guides);
+}
+
+void Document::showPage(quint64 id)
+{
+    if (!m_pages || id == m_livePage || !m_pages->find(id))
+        return;
+    const quint64 from = m_livePage;
+    const bool wasModified = m_modified;
+    HistoryEntry e = captureState(QString());
+    const bool changed = m_pageChanged;
+    e.pages = pages();
+    // The page that goes keeps its picture for the Pages panel.
+    if (const DocPagePtr old = e.pages->find(from)) {
+        if (old->thumb().isNull() && !m_composite.isNull())
+            old->setThumb(Pages::thumbnail(this, from));
+        if (e.pages->facing)
+            Pages::rememberPicture(old, m_composite);
+    }
+    {
+        // Same as onPage(), without making a new entry for a page that didn't change.
+        auto set = std::make_shared<PageSet>(*e.pages);
+        const DocPagePtr to = Pages::prepared(*this, *set, set->find(id));
+        const LayerPtr tree = to ? to->tree() : nullptr;
+        if (!tree) {
+            emit notice("This page could not be read.");
+            return;
+        }
+        for (auto* list : {&set->pages, &set->masters})
+            for (DocPagePtr& p : *list)
+                if (p->id == id)
+                    p = to;
+        e.packed.clear();
+        e.root = tree->shallowClone();
+        e.activePath = to->activePath;
+        e.size = to->size;
+        e.dpi = to->dpi;
+        e.selection = to->selection;
+        e.pages = set;
+        e.page = id;
+    }
+    restoreState(e);
+    m_pageChanged = false;
+    if (!changed) {
+        const DocPagePtr old = m_pages->find(from);
+        const auto kept = m_pageExtras.find(from);
+        const DocPage::Extras had = old->extras();
+        if (kept != m_pageExtras.end() && kept->second.meta == had.meta && kept->second.guides.empty() && had.guides.empty()) {
+            m_pageExtras.erase(kept);
+            old->letGo(); // nothing was changed: its layers can be read again when they are needed
+        }
+    }
+    // The current step stays the same step, now seen from this page.
+    if (m_activeSnapshot >= 0) {
+        HistoryEntry& s = m_snapshots[size_t(m_activeSnapshot)].state;
+        const QString name = s.name;
+        s = captureState(name);
+    } else if (m_historyIndex >= 0) {
+        HistoryEntry& step = m_history[size_t(m_historyIndex)];
+        const QString name = step.name;
+        const quint64 changedOn = step.changedOn;
+        step = captureState(name);
+        step.changedOn = changedOn;
+    }
+    setModified(wasModified);
+    emit historyChanged();
+}
+
+void Document::setPages(const PageSetPtr& set, quint64 show, const QString& historyName)
+{
+    // One page and nothing else is an ordinary document again.
+    const bool plain = !set || (set->pages.size() <= 1 && set->masters.empty() && !set->facing);
+    HistoryEntry e = captureState(historyName);
+    const DocPagePtr to = set ? Pages::prepared(*this, *set, set->find(show)) : nullptr;
+    if (to) {
+        const LayerPtr tree = to->tree();
+        if (!tree)
+            return;
+        e.root = tree->shallowClone();
+        e.activePath = to->activePath;
+        e.size = to->size;
+        e.dpi = to->dpi;
+        e.selection = to->selection;
+        e.page = show;
+        auto now = std::make_shared<PageSet>(*set);
+        for (auto* list : {&now->pages, &now->masters})
+            for (DocPagePtr& p : *list)
+                if (p->id == show)
+                    p = to;
+        e.pages = now;
+    }
+    if (plain)
+        e.pages = nullptr;
+    // An ordinary document gets its first step here, so that going back to it works.
+    if (m_historyIndex < 0)
+        resetHistory("Open");
+    m_quickMask = false;
+    setMaskEditing(false);
+    restoreState(e);
+    m_pageChanged = false;
+    pushHistory(historyName);
+    m_history.back().changedOn = 0; // (undo shows the page that was there before)
+    m_pageChanged = false;
+    setModified(true);
+    emit pagesChanged();
+}
+
+void Document::adoptPages(const PageSetPtr& set, quint64 live)
+{
+    m_pages = set;
+    m_livePage = live;
+    m_pageChanged = true;
+    emit pagesChanged();
+}
+
+std::unique_ptr<Document> Document::pageDocument(const PageSet& set, const DocPagePtr& page) const
+{
+    const DocPagePtr p = page ? Pages::prepared(*this, set, page) : nullptr;
+    const LayerPtr tree = p ? p->tree() : nullptr;
+    if (!tree)
+        return nullptr;
+    auto d = std::make_unique<Document>(p->size);
+    d->m_root = tree->shallowClone();
+    d->m_active = Pages::layerAt(d->m_root.get(), p->activePath);
+    if (!d->m_active && !d->m_root->children.empty())
+        d->m_active = d->m_root->children.back().get();
+    d->m_dpi = p->dpi;
+    const DocPage::Extras extras = extrasOf(p->id);
+    d->m_meta = extras.meta;
+    d->m_guides = extras.guides;
+    d->m_filePath = m_filePath;
+    d->m_untitledName = m_untitledName;
+    const int at = set.indexOf(p->id);
+    d->setPageNumbers(at < 0 ? 1 : at + 1, int(set.pages.size()));
+    return d;
+}
+
+int Document::pageNumber() const
+{
+    if (!m_pages)
+        return m_pageNumber;
+    const int at = m_pages->indexOf(m_livePage);
+    return at < 0 ? 1 : at + 1;
+}
+
+int Document::pageTotal() const { return m_pages ? int(m_pages->pages.size()) : m_pageTotal; }

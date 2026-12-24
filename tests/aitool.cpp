@@ -1,5 +1,7 @@
 // Developer tool: runs one offline AI job through the real worker.
 // aitool <task> <image> <out.png> [mask.png] [params json] [model id] [second image]
+#include "Filters.h"
+#include "Gmic.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 
@@ -18,6 +20,30 @@ int main(int argc, char* argv[])
     QApplication::setApplicationName("PhotoEditorPlus");
     QTextStream out(stdout);
     const QStringList a = app.arguments();
+    if (a.size() == 2 && a[1] == "--gmic") {
+        // Build-machine check of the G'MIC helper: filters that need its parts (Fourier, fonts, color tables, networks).
+        QImage img(160, 120, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                img.setPixel(x, y, qRgb(x * 255 / 160, y * 255 / 120, (x / 10 + y / 10) % 2 ? 200 : 60));
+        Gmic::addFilters();
+        int fails = 0, ran = 0;
+        for (const char* id : {"fx_freaky_bw", "fx_unsharp", "fx_painting", "fx_scale2x_cnn", "fx_watermark_fourier", "fx_smooth_haar", "fx_apply_haldclut", "fx_vintage_bw", "fx_tk_vintage",
+                               "fx_watermark_visible", "fx_old_photo", "fx_light_leaks", "fx_mosaic"}) {
+            if (!Filters::find(QString("gmic:") + id))
+                continue; // (not in this version of the list)
+            QElapsedTimer t;
+            t.start();
+            QImage b = img;
+            Filters::run(QString("gmic:") + id, b, {}, {});
+            const bool ok = Gmic::lastError().isEmpty() && !b.isNull();
+            fails += !ok;
+            ++ran;
+            out << (ok ? "ok    " : "FAIL  ") << id << "  " << t.elapsed() << " ms  " << Gmic::lastError() << Qt::endl;
+        }
+        out << ran << " G'MIC filters, " << fails << " failed" << Qt::endl;
+        return fails || ran < 8 ? 1 : 0;
+    }
     if (a.size() == 2 && a[1] == "--selftest") {
         // Build-machine check: every installed task once on a made-up picture (PEP_AI_ENGINE picks the engine).
         QImage img(96, 64, QImage::Format_RGBA8888);

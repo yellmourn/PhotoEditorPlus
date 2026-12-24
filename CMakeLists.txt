@@ -103,6 +103,31 @@ if(WIN32)
     endif()
 endif()
 
+# G'MIC helper (CeCILL): runs G'MIC's filters in their own process. It needs GCC, so on Windows the build machine makes it
+# with MinGW (gmichost/build-windows.sh); elsewhere it is built here when its libraries are there.
+if(NOT WIN32)
+    find_package(ZLIB QUIET)
+    find_package(PNG QUIET)
+    find_package(JPEG QUIET)
+    find_package(OpenMP QUIET)
+    find_library(FFTW3_LIBRARY fftw3)
+    find_library(FFTW3_THREADS_LIBRARY fftw3_threads)
+    if(ZLIB_FOUND AND PNG_FOUND AND JPEG_FOUND AND OpenMP_CXX_FOUND AND FFTW3_LIBRARY AND FFTW3_THREADS_LIBRARY)
+        add_executable(pepgmic gmichost/main.cpp third_party/gmic/gmic.cpp)
+        set_target_properties(pepgmic PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/gmic AUTOMOC OFF AUTORCC OFF)
+        target_include_directories(pepgmic PRIVATE gmichost third_party/gmic)
+        target_compile_definitions(pepgmic PRIVATE gmic_core gmic_is_parallel cimg_use_openmp cimg_use_zlib cimg_use_png cimg_use_jpeg
+                                   cimg_use_fftw3 cimg_use_abort cimg_no_system_calls
+                                   cimg_write_guard=pep_may_write cimg_display=0 cimg_date="" cimg_time="")
+        target_compile_options(pepgmic PRIVATE -w -O3)
+        target_link_libraries(pepgmic PRIVATE ZLIB::ZLIB PNG::PNG JPEG::JPEG OpenMP::OpenMP_CXX ${FFTW3_LIBRARY} ${FFTW3_THREADS_LIBRARY})
+        file(GLOB GMIC_DATA third_party/gmic/data/*.gmz)
+        file(COPY third_party/gmic/gmic_stdlib.gmic ${GMIC_DATA} DESTINATION ${CMAKE_BINARY_DIR}/gmic)
+    else()
+        message(STATUS "G'MIC helper: not built (needs OpenMP, zlib, png, jpeg and fftw3)")
+    endif()
+endif()
+
 # Offline AI worker: runs ONNX Runtime models in their own process. ONNX Runtime itself is loaded at run
 # time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it.
 add_executable(PEPAIWorker aiworker/main.cpp aiworker/OrtRuntime.cpp aiworker/Tasks.cpp aiworker/Diffusion.cpp
@@ -150,7 +175,7 @@ endif()
 option(PEP_BUILD_LOOKSCHECK "Build the lookscheck tool" OFF)
 if(PEP_BUILD_TOOLS OR PEP_BUILD_LOOKSCHECK)
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp)
+    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp)
     target_link_libraries(lookscheck PRIVATE pepcore Qt6::Test)
 endif()
 
@@ -159,7 +184,7 @@ option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
     add_executable(psdtool tests/psdtool.cpp)
     target_link_libraries(psdtool PRIVATE pepcore)
-    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp)
+    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/GmicChecks.cpp)
     find_package(Qt6 REQUIRED COMPONENTS Test) # simulated fingers
     target_link_libraries(layerops PRIVATE pepcore Qt6::Test)
     target_compile_definitions(layerops PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

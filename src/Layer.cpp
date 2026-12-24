@@ -120,6 +120,7 @@ LayerPtr Layer::clone() const
     l->m_id = newId;
     l->image = image.copy();
     l->mask.image = mask.image.copy();
+    l->masterOf = 0; // (a copy of the master's layers is an ordinary group)
     l->parent = nullptr;
     l->children.clear();
     for (const auto& c : children)

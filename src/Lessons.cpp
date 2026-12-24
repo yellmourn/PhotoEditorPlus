@@ -245,6 +245,34 @@ QImage face()
 }
 
 // A poster on a wall, seen from the side.
+// A logo as people get it: too small, now enlarged and blurry.
+QImage logo()
+{
+    QImage small(kW / 4, kH / 4, QImage::Format_ARGB32_Premultiplied);
+    small.fill(Qt::white);
+    QPainter p(&small);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(24, 84, 130));
+    p.drawEllipse(QPointF(150, 76), 58, 58);
+    p.setBrush(QColor(250, 190, 40));
+    p.drawEllipse(QPointF(166, 58), 17, 17);
+    p.setBrush(QColor(238, 108, 62));
+    QPainterPath hills(QPointF(100, 104));
+    hills.cubicTo(116, 74, 130, 74, 146, 94);
+    hills.cubicTo(160, 78, 178, 78, 200, 104);
+    hills.cubicTo(180, 144, 120, 144, 100, 104);
+    p.drawPath(hills);
+    QFont f = p.font();
+    f.setPixelSize(30);
+    f.setBold(true);
+    p.setFont(f);
+    p.setPen(QColor(24, 84, 130));
+    p.drawText(QRect(0, 142, kW / 4, 46), Qt::AlignCenter, "SUNHILL");
+    p.end();
+    return small.scaled(kW, kH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+}
+
 QImage sign()
 {
     QImage poster(500, 640, QImage::Format_ARGB32_Premultiplied);
@@ -339,7 +367,7 @@ const Lesson* forTool(const QString& name)
 
 QStringList pictures()
 {
-    return {"scene", "dull", "layers", "face", "sign", "lines", "shape", "blank"};
+    return {"scene", "dull", "layers", "face", "sign", "logo", "lines", "shape", "blank"};
 }
 
 std::unique_ptr<Document> practice(const QString& picture)
@@ -349,6 +377,7 @@ std::unique_ptr<Document> practice(const QString& picture)
                   : picture == "layers" ? scene(false, false)
                   : picture == "face"   ? face()
                   : picture == "sign"   ? sign()
+                  : picture == "logo"   ? logo()
                   : picture == "lines"  ? lines()
                                         : canvas(Qt::white);
     auto doc = std::make_unique<Document>(back);

@@ -233,7 +233,7 @@ QString svgNode(Document* doc, const Layer* l, int* ids, bool top)
         }
     }
     // Everything else as pixels.
-    const QImage page = ExportFiles::renderAlone(doc, l, true);
+    const QImage page = l == doc->root() ? doc->composite8() : ExportFiles::renderAlone(doc, l, true);
     const QRect r = ExportFiles::visibleRect(page);
     if (r.isEmpty())
         return {};

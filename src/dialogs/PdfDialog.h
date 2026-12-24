@@ -21,6 +21,7 @@ public:
     QList<int> pages() const;
     double dpi() const;
     bool asLayers() const;              // one document with a layer for each page
+    bool asPages() const;               // one document with the same pages
     bool transparent() const;
     // Asks for the password when there is one. Null when the file can't be read or the person gave up.
     static std::shared_ptr<Pdf> load(const QString& path, QWidget* parent, QString* why);

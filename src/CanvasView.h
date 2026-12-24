@@ -195,6 +195,18 @@ private:
     void overflow(bool* wide, bool* high) const;
     QPointF scrollBase() const;
     QSizeF scaledSize() const;
+    // Documents with facing pages show the other page of the spread too (Pages.h).
+    QRectF sheet() const;
+    void updateFacing();
+    void paintFacing(QPainter& p, const QRectF& rect);
+    void paintFold(QPainter& p, const QRectF& page);
+    bool facingPress(const QPointF& at, Qt::KeyboardModifiers mods, Qt::MouseButton button, Qt::MouseButtons buttons);
+    bool facingMove(const QPointF& at);
+    bool facingRelease();
+    QRectF m_facing;               // where it lies, in pixels of this page
+    bool m_facingHeld = false;     // the button went down on it and nothing has moved yet
+    QPointF m_facingAt;
+    std::unique_ptr<ToolEvent> m_facingEvent;
     void updateScrollBars();
     bool lockedForTool();
     bool m_lockedCursor = false;

@@ -1135,6 +1135,8 @@ QString Player::run(const QString& ev)
             if (!host.add)
                 return "A new document can't be made here.";
             Document* copy = Document::fromState(doc->currentState(), str(d, "Nm  ").isEmpty() ? doc->displayName() + " copy" : str(d, "Nm  "), nullptr);
+            if (doc->hasPages())
+                copy->takeExtras(*doc);
             if (d.value("Mrgd").toBool())
                 copy->flatten();
             host.add(copy);

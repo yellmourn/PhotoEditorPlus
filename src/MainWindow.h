@@ -10,7 +10,9 @@
 
 #include <functional>
 
+namespace ImageTrace { struct Result; }
 class TextSearch;
+namespace Pages { enum class Layout; }
 class QAction;
 class QDockWidget;
 class QLabel;
@@ -62,6 +64,7 @@ private:
     friend class MainWindowChecks; // tests/PolishChecks.cpp
     friend class StudioChecks;     // tests/StudioChecks.cpp
     friend class LooksChecks;      // tests/LooksChecks.cpp
+    friend class PagesUiChecks;    // tests/PagesChecks.cpp
     // setup
     void createMenus();
     void createDocks();
@@ -169,6 +172,15 @@ private:
     class PresetGridPanel* m_charStylesPanel = nullptr;
     class PresetGridPanel* m_paraStylesPanel = nullptr;
     class HistogramPanel* m_histogram = nullptr;
+    class PagesPanel* m_pagesPanel = nullptr;
+    // Documents with several pages (MainWindowPages.cpp).
+    void createPagesMenu(QMenu* image);
+    void connectPagesPanel();
+    void pageCommand(const QString& what);
+    void insertPageFiles(Document* d, const QStringList& files);
+    void exportPages(Document* d);
+    int writePages(Document* d, const QString& path, const std::vector<int>& pages, Pages::Layout layout, int quality, QString* why);
+    QString sizeText(const Document* d) const; // for the status bar
     class ColorWheelPanel* m_colorWheel = nullptr;
     class NotesPanel* m_notesPanel = nullptr;
     class MeasurementLogPanel* m_measurePanel = nullptr;
@@ -317,6 +329,10 @@ private:
     void editLiveMask(const struct LiveMask* start); // null = the layer's own, or highlights
     void liveMaskQuick(int what); // 0 on/off, 1 to an ordinary mask, 2 remove
     void frequencySeparation();
+    // Image Trace and SVG files (MainWindowTrace.cpp)
+    void imageTrace();
+    void placeTrace(Document* d, Layer* l, const ImageTrace::Result& r, const QPoint& at, int output, bool hide);
+    void saveAsSvg();
     // Night sky stacking, 360-degree photos (MainWindowStudio.cpp)
     void stackNightSky(const QStringList& files = {});
     void panorama360();

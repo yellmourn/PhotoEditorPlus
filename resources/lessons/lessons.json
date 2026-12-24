@@ -482,6 +482,128 @@
      ""
     ]
    ]
+  },
+  {
+   "id": "trace",
+   "title": "Turn a logo into sharp shapes",
+   "minutes": 3,
+   "about": "Make a small, blurry logo sharp at any size.",
+   "picture": "logo",
+   "steps": [
+    [
+     "This logo was too small and has been enlarged, so it is blurry. Hold Ctrl and turn the mouse wheel over it to see the soft edges.",
+     "canvas",
+     "zoom"
+    ],
+    [
+     "Choose {menu:Layer/Image Trace} and take the preset \"Logo Without Background\". Hold Compare to see the difference, then press OK.",
+     "menu:Layer/Image Trace",
+     "history"
+    ],
+    [
+     "Look at the Layers panel: the logo is now a group with one shape for each color. The blurry original is still there, only hidden.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Open the group and click one of the shapes. In Properties you can give it another color.",
+     "panel:Properties",
+     "history"
+    ],
+    [
+     "Choose {menu:Edit/Free Transform}, drag a corner to make the shape much bigger and press Enter. It stays sharp.",
+     "menu:Edit/Free Transform",
+     "history"
+    ],
+    [
+     "{menu:File/Export/Save as SVG} saves it for other drawing programs, cutting machines and web pages.",
+     "menu:File/Export/Save as SVG",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "booklet",
+   "title": "Make a booklet",
+   "minutes": 5,
+   "about": "Several pages in one file, ready to print, fold and staple.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Choose {menu:Image/Pages/Add Page}. The document now has two pages, and the Pages panel shows both.",
+     "menu:Image/Pages/Add Page",
+     "history"
+    ],
+    [
+     "The + button at the bottom of the panel adds more. Add two, so there are four: a booklet always has a multiple of four pages.",
+     "panel:Pages",
+     "history"
+    ],
+    [
+     "Tick Facing Pages at the top of the panel. Pages 2 and 3 now lie side by side, the way you see them in the finished booklet.",
+     "panel:Pages",
+     "history"
+    ],
+    [
+     "Click page 2 in the panel, then paint a line with the Brush Tool{key:Brush Tool}. It lands on page 2 only: every page has its own layers.",
+     "tool:Brush Tool",
+     "history"
+    ],
+    [
+     "The page beside it is a little darker. Click it in the picture with any tool to work on that one instead.",
+     "canvas",
+     ""
+    ],
+    [
+     "{menu:Image/Pages/New Master Page} makes a page whose contents show on every page that uses it. Paint a line near the bottom of it.",
+     "menu:Image/Pages/New Master Page",
+     "history"
+    ],
+    [
+     "Now right-click the master page in the panel and choose Use on All Pages. The line is on every page. Change it on the master, and it changes everywhere.",
+     "panel:Pages",
+     "history"
+    ],
+    [
+     "{menu:File/Print} has a Booklet choice at the bottom: it puts the pages in the right order for folding. {menu:Image/Pages/Export Pages} makes a PDF the same way.",
+     "menu:File/Print",
+     ""
+    ],
+    [
+     "{menu:File/Save As} as Photoshop (.psd) keeps all pages with their layers in one file. That's a booklet!",
+     "menu:File/Save As",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "gmic",
+   "title": "Hundreds of extra filters",
+   "minutes": 3,
+   "about": "Find your way in G'MIC, a free collection of filters.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Choose {menu:Filter/G'MIC/All G'MIC Filters}. Type \"paint\" in the search field and click a few of the names: the preview shows each one on your picture. Press OK when you like what you see.",
+     "menu:Filter/G'MIC/All G'MIC Filters",
+     "history"
+    ],
+    [
+     "The settings of a filter are next to the preview. {menu:Edit/Undo} takes a filter back, so just try things.",
+     "",
+     ""
+    ],
+    [
+     "The filters are also in the menu by theme. Look around under {menu:Filter/G'MIC/All G'MIC Filters}: patterns, frames, old photo looks, repairs.",
+     "menu:Filter/G'MIC/All G'MIC Filters",
+     ""
+    ],
+    [
+     "A star next to a filter keeps it under Favorites at the top of the list, so you find it again next time.",
+     "",
+     ""
+    ]
+   ]
   }
  ],
  "tools": {

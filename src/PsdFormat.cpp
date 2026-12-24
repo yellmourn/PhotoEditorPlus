@@ -752,6 +752,8 @@ constexpr int kOwnResourceId = 4097; // PhotoEditorPlus document data (JSON)
 // Our own settings of every layer, by layer number: records of number, kind ('L' or 'T'), length, JSON. (They used to
 // be blocks inside the layers, "pepL" and "pepT"; Photoshop asks about blocks it doesn't know each time it opens a file.)
 constexpr int kOwnLayersId = 4098;
+// The other pages of a document with several (see Pages.h): a list of them (JSON), then each as a PSD of its own.
+constexpr int kOwnPagesId = 4099;
 thread_local QHash<qint64, Layer*> t_pidMap; // saved layer id -> loaded layer
 thread_local std::vector<Layer*> t_canvasPatterns; // effects with patterns counted from the canvas' corner so far
 thread_local QSize t_docSize;                  // for Photoshop path coordinates (fractions of the canvas)
@@ -1223,6 +1225,7 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         layer->colorLabel = std::clamp(own.value("label").toInt(), 0, 7);
     if (own.contains("link"))
         layer->linkId = own.value("link").toString().toULongLong();
+    layer->masterOf = quint64(own.value("masterOf").toDouble());
     if (own.value("linear").toBool())
         layer->linearBlend = true;
     if (own.contains("cloneOf")) {
@@ -2229,6 +2232,8 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
             own["pid"] = QString::number(l.id()); // lets layer comps find the layer again
             if (l.colorLabel)
                 own["label"] = l.colorLabel;
+            if (l.masterOf)
+                own["masterOf"] = double(l.masterOf);
             if (l.linkId)
                 own["link"] = QString::number(l.linkId);
             if (l.linearBlend)
@@ -2752,7 +2757,7 @@ void importPsdFrames(Document* doc, const QList<QByteArray>& plugins,
 bool keepResource(int id)
 {
     static const QSet<int> ours{1005, 1006, 1007, 1024, 1025, 1026, 1032, 1033, 1036, 1039, 1045, 1046, 1047, 1053, 1057,
-                                1069, 1072, 1077, 1092, 3000, kOwnResourceId, kOwnLayersId};
+                                1069, 1072, 1077, 1092, 3000, kOwnResourceId, kOwnLayersId, kOwnPagesId};
     return !ours.contains(id) && !(id >= 2000 && id <= 2998);
 }
 
@@ -2805,7 +2810,33 @@ QStringList lostOnSave(const Document& doc)
     return out;
 }
 
+static Document* readData(const uchar* mapped, qint64 fileSize, const QString& folder, QString* errorMessage, QObject* parent);
+static void readPages(Document* doc, const QByteArray& block);
+
 Document* read(const QString& path, QString* errorMessage, QObject* parent)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (errorMessage)
+            *errorMessage = file.errorString();
+        return nullptr;
+    }
+    const qint64 fileSize = file.size();
+    const uchar* mapped = file.map(0, fileSize);
+    QByteArray buffer;
+    if (!mapped) {
+        buffer = file.readAll();
+        mapped = reinterpret_cast<const uchar*>(buffer.constData());
+    }
+    return readData(mapped, fileSize, QFileInfo(path).absolutePath(), errorMessage, parent);
+}
+
+Document* fromBytes(const QByteArray& psd, QString* errorMessage, QObject* parent)
+{
+    return readData(reinterpret_cast<const uchar*>(psd.constData()), psd.size(), QString(), errorMessage, parent);
+}
+
+static Document* readData(const uchar* mapped, qint64 fileSize, const QString& folder, QString* errorMessage, QObject* parent)
 {
     // Smart object contents can be PSD files themselves: keep the outer file's table.
     struct LinkedScope {
@@ -2840,20 +2871,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
             t_canvasPatterns = savedCanvasPatterns;
             t_savedElsewhere = savedElsewhere;
         }
-    } linkedScope(QFileInfo(path).absolutePath());
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (errorMessage)
-            *errorMessage = file.errorString();
-        return nullptr;
-    }
-    const qint64 fileSize = file.size();
-    const uchar* mapped = file.map(0, fileSize);
-    QByteArray buffer;
-    if (!mapped) {
-        buffer = file.readAll();
-        mapped = reinterpret_cast<const uchar*>(buffer.constData());
-    }
+    } linkedScope(folder);
 
     try {
         Reader r(mapped, fileSize);
@@ -2905,6 +2923,7 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         QHash<std::pair<int, int>, QByteArray> ownLayers; // layer number and kind -> JSON
         t_savedElsewhere = false;
         std::vector<Guide> guides;
+        QByteArray otherPages;
         t_lightAngle = 120;
         t_lightAltitude = 30;
         QByteArray iccProfile;
@@ -2958,6 +2977,8 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
                         break;
                     ownLayers.insert({layerId, int(kind)}, r.bytes(int(n)));
                 }
+            } else if (id == kOwnPagesId && !s_ignoreOwn) {
+                otherPages = r.bytes(size);
             } else if (id == 1057 && size >= 9) {
                 // The program that saved the file last.
                 r.skip(5);
@@ -3307,12 +3328,73 @@ Document* read(const QString& path, QString* errorMessage, QObject* parent)
         }
         t_fileKeep->animAs = doc->root()->anim;
         doc->root()->psdKeep = t_fileKeep;
+        if (!otherPages.isEmpty())
+            readPages(doc, otherPages);
         return doc;
     } catch (const std::exception& e) {
         if (errorMessage)
             *errorMessage = QString::fromUtf8(e.what());
         return nullptr;
     }
+}
+
+static void readPages(Document* doc, const QByteArray& block)
+{
+    if (block.size() < 4)
+        return;
+    const qint64 jsonSize = qFromBigEndian<quint32>(block.constData());
+    if (4 + jsonSize > block.size())
+        return;
+    const QJsonObject o = QJsonDocument::fromJson(block.mid(4, jsonSize)).object();
+    auto set = std::make_shared<PageSet>();
+    set->facing = o.value("facing").toBool();
+    set->cover = o.value("cover").toBool(true);
+    qint64 at = 4 + jsonSize;
+    quint64 live = 0;
+    bool missing = false;
+    for (const char* key : {"pages", "masters"})
+        for (const QJsonValue& v : o.value(QLatin1String(key)).toArray()) {
+            const QJsonObject p = v.toObject();
+            auto page = std::make_shared<DocPage>();
+            page->id = quint64(p.value("id").toDouble());
+            page->master = qstrcmp(key, "masters") == 0;
+            page->name = p.value("name").toString();
+            page->usesMaster = quint64(p.value("uses").toDouble());
+            page->rev = p.value("rev").toString();
+            page->size = QSize(p.value("w").toInt(), p.value("h").toInt());
+            page->dpi = p.value("dpi").toDouble(72);
+            page->codes = p.value("codes").toBool();
+            page->numbersDone = p.value("numbers").toString();
+            page->masterDone = p.value("done").toString();
+            for (const QJsonValue& i : p.value("active").toArray())
+                page->activePath.push_back(i.toInt());
+            const qint64 n = qint64(p.value("bytes").toDouble());
+            const qint64 t = qint64(p.value("thumb").toDouble());
+            if (page->id == 0 || set->find(page->id) || n < 0 || t < 0 || at + n + t > block.size() || page->size.isEmpty()) {
+                missing = true;
+                at += std::max<qint64>(0, n) + std::max<qint64>(0, t);
+                continue;
+            }
+            if (n > 0)
+                page->setFile(block.mid(at, n));
+            if (t > 0)
+                page->setThumb(QImage::fromData(block.mid(at + n, t)));
+            at += n + t;
+            if (n == 0) { // the page this file shows
+                live = page->id;
+                page->size = doc->size(); // (another program may have changed it)
+                page->setTree(doc->root()->shallowClone());
+            }
+            (page->master ? set->masters : set->pages).push_back(page);
+        }
+    if (!live)
+        return;
+    if (missing)
+        doc->loadWarnings() << "A page of this document is damaged and could not be opened.";
+    if (const DocPagePtr p = set->find(live); p && !p->activePath.empty())
+        if (Layer* l = Pages::layerAt(doc->root(), p->activePath))
+            doc->setActiveLayer(l);
+    doc->adoptPages(set, live);
 }
 
 QImage readThumbnail(const QString& path)
@@ -3378,19 +3460,131 @@ QImage readThumbnail(const QString& path)
     }
 }
 
+static bool writePages(const Document& doc, const PageSet& set, QByteArray* block, QString* errorMessage);
+static QByteArray toBytes(const Document& doc, bool psb, bool inside, const QByteArray& pages, QString* errorMessage);
+
 bool write(const Document& doc, const QString& path, QString* errorMessage)
 {
-    const bool psb = QFileInfo(path).suffix().compare("psb", Qt::CaseInsensitive) == 0;
+    const bool psb = path.endsWith(".psb", Qt::CaseInsensitive) || path.endsWith(".psb.tmp"); // (.tmp = auto-save)
+    QByteArray pages;
+    std::unique_ptr<Document> first;
+    if (const PageSetPtr set = doc.preparedPages()) {
+        if (!writePages(doc, *set, &pages, errorMessage))
+            return false;
+        // The file itself is the first page, so that other programs and Windows show the cover.
+        if (set->pages.front()->id != doc.livePage()) {
+            first = doc.pageDocument(*set, set->pages.front());
+            if (!first) {
+                if (errorMessage)
+                    *errorMessage = "The first page could not be read.";
+                return false;
+            }
+            first->refresh();
+        }
+    }
+    const QByteArray data = toBytes(first ? *first : doc, psb, false, pages, errorMessage);
+    if (data.isEmpty())
+        return false;
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        if (errorMessage)
+            *errorMessage = file.errorString();
+        return false;
+    }
+    return true;
+}
+
+static bool writePages(const Document& doc, const PageSet& set, QByteArray* block, QString* errorMessage)
+{
+    QJsonObject o{{"v", 1}, {"facing", set.facing}, {"cover", set.cover}};
+    std::vector<QByteArray> parts;
+    qint64 total = 0;
+    for (const auto* list : {&set.pages, &set.masters}) {
+        QJsonArray rows;
+        for (const DocPagePtr& p : *list) {
+            QJsonObject row{{"id", double(p->id)}, {"w", p->size.width()}, {"h", p->size.height()}, {"dpi", p->dpi}};
+            if (!p->name.isEmpty())
+                row["name"] = p->name;
+            if (p->usesMaster)
+                row["uses"] = double(p->usesMaster);
+            if (!p->rev.isEmpty())
+                row["rev"] = p->rev;
+            if (p->codes)
+                row["codes"] = true;
+            if (!p->numbersDone.isEmpty())
+                row["numbers"] = p->numbersDone;
+            if (!p->masterDone.isEmpty())
+                row["done"] = p->masterDone;
+            QJsonArray active;
+            for (int i : p->activePath)
+                active.append(i);
+            row["active"] = active;
+            QByteArray data, thumb;
+            if (p != set.pages.front()) {
+                // What was saved or read before is used again while neither the layers nor the guides and notes changed.
+                data = p->file();
+                if (!data.isEmpty()) {
+                    const DocPage::Extras now = doc.extrasOf(p->id), then = p->extras();
+                    const bool same = now.meta == then.meta && now.guides.size() == then.guides.size()
+                                      && std::equal(now.guides.begin(), now.guides.end(), then.guides.begin(),
+                                                    [](const Guide& a, const Guide& b) { return a.vertical == b.vertical && a.pos == b.pos; });
+                    if (!same)
+                        data.clear();
+                }
+                if (data.isEmpty()) {
+                    const std::unique_ptr<Document> one = doc.pageDocument(set, p);
+                    data = one ? toBytes(*one, std::max(p->size.width(), p->size.height()) > 30000, true, {}, errorMessage) : QByteArray();
+                    if (data.isEmpty()) {
+                        if (errorMessage && errorMessage->isEmpty())
+                            *errorMessage = "One of the pages could not be read.";
+                        return false;
+                    }
+                }
+                if (const QImage t = p->thumb(); !t.isNull()) {
+                    QBuffer buf(&thumb);
+                    buf.open(QIODevice::WriteOnly);
+                    t.save(&buf, "PNG");
+                }
+            }
+            row["bytes"] = double(data.size());
+            row["thumb"] = double(thumb.size());
+            total += data.size() + thumb.size();
+            if (total > (1700ll << 20)) {
+                if (errorMessage)
+                    *errorMessage = "All pages together are larger than the 2 GB a Photoshop file can hold. Merge layers you no longer "
+                                    "need apart, or split the document in two (Pages panel).";
+                return false;
+            }
+            rows.append(row);
+            parts.push_back(data);
+            parts.push_back(thumb);
+        }
+        o[list == &set.pages ? "pages" : "masters"] = rows;
+    }
+    const QByteArray json = QJsonDocument(o).toJson(QJsonDocument::Compact);
+    block->reserve(qsizetype(4 + json.size() + total));
+    char n[4];
+    qToBigEndian(quint32(json.size()), n);
+    block->append(n, 4);
+    block->append(json);
+    for (const QByteArray& p : parts)
+        block->append(p);
+    return true;
+}
+
+// `inside` = a page kept inside another file: nobody looks at its flattened picture, so that stays white.
+static QByteArray toBytes(const Document& doc, bool psb, bool inside, const QByteArray& pages, QString* errorMessage)
+{
     if (!psb && (doc.width() > 30000 || doc.height() > 30000)) {
         if (errorMessage)
             *errorMessage = "Images larger than 30,000 pixels on a side can't be saved as .psd. Save as Large Document Format (.psb) instead.";
-        return false;
+        return {};
     }
     t_writePsb = psb;
     const QSize savedDocSize = t_docSize;
     t_docSize = doc.size();
 
-    const QImage composite = doc.image().convertToFormat(QImage::Format_ARGB32);
+    QImage composite = doc.image().convertToFormat(QImage::Format_ARGB32);
     const ColorSetup& cs = Channels::setup(&doc);
     int mode = RGB;
     switch (cs.mode) {
@@ -3406,6 +3600,11 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     t_writeCmyk = writeCmyk.get();
     struct CmykReset { ~CmykReset() { t_writeCmyk = nullptr; } } cmykReset;
     const bool layered = mode != Indexed && mode != Bitmap; // those modes keep a single flat image
+    const bool blank = inside && layered && !doc.root()->children.empty();
+    if (blank)
+        composite.fill(Qt::white);
+    else if (inside)
+        composite = Compositor::render(*doc.root(), doc.size()).convertToFormat(QImage::Format_ARGB32);
     t_write16 = cs.depth >= 16 && (mode == RGB || mode == Grayscale);
     t_writeBits = t_write16 ? cs.depth : 8;
     const std::shared_ptr<const ColorProfiles::GrayLut> grayLut =
@@ -3545,6 +3744,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
             if (json.size() % 2)
                 res.raw("\0", 1);
         }
+        if (!pages.isEmpty())
+            resource(kOwnPagesId, pages);
         if (!doc.guides().empty()) {
             Writer g;
             g.u32(1);
@@ -3622,6 +3823,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     shared.text.width = doc.width();
     shared.text.height = doc.height();
     shared.text.dpi = doc.dpi();
+    shared.text.page = doc.pageNumber();
+    shared.text.pages = doc.pageTotal();
     t_shared = &shared;
     struct SharedReset { ~SharedReset() { t_shared = nullptr; } } sharedReset;
     if (layered)
@@ -3890,7 +4093,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         if (t_writeBits == 32) {
             // Colour and transparency planes as linear floats (matted against white like 8/16-bit files);
             // stored uncompressed, which every reader understands.
-            const QImage deep = Compositor::render32(*doc.root(), doc.size());
+            const QImage deep = blank ? composite.convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied) : Compositor::render32(*doc.root(), doc.size());
             std::vector<std::vector<float>> q(static_cast<size_t>(nColor + (alpha ? 1 : 0)),
                                               std::vector<float>(size_t(width) * height));
             for (int y = 0; y < height; ++y) {
@@ -3920,7 +4123,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
         } else {
         if (t_write16) {
             // Colour (and transparency) planes again at 16 bits from a 16-bit composite.
-            const QImage deep = Compositor::render16(*doc.root(), doc.size()).convertToFormat(QImage::Format_RGBA64);
+            const QImage deep = (blank ? composite : Compositor::render16(*doc.root(), doc.size())).convertToFormat(QImage::Format_RGBA64);
             std::vector<std::vector<quint16>> q(static_cast<size_t>(nColor + (alpha ? 1 : 0)),
                                                 std::vector<quint16>(size_t(width) * height));
             for (int y = 0; y < height; ++y) {
@@ -3964,13 +4167,7 @@ bool write(const Document& doc, const QString& path, QString* errorMessage)
     t_docSize = savedDocSize;
     t_write16 = false;
     t_writeBits = 8;
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(w.data) != w.data.size() || !file.commit()) {
-        if (errorMessage)
-            *errorMessage = file.errorString();
-        return false;
-    }
-    return true;
+    return w.data;
 }
 
 std::vector<PatternTile> readPatternTiles(const QByteArray& block, bool lengths)

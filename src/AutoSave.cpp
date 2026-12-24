@@ -169,7 +169,7 @@ void AutoSave::write(Entry& e)
     const QString target = base + ext;
     // A copy that shares the pixels: the user can keep working while it is written.
     Document* copy = Document::fromState(doc->currentState(), doc->displayName(), nullptr, false);
-    copy->meta() = doc->meta();
+    copy->takeExtras(*doc);
     copy->moveToThread(nullptr);
 
     QJsonObject info;

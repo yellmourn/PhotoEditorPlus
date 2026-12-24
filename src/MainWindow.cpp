@@ -80,6 +80,8 @@
 #include "dialogs/ReferenceImageWindow.h"
 #include "Document.h"
 #include "NewDocumentDialog.h"
+#include "Pages.h"
+#include "panels/PagesPanel.h"
 #include "OptionsBar.h"
 #include "ToolBox.h"
 #include "panels/ColorPanel.h"
@@ -941,6 +943,7 @@ void MainWindow::createMenus()
         v->finishTool();
         trimDocument(v->document());
     }));
+    createPagesMenu(image);
     QMenu* rotation = image->addMenu("Image Rotation");
     docAction(rotation->addAction("180°", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), 180); } }));
     docAction(rotation->addAction("90° Clockwise", this, [this] { if (auto* v = currentView()) { v->finishTool(); ImageOps::rotateCanvas(v->document(), 90); } }));
@@ -1423,6 +1426,22 @@ void MainWindow::newDocument()
             doc->refresh();
         }
     }
+    if (dlg.panels() > 1) { // where the paper gets folded
+        std::vector<Guide> folds;
+        for (int i = 1; i < dlg.panels(); ++i)
+            folds.push_back({true, std::round(doc->width() * double(i) / dlg.panels())});
+        doc->setGuides(folds);
+    }
+    if (dlg.pages() > 1) {
+        // All of them with the same background as the first.
+        Pages::insert(doc, 1, std::vector<Document*>(size_t(dlg.pages() - 1), doc), "New");
+        if (dlg.facingPages())
+            Pages::setFacing(doc, true, true);
+        doc->showPage(Pages::idAt(doc, 0));
+        doc->resetHistory("New");
+        doc->setModified(false);
+        showPanel(libraryDock("Pages"));
+    }
     addDocument(doc, true);
 }
 
@@ -1667,9 +1686,13 @@ CanvasView* MainWindow::createView(Document* doc)
     connect(doc, &Document::historyChanged, this, [this] { updateUndoActions(); });
     connect(doc, &Document::sizeChanged, this, [this, view] {
         if (view == currentView()) {
-            m_statusSize->setText(QString("%1 x %2 px").arg(view->document()->width()).arg(view->document()->height()));
+            m_statusSize->setText(sizeText(view->document()));
             m_info->setDocumentInfo(view->document()->size(), view->document()->dpi());
         }
+    });
+    connect(doc, &Document::pagesChanged, this, [this, view] {
+        if (view == currentView())
+            m_statusSize->setText(sizeText(view->document()));
     });
     view->setPixelGridVisible(m_pixelGridAction->isChecked());
     attachTaskBar(view);
@@ -1765,7 +1788,7 @@ bool MainWindow::saveDocument(CanvasView* view)
     const bool writable = FileFormats::canWrite(suffix);
     const bool cloud = CloudSync::instance()->isLinked(doc->filePath());
     // Saving layers over a flat file would lose them: ask where to save instead.
-    if (!writable || (!FileFormats::keepsLayers(suffix) && doc->layerCount() > 1))
+    if (!writable || (!FileFormats::keepsLayers(suffix) && doc->layerCount() > 1) || (doc->hasPages() && !doc->isPsd()))
         return cloud ? saveToCloud(view) : saveDocumentAs(view, false);
     if (doc->isPsd()) {
         const int answer = askAboutLosses(doc);
@@ -1823,7 +1846,7 @@ bool MainWindow::saveDocumentAs(CanvasView* view, bool asCopy, const QString& fo
         selected = s.value("lastExportFilter", pngFilter).toString();
     else if (doc->isPsd())
         selected = FileFormats::bySuffix(QFileInfo(doc->filePath()).suffix())->filter();
-    else if (doc->layerCount() > 1)
+    else if (doc->layerCount() > 1 || doc->hasPages())
         selected = psdFilter;
     else
         selected = doc->hasAlpha() ? pngFilter : s.value("lastSaveFilter", pngFilter).toString();
@@ -1846,7 +1869,17 @@ bool MainWindow::writeDocumentAs(CanvasView* view, QString path, bool asCopy)
     Document* doc = view->document();
     QSettings s;
     const QString suffix = QFileInfo(path).suffix().toLower();
-    if (!FileFormats::keepsLayers(suffix) && doc->layerCount() > 1 && !asCopy) {
+    if (doc->hasPages() && suffix != "psd" && suffix != "psb" && !asCopy) {
+        const int at = Pages::current(doc);
+        const QString what = suffix == "pdf"
+            ? QString("The PDF gets every page, each flattened into one image.")
+            : QString("This format holds one page, so only %1 is saved.").arg(at < 0 ? Pages::label(doc, doc->livePage()) : QString("page %1").arg(at + 1));
+        const auto answer = QMessageBox::question(this, "Save As",
+            what + "\n\nTo keep all pages with their layers in a file, save as Photoshop (.psd).\n\nContinue?",
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+        if (answer != QMessageBox::Yes)
+            return false;
+    } else if (!FileFormats::keepsLayers(suffix) && doc->layerCount() > 1 && !asCopy) {
         const auto answer = QMessageBox::question(this, "Save As",
             "This format can't store layers, so the saved file will be flattened into one image.\n\n"
             "Your layers stay intact here, but to keep them in a file, save as Photoshop (.psd).\n\nContinue?",
@@ -2234,12 +2267,13 @@ void MainWindow::currentTabChanged()
     m_navigator->setView(view);
     m_layers->setDocument(view ? view->document() : nullptr);
     m_histogram->setDocument(view ? view->document() : nullptr);
+    m_pagesPanel->setDocument(view ? view->document() : nullptr);
     setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {
         m_history->setDocument(view->document());
         m_info->setDocumentInfo(view->document()->size(), view->document()->dpi());
         m_statusZoom->setText(zoomText(view->screenZoom()));
-        m_statusSize->setText(QString("%1 x %2 px").arg(view->document()->width()).arg(view->document()->height()));
+        m_statusSize->setText(sizeText(view->document()));
     } else {
         m_history->setDocument(nullptr);
         m_info->clearDocumentInfo();
@@ -2249,6 +2283,15 @@ void MainWindow::currentTabChanged()
     }
     updateActions();
     updateWindowTitle();
+}
+
+QString MainWindow::sizeText(const Document* d) const
+{
+    const QString size = QString("%1 x %2 px").arg(d->width()).arg(d->height());
+    if (!d->hasPages())
+        return size;
+    const int at = Pages::current(d);
+    return size + (at < 0 ? ", " + Pages::label(d, d->livePage()) : QString(", page %1 of %2").arg(at + 1).arg(Pages::count(d)));
 }
 
 void MainWindow::updateTabTitle(CanvasView* view)
