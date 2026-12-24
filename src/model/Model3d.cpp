@@ -176,6 +176,29 @@ bool Model3d::finish()
         for (int k = 0; k < 3; ++k)
             m.beyondTile |= u[k].x() < -0.001f || u[k].y() < -0.001f || u[k].x() > 1.001f || u[k].y() > 1.001f;
     }
+    // Some files keep the same material several times over: those become one.
+    QVector<int> same(materials.size());
+    for (int i = 0; i < materials.size(); ++i) {
+        same[i] = i;
+        for (int j = 0; j < i && same[i] == i && !materials[i].name.isEmpty(); ++j) {
+            const Material &a = materials[i], &b = materials[j];
+            bool equal = same[j] == j && a.name == b.name && a.color == b.color && a.glow == b.glow && a.roughness == b.roughness && a.metal == b.metal;
+            for (int m = 0; equal && m < MapCount; ++m)
+                equal = a.maps[m].path == b.maps[m].path && a.maps[m].data == b.maps[m].data && a.maps[m].channel == b.maps[m].channel;
+            if (equal)
+                same[i] = j;
+        }
+        if (same[i] != i) {
+            Material& m = materials[same[i]];
+            m.triangles += materials[i].triangles;
+            m.beyondTile |= materials[i].beyondTile;
+            m.twoSided |= materials[i].twoSided;
+            area[same[i]] += area[i];
+            materials[i].triangles = 0;
+        }
+    }
+    for (Triangle& t : triangles)
+        t.material = same[t.material];
     // Materials nothing is made of are left out, the others get names that differ.
     QVector<int> where(materials.size(), 0);
     QVector<Material> list;
