@@ -58,13 +58,37 @@ else()
     target_compile_options(hunspell PRIVATE -w)
 endif()
 
+# Reading 3D models (Painting on 3D models, src/model): ufbx (MIT) for FBX and OBJ, xatlas (MIT) to unwrap models without
+# texture coordinates, zstd's decoder (BSD) for compressed Blender files, assimp (BSD) for the other formats.
+add_library(modelread STATIC third_party/ufbx/ufbx.c third_party/xatlas/xatlas.cpp third_party/zstd/zstddeclib.c)
+target_include_directories(modelread PUBLIC third_party/ufbx third_party/xatlas third_party/zstd)
+file(GLOB_RECURSE ASSIMP_SOURCES third_party/assimp/code/*.cpp third_party/assimp/contrib/*.c third_party/assimp/contrib/*.cc third_party/assimp/contrib/*.cpp)
+add_library(assimp STATIC ${ASSIMP_SOURCES})
+target_include_directories(assimp SYSTEM PUBLIC third_party/assimp/include)
+target_include_directories(assimp PRIVATE third_party/assimp third_party/assimp/code third_party/assimp/contrib third_party/assimp/contrib/pugixml/src
+                           third_party/assimp/contrib/rapidjson/include third_party/assimp/contrib/utf8cpp/source third_party/assimp/contrib/unzip
+                           third_party/assimp/contrib/zlib third_party/assimp/contrib/openddlparser/include third_party/assimp/contrib/stb)
+target_compile_definitions(assimp PRIVATE ASSIMP_BUILD_NO_EXPORT RAPIDJSON_HAS_STDSTRING=1 RAPIDJSON_NOMEMBERITERATORCLASS
+                           OPENDDLPARSER_BUILD OPENDDL_STATIC_LIBARY _CRT_SECURE_NO_WARNINGS _SCL_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+foreach(format FBX OBJ BLEND IFC STEP C4D OGRE Q3BSP Q3D NDO MDC M3D USD ASSBIN IRR IRRMESH RAW SIB BVH TERRAGEN CSM 3D PBRT MMD IQM VRML)
+    target_compile_definitions(assimp PRIVATE ASSIMP_BUILD_NO_${format}_IMPORTER)
+endforeach()
+foreach(lib modelread assimp)
+    set_target_properties(${lib} PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF AUTORCC OFF)
+    if(MSVC)
+        target_compile_options(${lib} PRIVATE /W0 /EHsc /bigobj /utf-8)
+    else()
+        target_compile_options(${lib} PRIVATE -w -fno-strict-aliasing) # (the LWO reader breaks without it)
+    endif()
+endforeach()
+
 # Everything except main.cpp goes into one object library shared by the app and the dev tools.
 file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/profiles.qrc resources/ai.qrc resources/aistyles.qrc resources/spell.qrc resources/script.qrc resources/templates.qrc resources/mypaint.qrc resources/lessons.qrc resources/looks.qrc)
 target_include_directories(pepcore PUBLIC src setup)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(pepcore PUBLIC lcms2 libraw hunspell mypaint Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
+target_link_libraries(pepcore PUBLIC lcms2 libraw hunspell mypaint modelread assimp Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
 
 # GPU drawing (Direct3D 11/12, Vulkan, OpenGL) goes through Qt's RHI, public from Qt 6.6 on.
 # Older Qt (local Linux checks use 6.4) builds without it: the canvas then always draws with the processor.
