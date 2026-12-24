@@ -1676,8 +1676,8 @@ QWidget* CameraRawDialog::buildMaskPanel()
     auto* title = new QLabel("<b>Masks</b>", panel);
     l->addWidget(title);
 
-    const QStringList typeNames{"Subject", "Sky", "Background", "Linear Gradient", "Radial Gradient", "Brush", "Luminance Range", "Color Range"};
-    const QStringList types{"subject", "sky", "background", "linear", "radial", "brush", "luminance", "color"};
+    const QStringList typeNames{"Subject", "Sky", "Background", "Linear Gradient", "Radial Gradient", "Brush", "Luminance Range", "Color Range", "Depth Range"};
+    const QStringList types{"subject", "sky", "background", "linear", "radial", "brush", "luminance", "color", "depth"};
     auto* create = new QToolButton(panel);
     create->setText("Create New Mask");
     create->setPopupMode(QToolButton::InstantPopup);
@@ -1876,6 +1876,16 @@ QWidget* CameraRawDialog::buildMaskPanel()
             setCurrentComp(c);
         });
     }
+    {
+        QVBoxLayout* pl = page("Picks what is this far away: 0 is right in front of the camera, 100 the far distance.");  // 6 depth
+        const std::pair<const char*, const char*> keys[3] = {{"lo", "Distance from"}, {"hi", "Distance to"}, {"smooth", "Smoothness"}};
+        for (const auto& [key, label] : keys)
+            m_maskSetters[QString("comp:depth:") + key] = makeSlider(pl, label, 0, 100, QByteArray(key) == "hi" ? 40 : QByteArray(key) == "lo" ? 0 : 15, 0, {}, [this, key = QString(key)](double v) {
+                QJsonObject c = currentComp();
+                c[key] = v;
+                setCurrentComp(c);
+            });
+    }
     l->addWidget(m_compSettings);
 
     // The selected mask's adjustments.
@@ -1962,7 +1972,7 @@ void CameraRawDialog::setCurrentComp(const QJsonObject& c)
 
 void CameraRawDialog::addMask(const QString& type)
 {
-    if (type == "subject" || type == "sky" || type == "background") {
+    if (type == "subject" || type == "sky" || type == "background" || type == "depth") {
         addAiMask(type, "add", true);
         return;
     }
@@ -2001,7 +2011,7 @@ void CameraRawDialog::addComponent(const QString& type, const QString& op)
         addMask(type);
         return;
     }
-    if (type == "subject" || type == "sky" || type == "background") {
+    if (type == "subject" || type == "sky" || type == "background" || type == "depth") {
         addAiMask(type, op, false);
         return;
     }
@@ -2057,7 +2067,7 @@ void CameraRawDialog::refreshMaskList()
     if (m_mask >= 0) {
         static const std::map<QString, QString> names{{"linear", "Linear Gradient"}, {"radial", "Radial Gradient"}, {"brush", "Brush"},
                                                       {"luminance", "Luminance Range"}, {"color", "Color Range"},
-                                                      {"subject", "Subject"}, {"sky", "Sky"}, {"background", "Background"}};
+                                                      {"depth", "Depth Range"}, {"subject", "Subject"}, {"sky", "Sky"}, {"background", "Background"}};
         const QJsonArray comps = ms.at(m_mask).toObject().value("components").toArray();
         int i = 0;
         for (const QJsonValue& v : comps) {
@@ -2100,7 +2110,7 @@ void CameraRawDialog::refreshMaskControls()
         m_invert->setChecked(c.value("invert").toBool());
     }
     m_invert->setEnabled(!c.isEmpty());
-    const int pageIdx = type == "linear" ? 1 : type == "radial" ? 2 : type == "brush" ? 3 : type == "luminance" ? 4 : type == "color" ? 5 : 0;
+    const int pageIdx = type == "linear" ? 1 : type == "radial" ? 2 : type == "brush" ? 3 : type == "luminance" ? 4 : type == "color" ? 5 : type == "depth" ? 6 : 0;
     m_compSettings->setCurrentIndex(pageIdx);
     // Only the shown page takes room.
     for (int i = 0; i < m_compSettings->count(); ++i)
@@ -2115,6 +2125,10 @@ void CameraRawDialog::refreshMaskControls()
         m_maskSetters["comp:smooth"](c.value("smooth").toDouble(10));
     } else if (type == "color") {
         m_maskSetters["comp:amount"](c.value("amount").toDouble(50));
+    } else if (type == "depth") {
+        m_maskSetters["comp:depth:lo"](c.value("lo").toDouble());
+        m_maskSetters["comp:depth:hi"](c.value("hi").toDouble(40));
+        m_maskSetters["comp:depth:smooth"](c.value("smooth").toDouble(15));
     }
     m_loading = wasLoading;
 }

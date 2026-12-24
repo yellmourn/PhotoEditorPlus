@@ -110,6 +110,7 @@ int runColorChecks();                      // ColorChecks.cpp
 int runTypeChecks();                       // TypeChecks.cpp
 int runGmicChecks();                       // GmicChecks.cpp
 int runPagesChecks();                      // PagesChecks.cpp
+int runMakerChecks();                       // MakerChecks.cpp
 
 int main(int argc, char* argv[])
 {
@@ -153,6 +154,8 @@ int main(int argc, char* argv[])
         return runRawChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_STUDIO")) // just live filters, browser, updates, drawing...
         return runStudioChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_MAKER")) // just photo helpers, print, textures, pixel art, figures...
+        return runMakerChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_LOOKS")) // just the workspace styles
         return runLooksChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_POLISH")) // just presets, brushes, versions, templates and guides
@@ -3934,6 +3937,7 @@ int main(int argc, char* argv[])
     failures += runAiChecks();
     failures += runPolishChecks();
     failures += runStudioChecks();
+    failures += runMakerChecks();
     failures += runAutomationChecks();
     failures += runLooksChecks();
     failures += runCloudChecks();

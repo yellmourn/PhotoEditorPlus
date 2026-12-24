@@ -407,9 +407,10 @@ QJsonArray Face::json() const
     return a;
 }
 
-QList<Face> findFaces(const QImage& picture, const Runner& run, QString* why)
+QList<Face> findFaces(const QImage& picture, const Runner& run, QString* why, bool outlines)
 {
-    const AiResult r = run(AiCatalog::kFaces, picture.convertToFormat(QImage::Format_RGBA8888), QImage(), {}, QImage());
+    const AiResult r = run(AiCatalog::kFaces, picture.convertToFormat(QImage::Format_RGBA8888), QImage(),
+                           outlines ? QJsonObject{{"mesh", true}} : QJsonObject(), QImage());
     if (!r.ok) {
         *why = r.error;
         return {};
@@ -425,6 +426,9 @@ QList<Face> findFaces(const QImage& picture, const Runner& run, QString* why)
         for (int i = 0; i < 5; ++i)
             f.points[size_t(i)] = QPointF(p[i * 2].toDouble(), p[i * 2 + 1].toDouble());
         f.score = o.value("score").toDouble();
+        const QJsonArray m = o.value("mesh").toArray();
+        for (int i = 0; i + 1 < m.size(); i += 2)
+            f.mesh.push_back(QPointF(m[i].toDouble(), m[i + 1].toDouble()));
         list << f;
     }
     std::sort(list.begin(), list.end(), [](const Face& a, const Face& b) { return a.box.center().x() < b.box.center().x(); });

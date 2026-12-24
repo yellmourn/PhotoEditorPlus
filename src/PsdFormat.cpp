@@ -1234,6 +1234,8 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         const QJsonArray d = own.value("cloneDelta").toArray();
         layer->cloneDelta = QPoint(d.at(0).toInt(), d.at(1).toInt());
     }
+    if (own.value("recipe").isObject() && !t_savedElsewhere)
+        layer->recipe = std::make_shared<const QJsonObject>(own.value("recipe").toObject());
     if (own.contains("frame")) {
         const QJsonArray f = own.value("frame").toArray();
         layer->frameShape = f.at(0).toInt();
@@ -2255,6 +2257,8 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 own["cloneOf"] = QString::number(l.cloneOf);
                 own["cloneDelta"] = QJsonArray{l.cloneDelta.x(), l.cloneDelta.y()};
             }
+            if (l.recipe)
+                own["recipe"] = *l.recipe;
             if (l.frameShape)
                 own["frame"] = QJsonArray{l.frameShape, l.frameRect.x(), l.frameRect.y(), l.frameRect.width(), l.frameRect.height()};
             if (!own.isEmpty())

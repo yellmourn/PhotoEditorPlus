@@ -289,7 +289,55 @@ Result Worker::colorize(Job& job)
     return r;
 }
 
+// The outlines of one face (MediaPipe's face mesh): 478 points as x, y numbers in the picture; empty when it isn't
+// sure. `across` = from the left eye to the right one.
+QJsonArray faceMesh(Session* s, const QImage& rgb, const QRectF& box, const QPointF& across, QString* why)
+{
+    constexpr int side = 256;
+    const double size = std::max(box.width(), box.height()) * 1.5, angle = std::atan2(across.y(), across.x());
+    // From the square crop to the picture.
+    QTransform t;
+    t.translate(box.center().x(), box.center().y());
+    t.rotateRadians(angle);
+    t.scale(size / side, size / side);
+    t.translate(-side / 2.0, -side / 2.0);
+    QImage crop(side, side, QImage::Format_RGB888);
+    crop.fill(Qt::black);
+    {
+        QPainter p(&crop);
+        // Large faces are made smaller first, so that nothing is skipped.
+        const double k = std::min(1.0, side * 1.5 / size);
+        const QRect part = t.mapRect(QRectF(0, 0, side, side)).toAlignedRect().adjusted(-2, -2, 2, 2) & rgb.rect();
+        if (part.isEmpty())
+            return {};
+        const QImage small = rgb.copy(part).scaled(std::max(1, int(part.width() * k)), std::max(1, int(part.height() * k)), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.setTransform(t.inverted());
+        p.drawImage(QRectF(part), small);
+    }
+    std::vector<Tensor> out;
+    if (!s->run({{s->inputs().front().name, toTensor(crop, {{"layout", "nhwc"}})}}, out, why))
+        return {};
+    const Tensor *points = nullptr, *sure = nullptr;
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (out[i].f.size() == 478 * 3)
+            points = &out[i];
+        else if (s->outputs()[i].name == "Identity_1" && !out[i].f.empty())
+            sure = &out[i];
+    }
+    if (!points || (sure && sure->f[0] < 0)) // (a logit: 0 = as likely as not)
+        return {};
+    QJsonArray list;
+    for (size_t i = 0; i < 478; ++i) {
+        const QPointF q = t.map(QPointF(points->f[i * 3], points->f[i * 3 + 1]));
+        list.append(std::round(q.x() * 100) / 100);
+        list.append(std::round(q.y() * 100) / 100);
+    }
+    return list;
+}
+
 // Where the faces are: info "faces" = [{"score", "box":[x,y,w,h], "points":[10 numbers]}], biggest first.
+// params "mesh": true adds "mesh" to each face, see faceMesh().
 Result Worker::faces(Job& job)
 {
     Result r;
@@ -365,6 +413,10 @@ Result Worker::faces(Job& job)
             keep.push_back(f);
     }
     std::sort(keep.begin(), keep.end(), [](const Face& a, const Face& b) { return a.box.width() * a.box.height() > b.box.width() * b.box.height(); });
+    Session* mesh = nullptr;
+    if (const QString file = AiCatalog::modelFile(*m, "mesh"); job.params.value("mesh").toBool() && QFile::exists(file))
+        mesh = session(m->id + "-mesh", file, &r.error);
+    r.error.clear();
     QJsonArray list;
     for (const Face& f : keep) {
         QJsonArray pts;
@@ -372,7 +424,13 @@ Result Worker::faces(Job& job)
             pts.append(p.x());
             pts.append(p.y());
         }
-        list.append(QJsonObject{{"score", f.score}, {"box", QJsonArray{f.box.x(), f.box.y(), f.box.width(), f.box.height()}}, {"points", pts}});
+        QJsonObject o{{"score", f.score}, {"box", QJsonArray{f.box.x(), f.box.y(), f.box.width(), f.box.height()}}, {"points", pts}};
+        if (mesh && list.size() < 24) {
+            QString why; // (without it the five points still do)
+            if (const QJsonArray a = faceMesh(mesh, rgb, f.box, f.pts[1] - f.pts[0], &why); !a.isEmpty())
+                o["mesh"] = a;
+        }
+        list.append(o);
     }
     r.info["faces"] = list;
     r.image = QImage(1, 1, QImage::Format_Grayscale8); // an answer always carries a picture

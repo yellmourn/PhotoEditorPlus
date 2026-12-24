@@ -71,6 +71,17 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
         }
         return nullptr;
     }
+    if (l->recipe && l->recipe->value("kind").toString() != "tiles") {
+        const auto answer = QMessageBox::question(view, "Turn into Pixels",
+            "This layer was made with its own window and can be changed there (double-click it in the Layers panel). "
+            "Painting on it turns it into a normal layer.\n\nTurn it into pixels?", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok);
+        if (answer == QMessageBox::Ok) {
+            l->recipe.reset();
+            doc->commit("Turn into Pixels");
+            emit view->statusMessage("The layer is now a normal pixel layer.");
+        }
+        return nullptr;
+    }
     if (l->text) {
         const auto answer = QMessageBox::question(view, "Rasterize Type",
             "This type layer must be rasterized before you can paint on it. Its text will no longer be editable.\n\n"

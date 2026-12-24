@@ -584,6 +584,7 @@ void MainWindow::createDocks()
     m_paragraph = new ParagraphPanel(this);
     m_characterDock = makeDock("Character", "CharacterDock", m_character);
     m_paragraphDock = makeDock("Paragraph", "ParagraphDock", m_paragraph);
+    connect(m_layers, &LayersPanel::editRecipeRequested, this, [this](Layer* l) { editRecipe(l); });
     connect(m_layers, &LayersPanel::editTextRequested, this, [this](Layer* l) {
         CanvasView* v = currentView();
         if (!v)
@@ -700,6 +701,7 @@ void MainWindow::createMenus()
     docAction(automate->addAction("Fit Image…", this, [this] { fitImage(); }));
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
+    automate->addAction("Sort a Photo Shoot…", this, [this] { sortShoot(); })->setToolTip("Finds blurry photos, closed eyes and near-duplicates, and suggests the best ones");
     automate->addAction("Stack Night Sky Photos…", this, [this] { stackNightSky(); });
     QMenu* scripts = file->addMenu("Scr&ipts");
     scripts->addAction("Image Processor…", this, [this] { imageProcessor(); });

@@ -14,6 +14,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <vector>
 
 class Document;
 class Layer;
@@ -71,9 +72,10 @@ struct Face {
     QRectF box;
     std::array<QPointF, 5> points; // eyes, nose, mouth corners (left to right in the picture)
     double score = 0;
+    std::vector<QPointF> mesh;     // the outlines (478 points, Portrait.h knows which is which), when asked for
     QJsonArray json() const;
 };
-QList<Face> findFaces(const QImage& picture, const Runner& run, QString* why);
+QList<Face> findFaces(const QImage& picture, const Runner& run, QString* why, bool outlines = false);
 // Evens out skin near the faces; eyes, mouths, hair and everything else stay as they are. Both 0..100.
 QImage smoothSkin(const QImage& picture, const QList<Face>& faces, int blur, int smooth);
 

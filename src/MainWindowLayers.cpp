@@ -156,6 +156,9 @@ void MainWindow::createAdjustmentsMenu(QMenu* adj)
         m_docActions << a;
     }
     adj->addSeparator();
+    m_docActions << adj->addAction("Film Negative…", this, [this] { runFilter("filmNegative", true); });
+    m_docActions.last()->setToolTip("Turns a scanned or photographed negative into a positive picture");
+    m_docActions.last()->setProperty("pepSelfRecord", true);
     m_docActions << adj->addAction("Match Color…", this, [this] { matchColorDialog(); });
 }
 

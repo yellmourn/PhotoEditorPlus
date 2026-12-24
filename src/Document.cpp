@@ -546,7 +546,7 @@ bool sameContent(const Layer& a, const Layer& b, bool placed)
         return false;
     if (a.fillOpacity != b.fillOpacity || a.blend != b.blend || a.clipped != b.clipped || a.linearBlend != b.linearBlend ||
         a.frameShape != b.frameShape || a.frameRect != b.frameRect || a.text != b.text || a.adjustment != b.adjustment ||
-        a.fill != b.fill || a.style != b.style || a.smart != b.smart || a.shape != b.shape || a.vmask != b.vmask || a.liveMask != b.liveMask ||
+        a.fill != b.fill || a.style != b.style || a.smart != b.smart || a.shape != b.shape || a.vmask != b.vmask || a.recipe != b.recipe || a.liveMask != b.liveMask ||
         a.blendThis != b.blendThis || a.blendUnder != b.blendUnder || a.artboard != b.artboard || a.artboardColor != b.artboardColor)
         return false;
     const LayerMask &m = a.mask, &n = b.mask;
@@ -578,6 +578,7 @@ void putBack(Layer& to, const Layer& from, bool placed)
     to.smart = from.smart;
     to.shape = from.shape;
     to.vmask = from.vmask;
+    to.recipe = from.recipe;
     to.blendThis = from.blendThis;
     to.blendUnder = from.blendUnder;
     to.artboard = from.artboard;

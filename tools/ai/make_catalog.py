@@ -49,12 +49,13 @@ def B(name, lic):
 pack("builtin", 0, "Built in", "Harmonize and finding faces.", 0, 4096, [
     B("pctnet/pctnet.onnx", "MPL-2.0"),  # github.com/rakutentech/PCT-Net-Image-Harmonization, exported by tools/ai/export_pctnet.py
     B("yunet/yunet.onnx", "MIT"),        # github.com/opencv/opencv_zoo, face_detection_yunet_2023mar
+    B("facemesh/facemesh.onnx", "Apache-2.0"), # Google MediaPipe Face Mesh V2, huggingface.co/naklitechie/face-landmarks-onnx
 ], bundled=True)
 models += [
     {"id": "harmonize-pctnet", "pack": "builtin", "task": "harmonize", "label": "PCT-Net", "quality": 10, "vramMB": 300, "size": 256,
      "files": {"model": "pctnet/pctnet.onnx"}},
     {"id": "faces-yunet", "pack": "builtin", "task": "faces", "label": "YuNet", "quality": 10, "vramMB": 200, "size": 640,
-     "files": {"model": "yunet/yunet.onnx"}},
+     "files": {"model": "yunet/yunet.onnx", "mesh": "facemesh/facemesh.onnx"}},
 ]
 
 # Tier 0: runs on the processor.

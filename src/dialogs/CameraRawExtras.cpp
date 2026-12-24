@@ -3,7 +3,9 @@
 #include "CameraRaw.h"
 #include "CameraRawPrep.h"
 #include "CameraRawPresets.h"
+#include "DepthTools.h"
 #include "ExtraFormats.h"
+#include "LensBlur.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiEdit.h"
@@ -790,12 +792,42 @@ void CameraRawDialog::addAiMask(const QString& type, const QString& op, bool new
     m_watch.waitForFinished();
     const QImage pic = base(false).convertToFormat(QImage::Format_ARGB32_Premultiplied);
     QString why;
+    if (type == "depth") {
+        QImage depth;
+        if (AiClient::hasTask(AiCatalog::kDepth)) {
+            const AiResult r = AiClient::runWithProgress(this, "Finding depth", AiCatalog::kDepth, pic.convertToFormat(QImage::Format_RGBA8888));
+            if (r.ok)
+                depth = LensBlur::refineDepth(r.image, pic).convertToFormat(QImage::Format_Grayscale8);
+            else
+                why = r.error;
+            if (depth.isNull()) {
+                if (why != "Cancelled.")
+                    QMessageBox::information(this, "Masking", why);
+                return;
+            }
+        } else {
+            depth = DepthTools::flatGround(pic.size(), 0.45);
+            QMessageBox::information(this, "Masking",
+                                     "Depth is guessed here: flat ground that reaches the horizon in the middle of the picture. With a depth pack "
+                                     "(Preferences > Local Models) the AI measures it, also behind trees, houses and people.");
+        }
+        if (std::max(depth.width(), depth.height()) > 1200)
+            depth = depth.scaled(1200, 1200, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        placeRasterMask({{"type", type}, {"op", op}, {"lo", 0}, {"hi", 40}, {"smooth", 15}}, depth.scaled(pic.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation), "Depth Range", newMask);
+        return;
+    }
     const QImage part = type == "sky" ? AiEdit::skyMask(pic, this, &why) : AiEdit::subjectMask(pic, this, &why);
     if (part.isNull()) {
         if (why != "Cancelled.")
             QMessageBox::information(this, "Masking", why);
         return;
     }
+    placeRasterMask({{"type", type}, {"op", op}, {"invert", type == "background"}}, part, type == "sky" ? "Sky" : type == "background" ? "Background" : "Subject", newMask);
+}
+
+// `c`: a part of a mask without its picture yet; `part`: that picture, as large as the preview.
+void CameraRawDialog::placeRasterMask(QJsonObject c, const QImage& part, const QString& name, bool newMask)
+{
     // The stored picture covers the whole document, whatever part of it this layer fills.
     QImage m = part;
     const QRect here(QPoint(int(m_offset.x() * m_smallScale), int(m_offset.y() * m_smallScale)), part.size());
@@ -808,10 +840,10 @@ void CameraRawDialog::addAiMask(const QString& type, const QString& op, bool new
     }
     if (m.size() != whole)
         m = m.scaled(whole, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    const QJsonObject c{{"type", type}, {"op", op}, {"invert", type == "background"}, {"png", pngText(m)}};
+    c["png"] = pngText(m);
     QJsonArray ms = masks();
     if (newMask) {
-        ms.append(QJsonObject{{"name", type == "sky" ? "Sky" : type == "background" ? "Background" : "Subject"}, {"amount", 100},
+        ms.append(QJsonObject{{"name", name}, {"amount", 100},
                               {"components", QJsonArray{c}}, {"adj", QJsonObject{}}});
         m_mask = int(ms.size()) - 1;
         m_comp = 0;

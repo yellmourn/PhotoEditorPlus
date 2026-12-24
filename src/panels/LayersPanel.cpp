@@ -652,6 +652,10 @@ LayersPanel::LayersPanel(QWidget* parent)
             emit editTextRequested(l); // type layer thumbnail: edit the text
             return;
         }
+        if (l->recipe && part == 0) {
+            emit editRecipeRequested(l); // made with a window of its own: open it again
+            return;
+        }
         if (l->isSpecial() && (part == 0 || part == 1)) {
             emit propertiesRequested();
             return;

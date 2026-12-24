@@ -63,6 +63,7 @@ protected:
 private:
     friend class MainWindowChecks; // tests/PolishChecks.cpp
     friend class StudioChecks;     // tests/StudioChecks.cpp
+    friend class MakerChecks;      // tests/MakerChecks.cpp
     friend class LooksChecks;      // tests/LooksChecks.cpp
     friend class PagesUiChecks;    // tests/PagesChecks.cpp
     // setup
@@ -224,6 +225,11 @@ private:
     void createGenerateMenu(QMenu* file);
     void createSliceActions(QMenu* view);
     void webCommand(const QString& what);
+    void makerCommand(const QString& what); // MainWindowMaker.cpp
+    void repairPhoto();
+    QImage repaired(const QImage& pic, const QImage& damage, int unfade, QString* why);
+    void sortShoot(const QStringList& files = {});
+    bool editRecipe(Layer* l);              // opens the window a layer was made with
     void drawCommand(const QString& what); // MainWindowDraw.cpp // slices and artboards: options bar buttons and menus
     void exportSlices();
     void cropAndStraighten();

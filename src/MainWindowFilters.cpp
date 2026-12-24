@@ -1,5 +1,7 @@
 // Filter menu: running filters on pixel layers, layer masks and smart objects (smart filters).
 #include "MainWindow.h"
+
+#include "dialogs/PhotoHelpers.h"
 #include <map>
 #include <QPixmap>
 #include <QComboBox>
@@ -479,6 +481,10 @@ void MainWindow::createFilterMenu(QMenu* filter)
     m_docActions.last()->setData("runtime");
     m_docActions.last()->setToolTip("Skin smoothing, face changes, colorizing, style transfer and photo repair");
     m_aiActions << m_docActions.last();
+    m_docActions << filter->addAction("Portrait Touch-Up…", this, [this] { makerCommand("portrait"); });
+    m_docActions.last()->setToolTip("Whiter teeth, brighter eyes, less shine, softer dark circles, no blemishes");
+    m_docActions << filter->addAction("Repair Old Photo…", this, [this] { makerCommand("repair"); });
+    m_docActions.last()->setToolTip("Finds and fills scratches, dust, cracks and tears, and brings back faded colors");
     m_docActions << filter->addAction("Filter &Gallery…", this, [this] { runFilter("filterGallery", true); });
     m_docActions.last()->setProperty("pepSelfRecord", true);
     for (const Filters::Def& d : Filters::all())
@@ -512,6 +518,10 @@ void MainWindow::createFilterMenu(QMenu* filter)
             QAction* a = sub->addAction(gallery ? d.name + "…" : d.name, this, [this, id] { runFilter(id, true); });
             a->setProperty("pepSelfRecord", true);
             m_docActions << a;
+        }
+        if (menu == "Render") {
+            m_docActions << sub->addAction("Fog with Depth…", this, [this] { makerCommand("fog"); });
+            m_docActions.last()->setToolTip("Fog that gets thicker with the distance");
         }
         if (menu == "Other") {
             QAction* a = sub->addAction("Frequency Separation…", this, [this] { frequencySeparation(); });
@@ -730,6 +740,14 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         if (lb.exec() != QDialog::Accepted)
             return;
         params = lb.params();
+        showDialog = false;
+    }
+    if (showDialog && def->id == "filmNegative") {
+        QPoint off;
+        NegativeDialog neg(sourcePixels(&off), params, this);
+        if (neg.exec() != QDialog::Accepted)
+            return;
+        params = neg.params();
         showDialog = false;
     }
     if (showDialog && def->id == "filterGallery") {

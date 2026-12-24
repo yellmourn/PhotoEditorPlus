@@ -128,6 +128,7 @@ private:
     void savePreset();
     // Asks which kinds of settings; false when cancelled.
     bool askGroups(const QString& title, const QString& ok, QStringList* groups, QString* name = nullptr, QString* group = nullptr);
+    void placeRasterMask(QJsonObject c, const QImage& part, const QString& name, bool newMask);
     void addAiMask(const QString& type, const QString& op, bool newMask);
     bool eventFilter(QObject* o, QEvent* e) override;
 

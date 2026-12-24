@@ -980,6 +980,8 @@ void PhotoBrowser::contextMenu(const QPoint& global)
         m.addAction("Open", this, [this, files] { emit openRequested(files); });
         m.addAction("Open in Camera Raw", this, [this, files] { emit cameraRawRequested(files); });
         if (files.size() > 1)
+            m.addAction("Sort a Photo Shoot…", this, [this, files] { emit sortRequested(files); });
+        if (files.size() > 1)
             m.addAction("Stack as Night Sky Photos…", this, [this, files] { emit stackRequested(files); });
         m.addSeparator();
         QMenu* stars = m.addMenu("Stars");

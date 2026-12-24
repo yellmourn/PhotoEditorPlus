@@ -1,5 +1,6 @@
 // Batch D filters: Blur Gallery, Shape/Smart Blur, Shake Reduction, Adaptive Wide Angle, Lighting Effects,
 // Displace, Shear, Flame/Tree/Picture Frame, Extrude, Facet, Custom, HSB/HSL and the Video filters.
+#include "FilmNegative.h"
 #include "FilterUtil.h"
 #include "gpu/GpuCompute.h"
 #include "CameraRaw.h"
@@ -345,6 +346,11 @@ void addMoreFilters(std::vector<Def>& v)
 
     // ================================================================ Blur Gallery
     // The on-canvas Blur Gallery (any mix of pins; see BlurGallery.h).
+    add("Hidden", "filmNegative", "Film Negative…", {}, [](QImage& img, const QJsonObject& p, const Context&) {
+        FImg f = toF(img);
+        FilmNegative::run(f, p.contains("low") ? p : FilmNegative::measured(img, p));
+        fromF(f, img);
+    });
     add("Hidden", "blurGallery", "Blur Gallery", {}, [](QImage& img, const QJsonObject& p, const Context& c) {
         std::vector<BlurGallery::Pin> pins;
         BlurGallery::Effects fx;

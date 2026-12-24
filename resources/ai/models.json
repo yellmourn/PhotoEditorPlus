@@ -9,7 +9,7 @@
    "minVramMB": 0,
    "minRamMB": 4096,
    "bundled": true,
-   "license": "MIT, MPL-2.0",
+   "license": "Apache-2.0, MIT, MPL-2.0",
    "files": [
     {
      "name": "pctnet/pctnet.onnx",
@@ -22,6 +22,12 @@
      "url": "",
      "size": 232589,
      "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+    },
+    {
+     "name": "facemesh/facemesh.onnx",
+     "url": "",
+     "size": 4920995,
+     "sha256": "f38c3321ceffbc9e95103480ad38cc3f52e7e1bde2bcee7cd9355d0b9138ac0c"
     }
    ]
   },
@@ -560,7 +566,8 @@
    "vramMB": 200,
    "size": 640,
    "files": {
-    "model": "yunet/yunet.onnx"
+    "model": "yunet/yunet.onnx",
+    "mesh": "facemesh/facemesh.onnx"
    }
   },
   {
