@@ -52,7 +52,7 @@ jobs:
 
       - name: Configure
         shell: pwsh
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAPP_VERSION="$env:APP_VERSION" -DPEP_BUILD_GPUCHECK=ON -DPEP_BUILD_AITOOL=ON
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAPP_VERSION="$env:APP_VERSION" -DPEP_BUILD_GPUCHECK=ON -DPEP_BUILD_AITOOL=ON -DPEP_BUILD_LOOKSCHECK=ON
 
       - name: Build
         shell: pwsh
@@ -71,6 +71,30 @@ jobs:
             .\build\gpucheck.exe $api 2>&1 | Out-Host
             if ($LASTEXITCODE -ne 0) { Write-Host "::warning::gpucheck $api failed" }
           }
+
+      - name: Workspace styles check (real windows, software graphics card)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $env:QT_PLUGIN_PATH = "$env:QT_ROOT_DIR\plugins"
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:PEP_GPU_SOFTWARE = "1"
+          $env:PEP_GPU_DEBUG = "1"
+          $env:QT_FORCE_STDERR_LOGGING = "1"
+          New-Item -ItemType Directory -Force -Path looks | Out-Null
+          $env:PEP_LOOK_SCREEN = (Resolve-Path looks).Path
+          $p = Start-Process .\build\lookscheck.exe -NoNewWindow -PassThru -RedirectStandardError looks\log.txt -RedirectStandardOutput looks\out.txt
+          if (-not $p.WaitForExit(400000)) { $p.Kill(); Write-Host "::warning::workspace styles check took too long" }
+          Get-Content looks\log.txt, looks\out.txt | Select-String "FAILED|looks:|GPU" | Out-Host
+          if ($p.ExitCode -ne 0) { Write-Host "::warning::workspace styles check failed ($($p.ExitCode))" }
+
+      - name: Upload pictures of the workspace styles
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-styles
+          path: looks
 
       - name: Gather files
         shell: pwsh

@@ -146,6 +146,14 @@ if(PEP_BUILD_TOOLS OR PEP_BUILD_GPUCHECK)
     target_link_libraries(gpucheck PRIVATE pepcore)
 endif()
 
+# The workspace styles on a real screen, also run by CI on Windows.
+option(PEP_BUILD_LOOKSCHECK "Build the lookscheck tool" OFF)
+if(PEP_BUILD_TOOLS OR PEP_BUILD_LOOKSCHECK)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp)
+    target_link_libraries(lookscheck PRIVATE pepcore Qt6::Test)
+endif()
+
 # Developer tool for checking .psd reading/writing (not shipped).
 option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
