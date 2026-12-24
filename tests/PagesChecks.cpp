@@ -26,6 +26,7 @@
 #include <QMouseEvent>
 #include <QPrintPreviewDialog>
 #include <QPrintPreviewWidget>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
 #include <QTabBar>
@@ -180,6 +181,11 @@ void PagesUiChecks::run()
     CHECK(w.m_pagesPanel->sizesReady());
     CHECK(w.m_statusSize->text().contains("page 3 of 6"));
     shot("window", w.grab().toImage());
+    const auto screen = [&](const QString& name) { // what really is on the screen, the graphics card's canvas included
+        if (const QString dir = qEnvironmentVariable("PEP_LOOK_SCREEN"); !dir.isEmpty())
+            w.screen()->grabWindow(0).save(dir + "/pages-" + name + ".png");
+    };
+    screen("spread");
 
     // Both pages are in view, and a click on the other one works on it without moving anything.
     const QRectF other = Pages::facingRect(d);
@@ -230,6 +236,7 @@ void PagesUiChecks::run()
     CHECK(like(Pages::render(d, 2).pixelColor(100, 1080), QColor(0xf0, 0xc0, 0x20)));
     wait(700);
     shot("across", w.grab().toImage());
+    screen("across");
 
     // Panel: click, drag to another place.
     QWidget* grid = w.m_pagesPanel->findChild<QAbstractScrollArea*>()->viewport();
@@ -331,6 +338,15 @@ void PagesUiChecks::run()
     fresh.hide();
     for (Document* one : w.findChildren<Document*>())
         one->setModified(false);
+}
+
+// Just the windows, for CI on real Windows (lookscheck --pages).
+int runPagesUiChecks()
+{
+    failures = 0;
+    PagesUiChecks::run();
+    QTextStream(stdout) << (failures ? "Pages: " + QString::number(failures) + " FAILED\n" : QString("Pages OK\n"));
+    return failures;
 }
 
 int runPagesChecks()

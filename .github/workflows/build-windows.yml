@@ -108,6 +108,10 @@ jobs:
           $env:PEP_LOOK_SCREEN = (Resolve-Path looks).Path
           $p = Start-Process .\build\lookscheck.exe -NoNewWindow -PassThru -RedirectStandardError looks\log.txt -RedirectStandardOutput looks\out.txt
           if (-not $p.WaitForExit(400000)) { $p.Kill(); Write-Host "::warning::workspace styles check took too long" }
+          $q = Start-Process .\build\lookscheck.exe -ArgumentList "--pages" -NoNewWindow -PassThru -RedirectStandardError looks\pages-log.txt -RedirectStandardOutput looks\pages-out.txt
+          if (-not $q.WaitForExit(120000)) { $q.Kill(); Write-Host "::warning::the pages check took too long" }
+          Get-Content looks\pages-out.txt | Out-Host
+          if ($q.ExitCode -ne 0) { Write-Host "::warning::pages check failed: $(Get-Content looks\pages-out.txt -Raw)" }
           Get-Content looks\log.txt, looks\out.txt | Select-String "FAILED|looks:|GPU canvas" | Out-Host
           $bad = @(Get-Content looks\log.txt | Select-String "FAILED" | Select-Object -ExpandProperty Line -Unique)
           foreach ($line in ($bad | Select-Object -First 8)) { Write-Host "::warning::$line" }
