@@ -76,6 +76,8 @@ void rgbToCmyk(int r, int g, int b, int& c, int& m, int& y, int& k); // 0..255 i
 QRgb cmykToRgb(int c, int m, int y, int k);
 void rgbToLab(int r, int g, int b, double& L, double& A, double& B);
 QRgb labToRgb(double L, double A, double B);
+// A color as Photoshop files store it (four 16-bit numbers and a color space); invalid for unknown spaces.
+QColor photoshopColor(int space, int c1, int c2, int c3, int c4);
 int luminance(QRgb px); // Photoshop-like grey value
 
 // Grayscale documents and gray profiles: a file's grey numbers -> the grey shown (opening, Assign Profile),
@@ -86,6 +88,8 @@ void applyGrayOpen(Document* doc, const QByteArray& grayIcc);
 
 // Converts the document's pixels to another mode (with undo). Returns false and sets `why` if not possible.
 // cmykIcc: destination CMYK profile for CMYK (empty = working CMYK).
+// CMYK documents: the same ink amounts on another press (Assign Profile); changes how the pixels look.
+void reprint(Document* doc, const QByteArray& fromCmyk, const QByteArray& toCmyk);
 bool convertMode(Document* doc, ColorMode to, QWidget* parent, QString* why, const QByteArray& cmykIcc = QByteArray());
 // Builds an indexed colour table for an image: kind 0 exact, 1 uniform (web 216), 2 adaptive (median cut).
 std::vector<QRgb> buildPalette(const QImage& img, int kind, int colors);

@@ -14,6 +14,16 @@
 #include <memory>
 #include <vector>
 
+// A number that is new for every object, also for copies: tells settings objects apart even when one is
+// deleted and the next lands at the same address (see the compositor's caches).
+struct Serial {
+    quint64 n;
+    Serial() : n(next()) {}
+    Serial(const Serial&) : n(next()) {}
+    Serial& operator=(const Serial&) { n = next(); return *this; }
+    static quint64 next();
+};
+
 enum class BlendMode {
     PassThrough,
     Normal, Dissolve,
@@ -85,6 +95,7 @@ private:
 
 struct TextData;
 struct AdjustmentData;
+struct LiveMask;
 struct LayerStyle;
 struct SmartObjectData;
 struct ShapeData;
@@ -115,6 +126,7 @@ struct FillData {
     QString patternName;
     QString patternId;          // the pattern's id inside a PSD file
     QPointF phase;              // pattern overlays: where the tiles start, seen from the layer's top left corner
+    Serial serial;
     // Colour at a document position (not premultiplied).
     QRgb colorAt(double x, double y, const QSize& docSize) const { return colorAt(x, y, QRectF(QPointF(0, 0), QSizeF(docSize))); }
     // `area` = what a gradient stretches across (patterns always start at the document's corner).
@@ -197,7 +209,14 @@ public:
     QPoint hiOffset;
     // Prepared adjustment (built by the compositor before drawing; not part of the document).
     mutable std::shared_ptr<const Adjustments::Processor> adjProc;
-    mutable const AdjustmentData* adjProcFor = nullptr;
+    mutable quint64 adjProcFor = 0; // that adjustment's serial number
+    // Live mask (LiveFilter.h): a mask worked out from the picture; null = none.
+    std::shared_ptr<const LiveMask> liveMask;
+    // What the compositor worked out for live filters and live masks (not part of the document).
+    mutable QImage live;            // live filter: the filtered picture (document-sized)
+    mutable quint64 liveKey = 0, liveStructKey = 0;
+    mutable QImage liveMaskImage;   // Grayscale16, document-sized
+    mutable quint64 liveMaskKey = 0, liveMaskStructKey = 0;
     // Blend If (Layer Style > Blending Options): for grey, red, green and blue, the black low/high and
     // white low/high values (0..255) where this layer, or what's underneath it, shows. Split values fade.
     using BlendRange = std::array<uchar, 4>;

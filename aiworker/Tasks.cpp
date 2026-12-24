@@ -257,7 +257,31 @@ void Worker::unloadAll()
     m_seen.clear();
 }
 
+// One failure on the graphics card isn't the end for the smaller models: the processor does the job, and all
+// further ones with that model until the helper restarts. (DirectML can't run every model, and memory can be short.)
 Result Worker::run(Job& job)
+{
+    const AiCatalog::Model* m = AiCatalog::findModel(job.modelId);
+    const bool wasOnProcessor = job.onProcessor;
+    job.onProcessor = job.onProcessor || m_cardFailed.count(job.modelId.toStdString()) > 0;
+    Result r = runOnce(job);
+    const bool stopped = job.cancelled && job.cancelled->load();
+    if (!r.error.isEmpty() && !stopped && !job.onProcessor && m_rt->engine() != Engine::Cpu && m
+        && m->spec.value("vramMB").toInt() <= 3500) { // the big ones would take many minutes there
+        const QString cardError = r.error;
+        job.onProcessor = true;
+        r = runOnce(job);
+        if (r.error.isEmpty())
+            m_cardFailed.insert(job.modelId.toStdString());
+        else
+            r.error = cardError;
+    }
+    if (r.error.isEmpty() && job.onProcessor && !wasOnProcessor)
+        r.info.insert("ranOnProcessor", true);
+    return r;
+}
+
+Result Worker::runOnce(Job& job)
 {
     {
         std::lock_guard<std::mutex> lock(m_mutex);

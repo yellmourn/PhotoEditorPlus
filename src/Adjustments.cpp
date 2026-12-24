@@ -359,6 +359,7 @@ QString name(AdjKind k)
     case AdjKind::Grain: return "Grain";
     case AdjKind::ColorVibrance: return "Color & Vibrance";
     case AdjKind::Light: return "Light";
+    case AdjKind::LiveFilter: return "Live Filter";
     default: return {};
     }
 }
@@ -557,6 +558,10 @@ QJsonObject defaults(AdjKind k)
         o["tint"] = 0;
         o["vibrance"] = 0;
         o["saturation"] = 0;
+        break;
+    case AdjKind::LiveFilter:
+        o["filter"] = "gaussianBlur";
+        o["params"] = QJsonObject{{"radius", 4.0}};
         break;
     case AdjKind::Light:
         o["exposure"] = 0.0;
@@ -1003,7 +1008,7 @@ void Processor::applyAt(float& r, float& g, float& b, int x, int y, float local)
 bool Processor::canNest(AdjKind k)
 {
     // Adjustments that only look at the pixel's own colour.
-    return canBeLayer(k) && k != AdjKind::ClarityDehaze && k != AdjKind::Grain;
+    return canBeLayer(k) && k != AdjKind::ClarityDehaze && k != AdjKind::Grain && k != AdjKind::LiveFilter;
 }
 
 bool Processor::needsPosition() const
@@ -1042,6 +1047,8 @@ void Processor::applyOwn(float& r, float& g, float& b) const
         return;
     case AdjKind::Grain:
         return; // placed by position: see grainAt()
+    case AdjKind::LiveFilter:
+        return; // the compositor puts the filtered pixels in
     case AdjKind::ColorVibrance:
         RawMath::whiteBalance(r, g, b, float(m_a[0]), float(m_a[1]));
         RawMath::vibranceSaturation(r, g, b, float(m_a[2]), float(m_a[3]));
@@ -1686,6 +1693,17 @@ QImage layerIcon(AdjKind k, int size)
         p.drawRoundedRect(QRectF(r.right() - 2.5 * u, r.top(), 2.5 * u, 10 * u), 1.2 * u, 1.2 * u);
         p.setBrush(ink);
         p.drawEllipse(QPointF(r.right() - 1.25 * u, r.bottom() - 2 * u), 2 * u, 2 * u);
+        break;
+    }
+    case AdjKind::LiveFilter: {
+        // A picture going out of focus: circles getting softer.
+        for (int i = 0; i < 3; ++i) {
+            QColor c = ink;
+            c.setAlpha(230 - i * 80);
+            pen.setColor(c);
+            p.setPen(pen);
+            p.drawEllipse(r.center(), (2.2 + i * 2.4) * u, (2.2 + i * 2.4) * u);
+        }
         break;
     }
     case AdjKind::Light: {

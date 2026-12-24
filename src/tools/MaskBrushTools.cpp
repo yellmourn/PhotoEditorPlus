@@ -268,7 +268,7 @@ void AdjustmentBrushTool::press(const ToolEvent& e)
         emit m_view->toolSettingsChanged();
         emit m_view->panelRequested("Properties");
     }
-    if (!t)
+    if (!t || d->refusesEdit(t))
         return;
     t->mask.ensureCovers(QRect(QPoint(), d->size()));
     m_erase = bool(e.modifiers & Qt::AltModifier);

@@ -5,7 +5,9 @@
 // A profile is passed around as its ICC bytes. An empty QByteArray always means sRGB (the
 // app's default RGB space). Profiles listed for Color Settings / Assign / Convert come from
 // built-in profiles, the Windows colour folder and the user's own Profiles folder
-// (File > Import via Edit > Color Settings > Load Profiles…).
+// (Edit > Color Settings > Load Profiles…). When Photoshop is on the PC, the profiles it installed are
+// listed too (key "profile:<name>"); a copy is kept in the user's folder so they stay when it goes.
+// Adobe's profile files may not be put in this repository or the installer.
 
 #include <QByteArray>
 #include <QImage>
@@ -13,6 +15,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -26,6 +29,7 @@ struct Entry {
     Space space = Space::Invalid;
     bool builtin = false;
     bool user = false; // imported by the user
+    int rank = 1000;   // place among the usual profiles (0 first); 1000 and up = everything else
 };
 
 // Rendering intents (same numbers as ICC / Little CMS).
@@ -44,13 +48,19 @@ bool isSrgb(const QByteArray& icc);
 
 QString userFolder();                     // AppData/Profiles (imported .icc/.icm files)
 QStringList systemFolders();              // Windows: ...\spool\drivers\color
+QStringList photoshopFolders();           // profiles installed by Photoshop (env PEP_PS_PROFILES for checks)
+void keepPhotoshopProfiles();             // copies them into userFolder()/Photoshop (once; can run in the background)
 // Copies profiles into userFolder(). Returns how many were added; `errors` lists files that are not profiles.
 int importFiles(const QStringList& files, QStringList* errors);
 
 // Built-in profiles.
-QByteArray builtinRgb(const QString& id); // "srgb", "adobergb", "p3", "prophoto", "rec2020"
+QByteArray builtinRgb(const QString& id); // "srgb", "adobergb", "p3", "prophoto", "colormatch", "apple", "rec2020"
+// Presses made from openly published measurements (resources/profiles, see tools/make_press_profiles.sh):
+// "fogra39", "fogra29", "swop3", "swop5", "gracol", "snap".
+QByteArray builtinPress(const QString& id);
 QByteArray builtinCmyk();                 // "Generic Coated Press" (the app's simple press model)
-QByteArray builtinGray(double gamma);     // Gray Gamma 2.2 / 1.8; 0 = the grays of sRGB
+QByteArray builtinGray(double gamma);     // Gray Gamma 2.2 / 1.8 / 1.0 (linear); 0 = the grays of sRGB
+QByteArray builtinGrayLab();              // even steps of lightness (the L of Lab)
 // Device-link profile (RGB to RGB) holding a 3D colour table (red fastest), as saved with Color Lookup layers.
 QByteArray lookupProfile(const std::vector<float>& table, int size, const QString& name);
 QByteArray builtinDotGain(int percent);   // Dot Gain 10 / 15 / 20 / 25 / 30 % (ink on paper)
@@ -71,6 +81,7 @@ struct Settings {
     QString rgb = "builtin:srgb";
     QString cmyk = "builtin:cmyk";
     QString gray = "builtin:gray22";
+    QString spot = "builtin:dotgain20"; // how spot inks spread on paper (a gray profile)
     int rgbPolicy = 1;   // 0 off, 1 preserve embedded profiles, 2 convert to working RGB
     int cmykPolicy = 1;
     bool askMismatchOpen = true;
@@ -85,6 +96,9 @@ void setSettings(const Settings& s);
 QByteArray workingRgb();
 QByteArray workingCmyk();
 QByteArray workingGray();
+QByteArray workingSpot();
+// How much of the paper a spot ink covers (0..1) for an ink amount of 0..255, with the working spot profile.
+std::array<float, 256> spotCoverage();
 
 // The profile of the main monitor (Windows), empty when unknown or when Color Settings turns it off.
 QByteArray monitorProfile();

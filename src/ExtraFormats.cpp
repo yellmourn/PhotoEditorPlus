@@ -1,5 +1,6 @@
 // Decoders for picture formats Qt doesn't read. Ported from PhotoViewerPlus (same author/owner).
 #include "ExtraFormats.h"
+#include "Pdf.h"
 
 #include "BoxFormats.h"
 #include "HdrFormats.h"
@@ -1606,6 +1607,8 @@ QStringList readableSuffixes()
 {
     QStringList s = {"tga", "icb", "vda", "vst", "dds", "blp", "heic", "heif", "avif", "jxl", "jxr", "wdp", "hdp", "svg", "svgz"};
     s << kRaw;
+    if (Pdf::available())
+        s << "pdf" << "ai";
     s << HdrFormats::suffixes(); // OpenEXR, Radiance, PFM (32-bit documents)
     return s;
 }
@@ -1707,7 +1710,16 @@ QImage read(const QString& path, QString* why, QString* format)
     f.close();
     QString err;
     QImage img;
-    if (ext == "tga" || ext == "icb" || ext == "vda" || ext == "vst")
+    if (ext == "pdf" || ext == "ai") {
+        // Without asking (batches, placed files): the first page. MainWindow::openFile has a window for it.
+        Pdf::Result r = Pdf::Broken;
+        if (const auto p = Pdf::open(data, {}, &r))
+            img = p->render(0, 300);
+        if (img.isNull())
+            err = r == Pdf::NeedsPassword ? "The PDF is protected by a password." : "This PDF can't be read.";
+        if (format)
+            *format = "PDF";
+    } else if (ext == "tga" || ext == "icb" || ext == "vda" || ext == "vst")
         img = decodeTga(data, &err, format);
     else if (ext == "dds" || data.startsWith("DDS "))
         img = decodeDds(data, &err, format);
@@ -1769,7 +1781,14 @@ QImage thumbnail(const QString& path, QSize box)
 {
     const QString ext = QFileInfo(path).suffix().toLower();
     QImage img;
-    if (isRaw(ext)) {
+    if (ext == "pdf" || ext == "ai") {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly) && f.size() < (100 << 20))
+            if (const auto p = Pdf::open(f.readAll(), {}, nullptr)) {
+                const QSizeF s = p->size(0);
+                img = p->render(0, 72 * std::min(box.width() / std::max(1.0, s.width()), box.height() / std::max(1.0, s.height())));
+            }
+    } else if (isRaw(ext)) {
         QFile f(path);
         if (f.open(QIODevice::ReadOnly))
             img = rawPreview(f.readAll(), ext, nullptr);

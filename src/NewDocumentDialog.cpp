@@ -630,10 +630,28 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
     adv->setSpacing(4);
     adv->addWidget(caption("Color Profile", m_advanced));
     m_profile = combo(m_advanced, {});
-    for (const ColorProfiles::Entry& e : ColorProfiles::list(ColorProfiles::Space::Rgb))
-        m_profile->addItem(e.name, e.key);
-    m_profile->addItem("Don't Color Manage", QString("none"));
-    m_profile->setCurrentIndex(std::max(0, m_profile->findData(ColorProfiles::settings().rgb)));
+    auto fillProfiles = [this] { // the profiles that fit the color mode
+        const ColorMode mode = ColorMode(colorMode());
+        const ColorProfiles::Settings st = ColorProfiles::settings();
+        m_profile->clear();
+        const auto add = [this](ColorProfiles::Space space) {
+            for (const ColorProfiles::Entry& e : ColorProfiles::list(space))
+                m_profile->addItem(e.name, e.key);
+        };
+        if (mode == ColorMode::RGB)
+            add(ColorProfiles::Space::Rgb);
+        else if (mode == ColorMode::CMYK)
+            add(ColorProfiles::Space::Cmyk);
+        else if (mode == ColorMode::Grayscale)
+            add(ColorProfiles::Space::Gray);
+        if (mode != ColorMode::CMYK) // ink numbers always need a press
+            m_profile->addItem("Don't Color Manage", QString("none"));
+        m_profile->setEnabled(m_profile->count() > 1);
+        const QString key = mode == ColorMode::CMYK ? st.cmyk : mode == ColorMode::Grayscale ? st.gray : st.rgb;
+        m_profile->setCurrentIndex(std::max(0, m_profile->findData(key)));
+    };
+    fillProfiles();
+    connect(m_mode, qOverload<int>(&QComboBox::currentIndexChanged), this, fillProfiles);
     adv->addWidget(m_profile);
     adv->addWidget(caption("Pixel Aspect Ratio", m_advanced));
     adv->addWidget(combo(m_advanced, {"Square Pixels"}));

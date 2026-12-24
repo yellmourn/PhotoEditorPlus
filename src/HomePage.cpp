@@ -9,7 +9,9 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QImageReader>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QScrollBar>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -86,6 +88,13 @@ HomePage::HomePage(QWidget* parent)
     logo->setPixmap(QIcon(":/icons/app.png").pixmap(QSize(38, 38), devicePixelRatioF()));
     bandLay->addWidget(logo);
     bandLay->addStretch();
+    m_update = new QPushButton(band);
+    m_update->setCursor(Qt::PointingHandCursor);
+    m_update->setStyleSheet("QPushButton { background: #1473e6; color: white; border: none; border-radius: 13px; padding: 5px 14px; font-weight: 600; }"
+                            "QPushButton:hover { background: #0d66d0; }");
+    m_update->hide();
+    connect(m_update, &QPushButton::clicked, this, &HomePage::updateRequested);
+    bandLay->addWidget(m_update);
 
     // ---------------------------------------------------------------- sidebar
     auto* side = new QWidget(this);
@@ -111,9 +120,19 @@ HomePage::HomePage(QWidget* parent)
     connect(templatesBtn, &QPushButton::clicked, this, &HomePage::templatesRequested);
     auto* cloudBtn = new QPushButton("Open from cloud", side);
     cloudBtn->setCursor(Qt::PointingHandCursor);
-    cloudBtn->setToolTip("Google Drive, Dropbox and OneDrive");
+    cloudBtn->setToolTip("Google Drive, Dropbox, OneDrive and iCloud");
     cloudBtn->setStyleSheet(openBtn->styleSheet());
     connect(cloudBtn, &QPushButton::clicked, this, &HomePage::cloudRequested);
+    auto* browseBtn = new QPushButton("Browse photos", side);
+    browseBtn->setCursor(Qt::PointingHandCursor);
+    browseBtn->setToolTip("Look through folders, give stars and search");
+    browseBtn->setStyleSheet(openBtn->styleSheet());
+    connect(browseBtn, &QPushButton::clicked, this, &HomePage::browseRequested);
+    auto* lessonsBtn = new QPushButton("Lessons", side);
+    lessonsBtn->setCursor(Qt::PointingHandCursor);
+    lessonsBtn->setToolTip("Short lessons, and a walkthrough for every tool");
+    lessonsBtn->setStyleSheet(openBtn->styleSheet());
+    connect(lessonsBtn, &QPushButton::clicked, this, &HomePage::lessonsRequested);
     m_back = new QPushButton("Back to documents", side);
     m_back->setCursor(Qt::PointingHandCursor);
     m_back->setStyleSheet(openBtn->styleSheet());
@@ -124,6 +143,8 @@ HomePage::HomePage(QWidget* parent)
     sideLay->addWidget(newBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(templatesBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(openBtn, 0, Qt::AlignLeft);
+    sideLay->addWidget(browseBtn, 0, Qt::AlignLeft);
+    sideLay->addWidget(lessonsBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(cloudBtn, 0, Qt::AlignLeft);
     sideLay->addWidget(m_back, 0, Qt::AlignLeft);
     sideLay->addSpacing(14);
@@ -184,6 +205,14 @@ HomePage::HomePage(QWidget* parent)
     m_filter->setFixedWidth(220);
     m_filter->setStyleSheet("QLineEdit { background: transparent; border: none; border-bottom: 1px solid #555;"
                             " padding: 3px; color: #e0e0e0; }");
+    m_clearAll = new QPushButton("Clear All Recent", mainArea);
+    m_clearAll->setCursor(Qt::PointingHandCursor);
+    m_clearAll->setToolTip("Empties this list. The files themselves stay where they are.");
+    m_clearAll->setStyleSheet("QPushButton { background: transparent; border: none; color: #a8a8a8; padding: 2px 6px; }"
+                              "QPushButton:hover { color: white; text-decoration: underline; }");
+    connect(m_clearAll, &QPushButton::clicked, this, &HomePage::clearRecentRequested);
+    tools->addWidget(m_clearAll);
+    tools->addSpacing(14);
     tools->addWidget(filterLabel);
     tools->addWidget(m_filter);
     m->addLayout(tools);
@@ -238,15 +267,61 @@ HomePage::HomePage(QWidget* parent)
         QAction* open = it ? menu.addAction("Open") : nullptr;
         QAction* versions = it ? menu.addAction("Version History…") : nullptr;
         menu.addSeparator();
-        QAction* clear = menu.addAction("Clear Recent File List");
+        QAction* remove = it ? menu.addAction("Remove from Recent") : nullptr;
+        QAction* clear = menu.addAction("Clear All Recent…");
+        const QString path = it ? it->data(Qt::UserRole).toString() : QString();
         QAction* chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
         if (chosen && chosen == open)
-            emit openFileRequested(it->data(Qt::UserRole).toString());
+            emit openFileRequested(path);
         else if (chosen && chosen == versions)
-            emit versionsRequested(it->data(Qt::UserRole).toString());
+            emit versionsRequested(path);
+        else if (chosen && chosen == remove)
+            emit removeRecentRequested(path);
         else if (chosen == clear)
             emit clearRecentRequested();
     });
+    // A small × on the file under the pointer; Delete does the same for the chosen one.
+    m_remove = new QToolButton(m_list->viewport());
+    m_remove->setText("×");
+    m_remove->setToolTip("Remove from Recent (the file itself stays)");
+    m_remove->setCursor(Qt::ArrowCursor);
+    m_remove->setFixedSize(24, 24);
+    m_remove->setStyleSheet("QToolButton { background: #1b1b1b; color: #dcdcdc; border: 1px solid #4a4a4a; border-radius: 12px; font-size: 15px; padding: 0 0 2px 0; }"
+                            "QToolButton:hover { background: #c23b3b; color: white; border-color: #c23b3b; }");
+    m_remove->hide();
+    connect(m_remove, &QToolButton::clicked, this, [this] {
+        if (m_removeItem)
+            emit removeRecentRequested(m_removeItem->data(Qt::UserRole).toString());
+    });
+    m_list->setMouseTracking(true);
+    connect(m_list, &QListWidget::itemEntered, this, &HomePage::showRemove);
+    connect(m_list, &QListWidget::viewportEntered, this, [this] { showRemove(nullptr); });
+    connect(m_list->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { showRemove(nullptr); });
+    m_list->viewport()->installEventFilter(this);
+    m_list->installEventFilter(this);
+}
+
+void HomePage::showRemove(QListWidgetItem* item)
+{
+    m_removeItem = item;
+    m_remove->setVisible(item);
+    if (!item)
+        return;
+    const QRect r = m_list->visualItemRect(item);
+    m_remove->move(m_gridMode->isChecked() ? QPoint(r.right() - 32, r.top() + 8) : QPoint(r.right() - 32, r.center().y() - 11));
+    m_remove->raise();
+}
+
+bool HomePage::eventFilter(QObject* o, QEvent* e)
+{
+    if (o == m_list->viewport() && e->type() == QEvent::Leave)
+        showRemove(nullptr);
+    if (o == m_list && e->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(e)->key() == Qt::Key_Delete) {
+        if (const QListWidgetItem* it = m_list->currentItem())
+            emit removeRecentRequested(it->data(Qt::UserRole).toString());
+        return true;
+    }
+    return QWidget::eventFilter(o, e);
 }
 
 void HomePage::setHasDocuments(bool has)
@@ -291,6 +366,7 @@ QString HomePage::relativeTime(const QDateTime& t)
 
 void HomePage::rebuild()
 {
+    showRemove(nullptr); // (its item is about to go)
     QVector<Entry> shown;
     const QString f = m_filter->text().trimmed();
     for (const Entry& e : m_entries)
@@ -340,6 +416,13 @@ void HomePage::rebuild()
     }
     m_list->setVisible(!m_entries.isEmpty());
     m_empty->setVisible(m_entries.isEmpty());
+    m_clearAll->setVisible(!m_entries.isEmpty());
+}
+
+void HomePage::setUpdate(const QString& text)
+{
+    m_update->setText(text);
+    m_update->setVisible(!text.isEmpty());
 }
 
 QImage HomePage::makeThumbnail(const QString& path, int box)

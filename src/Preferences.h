@@ -57,6 +57,7 @@ struct Prefs {
     int recentFiles = 20;
     bool saveInBackground = true;
     int autoSaveMinutes = 10;       // 0 = off
+    bool checkUpdates = true;       // asks GitHub once a day for a new version
     bool keepVersions = true;       // File > Version History
     int versionsMaxGB = 10;
     // Cursors

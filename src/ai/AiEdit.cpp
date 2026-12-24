@@ -271,7 +271,7 @@ static void placePatch(Document* d, const Patch& patch)
 {
     const QRect& rect = patch.rect;
     Layer* active = d->activeLayer();
-    const bool reuse = active && !active->isGroup && active->name.startsWith("Remove") && !active->text && !active->adjustment &&
+    const bool reuse = active && !active->isGroup && !active->isLocked(Layer::LockPixels) && active->name.startsWith("Remove") && !active->text && !active->adjustment &&
                        !active->smart && !active->shape && !active->fill;
     if (!reuse) {
         d->insertLayer(Layer::createPixelLayer(d->nextLayerName("Remove"), patch.image, rect.topLeft()));

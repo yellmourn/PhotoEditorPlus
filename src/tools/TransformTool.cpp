@@ -128,6 +128,8 @@ bool TransformTool::begin(Mode mode, bool selectionOnly)
                 tops.push_back(s);
         }
         for (Layer* s : LayerTransform::collect(tops)) {
+            if (d->refusesEdit(s))
+                return false;
             if (s->isLocked(Layer::LockPosition | Layer::LockPixels)) {
                 status(QString("\"%1\" is locked. Unlock it with the lock buttons in the Layers panel to transform it.").arg(s->name));
                 return false;

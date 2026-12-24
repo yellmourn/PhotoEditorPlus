@@ -64,6 +64,15 @@ void edt1d(const float* f, float* d, int n, std::vector<int>& v, std::vector<flo
     }
 }
 
+QImage blankMask(const QSize& s)
+{
+    QImage m(s, QImage::Format_Grayscale8);
+    m.fill(0);
+    return m;
+}
+
+} // namespace
+
 // Euclidean distance from each pixel to the nearest pixel where `inside` is true.
 std::vector<float> distanceTo(const QImage& mask, bool toSelected)
 {
@@ -96,15 +105,6 @@ std::vector<float> distanceTo(const QImage& mask, bool toSelected)
     }
     return g;
 }
-
-QImage blankMask(const QSize& s)
-{
-    QImage m(s, QImage::Format_Grayscale8);
-    m.fill(0);
-    return m;
-}
-
-} // namespace
 
 QImage floodMask(const QImage& src, const QPoint& p, int tol, bool contiguous, bool antiAlias)
 {

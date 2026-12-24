@@ -44,6 +44,9 @@ struct Details {
 Details details(const std::vector<PsdKeep::Resource>& info);
 // Writes them into every form the information is kept in; what they don't cover stays.
 std::vector<PsdKeep::Resource> withDetails(std::vector<PsdKeep::Resource> info, const Details& d);
+// 360-degree photos carry a note that makes viewers let you look around in them.
+bool is360(const std::vector<PsdKeep::Resource>& info);
+std::vector<PsdKeep::Resource> with360(std::vector<PsdKeep::Resource> info, QSize size, bool on);
 std::vector<PsdKeep::Resource> withoutLocation(const std::vector<PsdKeep::Resource>& info);
 // Only author and copyright (for pictures that go on the web).
 std::vector<PsdKeep::Resource> copyrightOnly(const std::vector<PsdKeep::Resource>& info);

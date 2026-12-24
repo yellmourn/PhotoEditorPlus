@@ -27,6 +27,9 @@ class SetupWindow : public QWidget
 public:
     enum class Mode { Install, Uninstall };
     SetupWindow(Mode mode, const QString& uninstallDir = {}, QWidget* parent = nullptr);
+    // Self-check: what doesn't fit in the window (empty = all fits). Pages that need more height than the
+    // window has get squashed, and on Windows the window can grow and show its bottom row twice.
+    QString layoutProblem();
 
 protected:
     void mousePressEvent(QMouseEvent* e) override;
@@ -94,6 +97,7 @@ private:
     QList<QWidget*> m_aiCards;
     QCheckBox* m_aiShowAll = nullptr;
     QCheckBox* m_aiCuda = nullptr;
+    QLabel* m_aiDetail = nullptr;
     QLabel* m_aiNote = nullptr;
     bool m_aiTouched = false;
     QButtonGroup* m_styleGroup = nullptr;

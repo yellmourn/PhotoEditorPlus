@@ -160,7 +160,8 @@
   `--uninstall` copies PEPSetup + Qt DLLs to %TEMP% and reruns with `--uninstall-from <dir>`. Shipped as one file by
   `installer/SetupBootstrap.iss` (Inno unpacks dist to {tmp}\pep, hides itself, runs PEPSetup); the classic
   `PhotoEditorPlus.iss` still builds as PhotoEditorPlus-Setup-Classic. CI writes dist\version.txt. On Linux the setup
-  runs against ~/.local/share/PhotoEditorPlus-test-install for screenshots.
+  runs against ~/.local/share/PhotoEditorPlus-test-install for screenshots. Every page must fit the fixed 980x640 window (a page that
+  needs more height gets squashed and can make the window grow on Windows): `SetupWindow::layoutProblem()`, checked by `PEPSetup --selftest`.
 - Batch L (high bit depth): `Layer::hi` is RGBA64 in 16-bit docs and Format_RGBA32FPx4_Premultiplied (gamma-encoded floats,
   may exceed 1.0) in 32-bit docs (`HighBit::setHi/mergedHi/mergedFloat/pixelF`, `HighBit::fromLinear/toLinear` = gamma 2.2;
   HDR files store linear light). `Compositor::render32`, `renderView` (32-bit preview exposure, status bar slider,
@@ -260,6 +261,9 @@
   Packs: `AiCatalog::tierPacks` decides what setup installs; pack flags `bundled` (aimodels/builtin, shipped in Models/packs/builtin), `old` (SD 1.5/2),
   `extra` (Rotate Object, Local Models only), `replaces`. resources/ai/names.bin = `tools/ai/make_names.py`; resources/ai/styles = our own style pictures.
   Half-precision models are ~100x slower on the processor: tier 0 models must be fp32 or int8. FLUX needs ~11 GB of memory when tried on the processor.
+  DirectML can't do Reshape with allowzero=1 and a -1: `withoutAllowZero` (OrtRuntime.cpp) switches the mark off in memory. Its memory blocks stop at
+  4 GB (`sideThatFits` in Flux.cpp). Models up to 3500 vramMB move to the processor when the card fails (`Worker::run`, info "ranOnProcessor"; LaMa always does).
+  A DirectML check without a graphics card silently runs on the processor: set `PEP_AI_SOFTWARE=1` (WARP; real models take minutes there).
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
@@ -267,6 +271,7 @@
   `CloudSync` = working copies in AppLocalData/CloudFiles + links.json: documents open/save the copy, then `saved(path)` uploads it
   (anything that saves to `doc->filePath()` must call it); a changed or deleted original leads to `conflict`, unsent copies are retried.
   Use `ExportFiles::docDir(doc)` for default folders, never the working copy's own. UI hooks in `MainWindowCloud.cpp`.
+  iCloud has no sign-in for other programs: `ICloudFolders` finds the folder of Apple's Windows app (`folderOnly()` services).
   Checks: `PEP_ONLY_CLOUD=1 layerops` (stand-in server for all three; `PEP_CLOUD_SHOTS=<dir>`); never tried with real accounts.
 - Batch W (polish, templates, painting, touch, version history):
   Presets: `PsPresets` reads .abr/.pat/.asl/.grd/.csh/.aco/.atn and Photoshop's own *.psp preset files (`PsPresets::read`/import;
@@ -297,5 +302,29 @@
   PSD: our own layer data sits in image resource 4098 (`kOwnLayersId`), never in unknown layer blocks (Photoshop warns about those); Light, Color,
   Dehaze are saved as color tables (`clrL`); a clipped layer's effects stay inside its base; `FillData::phase` = where a pattern starts.
   To check again: save test files, open them in Photoshop through a .jsx (File > Scripts > Browse) that saves PNGs, compare numbers.
+- Locks: "lock all" means nothing changes the layer (also the Background, which only knows locked or not). New commands ask
+  `Document::refusesEdit(layer)` first (it explains why in the status bar); `Document::keepLockedLayers` puts a locked layer back at
+  every commit as a safety net. Commands that change the whole document (turn, crop, layer comps) commit inside a `Document::WholeDocument`.
+  Checks: `PEP_ONLY=basics layerops`.
+- Color profiles: `ColorProfiles` lists built-ins, Photoshop's own (`photoshopFolders`, keys "profile:<name>", copied to AppData/Profiles/Photoshop by
+  `keepPhotoshopProfiles`; its RGB files replace our twins) and Windows' folder, ordered by `Entry::rank`. Adobe's .icc files must never be committed or
+  shipped (license). resources/profiles = presses from public FOGRA/CGATS measurements (`tools/make_press_profiles.sh`). Dot Gain N% = gray^log2(1/(0.5-N)),
+  Photoshop's own curve. Spot: `Settings::spot`, `spotCoverage()`, `SpotInk` in Channels.cpp (solidity 0 = clear ink). `InkLibraries` reads .acb/.ase/named
+  ICC books (Photoshop's folder + AppData/Color Books), `dialogs/InkLibraryDialog`. Checks: `tests/ColorChecks.cpp` (`PEP_ONLY_COLOR=1`,
+  `PEP_REAL_PROFILES`/`PEP_REAL_BOOKS=<folder>` with real files, `PEP_COLOR_SHOTS=<dir>`; env PEP_PS_PROFILES/PEP_PS_BOOKS stand in for Photoshop's folders).
+- Batch X (photo work, everyday, drawing; checks `tests/StudioChecks.cpp`: `PEP_ONLY_STUDIO=1 layerops`, one part with `PEP_STUDIO=<part>`, pictures with
+  `PEP_STUDIO_SHOTS=<dir>`, `PEP_PDFIUM=<libpdfium.so>`; with `QT_QPA_PLATFORM=xcb` the lessons part shoots the whole screen):
+  `LiveFilter` (adjustment layers that run a filter on everything below, live masks), `FrequencySplit`, `tools/ToneBrushTool`, `MainWindowLive.cpp`;
+  `StarStack`, `Panorama360` + `dialogs/SkyDialogs`, commands in `MainWindowStudio.cpp` (a 360° view is a document whose Save goes into the photo:
+  `putViewBack`). `PhotoLibrary` + `dialogs/PhotoBrowser` (stars/labels/keywords go into the photo's own notes), `Updates` + `UpdateDialog` (GitHub
+  releases; what's new = `installer/whats-new.md`: rewrite it for every release), `Scopes`/`ColorHarmony` + `panels/ScopePanels`, `Pdf` (PDFium loaded at
+  run time, downloaded by CI).
+  Drawing: `LineArt` (areas between lines with gap closing; bucket and `tools/AutoColorTool`), `Comic` + `tools/ComicPanelTool` (a panel = group with a
+  vector mask + "Border" shape layer), `DrawGuides` (doc meta "drawGuides", `Follower` bends strokes) + `tools/DrawGuideTool`, `MyPaint` (vendored engine
+  `third_party/libmypaint`; CC0 brushes packed by `tools/mypaint/pack_brushes.py`), `TimeLapse` (pictures in AppLocalData/TimeLapse/<id>, meta
+  "timeLapse"), commands in `MainWindowDraw.cpp`.
+  `Lessons` (resources/lessons/lessons.json, format in Lessons.h; practice pictures drawn in Lessons.cpp) + `LessonCoach` (card + ring, windows of their
+  own because of the GPU canvas) + `MainWindowLessons.cpp`. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
+  text names a menu, panel or option that doesn't exist.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

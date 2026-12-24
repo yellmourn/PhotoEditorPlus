@@ -1,5 +1,7 @@
 #include "SwatchLibrary.h"
 
+#include "Channels.h"
+
 #include <QDataStream>
 #include <QFile>
 #include <QSettings>
@@ -117,6 +119,7 @@ bool SwatchLibrary::load(const QString& path, bool append, QString* error)
             case 1: c = QColor::fromHsvF(w / 65535.f, x / 65535.f, y / 65535.f); break; // HSB
             case 2: c = QColor::fromCmykF(1 - w / 65535.f, 1 - x / 65535.f, 1 - y / 65535.f, 1 - z / 65535.f).toRgb(); break;
             case 8: { const int g = 255 - int(w / 10000.0 * 255); c = QColor(g, g, g); break; } // grayscale
+            case 7: c = Channels::photoshopColor(space, w, x, y, z); break; // Lab
             default: c = QColor(128, 128, 128); break;
             }
             QString name;

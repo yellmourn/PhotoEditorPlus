@@ -109,8 +109,18 @@ void MainWindow::showLayerContextMenu(const QPoint& globalPos, bool labelsOnly)
     }
     const bool group = l->isGroup;
     const bool pixels = !group && !l->isSpecial();
+    const bool fixed = l->isLocked(Layer::LockAll);
 
-    menu.addAction("Blending Options...", this, [this] { openLayerStyle(0); })->setEnabled(!l->isAdjustment());
+    {
+        // First in the menu: a locked layer can't be changed until it is unlocked here (or with its padlock).
+        const auto chosen = d->selectedLayers();
+        const bool any = std::any_of(chosen.begin(), chosen.end(), [](const Layer* x) {
+            return (x->isBackground ? x->locks & Layer::LockAll : x->locks) != 0;
+        });
+        add("Layer|Lock/Unlock Layers", QString(any ? "Unlock Layer" : "Lock Layer") + (chosen.size() > 1 ? "s" : ""));
+        menu.addSeparator();
+    }
+    menu.addAction("Blending Options...", this, [this] { openLayerStyle(0); })->setEnabled(!l->isAdjustment() && !fixed);
     menu.addAction("Edit Adjustment...", this, [this] {
         showPanel(m_propertiesDock);
     })->setEnabled(l->isSpecial());
@@ -122,16 +132,15 @@ void MainWindow::showLayerContextMenu(const QPoint& globalPos, bool labelsOnly)
     add("Layer|Group Layers", "Group from Layers...", !l->isBackground);
     if (l->isGroup)
         add("Layer|Ungroup Layers");
-    add("Layer|Lock/Unlock Layers", l->locks ? "Unlock Layers" : "Lock Layers", !l->isBackground);
     menu.addSeparator();
     add("File|Export|Quick Export as PNG");
     add("File|Export|Export As...");
     menu.addSeparator();
     add("Layer|New|Artboard from Layers...");
     add("Layer|New|Frame from Layers...", QString(), pixels || group);
-    add("Layer|Convert to Frame", QString(), pixels && !l->isBackground);
+    add("Layer|Convert to Frame", QString(), !fixed && pixels && !l->isBackground);
     menu.addSeparator();
-    add("Layer|Smart Objects|Convert to Smart Object", QString(), !l->smart);
+    add("Layer|Smart Objects|Convert to Smart Object", QString(), !fixed && !l->smart);
     menu.addSeparator();
     if (l->text) {
         add("Type|Rasterize Type Layer", "Rasterize Type");
@@ -164,7 +173,7 @@ void MainWindow::showLayerContextMenu(const QPoint& globalPos, bool labelsOnly)
     add("Layer|Layer Style|Clear Layer Style", QString(), bool(l->style));
     menu.addSeparator();
     menu.addAction("Copy Shape Attributes", this, [this] { shapeAttributes(true); })->setEnabled(bool(l->shape));
-    menu.addAction("Paste Shape Attributes", this, [this] { shapeAttributes(false); })->setEnabled(bool(l->shape) && m_copiedShape);
+    menu.addAction("Paste Shape Attributes", this, [this] { shapeAttributes(false); })->setEnabled(bool(l->shape) && m_copiedShape && !fixed);
     menu.addSeparator();
     add("Layer|Merge Down", group ? "Merge Group" : "Merge Down");
     add("Layer|Merge Visible");

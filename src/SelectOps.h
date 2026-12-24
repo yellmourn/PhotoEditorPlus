@@ -5,6 +5,8 @@
 #include <QPoint>
 #include <QPointF>
 
+#include <vector>
+
 class Document;
 
 // Selection masks (Format_Grayscale8, 255 = selected) and the maths behind the
@@ -14,6 +16,9 @@ namespace SelectOps {
 // Pixels similar to the one at `seed` (Magic Wand, Paint Bucket, Magic Eraser).
 // `source` is ARGB32 (premultiplied or not). Tolerance is 0..255 per channel.
 QImage floodMask(const QImage& source, const QPoint& seed, int tolerance, bool contiguous, bool antiAlias = false);
+
+// Distance from every pixel to the nearest one that is selected (or not selected).
+std::vector<float> distanceTo(const QImage& mask, bool toSelected);
 
 // Soft mask of pixels close to `color` (Select > Color Range). Fuzziness 0..200.
 QImage colorRangeMask(const QImage& source, const QColor& color, int fuzziness);

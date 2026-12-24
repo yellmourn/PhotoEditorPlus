@@ -19,6 +19,7 @@
 #include "ToolBox.h"
 #include "ToolPresets.h"
 #include "VectorPath.h"
+#include "panels/ScopePanels.h"
 #include "panels/LibraryPanels.h"
 #include "panels/InfoPanel.h"
 #include "tools/TextTool.h"
@@ -378,7 +379,11 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
             v->viewport()->update();
     });
 
+    m_histogram = new HistogramPanel(this);
+    m_colorWheel = new ColorWheelPanel(this);
     m_libraryDocks = {
+        makeDock("Histogram", "HistogramDock", m_histogram),
+        makeDock("Color Wheel", "ColorWheelDock", m_colorWheel),
         makeDock("Gradients", "GradientsDock", grads),
         makeDock("Patterns", "PatternsDock", pats),
         makeDock("Shapes", "ShapesDock", shapes),
@@ -460,6 +465,10 @@ void MainWindow::annotationAction(const QString& what)
 {
     if (what.startsWith("web:")) {
         webCommand(what.mid(4));
+        return;
+    }
+    if (what.startsWith("draw:")) {
+        drawCommand(what.mid(5));
         return;
     }
     CanvasView* v = currentView();

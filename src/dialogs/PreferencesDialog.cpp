@@ -69,6 +69,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, int page)
     addCheck(f, "Show transformation values", &Prefs::showTransformValues);
     f->addRow(new QLabel("<i>Some parts of the window update their colors and font size the next time the app starts.</i>", this));
 
+    addCheck(f, "Look for a new version once a day (Help > Check for Updates)", &Prefs::checkUpdates);
+
     f = addPage("Tools");
     addCheck(f, "Use Shift key for tool switch", &Prefs::useShiftForToolSwitch);
     addCheck(f, "Overscroll (scroll the image past its edges)", &Prefs::overscroll);

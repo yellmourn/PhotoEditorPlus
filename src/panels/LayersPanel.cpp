@@ -1,4 +1,5 @@
 #include "LayersPanel.h"
+#include "LiveFilter.h"
 #include "SmartObject.h"
 #include "VectorPath.h"
 
@@ -148,6 +149,11 @@ public:
     using QStyledItemDelegate::QStyledItemDelegate;
     static QRect thumbRect(const QRect& cell) { return QRect(cell.left() + 2, cell.center().y() - kThumb / 2, kThumb, kThumb); }
     static QRect maskRect(const QRect& cell) { return thumbRect(cell).translated(kThumb + 4, 0); }
+    static QRect lockRect(const QRect& cell, bool hasFx, bool linked)
+    {
+        const int x = cell.right() - (hasFx ? 26 : 2) - (linked ? 18 : 0) - 7;
+        return QRect(x - 8, cell.center().y() - 9, 16, 20);
+    }
     static QRect fxRect(const QRect& cell) { return QRect(cell.right() - 22, cell.center().y() - 8, 20, 16); }
     // Where the name starts (after the thumbnails), as paint() lays it out.
     static int textLeft(const QRect& cell, bool hasMask, bool hasVMask)
@@ -517,6 +523,8 @@ LayersPanel::LayersPanel(QWidget* parent)
                 m_doc->setMaskEditing(true);
                 m_doc->setMaskView(!m_doc->maskView());
             } else if (mods & Qt::ShiftModifier) {
+                if (m_doc->refusesEdit(l))
+                    return;
                 l->mask.enabled = !l->mask.enabled;
                 m_doc->commit(l->mask.enabled ? "Enable Layer Mask" : "Disable Layer Mask");
             } else {
@@ -534,6 +542,8 @@ LayersPanel::LayersPanel(QWidget* parent)
             }
         } else if (part == 2) {
             emit layerStyleRequested();
+        } else if (part == 5 && l->locks) {
+            m_doc->setSelectedLocks(Layer::LockTransparency | Layer::LockPixels | Layer::LockPosition | Layer::LockAll, false);
         }
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
@@ -557,6 +567,8 @@ LayersPanel::LayersPanel(QWidget* parent)
             emit propertiesRequested();
             return;
         }
+        if (part == 5 || m_doc->refusesEdit(l))
+            return;
         if (l->isBackground) {
             // Double-click the Background: make it a normal layer.
             l->isBackground = false;
@@ -808,7 +820,7 @@ bool LayersPanel::matchesFilter(const Layer& l) const
         switch (value) {
         case 0: return l.visible;
         case 1: return !l.visible;
-        case 2: return l.locks != 0 || l.isBackground;
+        case 2: return l.isLocked(Layer::LockAll) || (l.locks != 0 && !l.isBackground);
         case 3: return l.isGroup ? l.children.empty() : !l.isSpecial() && LayerTransform::contentRect(&l).isEmpty();
         case 4: return l.linkId != 0;
         case 5: return l.clipped;
@@ -1039,7 +1051,8 @@ QPixmap LayersPanel::vectorMaskThumbnail(const Layer& layer) const
 
 QPixmap LayersPanel::maskThumbnail(const Layer& layer) const
 {
-    if (layer.mask.isNull() && !layer.isSpecial())
+    const bool live = layer.liveMask && layer.liveMask->enabled && layer.liveMaskImage.size() == m_doc->size();
+    if (layer.mask.isNull() && !layer.isSpecial() && !live)
         return QPixmap();
     const qreal dpr = devicePixelRatioF();
     QPixmap pm(QSize(kThumb, kThumb) * dpr);
@@ -1053,7 +1066,12 @@ QPixmap LayersPanel::maskThumbnail(const Layer& layer) const
     for (int y = 0; y < img.height(); ++y) {
         uchar* o = img.scanLine(y);
         for (int x = 0; x < img.width(); ++x)
-            o[x] = layer.mask.valueAt(int(x * double(docSize.width()) / img.width()), int(y * double(docSize.height()) / img.height()));
+        {
+            const int dx = int(x * double(docSize.width()) / img.width()), dy = int(y * double(docSize.height()) / img.height());
+            o[x] = layer.mask.valueAt(dx, dy);
+            if (live)
+                o[x] = uchar(o[x] * (reinterpret_cast<const quint16*>(layer.liveMaskImage.constScanLine(dy))[dx] >> 8) / 255);
+        }
     }
     p.drawImage(r, img);
     p.setPen(QColor(0x14, 0x14, 0x14));
@@ -1070,6 +1088,9 @@ int LayersPanel::hitPart(QTreeWidgetItem* item, const QPoint& pos) const
         return 1;
     if (item->data(1, kFxRole).toBool() && LayerRowDelegate::fxRect(cell).contains(pos))
         return 2;
+    if (item->data(1, kLockRole).toInt() &&
+        LayerRowDelegate::lockRect(cell, item->data(1, kFxRole).toBool(), item->data(1, kLinkRole).toBool()).contains(pos))
+        return 5; // the padlock
     if (cell.contains(pos)) {
         const int left = LayerRowDelegate::textLeft(cell, !item->data(1, kMaskRole).value<QPixmap>().isNull(),
                                                     !item->data(1, kVMaskRole).value<QPixmap>().isNull());
@@ -1135,7 +1156,9 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         item->setData(1, kFxRole, l->style && (l->style->any() || !l->style->activeNames().isEmpty()));
         item->setData(0, kLabelRole, l->colorLabel);
         item->setData(1, kLinkRole, l->linkId != 0);
-        item->setData(1, kLockRole, l->isBackground || (l->locks & Layer::LockAll) ? 2 : l->locks ? 1 : 0);
+        const int locks = l->isBackground ? l->locks & Layer::LockAll : l->locks;
+        // (inside a locked group: an outlined padlock)
+        item->setData(1, kLockRole, (locks & Layer::LockAll) ? 2 : (locks || l->isLocked(Layer::LockAll)) ? 1 : 0);
         Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
         if (l->isGroup)
             flags |= Qt::ItemIsDropEnabled;
@@ -1144,9 +1167,11 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         QStringList tip;
         if (l->isBackground)
             tip << "Background layer";
-        if (l->locks & Layer::LockAll) {
-            tip << "Locked";
-        } else if (l->locks) {
+        if (locks & Layer::LockAll) {
+            tip << "Locked: click the padlock to unlock it";
+        } else if (l->isLocked(Layer::LockAll)) {
+            tip << "Locked with its group";
+        } else if (locks) {
             QStringList what;
             if (l->locks & Layer::LockTransparency) what << "transparent pixels";
             if (l->locks & Layer::LockPixels) what << "image pixels";
@@ -1158,6 +1183,8 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         if (!l->mask.isNull())
             tip << "Has a layer mask: click its thumbnail to paint on it, Shift-click to turn it off, "
                    "Alt-click to view it, Ctrl-click to load it as a selection";
+        if (l->liveMask)
+            tip << "Live mask: follows the picture (Layer \u203A Live Mask, or Properties)";
         if (l->vmask)
             tip << "Has a vector mask: edit its path with the Pen and Path Selection tools; Layer › Vector Mask turns it off, deletes or rasterizes it";
         if (l->adjustment)
@@ -1233,11 +1260,11 @@ void LayersPanel::syncControls()
     m_newGroup->setEnabled(m_doc != nullptr);
     m_duplicate->setEnabled(has);
     m_delete->setEnabled(has && m_doc->layerCount() > 1);
-    const bool lockable = has && !l->isBackground;
+    const bool background = has && l->isBackground; // locked completely or not at all
     static const int flags[4] = {Layer::LockTransparency, Layer::LockPixels, Layer::LockPosition, Layer::LockAll};
     for (int i = 0; i < m_locks.size(); ++i) {
-        m_locks[i]->setEnabled(lockable && (i == 3 || !(l->locks & Layer::LockAll)));
-        m_locks[i]->setChecked(lockable && (l->locks & (flags[i] | Layer::LockAll)));
+        m_locks[i]->setEnabled(has && (i == 3 || (!background && !(l->locks & Layer::LockAll))));
+        m_locks[i]->setChecked(has && (i == 3 || !background) && (l->locks & (flags[i] | Layer::LockAll)));
     }
     if (has && l->isLocked(Layer::LockAll)) {
         m_blend->setEnabled(false);

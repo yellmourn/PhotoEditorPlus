@@ -236,6 +236,9 @@ struct ToolSettings {
     bool adjBrushNew = false;       // Adjustment Brush: the next stroke starts a new adjustment layer
     bool adjBrushPixels = false;    // Adjustment Brush: paint the adjustment straight into the layer's pixels
     QJsonObject adjBrushPixelParams; // ... with these settings per kind ("<AdjKind>": params)
+    double toneArea = 60;           // Tone Brush: how far around each point it looks, px
+    int toneMatch = 1;              // Tone Brush: 0 light only, 1 light and color
+    bool tonePixels = false;        // Tone Brush: into the layer's pixels instead of a "Tone Match" layer
     int samplerSize = 0;            // Color Sampler: 0 point, 1 3x3, 2 5x5 average
     bool rulerUseScale = false;
     QString noteAuthor;
@@ -265,6 +268,17 @@ struct ToolSettings {
     int bucketSource = 0;
     int bucketMode = 1;
     bool bucketAntiAlias = true;
+    int bucketGap = 0;              // Close Gaps: openings in the lines up to this many pixels don't let the fill out
+    int bucketGrow = 0;             // Grow: the fill goes on this many pixels under the lines
+    int autoColorLines = 50;        // Auto Color: how readily something counts as a line, 0..100
+    int autoColorGap = 20;          // ... openings up to this many pixels count as closed
+    bool autoColorEmpty = false;    // ... strokes keep their area empty
+    bool autoColorShow = true;      // ... show the strokes
+    QString myPaintBrush = "Deevad/2B pencil"; // MyPaint Brush: MyPaint::Preset::id()
+    bool myPaintErase = false;      // ... takes paint away
+    int comicLayout = 4;            // Comic Panel: Comic::layouts()
+    int comicGutter = 24, comicMargin = 60, comicBorder = 6; // px
+    int guideKind = 0;              // Drawing Guide: DrawGuides::Kind of the next one
     // Move tool: auto-select 0 layer, 1 group.
     int moveAutoSelectGroup = 0;
     // Crop: 0 ratio, 1 W x H x resolution; values (0 = free); content-aware fill of new areas.

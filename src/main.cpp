@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 #include "Templates.h"
 #include "Theme.h"
+#include "Updates.h"
 
 #include <QApplication>
 #include <QIcon>
@@ -66,10 +67,15 @@ int main(int argc, char* argv[])
     window.openFiles(files);
     // The Info panel's CMYK readout needs a colour converter that takes a moment to build: make it in the
     // background now, so the first brush stroke doesn't wait for it.
-    QTimer::singleShot(800, [] { (void)QtConcurrent::run([] { (void)ColorProfiles::workingCmykRef(); }); });
+    QTimer::singleShot(800, [] { (void)QtConcurrent::run([] {
+        (void)ColorProfiles::workingCmykRef();
+        ColorProfiles::keepPhotoshopProfiles();
+    }); });
     QTimer::singleShot(400, &window, [&window] {
         CrashLog::showStartupNotice(&window);
         window.recoverDocuments();
+        if (qEnvironmentVariableIsEmpty("PEP_BENCH_PAINT"))
+            Updates::get().checkDaily();
     });
     // Self-test of the crash reports: PEP_TEST_CRASH=throw or =crash.
     const QByteArray test = qgetenv("PEP_TEST_CRASH");

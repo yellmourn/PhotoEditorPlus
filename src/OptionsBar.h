@@ -112,6 +112,10 @@ private:
     class QPushButton* commandButton(const QString& text, const QString& what, const QString& tip, QWidget* parent);
     QWidget* buildArtHistoryPage();
     QWidget* buildMaskBrushPage(ToolId id);
+    QWidget* buildAutoColorPage();
+    QWidget* buildMyPaintPage();
+    QWidget* buildComicPage();
+    QWidget* buildGuidePage();
     struct TypeControls {
         class QFontComboBox* family = nullptr;
         class QComboBox* style = nullptr;

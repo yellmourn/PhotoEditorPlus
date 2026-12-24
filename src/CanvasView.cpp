@@ -32,6 +32,11 @@
 #include "tools/FillTools.h"
 #include "tools/MoveTool.h"
 #include "tools/MaskBrushTools.h"
+#include "tools/ToneBrushTool.h"
+#include "tools/AutoColorTool.h"
+#include "tools/MyPaintTool.h"
+#include "tools/ComicPanelTool.h"
+#include "tools/DrawGuideTool.h"
 #include "tools/AiTools.h"
 #include "tools/SelectionTools.h"
 #include "tools/Tool.h"
@@ -398,6 +403,13 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
     connect(doc, &Document::pathsChanged, this, repaint);
     connect(doc, &Document::channelsChanged, this, repaint);
     connect(doc, &Document::activeLayerChanged, this, repaint);
+    // The "not allowed" cursor over a locked layer comes and goes with the lock.
+    auto lockCursor = [this] {
+        if (lockedForTool() != m_lockedCursor)
+            updateCursor();
+    };
+    connect(doc, &Document::activeLayerChanged, this, lockCursor);
+    connect(doc, &Document::layersChanged, this, lockCursor);
     connect(Gpu::Notifier::instance(), &Gpu::Notifier::changed, this, [this] {
         m_gpuFailed = false;
         applyGpuSetting(true);
@@ -484,6 +496,11 @@ Tool* CanvasView::currentTool()
     case ToolId::MagicWand: t = std::make_unique<MagicWandTool>(this, m_settings); break;
     case ToolId::QuickSelect: t = std::make_unique<QuickSelectTool>(this, m_settings); break;
     case ToolId::ObjectSelect: t = std::make_unique<ObjectSelectTool>(this, m_settings); break;
+    case ToolId::ToneBrush: t = std::make_unique<ToneBrushTool>(this, m_settings); break;
+    case ToolId::AutoColor: t = std::make_unique<AutoColorTool>(this, m_settings); break;
+    case ToolId::MyPaint: t = std::make_unique<MyPaintTool>(this, m_settings); break;
+    case ToolId::ComicPanel: t = std::make_unique<ComicPanelTool>(this, m_settings); break;
+    case ToolId::DrawingGuide: t = std::make_unique<DrawGuideTool>(this, m_settings); break;
     case ToolId::RemoveTool: t = std::make_unique<RemoveTool>(this, m_settings); break;
     case ToolId::Type: t = std::make_unique<TextTool>(this, m_settings); break;
     case ToolId::Pen: t = std::make_unique<PenTool>(this, m_settings); break;
@@ -895,7 +912,7 @@ bool recordableTool(ToolId t)
     case ToolId::Hand: case ToolId::RotateView: case ToolId::Zoom: case ToolId::Eyedropper: case ToolId::Type: case ToolId::Transform: case ToolId::PuppetWarp: case ToolId::BlurGallery: case ToolId::CageWarp: case ToolId::Relight:
     case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop: case ToolId::ColorSampler: case ToolId::Ruler: case ToolId::PerspectiveGuide:
     case ToolId::Note: case ToolId::Count: case ToolId::PerspectiveCrop: case ToolId::Frame:
-    case ToolId::Slice: case ToolId::SliceSelect: case ToolId::Artboard:
+    case ToolId::Slice: case ToolId::SliceSelect: case ToolId::Artboard: case ToolId::AutoColor: case ToolId::ComicPanel: case ToolId::DrawingGuide:
         return false;
     default:
         return true;
@@ -1050,8 +1067,22 @@ ToolId CanvasView::effectiveTool() const
     return m_tool;
 }
 
+// The tool in hand changes the active layer, and that layer is locked completely.
+bool CanvasView::lockedForTool()
+{
+    const Layer* l = m_doc ? m_doc->activeLayer() : nullptr;
+    if (!l || !l->isLocked(Layer::LockAll))
+        return false;
+    Tool* t = currentTool();
+    if (dynamic_cast<MoveTool*>(t))
+        return true;
+    return !m_doc->quickMask() && m_doc->editingAlpha() < 0 &&
+           (dynamic_cast<PaintTool*>(t) || dynamic_cast<BucketTool*>(t) || dynamic_cast<GradientTool*>(t));
+}
+
 void CanvasView::updateCursor()
 {
+    m_lockedCursor = false;
     switch (effectiveTool()) {
     case ToolId::Hand:
         viewport()->setCursor(m_panning ? Qt::ClosedHandCursor : Qt::OpenHandCursor);
@@ -1064,7 +1095,9 @@ void CanvasView::updateCursor()
         viewport()->setCursor(Qt::CrossCursor);
         break;
     default:
-        if (Tool* t = const_cast<CanvasView*>(this)->currentTool())
+        if (Tool* t = const_cast<CanvasView*>(this)->currentTool(); t && (m_lockedCursor = lockedForTool()))
+            viewport()->setCursor(Qt::ForbiddenCursor);
+        else if (t)
             viewport()->setCursor(t->hidesCursor() ? QCursor(Qt::BlankCursor) : t->cursor());
         else
             viewport()->setCursor(Qt::ArrowCursor);
@@ -1325,6 +1358,8 @@ void CanvasView::paintScene(QPainter& p, const QRect& screenRect, bool imageOnGp
 
     if (viewOptions().extras && viewOptions().perspective && m_tool != ToolId::PerspectiveGuide)
         Perspective::draw(p, this, Perspective::load(m_doc), false);
+    if (viewOptions().extras && viewOptions().drawGuides && m_tool != ToolId::DrawingGuide)
+        DrawGuides::draw(p, this, DrawGuides::load(m_doc), false);
 
     // Artboard names above their frames, plus a thin outline.
     {

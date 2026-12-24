@@ -138,6 +138,20 @@ jobs:
             foreach ($l in $lic) { Copy-Item $l.FullName "$out\ai\dml\$($p.id)-$($l.Name)" }
           }
           if (-not (Test-Path "$out\ai\dml\onnxruntime.dll")) { Write-Host "::error::ONNX Runtime missing"; exit 1 }
+          # PDF files: PDFium (the reader inside Chrome), loaded only when a PDF is opened.
+          New-Item -ItemType Directory -Force -Path "$out\pdfium" | Out-Null
+          $pdf = "$nuget/bblanchon.pdfium.win32/162.0.8230/bblanchon.pdfium.win32.162.0.8230.nupkg"
+          for ($i = 1; $i -le 4; $i++) {
+            try { Invoke-WebRequest -Uri $pdf -OutFile pdfium.zip -UseBasicParsing; break }
+            catch { Write-Host "PDFium attempt $i failed: $_"; Start-Sleep -Seconds (5 * $i) }
+          }
+          Expand-Archive pdfium.zip -DestinationPath nuget-pdfium -Force
+          $dll = Get-ChildItem nuget-pdfium -Recurse -Filter pdfium.dll | Where-Object { $_.FullName -match "win-x64" } | Select-Object -First 1
+          if (-not $dll) { Write-Host "::error::PDFium missing"; exit 1 }
+          Copy-Item $dll.FullName "$out\pdfium"
+          Copy-Item installer\licenses\pdfium.txt "$out\pdfium\LICENSE.txt"
+          New-Item -ItemType Directory -Force -Path "$out\licenses" | Out-Null
+          Copy-Item installer\licenses\libmypaint.txt "$out\licenses"
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out
@@ -157,17 +171,29 @@ jobs:
           $env:PEP_AI_ENGINE = "cpu"
           .\build\aitool.exe --selftest | Out-Host
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::offline AI check (processor) failed"; exit 1 }
+          # Without PEP_AI_SOFTWARE the helper finds no graphics card here and quietly uses the processor.
           $env:PEP_AI_ENGINE = "dml"
+          $env:PEP_AI_SOFTWARE = "1"
           .\build\aitool.exe --selftest | Out-Host
-          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::offline AI check on DirectML (software adapter) failed" }
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::offline AI check on DirectML (software graphics card) failed"; exit 1 }
 
       - name: Installer check (install, find, uninstall)
         shell: pwsh
         run: |
-          $env:QT_QPA_PLATFORM = "offscreen"
+          # Drawn by Windows itself (not "offscreen"), so the page sizes are measured with the real fonts.
+          $env:PEP_SETUP_SHOTS = Join-Path $env:RUNNER_TEMP "setup-pages"
           $dir = Join-Path $env:RUNNER_TEMP "PEPInstallTest"
           & dist\PhotoEditorPlus\PEPSetup.exe --selftest $dir | Out-Host
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::installer check failed"; exit 1 }
+
+      - name: Upload pictures of the installer pages
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-pages
+          path: ${{ runner.temp }}/setup-pages
+          retention-days: 7
 
       - name: Build installer
         shell: pwsh
@@ -193,16 +219,25 @@ jobs:
             dist/*.exe
             dist/*.zip
 
+      - name: What's new
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          # The program shows the part between the marks when it offers this version.
+          $new = Get-Content installer\whats-new.md -Raw -Encoding utf8
+          $text = "<!-- new -->`n" + $new + "`n<!-- /new -->`n`n" +
+                  "Download **PhotoEditorPlus-Setup-$env:APP_VERSION.exe** to install or update, or the Portable zip to run without installing.`n" +
+                  "PhotoEditorPlus-Setup-Classic is the previous installer, kept as a fallback.`n`n" +
+                  "Automatic build from commit $env:GITHUB_SHA."
+          [IO.File]::WriteAllText("$pwd\dist\release-notes.md", $text)
+
       - name: Publish release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION }}
           name: PhotoEditorPlus ${{ env.APP_VERSION }}
-          body: |
-            Automatic build from commit ${{ github.sha }}.
-            Download **PhotoEditorPlus-Setup-${{ env.APP_VERSION }}.exe** to install or update, or the Portable zip to run without installing.
-            PhotoEditorPlus-Setup-Classic is the previous installer, kept as a fallback.
+          body_path: dist/release-notes.md
           files: |
             dist/PhotoEditorPlus-Setup-*.exe
             dist/PhotoEditorPlus-Portable-*.zip

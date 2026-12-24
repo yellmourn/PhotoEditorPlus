@@ -40,6 +40,7 @@ struct ViewOptions {
     bool autoSlices = true;  // ... the automatic ones too
     bool lockSlices = false;
     bool perspective = true; // View > Show > Perspective Guides
+    bool drawGuides = true;  // View > Show > Drawing Guides
     bool patternPreview = false; // View > Pattern Preview: tiles shown around the canvas, painting wraps around
 };
 
@@ -195,6 +196,8 @@ private:
     QPointF scrollBase() const;
     QSizeF scaledSize() const;
     void updateScrollBars();
+    bool lockedForTool();
+    bool m_lockedCursor = false;
     void updateCursor();
     void updateQuickMaskOverlay(const QRect& rect);
     void layoutRulers();

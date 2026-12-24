@@ -1,0 +1,49 @@
+#pragma once
+
+#include <QList>
+#include <QSize>
+#include <QString>
+#include <QStringList>
+
+#include <memory>
+
+class Document;
+
+// Help > Lessons: short lessons and a walkthrough for every tool. The words are in resources/lessons/lessons.json;
+// LessonCoach shows them step by step on top of the program.
+//
+// A step has a text, a spot to point at and a sign that it is done:
+//   text: {menu:Edit/Fill} = where that command is now, {keys:Edit/Fill} = its shortcut, {tool:Brush Tool} = the tool's
+//         name, {key:Brush Tool} = " (its key is B)" when it has one
+//   spot: canvas, tools, swatches, tool:<name>, panel:<name>, menu:<command id>, option:<words in the options bar>
+//         (option:0 = the first control there), or nothing
+//   done: history (a new step in the document), undo, selection, noselection, zoom, view, color, layer (another one is
+//         active), meta (guides, notes, slices...), paths (clicks on the canvas), tool:<name>, viewtool:<name>; empty =
+//         only the Next button goes on
+struct LessonStep {
+    QString text, spot, done;
+};
+
+struct Lesson {
+    QString id;       // "first", or "tool:Brush Tool"
+    QString title;
+    QString about;
+    QString picture;  // practice picture
+    QString tool;     // walkthrough of a tool: its name
+    int minutes = 0;
+    QList<LessonStep> steps;
+};
+
+namespace Lessons {
+const QList<Lesson>& lessons();
+const QList<Lesson>& tools();              // in the order of the tool bar
+const Lesson* find(const QString& id);
+const Lesson* forTool(const QString& name);
+
+// Practice pictures, drawn by the program: scene, dull, layers, face, sign, lines, shape, blank.
+QStringList pictures();
+std::unique_ptr<Document> practice(const QString& picture);
+
+bool isDone(const QString& id);
+void setDone(const QString& id);
+} // namespace Lessons

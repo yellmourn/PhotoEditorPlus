@@ -558,6 +558,41 @@ std::vector<PsdKeep::Resource> withDetails(std::vector<PsdKeep::Resource> info, 
     return info;
 }
 
+bool is360(const std::vector<PsdKeep::Resource>& info)
+{
+    const QByteArray x = get(info, kXmp);
+    if (x.isEmpty())
+        return false;
+    const auto m = readXmp(x);
+    const auto it = m.find("GPano:ProjectionType");
+    return it != m.end() && !it->second.isEmpty() && it->second.first() == "equirectangular";
+}
+
+std::vector<PsdKeep::Resource> with360(std::vector<PsdKeep::Resource> info, QSize size, bool on)
+{
+    if (!on && !is360(info))
+        return info;
+    put(info, kXmp, editXmp(get(info, kXmp), [](const QString& n) { return n.startsWith("GPano:"); }, [&](QXmlStreamWriter& w) {
+        if (!on)
+            return;
+        w.writeStartElement("rdf:Description");
+        w.writeAttribute("rdf:about", "");
+        w.writeAttribute("xmlns:GPano", "http://ns.google.com/photos/1.0/panorama/");
+        const auto one = [&w](const char* k, const QString& v) { w.writeTextElement(QString("GPano:") + k, v); };
+        const QString width = QString::number(size.width()), height = QString::number(size.height());
+        one("ProjectionType", "equirectangular");
+        one("UsePanoramaViewer", "True");
+        one("FullPanoWidthPixels", width);
+        one("FullPanoHeightPixels", height);
+        one("CroppedAreaImageWidthPixels", width);
+        one("CroppedAreaImageHeightPixels", height);
+        one("CroppedAreaLeftPixels", "0");
+        one("CroppedAreaTopPixels", "0");
+        w.writeEndElement();
+    }));
+    return info;
+}
+
 std::vector<PsdKeep::Resource> withoutLocation(const std::vector<PsdKeep::Resource>& info)
 {
     Details d = details(info);

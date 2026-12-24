@@ -157,6 +157,8 @@
         <file>icons/panel-color.svg</file>
         <file>icons/panel-glyphs.svg</file>
         <file>icons/panel-gradients.svg</file>
+        <file>icons/panel-histogram.svg</file>
+        <file>icons/panel-wheel.svg</file>
         <file>icons/panel-layers.svg</file>
         <file>icons/panel-measure.svg</file>
         <file>icons/panel-navigator.svg</file>
@@ -171,5 +173,10 @@
         <file>icons/panel-tool-presets.svg</file>
         <file>icons/symmetry.svg</file>
         <file>icons/airbrush.svg</file>
+        <file>icons/drawing-guide.svg</file>
+        <file>icons/comic-panel.svg</file>
+        <file>icons/auto-color.svg</file>
+        <file>icons/tone-brush.svg</file>
+        <file>icons/mypaint.svg</file>
     </qresource>
 </RCC>

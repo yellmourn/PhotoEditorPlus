@@ -4,6 +4,7 @@
 #include "dialogs/GradientDialog.h"
 
 #include "Adjustments.h"
+#include "LiveFilter.h"
 #include "Document.h"
 #include "Layer.h"
 #include "LayerStyle.h"
@@ -190,6 +191,10 @@ void PropertiesPanel::rebuild()
 {
     Layer* l = currentLayer();
     const bool layerPage = l && (!l->isBackground || l->adjustment || l->fill);
+    // Locked layers show their settings, greyed out.
+    const auto tops = m_doc ? m_doc->selectedTopLayers() : std::vector<Layer*>();
+    m_body->setEnabled(!layerPage || m_showDoc || tops.empty() ||
+                       !std::all_of(tops.begin(), tops.end(), [](const Layer* t) { return t->isLocked(Layer::LockAll); }));
     m_docButton->setVisible(layerPage);
     m_layerButton->setVisible(layerPage);
     m_docButton->setChecked(m_showDoc);
@@ -308,7 +313,7 @@ void PropertiesPanel::rebuild()
 void PropertiesPanel::buildAdjustment(Layer* l)
 {
     const AdjKind k = l->adjustment->kind;
-    m_title->setText(Adjustments::name(k));
+    m_title->setText(k == AdjKind::LiveFilter ? QString("Live Filter") : Adjustments::name(k));
     // Histograms show the whole image.
     m_editor = new AdjustmentEditor(k, l->adjustment->params, m_doc->image(), m_body);
     m_bodyLayout->addWidget(m_editor);
@@ -342,10 +347,14 @@ void PropertiesPanel::buildAdjustment(Layer* l)
             m_doc->setLayerClipped(layer, !layer->clipped);
         }
     });
-    buildNested(l);
+    if (k != AdjKind::LiveFilter)
+        buildNested(l);
     connect(reset, &QPushButton::clicked, this, [this, id, k] {
         if (Layer* layer = m_doc ? m_doc->findLayer(id) : nullptr) {
-            layer->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{k, Adjustments::defaults(k)});
+            if (k == AdjKind::LiveFilter)
+                layer->adjustment = LiveFilter::make(LiveFilter::id(*layer->adjustment), {}, Qt::black, Qt::white);
+            else
+                layer->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{k, Adjustments::defaults(k)});
             m_shownKind = None;
             m_doc->commit("Reset " + Adjustments::name(k));
         }
@@ -846,6 +855,28 @@ void PropertiesPanel::buildDocument()
 
 void PropertiesPanel::buildMaskSection(Layer* l)
 {
+    if (l->liveMask) {
+        section("Live Mask", m_into);
+        auto* row = new QHBoxLayout;
+        auto* edit = new QPushButton("Edit\u2026", m_body);
+        edit->setToolTip("Which brightness, colors or details this layer shows on");
+        auto* on = new QPushButton(l->liveMask->enabled ? "Disable" : "Enable", m_body);
+        auto* bake = new QPushButton("To Layer Mask", m_body);
+        bake->setToolTip("Turn it into an ordinary mask you can paint on (it no longer follows the picture)");
+        for (auto [b, path] : {std::pair{edit, "Layer|Live Mask|Edit Live Mask\u2026"}, std::pair{on, "Layer|Live Mask|Disable / Enable"},
+                               std::pair{bake, "Layer|Live Mask|Convert to Layer Mask"}}) {
+            row->addWidget(b);
+            const QString p = QString::fromUtf8(path);
+            connect(b, &QPushButton::clicked, this, [this, p] {
+                if (QAction* a = m_findAction ? m_findAction(p) : nullptr) {
+                    m_shownKind = None;
+                    a->trigger();
+                }
+            });
+        }
+        row->addStretch();
+        m_into->addLayout(row);
+    }
     const bool hasMask = !l->mask.isNull() || l->isSpecial();
     if (!hasMask)
         return;

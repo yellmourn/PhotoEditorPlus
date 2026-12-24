@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Panorama360.h"
 #include "ToolSettings.h"
 #include "Tools.h"
 
@@ -56,6 +57,7 @@ protected:
 
 private:
     friend class MainWindowChecks; // tests/PolishChecks.cpp
+    friend class StudioChecks;     // tests/StudioChecks.cpp
     // setup
     void createMenus();
     void createDocks();
@@ -158,6 +160,8 @@ private:
     class PresetGridPanel* m_stylesPanel = nullptr;
     class PresetGridPanel* m_charStylesPanel = nullptr;
     class PresetGridPanel* m_paraStylesPanel = nullptr;
+    class HistogramPanel* m_histogram = nullptr;
+    class ColorWheelPanel* m_colorWheel = nullptr;
     class NotesPanel* m_notesPanel = nullptr;
     class MeasurementLogPanel* m_measurePanel = nullptr;
     class CloneSourcePanel* m_cloneSourcePanel = nullptr;   // 0 in place, 1 into selection, 2 outside selection
@@ -199,7 +203,8 @@ private:
     // MainWindowWeb.cpp
     void createGenerateMenu(QMenu* file);
     void createSliceActions(QMenu* view);
-    void webCommand(const QString& what); // slices and artboards: options bar buttons and menus
+    void webCommand(const QString& what);
+    void drawCommand(const QString& what); // MainWindowDraw.cpp // slices and artboards: options bar buttons and menus
     void exportSlices();
     void cropAndStraighten();
     void fitImage();
@@ -268,6 +273,7 @@ private:
     QLabel* m_statusPos = nullptr;
 
     QMenu* m_recentMenu = nullptr;
+    void clearRecent();
     QList<QAction*> m_docActions; // enabled only when a document is open
     QAction* m_pixelGridAction = nullptr;
     struct {
@@ -297,6 +303,33 @@ private:
     void runAdjustmentDialog(int kind);
     void newAdjustmentLayer(int kind);
     void newFillLayer(int type);
+    // Live filter layers, live masks, Frequency Separation (MainWindowLive.cpp)
+    void createLiveMenus(QMenu* layer, QAction* before);
+    void newLiveFilter(const QString& id);
+    void editLiveMask(const struct LiveMask* start); // null = the layer's own, or highlights
+    void liveMaskQuick(int what); // 0 on/off, 1 to an ordinary mask, 2 remove
+    void frequencySeparation();
+    // Night sky stacking, 360-degree photos (MainWindowStudio.cpp)
+    void stackNightSky(const QStringList& files = {});
+    void panorama360();
+    void browsePhotos(const QString& folder = {});
+    QPointer<QWidget> m_browser;
+    void createUpdateUi(QMenu* help);
+    void createTimeLapseUi(QMenu* file); // MainWindowDraw.cpp
+    void createLessonUi(QMenu* help);    // MainWindowLessons.cpp
+    void showLessons();
+    void startLesson(const struct Lesson& lesson, bool practice);
+    class LessonCoach* m_coach = nullptr;
+    void saveTimeLapse();
+    bool openPdf(const QString& path);
+    void checkForUpdates();
+    bool putViewBack(Document* flat); // false = not a view of a 360-degree photo
+    struct PanoLink {
+        QPointer<Document> parent;
+        Panorama360::View view;
+        QImage before;
+    };
+    QHash<QObject*, PanoLink> m_panoViews;
     void openLayerStyle(int page);
     // Layers panel right-click menu and its own commands (MainWindowLayerMenu.cpp)
     QAction* findMenuAction(const QString& path) const; // "Layer|Rasterize|Type"
@@ -476,6 +509,8 @@ private:
     QAction* m_lastFilterAction = nullptr;
     QAction* m_isolateAction = nullptr;
     bool m_pixelsLocked = false;
+    bool m_layerLocked = false;
+    QList<QAction*> m_lockedActions; // greyed out too while the layer is locked completely
     QList<QAction*> m_pixelActions; // greyed out while the layer's pixels are locked
     QString m_lastFilterId;
     QJsonObject m_lastFilterParams;

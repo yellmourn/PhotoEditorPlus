@@ -12,6 +12,7 @@
 #include "PanelArea.h"
 #include "CrashLog.h"
 #include "ExtraFormats.h"
+#include "panels/ScopePanels.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
@@ -41,6 +42,7 @@
 #include "Theme.h"
 #include "Versions.h"
 
+#include "Pdf.h"
 #include "HomePage.h"
 #include "tools/TransformTool.h"
 #include "tools/PuppetTool.h"
@@ -56,6 +58,7 @@
 #include "Patterns.h"
 #include "panels/BrushPanels.h"
 #include "panels/SwatchesPanel.h"
+#include "TimeLapse.h"
 #include "tools/PaintTool.h"
 #include <algorithm>
 #include <QInputDialog>
@@ -331,6 +334,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(sw, &ColorSwatches::foregroundChanged, m_colorPanel, &ColorPanel::setColor);
     connect(sw, &ColorSwatches::foregroundChanged, this, [this](const QColor& c) { m_settings.foreground = c; });
     connect(sw, &ColorSwatches::backgroundChanged, this, [this](const QColor& c) { m_settings.background = c; });
+    connect(sw, &ColorSwatches::foregroundChanged, m_colorWheel, &ColorWheelPanel::setColor);
+    connect(m_colorWheel, &ColorWheelPanel::colorEdited, sw, &ColorSwatches::setForeground);
+    connect(m_colorWheel, &ColorWheelPanel::backgroundPicked, sw, &ColorSwatches::setBackground);
     connect(m_colorPanel, &ColorPanel::colorEdited, sw, &ColorSwatches::setForeground);
     connect(sw, &ColorSwatches::foregroundChanged, m_swatches, &SwatchesPanel::setForeground);
     connect(m_swatches, &SwatchesPanel::foregroundPicked, sw, &ColorSwatches::setForeground);
@@ -426,13 +432,22 @@ QWidget* MainWindow::createWelcomePage()
     connect(m_home, &HomePage::newFileRequested, this, &MainWindow::newDocument);
     connect(m_home, &HomePage::templatesRequested, this, &MainWindow::newFromTemplate);
     connect(m_home, &HomePage::openRequested, this, &MainWindow::openDialog);
+    connect(m_home, &HomePage::updateRequested, this, [this] { checkForUpdates(); });
+    connect(m_home, &HomePage::browseRequested, this, [this] { browsePhotos(); });
+    connect(m_home, &HomePage::lessonsRequested, this, [this] { showLessons(); });
     connect(m_home, &HomePage::cloudRequested, this, [this] { openFromCloud(); });
     connect(m_home, &HomePage::openFileRequested, this, [this](const QString& path) { openFile(path); });
     connect(m_home, &HomePage::backRequested, this, [this] { showHome(false); });
     connect(m_home, &HomePage::versionsRequested, this, [this](const QString& path) { versionHistory(path); });
-    connect(m_home, &HomePage::clearRecentRequested, this, [this] {
-        QSettings().remove("recentFiles");
-        rebuildRecentMenus();
+    connect(m_home, &HomePage::clearRecentRequested, this, &MainWindow::clearRecent);
+    connect(m_home, &HomePage::removeRecentRequested, this, [this](const QString& path) {
+        QSettings s;
+        QStringList recent = s.value("recentFiles").toStringList();
+        recent.removeAll(path);
+        s.setValue("recentFiles", recent);
+        // Later: the list this came from is rebuilt.
+        QTimer::singleShot(0, this, [this] { rebuildRecentMenus(); });
+        statusBar()->showMessage("Removed from Recent. The file itself is still there.", 4000);
     });
     return m_home;
 }
@@ -598,6 +613,7 @@ void MainWindow::createMenus()
     file->addAction("&New…", QKeySequence::New, this, &MainWindow::newDocument);
     file->addAction("New from &Template…", this, &MainWindow::newFromTemplate)->setProperty("pepSelfRecord", true);
     file->addAction("&Open…", QKeySequence::Open, this, &MainWindow::openDialog);
+    file->addAction("Browse P&hotos…", QKeySequence("Alt+Ctrl+O"), this, [this] { browsePhotos(); })->setProperty("pepSelfRecord", true);
     file->addAction("Open from Cloud…", this, [this] { openFromCloud(); })->setProperty("pepSelfRecord", true);
     file->addAction("Open in Camera Raw…", this, [this] {
         QStringList pats{"*.jpg", "*.jpeg", "*.png", "*.tif", "*.tiff", "*.webp", "*.heic", "*.heif", "*.avif", "*.jxl"};
@@ -627,6 +643,7 @@ void MainWindow::createMenus()
     file->addAction("Version Histor&y…", this, [this] { versionHistory(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
     createExportMenu(file);
+    createTimeLapseUi(file);
     createGenerateMenu(file);
     file->addSeparator();
     QMenu* automate = file->addMenu("A&utomate");
@@ -638,6 +655,7 @@ void MainWindow::createMenus()
     docAction(automate->addAction("Fit Image…", this, [this] { fitImage(); }));
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
+    automate->addAction("Stack Night Sky Photos…", this, [this] { stackNightSky(); });
     QMenu* scripts = file->addMenu("Scr&ipts");
     scripts->addAction("Image Processor…", this, [this] { imageProcessor(); });
     scripts->addSeparator();
@@ -1098,6 +1116,7 @@ void MainWindow::createMenus()
         connect(view, &QMenu::aboutToShow, flip, [this, flip] { flip->setChecked(currentView() && currentView()->flipped()); });
     }
     view->addSeparator();
+    docAction(view->addAction("360° Photo…", this, [this] { panorama360(); }))->setToolTip("Look around in a 360° photo and retouch what you see");
     createProofActions(view);
     view->addSeparator();
     // Rulers, extras (guides and grid) and snapping.
@@ -1129,6 +1148,7 @@ void MainWindow::createMenus()
         toggle(show, "G&uides", QKeySequence("Ctrl+;"), &vo.guides, {});
         vo.smartGuides = st.value("view/smartGuides", true).toBool();
         toggle(show, "&Perspective Guides", {}, &vo.perspective, {});
+        toggle(show, "&Drawing Guides", {}, &vo.drawGuides, {});
         toggle(show, "&Slices", {}, &vo.slices, {});
         toggle(show, "S&mart Guides", {}, &vo.smartGuides, "view/smartGuides");
         toggle(view, "&Rulers", QKeySequence("Ctrl+R"), &vo.rulers, "view/rulers");
@@ -1261,6 +1281,7 @@ void MainWindow::createMenus()
 
     // Help
     QMenu* help = mb->addMenu("&Help");
+    createLessonUi(help);
     help->addAction("Keyboard Shortcuts", this, [this] {
         QMessageBox::information(this, "Keyboard Shortcuts",
             "<b>Tools</b><br>V Move · M Marquee · L Lasso · W Quick Selection/Magic Wand · C Crop · I Eyedropper<br>"
@@ -1290,6 +1311,7 @@ void MainWindow::createMenus()
             f.write(CrashLog::diagnosticText().toUtf8());
     });
     help->addSeparator();
+    createUpdateUi(help);
     help->addAction("About PhotoEditorPlus", this, [this] {
         QMessageBox::about(this, "About PhotoEditorPlus",
             QString("<h3>PhotoEditorPlus %1</h3><p>A native image editor for Windows.</p>"
@@ -1334,6 +1356,11 @@ void MainWindow::newDocument()
         ColorSetup cs;
         cs.mode = ColorMode(dlg.colorMode());
         cs.icc = cs.mode == ColorMode::RGB ? dlg.profile() : QByteArray();
+        if (cs.mode == ColorMode::CMYK)
+            cs.cmykIcc = dlg.profile();
+        if (cs.mode == ColorMode::Grayscale) // Gray Gamma 2.2 = the numbers as they are
+            if (const QByteArray g = dlg.profile(); !g.isEmpty() && !ColorProfiles::sameColors(g, ColorProfiles::builtinGray(2.2)))
+                cs.grayIcc = g;
         if (cs.mode != ColorMode::RGB || !cs.icc.isEmpty()) {
             if (cs.mode == ColorMode::Grayscale || cs.mode == ColorMode::Bitmap) {
                 // Start with a grey (or black / white) background.
@@ -1395,6 +1422,8 @@ bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
     }
 
     freshenCloudCopy(abs);
+    if (const QString s = QFileInfo(path).suffix().toLower(); (s == "pdf" || s == "ai") && Pdf::available() && m_quietOpen == 0 && m_unattended == 0 && !ActionManager::get().playing())
+        return openPdf(abs);
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
     Document* doc = Document::load(path, &error, this);
@@ -1483,6 +1512,7 @@ CanvasView* MainWindow::createView(Document* doc)
     if (!doc->parent() || !qobject_cast<CanvasView*>(doc->parent()))
         doc->setParent(view);
     view->setTool(m_toolBox->currentTool());
+    TimeLapse::instance().resume(view->document());
     connect(view->document(), &Document::notice, this, [this](const QString& m) { statusBar()->showMessage(m, 6000); });
     connect(view->document(), &Document::layerSelectionChanged, this, &MainWindow::updateLayerActions);
     connect(view->document(), &Document::maskEditingChanged, this, &MainWindow::updateLayerActions);
@@ -1670,6 +1700,8 @@ bool MainWindow::saveDocument(CanvasView* view)
     if (!view)
         return false;
     Document* doc = view->document();
+    if (putViewBack(doc))
+        return true;
     if (doc->isUntitled())
         return saveDocumentAs(view, false);
     const QString suffix = QFileInfo(doc->filePath()).suffix().toLower();
@@ -2144,6 +2176,7 @@ void MainWindow::currentTabChanged()
     CanvasView* view = currentView();
     m_navigator->setView(view);
     m_layers->setDocument(view ? view->document() : nullptr);
+    m_histogram->setDocument(view ? view->document() : nullptr);
     setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {
         m_history->setDocument(view->document());
@@ -2193,6 +2226,7 @@ void MainWindow::updateActions()
     const bool hasDoc = currentView() != nullptr;
     for (QAction* a : m_docActions)
         a->setEnabled(hasDoc);
+    m_layerLocked = false;
     m_pixelsLocked = false; // (looked at again below)
     if (m_quickMaskAction)
         m_quickMaskAction->setChecked(hasDoc && currentView()->document()->quickMask());
@@ -2224,12 +2258,14 @@ void MainWindow::updateLayerActions()
     const bool hasLayer = l != nullptr;
     const bool hasBelow = hasLayer && l->indexInParent() > 0 && !l->parent->children[size_t(l->indexInParent() - 1)]->isGroup;
     m_layerActions.duplicate->setEnabled(hasLayer);
-    m_layerActions.remove->setEnabled(hasLayer && d->layerCount() > 1);
     const auto selected = d->selectedLayers();
+    const bool allLocked = hasLayer && l->isLocked(Layer::LockAll);
+    const bool anyLocked = std::any_of(selected.begin(), selected.end(), [](const Layer* x) { return x->isLocked(Layer::LockAll); });
+    m_layerActions.remove->setEnabled(hasLayer && d->layerCount() > 1 && !anyLocked);
     m_layerActions.group->setEnabled(hasLayer && (!l->isBackground || selected.size() > 1));
     m_layerActions.ungroup->setEnabled(std::any_of(selected.begin(), selected.end(), [](const Layer* x) { return x->isGroup; }));
-    m_layerActions.clip->setEnabled(hasLayer && !l->isBackground && l->indexInParent() > 0);
-    m_layerActions.mergeDown->setEnabled(hasBelow || selected.size() > 1);
+    m_layerActions.clip->setEnabled(hasLayer && !allLocked && !l->isBackground && l->indexInParent() > 0);
+    m_layerActions.mergeDown->setEnabled((hasBelow || selected.size() > 1) && !anyLocked);
     // Commands that change pixels rest while the layer's pixels are locked (its mask can still be edited).
     if (m_pixelActions.isEmpty()) {
         QStringList ids = {"Edit/Cut", "Edit/Fill", "Edit/Content-Aware Fill", "Edit/Clear", "Edit/Remove Selected Area",
@@ -2249,6 +2285,17 @@ void MainWindow::updateLayerActions()
             a->setEnabled(!locked && (a != m_lastFilterAction || !m_lastFilterId.isEmpty()));
         m_pixelsLocked = locked;
     }
+    // "Lock all" also rests everything that changes the layer in other ways.
+    if (m_lockedActions.isEmpty())
+        for (const char* group : {"Layer/Layer Style/", "Layer/Layer Mask/", "Layer/Vector Mask/", "Layer/Rasterize/"})
+            for (QAction* a : Shortcuts::commandsUnder(group))
+                if (a != Shortcuts::findCommand("Layer/Layer Style/Copy Layer Style") && !m_pixelActions.contains(a))
+                    m_lockedActions << a;
+    if (allLocked != m_layerLocked) {
+        for (QAction* a : m_lockedActions)
+            a->setEnabled(!allLocked);
+        m_layerLocked = allLocked;
+    }
 }
 
 void MainWindow::addRecentFile(const QString& path)
@@ -2265,6 +2312,14 @@ void MainWindow::addRecentFile(const QString& path)
     for (auto it = times.begin(); it != times.end();)
         it = recent.contains(it.key()) ? std::next(it) : times.erase(it);
     s.setValue("recentTimes", times);
+    rebuildRecentMenus();
+}
+
+void MainWindow::clearRecent()
+{
+    if (QMessageBox::question(this, "Clear All Recent", "Empty the list of recent files?\n\nThe files themselves stay where they are.") != QMessageBox::Yes)
+        return;
+    QSettings().remove("recentFiles");
     rebuildRecentMenus();
 }
 
@@ -2287,10 +2342,7 @@ void MainWindow::rebuildRecentMenus()
         m_recentMenu->addAction("(none)")->setEnabled(false);
     } else {
         m_recentMenu->addSeparator();
-        m_recentMenu->addAction("Clear Recent File List", this, [this] {
-            QSettings().remove("recentFiles");
-            rebuildRecentMenus();
-        });
+        m_recentMenu->addAction("Clear All Recent…", this, &MainWindow::clearRecent);
     }
 }
 
@@ -2516,6 +2568,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     s.setValue("panels/layout", QJsonDocument(m_panelArea->layoutJson()).toJson(QJsonDocument::Compact));
     m_panelArea->closeFlyout();
     m_autoSave->cleanupOnExit();
+    delete m_browser.data(); // (a window of its own: it would keep the program running)
     event->accept();
 }
 

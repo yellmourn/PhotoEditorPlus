@@ -43,6 +43,9 @@ Document::Document(const QSize& size, QObject* parent)
     m_root->blend = BlendMode::Normal;
     m_composite = QImage(size, QImage::Format_ARGB32_Premultiplied);
     m_composite.fill(Qt::transparent);
+    m_liveTimer.setSingleShot(true);
+    m_liveTimer.setInterval(350);
+    connect(&m_liveTimer, &QTimer::timeout, this, [this] { refresh(); });
 }
 
 Document::Document(const QImage& image, QObject* parent)
@@ -457,13 +460,24 @@ void Document::refresh(const QRect& rect)
         const int reach = int(m_active->mask.feather * 3) + 4; // a feathered mask spreads what is painted on it
         want.adjust(-reach, -reach, reach, reach);
     }
+    // Live filters and live masks spread a change; ones that look at the whole picture wait for a pause.
+    const int live = rect.isNull() ? 0 : Compositor::liveReach(*m_root);
+    if (live > 0)
+        want.adjust(-live, -live, live, live);
     const QRect r = rect.isNull() ? m_composite.rect() : want.intersected(m_composite.rect());
     if (r.isEmpty())
         return;
     // Clear the area first, then render the layers into it.
     for (int y = r.top(); y <= r.bottom(); ++y)
         std::fill_n(reinterpret_cast<QRgb*>(m_composite.scanLine(y)) + r.left(), r.width(), QRgb(0));
+    Compositor::setQuick(live < 0);
     Compositor::renderView(*m_root, m_composite, r);
+    const bool later = Compositor::quickLeftWork();
+    Compositor::setQuick(false);
+    if (!later)
+        m_liveTimer.stop();
+    else
+        m_liveTimer.start();
     if (m_root->colorSetup)
         Channels::applyModeLook(*m_root->colorSetup, m_composite, r);
     if (m_maskView && m_active && !m_active->mask.isNull()) {
@@ -481,8 +495,129 @@ void Document::refresh(const QRect& rect)
     m_changedRect = QRect();
 }
 
+static Layer* findLayerIn(Layer* l, quint64 id)
+{
+    if (l->id() == id)
+        return l;
+    for (const auto& c : l->children)
+        if (Layer* f = findLayerIn(c.get(), id))
+            return f;
+    return nullptr;
+}
+
+bool Document::refusesEdit(const Layer* layer)
+{
+    if (!layer || !layer->isLocked(Layer::LockAll))
+        return false;
+    const Layer* by = layer;
+    while (by->parent && !(by->locks & Layer::LockAll))
+        by = by->parent;
+    if (by == layer)
+        emit notice(QString("\"%1\" is locked. Right-click it in the Layers panel and choose Unlock Layer to edit it.").arg(layer->name));
+    else
+        emit notice(QString("\"%1\" is inside the locked group \"%2\". Right-click the group in the Layers panel and choose Unlock Layer.")
+                        .arg(layer->name, by->name));
+    return true;
+}
+
+namespace {
+bool samePixels(const QImage& a, const QImage& b)
+{
+    return a.cacheKey() == b.cacheKey() || (a.isNull() && b.isNull()) || a == b;
+}
+
+// Everything a lock protects. `placed` = position and opacity count too (an animation or video moves them itself).
+bool sameContent(const Layer& a, const Layer& b, bool placed)
+{
+    if (placed && (a.opacity != b.opacity || a.offset != b.offset || a.mask.offset != b.mask.offset || a.hiOffset != b.hiOffset))
+        return false;
+    if (a.fillOpacity != b.fillOpacity || a.blend != b.blend || a.clipped != b.clipped || a.linearBlend != b.linearBlend ||
+        a.frameShape != b.frameShape || a.frameRect != b.frameRect || a.text != b.text || a.adjustment != b.adjustment ||
+        a.fill != b.fill || a.style != b.style || a.smart != b.smart || a.shape != b.shape || a.vmask != b.vmask || a.liveMask != b.liveMask ||
+        a.blendThis != b.blendThis || a.blendUnder != b.blendUnder || a.artboard != b.artboard || a.artboardColor != b.artboardColor)
+        return false;
+    const LayerMask &m = a.mask, &n = b.mask;
+    return m.enabled == n.enabled && m.defaultColor == n.defaultColor && m.density == n.density && m.feather == n.feather &&
+           samePixels(m.image, n.image) && samePixels(a.image, b.image) && samePixels(a.hi, b.hi);
+}
+
+void putBack(Layer& to, const Layer& from, bool placed)
+{
+    const QPoint offset = to.offset, maskOffset = to.mask.offset, hiOffset = to.hiOffset;
+    const int opacity = to.opacity;
+    to.image = from.image;
+    to.offset = from.offset;
+    to.hi = from.hi;
+    to.hiOffset = from.hiOffset;
+    to.opacity = from.opacity;
+    to.fillOpacity = from.fillOpacity;
+    to.blend = from.blend;
+    to.clipped = from.clipped;
+    to.linearBlend = from.linearBlend;
+    to.frameShape = from.frameShape;
+    to.frameRect = from.frameRect;
+    to.mask = from.mask;
+    to.text = from.text;
+    to.adjustment = from.adjustment;
+    to.liveMask = from.liveMask;
+    to.fill = from.fill;
+    to.style = from.style;
+    to.smart = from.smart;
+    to.shape = from.shape;
+    to.vmask = from.vmask;
+    to.blendThis = from.blendThis;
+    to.blendUnder = from.blendUnder;
+    to.artboard = from.artboard;
+    to.artboardColor = from.artboardColor;
+    if (!placed) {
+        to.offset = offset;
+        to.mask.offset = maskOffset;
+        to.hiOffset = hiOffset;
+        to.opacity = opacity;
+    }
+}
+} // namespace
+
+// The safety net behind the locks: whatever command, panel or script made the change, a layer that was fully locked
+// before it and still is keeps its contents.
+bool Document::keepLockedLayers()
+{
+    if (m_wholeDocument > 0 || m_historyIndex < 0)
+        return false;
+    std::vector<Layer*> locked;
+    std::function<void(Layer*, bool)> find = [&](Layer* g, bool inside) {
+        for (const auto& c : g->children) {
+            const bool on = inside || (c->locks & Layer::LockAll);
+            if (on)
+                locked.push_back(c.get());
+            find(c.get(), on);
+        }
+    };
+    find(m_root.get(), false);
+    if (locked.empty())
+        return false;
+    const HistoryEntry* before = stateAt(m_historyIndex, m_activeSnapshot);
+    // A new size, resolution or color mode is a change to the whole document.
+    if (!before || !before->root || before->size != m_size || before->dpi != m_dpi || before->root->colorSetup != m_root->colorSetup)
+        return false;
+    const bool placed = !m_root->anim;
+    const Layer* first = nullptr;
+    for (Layer* l : locked) {
+        const Layer* old = findLayerIn(before->root.get(), l->id());
+        if (!old || !old->isLocked(Layer::LockAll) || l->cloneOf || old->cloneOf) // (clones follow their source)
+            continue;
+        if (sameContent(*l, *old, placed))
+            continue;
+        putBack(*l, *old, placed);
+        first = first ? first : l;
+    }
+    refusesEdit(first);
+    return first != nullptr;
+}
+
 void Document::structureChanged(const QString& historyName)
 {
+    keepLockedLayers();
     Clones::sync(this); // clone layers follow their sources
     refresh();
     setModified(true);
@@ -508,7 +643,7 @@ void Document::commitRegion(const QString& historyName, const QRect& rect, bool 
         }
     };
     walk(m_root.get());
-    if (clones || rect.isEmpty()) {
+    if (keepLockedLayers() || clones || rect.isEmpty() || Compositor::liveReach(*m_root) < 0) {
         structureChanged(historyName);
         return;
     }
@@ -649,16 +784,6 @@ Layer* Document::insertLayer(const LayerPtr& layer)
     return layer.get();
 }
 
-static Layer* findLayerIn(Layer* l, quint64 id)
-{
-    if (l->id() == id)
-        return l;
-    for (const auto& c : l->children)
-        if (Layer* f = findLayerIn(c.get(), id))
-            return f;
-    return nullptr;
-}
-
 Layer* Document::findLayer(quint64 id) const
 {
     return findLayerIn(m_root.get(), id);
@@ -717,6 +842,8 @@ Layer* Document::duplicateLayer(Layer* layer)
         return nullptr;
     LayerPtr copy = layer->clone();
     copy->name = layer->name + " copy";
+    if (copy->isBackground)
+        copy->locks = 0; // the copy of a locked Background is there to be worked on
     copy->isBackground = false;
     layer->parent->addChild(copy, layer->indexInParent() + 1);
     m_active = copy.get();
@@ -735,7 +862,7 @@ Layer* Document::findBelow(Layer* layer) const
 
 void Document::deleteLayer(Layer* layer)
 {
-    if (!layer || !layer->parent || layerCount() <= 1)
+    if (!layer || !layer->parent || layerCount() <= 1 || refusesEdit(layer))
         return;
     Layer* parent = layer->parent;
     const int index = layer->indexInParent();
@@ -791,7 +918,7 @@ void Document::lowerLayer(Layer* layer)
 Layer* Document::mergeDown(Layer* layer)
 {
     Layer* below = findBelow(layer);
-    if (!layer || !below || below->isGroup)
+    if (!layer || !below || below->isGroup || refusesEdit(layer) || refusesEdit(below))
         return nullptr;
     // Render the two layers together, baking the lower layer's opacity and mask
     // into its pixels. The lower layer keeps its blend mode.
@@ -903,7 +1030,7 @@ void Document::setLayerName(Layer* layer, const QString& name)
 
 void Document::setLayerClipped(Layer* layer, bool clipped)
 {
-    if (!layer || layer->clipped == clipped || layer->isBackground)
+    if (!layer || layer->clipped == clipped || layer->isBackground || refusesEdit(layer))
         return;
     layer->clipped = clipped;
     structureChanged("Clipping Mask");
@@ -1503,6 +1630,8 @@ void Document::duplicateSelectedLayers()
     for (Layer* l : sel) {
         LayerPtr copy = l->clone();
         copy->name = l->name + " copy";
+        if (copy->isBackground)
+            copy->locks = 0; // the copy of a locked Background is there to be worked on
         copy->isBackground = false;
         parent->addChild(copy, at++);
         ids.push_back(copy->id());
@@ -1531,7 +1660,7 @@ void Document::setSelectedBlendMode(BlendMode mode)
         changed = true;
     }
     if (locked)
-        emit notice("A locked layer keeps its blend mode. Unlock it with the lock buttons in the Layers panel.");
+        emit notice("A locked layer keeps its blend mode. Right-click it in the Layers panel to unlock it.");
     if (changed)
         structureChanged("Blend Mode");
 }
@@ -1554,7 +1683,7 @@ void Document::previewSelectedOpacity(int value, bool fill)
             l->isBackground = false;
     }
     if (locked)
-        emit notice("A locked layer keeps its opacity. Unlock it with the lock buttons in the Layers panel.");
+        emit notice("A locked layer keeps its opacity. Right-click it in the Layers panel to unlock it.");
     refresh();
 }
 
@@ -1641,7 +1770,7 @@ void Document::ungroupSelected()
     }
     for (Layer* g : groups)
         if (g->isLocked(Layer::LockAll)) {
-            emit notice(QString("\"%1\" is locked. Unlock it with the lock buttons in the Layers panel to ungroup it.").arg(g->name));
+            emit notice(QString("\"%1\" is locked. Right-click it in the Layers panel and choose Unlock Layer to ungroup it.").arg(g->name));
             return;
         }
     std::vector<quint64> ids;
@@ -1686,18 +1815,23 @@ void Document::setSelectedLocks(int flags, bool on)
 {
     bool changed = false, background = false;
     for (Layer* l : selectedLayers()) {
+        int use = flags;
         if (l->isBackground) {
-            background = true;
-            continue;
+            // The Background never moves and has no transparency: it is locked completely or not at all.
+            use = on ? flags & Layer::LockAll : flags;
+            if (!use) {
+                background = true;
+                continue;
+            }
         }
-        const int now = on ? l->locks | flags : l->locks & ~flags;
+        const int now = on ? l->locks | use : l->locks & ~use;
         if (now != l->locks) {
             l->locks = now;
             changed = true;
         }
     }
     if (background && !changed)
-        emit notice("The Background layer has its own lock. Double-click it to make it a normal layer.");
+        emit notice("The Background layer can only be locked completely, with the padlock button.");
     if (changed)
         structureChanged(on ? "Lock Layers" : "Unlock Layers");
 }
@@ -1707,7 +1841,7 @@ void Document::deleteSelectedLayers()
     std::vector<Layer*> sel = topLevelOnly(selectedLayers());
     for (Layer* l : sel)
         if (l->isLocked(Layer::LockAll)) {
-            emit notice(QString("\"%1\" is locked. Unlock it with the lock buttons in the Layers panel to delete it.").arg(l->name));
+            emit notice(QString("\"%1\" is locked. Right-click it in the Layers panel and choose Unlock Layer to delete it.").arg(l->name));
             return;
         }
     if (sel.size() <= 1) {
@@ -1757,6 +1891,9 @@ Layer* Document::mergeSelectedLayers()
     std::vector<Layer*> sel = topLevelOnly(selectedLayers());
     if (sel.size() <= 1)
         return mergeDown(m_active);
+    for (const Layer* l : sel)
+        if (refusesEdit(l))
+            return nullptr;
     auto temp = Layer::createGroup("temp");
     temp->blend = BlendMode::Normal;
     for (Layer* l : sel) {

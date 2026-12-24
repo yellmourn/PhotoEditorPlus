@@ -67,6 +67,11 @@ enum class ToolId {
     Slice,           // cuts the page into pieces for the web
     SliceSelect,
     PerspectiveGuide, // vanishing points that brush strokes follow
+    ToneBrush,       // matches a pasted object to the light underneath
+    AutoColor,       // rough strokes color line art
+    ComicPanel,      // cuts comic panels apart and joins them
+    DrawingGuide,    // rulers, ellipses, curves and grids that brush strokes follow
+    MyPaint,         // the brushes of MyPaint
 };
 
 struct ToolInfo {
@@ -101,6 +106,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::Pencil,      "Pencil Tool",              ":/icons/pencil.svg",     QKeySequence("B"), true, false},
         {ToolId::ColorReplace,"Color Replacement Tool",   ":/icons/color-replace.svg", QKeySequence("B"), true, false},
         {ToolId::MixerBrush,  "Mixer Brush Tool",         ":/icons/mixer-brush.svg", QKeySequence("B"), true, false},
+        {ToolId::MyPaint,     "MyPaint Brush Tool",       ":/icons/mypaint.svg", QKeySequence("B"), true, false},
         {ToolId::BgEraser,    "Background Eraser Tool",   ":/icons/eraser-bg.svg",  QKeySequence("E"), true, false},
         {ToolId::MagicEraser, "Magic Eraser Tool",        ":/icons/eraser-magic.svg", QKeySequence("E"), true, false},
         {ToolId::CloneStamp,  "Clone Stamp Tool",         ":/icons/clone-stamp.svg", QKeySequence("S"), true, false},
@@ -138,6 +144,10 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::Slice,       "Slice Tool",               ":/icons/slice.svg",      QKeySequence("C"), true, false},
         {ToolId::SliceSelect, "Slice Select Tool",        ":/icons/slice-select.svg", QKeySequence("C"), true, false},
         {ToolId::PerspectiveGuide, "Perspective Guide Tool", ":/icons/perspective.svg", QKeySequence("I"), true, false},
+        {ToolId::ToneBrush,   "Tone Brush Tool",          ":/icons/tone-brush.svg", QKeySequence("O"), true, false},
+        {ToolId::AutoColor,   "Auto Color Tool",          ":/icons/auto-color.svg", QKeySequence("G"), true, false},
+        {ToolId::ComicPanel,  "Comic Panel Tool",         ":/icons/comic-panel.svg", QKeySequence("K"), true, false},
+        {ToolId::DrawingGuide, "Drawing Guide Tool",      ":/icons/drawing-guide.svg", QKeySequence("I"), true, false},
         {ToolId::CageWarp,    "Cage Warp",                ":/icons/move.svg",       QKeySequence(), true, false},
         {ToolId::Relight,     "Relight",                  ":/icons/move.svg",       QKeySequence(), true, false},
     };
@@ -194,23 +204,27 @@ inline const std::vector<ToolGroup>& defaultToolGroups()
           {"Perspective Crop Tool", ":/icons/crop-perspective.svg", "C", ToolId::PerspectiveCrop, 0, true},
           {"Slice Tool", ":/icons/slice.svg", "C", ToolId::Slice, 0, true},
           {"Slice Select Tool", ":/icons/slice-select.svg", "C", ToolId::SliceSelect, 0, true}}, false},
-        {{{"Frame Tool", ":/icons/frame.svg", "K", ToolId::Frame, 0, true}}, false},
+        {{{"Frame Tool", ":/icons/frame.svg", "K", ToolId::Frame, 0, true},
+          {"Comic Panel Tool", ":/icons/comic-panel.svg", "K", ToolId::ComicPanel, 0, true}}, false},
         {{{"Eyedropper Tool", ":/icons/eyedropper.svg", "I", ToolId::Eyedropper, 0, true},
           {"Color Sampler Tool", ":/icons/color-sampler.svg", "I", ToolId::ColorSampler, 0, true},
           {"Ruler Tool", ":/icons/ruler.svg", "I", ToolId::Ruler, 0, true},
           {"Note Tool", ":/icons/note.svg", "I", ToolId::Note, 0, true},
           {"Count Tool", ":/icons/count.svg", "I", ToolId::Count, 0, true},
-          {"Perspective Guide Tool", ":/icons/perspective.svg", "I", ToolId::PerspectiveGuide, 0, true}}, false},
+          {"Perspective Guide Tool", ":/icons/perspective.svg", "I", ToolId::PerspectiveGuide, 0, true},
+          {"Drawing Guide Tool", ":/icons/drawing-guide.svg", "I", ToolId::DrawingGuide, 0, true}}, false},
         {{{"Spot Healing Brush Tool", ":/icons/spot-heal.svg", "J", ToolId::SpotHeal, 0, true},
           {"Remove Tool", ":/icons/remove-tool.svg", "J", ToolId::RemoveTool, 0, true},
           {"Healing Brush Tool", ":/icons/heal.svg", "J", ToolId::Heal, 0, true},
           {"Patch Tool", ":/icons/patch.svg", "J", ToolId::Patch, 0, true},
           {"Content-Aware Move Tool", ":/icons/ca-move.svg", "J", ToolId::ContentAwareMove, 0, true},
-          {"Red Eye Tool", ":/icons/red-eye.svg", "J", ToolId::RedEye, 0, true}}, true},
+          {"Red Eye Tool", ":/icons/red-eye.svg", "J", ToolId::RedEye, 0, true},
+          {"Remove Wire Brush Tool", ":/icons/wire-brush.svg", "J", ToolId::WireBrush, 0, true}}, true},
         {{{"Brush Tool", ":/icons/brush.svg", "B", ToolId::Brush, 0, true},
           {"Pencil Tool", ":/icons/pencil.svg", "B", ToolId::Pencil, 0, true},
           {"Color Replacement Tool", ":/icons/color-replace.svg", "B", ToolId::ColorReplace, 0, true},
           {"Mixer Brush Tool", ":/icons/mixer-brush.svg", "B", ToolId::MixerBrush, 0, true},
+          {"MyPaint Brush Tool", ":/icons/mypaint.svg", "B", ToolId::MyPaint, 0, true},
           {"Adjustment Brush Tool", ":/icons/adjustment-brush.svg", "B", ToolId::AdjustmentBrush, 0, true}}, false},
         {{{"Clone Stamp Tool", ":/icons/clone-stamp.svg", "S", ToolId::CloneStamp, 0, true},
           {"Pattern Stamp Tool", ":/icons/pattern-stamp.svg", "S", ToolId::PatternStamp, 0, true}}, false},
@@ -220,13 +234,15 @@ inline const std::vector<ToolGroup>& defaultToolGroups()
           {"Background Eraser Tool", ":/icons/eraser-bg.svg", "E", ToolId::BgEraser, 0, true},
           {"Magic Eraser Tool", ":/icons/eraser-magic.svg", "E", ToolId::MagicEraser, 0, true}}, false},
         {{{"Gradient Tool", ":/icons/gradient.svg", "G", ToolId::Gradient, 0, true},
-          {"Paint Bucket Tool", ":/icons/bucket.svg", "G", ToolId::PaintBucket, 0, true}}, false},
+          {"Paint Bucket Tool", ":/icons/bucket.svg", "G", ToolId::PaintBucket, 0, true},
+          {"Auto Color Tool", ":/icons/auto-color.svg", "G", ToolId::AutoColor, 0, true}}, false},
         {{{"Blur Tool", ":/icons/blur.svg", "", ToolId::Blur, 0, true},
           {"Sharpen Tool", ":/icons/sharpen.svg", "", ToolId::Sharpen, 0, true},
           {"Smudge Tool", ":/icons/smudge.svg", "", ToolId::Smudge, 0, true}}, false},
         {{{"Dodge Tool", ":/icons/dodge.svg", "O", ToolId::Dodge, 0, true},
           {"Burn Tool", ":/icons/burn.svg", "O", ToolId::Burn, 0, true},
-          {"Sponge Tool", ":/icons/sponge.svg", "O", ToolId::Sponge, 0, true}}, false},
+          {"Sponge Tool", ":/icons/sponge.svg", "O", ToolId::Sponge, 0, true},
+          {"Tone Brush Tool", ":/icons/tone-brush.svg", "O", ToolId::ToneBrush, 0, true}}, false},
         {{{"Horizontal Type Tool", ":/icons/type.svg", "T", ToolId::Type, 0, true},
           {"Vertical Type Tool", ":/icons/type-vertical.svg", "T", ToolId::Type, 1, true},
           {"Vertical Type Mask Tool", ":/icons/type-vertical-mask.svg", "T", ToolId::Type, 2, true},

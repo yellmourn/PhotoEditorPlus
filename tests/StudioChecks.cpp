@@ -1,0 +1,1286 @@
+// Checks for live filters and masks, Frequency Separation, the Tone Brush, star stacking, 360-degree photos, the
+// photo browser, updates, PDF, the color wheel, lessons, and the drawing and comic tools.
+#include "Adjustments.h"
+#include "CanvasView.h"
+#include "Compositor.h"
+#include "Document.h"
+#include "FilterUtil.h"
+#include "Filters.h"
+#include "FrequencySplit.h"
+#include "HighBit.h"
+#include "HomePage.h"
+#include "ColorSwatches.h"
+#include "ToolBox.h"
+#include "Layer.h"
+#include "LiveFilter.h"
+#include "MainWindow.h"
+#include "PsdFormat.h"
+#include "dialogs/PhotoLayerDialogs.h"
+#include "tools/ToneBrushTool.h"
+#include "Panorama360.h"
+#include "PhotoLibrary.h"
+#include "Updates.h"
+#include "dialogs/PhotoBrowser.h"
+#include "dialogs/UpdateDialog.h"
+#include "ColorHarmony.h"
+#include "Scopes.h"
+#include "Pdf.h"
+#include "Comic.h"
+#include "DrawGuides.h"
+#include "LineArt.h"
+#include "LessonCoach.h"
+#include "Lessons.h"
+#include "OptionsBar.h"
+#include "PanelArea.h"
+#include "Shortcuts.h"
+#include "dialogs/LessonsDialog.h"
+#include <QStackedWidget>
+#include <QRegularExpression>
+#include "TimeLapse.h"
+#include "Theme.h"
+#include <QScreen>
+#include "VideoFFmpeg.h"
+#include "dialogs/TimeLapseDialog.h"
+#include "MyPaint.h"
+#include "LayerStyle.h"
+#include "tools/AutoColorTool.h"
+#include "tools/ComicPanelTool.h"
+#include "SmartObject.h"
+#include "ExtraFormats.h"
+#include "dialogs/PdfDialog.h"
+#include <QPdfWriter>
+#include <QTimer>
+#include "panels/ScopePanels.h"
+#include "PhotoInfo.h"
+#include "StarStack.h"
+#include "dialogs/SkyDialogs.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QLabel>
+#include <QDoubleSpinBox>
+#include <QLineEdit>
+#include <QSettings>
+#include <QToolButton>
+#include <QListView>
+#include <QListWidget>
+#include <QThread>
+#include <QtTest/QTest>
+#include <QElapsedTimer>
+#include <QPainter>
+#include <QTemporaryDir>
+#include <QTextStream>
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+
+namespace {
+int s_failed = 0;
+
+// A picture with soft areas, edges and fine detail.
+QImage scene(int w, int h)
+{
+    QImage img(w, h, QImage::Format_ARGB32_Premultiplied);
+    std::mt19937 rng(7);
+    for (int y = 0; y < h; ++y) {
+        QRgb* l = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const int n = x > w / 2 ? int(rng() % 40) : 0;
+            l[x] = qRgb(std::min(255, x * 200 / w + n), std::min(255, y * 200 / h + n), (x / 16 + y / 16) % 2 ? 40 : 180);
+        }
+    }
+    return img;
+}
+
+int worst(const QImage& a, const QImage& b, const QRect& in = {})
+{
+    if (a.size() != b.size())
+        return 999;
+    int m = 0;
+    const QRect r = in.isNull() ? a.rect() : in;
+    for (int y = r.top(); y <= r.bottom(); ++y)
+        for (int x = r.left(); x <= r.right(); ++x) {
+            const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+            m = std::max({m, std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)), std::abs(qBlue(p) - qBlue(q)),
+                          std::abs(qAlpha(p) - qAlpha(q))});
+        }
+    return m;
+}
+} // namespace
+
+#define CHECK(cond)                                                                      \
+    do {                                                                                 \
+        if (!(cond)) {                                                                   \
+            QTextStream(stderr) << "FAILED " << __FILE__ << ":" << __LINE__ << ": " #cond "\n"; \
+            ++s_failed;                                                                  \
+        }                                                                                \
+    } while (0)
+
+class StudioChecks // (a friend of MainWindow)
+{
+public:
+    static void liveFilters();
+    static void liveMasks();
+    static void retouch();
+    static void stars();
+    static void sphere();
+    static void browser();
+    static void updates();
+    static void home();
+    static void panels();
+    static void pdf();
+    static void lessons();
+};
+
+void StudioChecks::liveFilters()
+{
+    const QImage pic = scene(700, 500);
+    Document d(pic);
+    auto blur = std::make_shared<Layer>();
+    blur->adjustment = LiveFilter::make("gaussianBlur", {{"radius", 5.0}}, Qt::black, Qt::white);
+    d.root()->addChild(blur);
+    d.commit("blur");
+    QImage want = pic;
+    Filters::run("gaussianBlur", want, {{"radius", 5.0}}, {pic.size(), QPoint(), Qt::black, Qt::white});
+    CHECK(worst(d.image(), want, QRect(30, 30, 600, 400)) <= 1);
+    CHECK(qAlpha(d.image().pixel(0, 0)) == 255 && qAlpha(d.image().pixel(699, 250)) == 255); // no fading at the canvas edges
+    CHECK(Compositor::liveReach(*d.root()) > 10);
+    // Painting below: only part of it is redone, with the same result as doing it all again.
+    Layer* bg = d.root()->children.front().get();
+    const QRect spot(300, 200, 30, 20);
+    {
+        QPainter p(&bg->image);
+        p.fillRect(spot, Qt::red);
+    }
+    d.refresh(spot);
+    const QImage part = d.image().copy();
+    CHECK(part.pixel(315, 210) != want.pixel(315, 210) && part.pixel(20, 20) == want.pixel(20, 20));
+    CHECK(part.pixel(315, 195) != want.pixel(315, 195)); // the blur spreads it
+    blur->live = QImage();
+    d.refresh();
+    CHECK(worst(part, d.image()) <= 1);
+    // Mask, opacity, hidden.
+    blur->mask.image = QImage(700, 500, QImage::Format_Grayscale8);
+    blur->mask.image.fill(0);
+    d.refresh();
+    CHECK(worst(d.image(), bg->image) == 0);
+    blur->mask.image.fill(255);
+    // Clipped to a small layer: the picture around it stays sharp, the layer keeps its shape.
+    auto small = Layer::createPixelLayer("small", scene(120, 90), QPoint(50, 60));
+    d.root()->addChild(small, 1);
+    blur->clipped = true;
+    d.commit("clip");
+    CHECK(worst(d.image(), bg->image, QRect(200, 0, 400, 400)) == 0);
+    CHECK(worst(d.image(), small->image.copy(), QRect(0, 0, 1, 1)) >= 0 && d.image().pixel(110, 100) != small->image.pixel(60, 40));
+    CHECK(d.image().pixel(49, 80) == bg->image.pixel(49, 80));
+    // A filter that looks at the whole picture waits for a pause while something is painted.
+    blur->clipped = false;
+    blur->adjustment = LiveFilter::make("twirl", {{"angle", 120.0}}, Qt::black, Qt::white);
+    d.commit("twirl");
+    CHECK(Compositor::liveReach(*d.root()) == -1);
+    const QImage before = d.image().copy();
+    {
+        QPainter p(&bg->image);
+        p.fillRect(QRect(400, 260, 60, 60), Qt::green);
+    }
+    d.refresh(QRect(400, 260, 60, 60));
+    CHECK(worst(before, d.image()) == 0);
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < 1500 && worst(before, d.image()) == 0)
+        QApplication::processEvents(QEventLoop::AllEvents, 50);
+    CHECK(worst(before, d.image()) > 0);
+    // Two settings changes between two redraws.
+    for (double r : {20.0, 35.0, 50.0}) {
+        blur->adjustment = LiveFilter::make("gaussianBlur", {{"radius", r - 1}}, Qt::black, Qt::white);
+        blur->adjustment = LiveFilter::make("gaussianBlur", {{"radius", r}}, Qt::black, Qt::white);
+        d.refresh();
+        const QImage now = d.image().copy();
+        blur->live = QImage();
+        d.refresh();
+        CHECK(worst(now, d.image()) == 0);
+    }
+    // Inside a group that stands alone, it works on that group only.
+    LayerPtr g = Layer::createGroup("g");
+    g->blend = BlendMode::Normal;
+    LayerPtr b2 = d.root()->takeChild(blur.get());
+    LayerPtr s2 = d.root()->takeChild(small.get());
+    g->addChild(s2);
+    g->addChild(b2);
+    d.root()->addChild(g);
+    b2->adjustment = LiveFilter::make("gaussianBlur", {{"radius", 6.0}}, Qt::black, Qt::white);
+    d.commit("group");
+    CHECK(worst(d.image(), bg->image, QRect(300, 200, 300, 250)) == 0);
+    CHECK(d.image().pixel(46, 100) != bg->image.pixel(46, 100)); // it spreads beyond the small layer's edge
+
+    // PSD: here it stays a live filter, elsewhere it is the filtered picture; 16 bits too.
+    QTemporaryDir tmp;
+    for (int bits : {8, 16}) {
+        Document e(pic);
+        if (bits == 16)
+            HighBit::convert(&e, 16);
+        auto f = std::make_shared<Layer>();
+        f->name = "Live";
+        f->adjustment = LiveFilter::make("gaussianBlur", {{"radius", 7.0}}, Qt::black, Qt::white);
+        f->opacity = 200;
+        e.root()->addChild(f);
+        e.commit("f");
+        const QString path = tmp.path() + QString("/live%1.psd").arg(bits);
+        QString err;
+        CHECK(e.save(path, 90, &err));
+        std::unique_ptr<Document> own(Document::load(path, &err));
+        CHECK(own && own->root()->children.size() == 2 && own->root()->children[1]->adjustment
+              && own->root()->children[1]->adjustment->kind == AdjKind::LiveFilter
+              && LiveFilter::params(*own->root()->children[1]->adjustment).value("radius").toDouble() == 7.0);
+        CHECK(own && worst(own->image(), e.image()) <= 1);
+        Psd::setIgnoreOwnData(true);
+        std::unique_ptr<Document> other(Document::load(path, &err));
+        Psd::setIgnoreOwnData(false);
+        CHECK(other && other->root()->children.size() == 2 && !other->root()->children[1]->adjustment
+              && !other->root()->children[1]->image.isNull());
+        CHECK(other && worst(other->image(), e.image()) <= 2);
+    }
+    // Every filter offered runs.
+    if (qEnvironmentVariableIsSet("PEP_ALL_LIVE")) {
+        Document e(scene(160, 120));
+        auto f = std::make_shared<Layer>();
+        e.root()->addChild(f);
+        for (const LiveFilter::Choice& c : LiveFilter::choices()) {
+            f->adjustment = LiveFilter::make(c.id, {}, Qt::black, Qt::white);
+            e.refresh();
+            if (f->live.isNull() || worst(e.image(), e.root()->children[0]->image) == 0)
+                QTextStream(stdout) << "live filter does nothing: " << c.id << "\n";
+        }
+    }
+}
+
+void StudioChecks::liveMasks()
+{
+    // Dark left half, light right half; an Invert layer that only shows on the highlights.
+    QImage pic(400, 200, QImage::Format_ARGB32_Premultiplied);
+    pic.fill(qRgb(30, 30, 30));
+    {
+        QPainter p(&pic);
+        p.fillRect(200, 0, 200, 200, QColor(220, 220, 220));
+        p.fillRect(0, 100, 100, 100, QColor(20, 40, 230));
+    }
+    Document d(pic);
+    auto inv = std::make_shared<Layer>();
+    inv->adjustment = std::make_shared<AdjustmentData>(AdjustmentData{AdjKind::Invert, {}});
+    inv->liveMask = std::make_shared<LiveMask>(LiveMask::highlights());
+    d.root()->addChild(inv);
+    d.commit("m");
+    CHECK(qRed(d.image().pixel(50, 50)) == 30 && qRed(d.image().pixel(300, 50)) == 35);
+    // It follows the picture.
+    Layer* bg = d.root()->children[0].get();
+    {
+        QPainter p(&bg->image);
+        p.fillRect(20, 20, 30, 30, Qt::white);
+    }
+    d.refresh(QRect(20, 20, 30, 30));
+    CHECK(qRed(d.image().pixel(35, 35)) == 0 && qRed(d.image().pixel(60, 35)) == 30);
+    // By color.
+    LiveMask m;
+    m.lumOn = false;
+    m.hueOn = true;
+    m.hue = 234;
+    inv->liveMask = std::make_shared<LiveMask>(m);
+    d.refresh();
+    CHECK(qBlue(d.image().pixel(50, 150)) == 25 && qRed(d.image().pixel(300, 50)) == 220);
+    // By detail: the smooth area is left alone, the noisy one isn't.
+    Document n(scene(400, 300));
+    LiveMask det;
+    det.lumOn = false;
+    det.detailOn = true;
+    auto i2 = std::make_shared<Layer>();
+    i2->adjustment = inv->adjustment;
+    i2->liveMask = std::make_shared<LiveMask>(det);
+    QImage half = n.root()->children[0]->image;
+    {
+        QPainter p(&half);
+        p.fillRect(0, 0, 180, 300, QColor(90, 90, 90));
+    }
+    n.root()->children[0]->image = half;
+    n.root()->addChild(i2);
+    n.commit("d");
+    CHECK(qRed(n.image().pixel(60, 100)) == 90 && worst(n.image(), half, QRect(250, 50, 100, 100)) > 60);
+    // A pixel layer masked by its own brightness; together with a painted mask; PSD round trip.
+    auto top = Layer::createPixelLayer("top", pic);
+    LiveMask own = LiveMask::highlights();
+    own.source = 1;
+    top->liveMask = std::make_shared<LiveMask>(own);
+    top->mask.image = QImage(400, 200, QImage::Format_Grayscale8);
+    top->mask.image.fill(255);
+    {
+        QPainter p(&top->mask.image);
+        p.fillRect(300, 0, 100, 200, Qt::black);
+    }
+    QImage green(400, 200, QImage::Format_ARGB32_Premultiplied);
+    green.fill(Qt::green);
+    Document e(green);
+    e.root()->addChild(top);
+    e.commit("own");
+    CHECK(e.image().pixel(250, 50) == qRgb(220, 220, 220) && e.image().pixel(50, 50) == qRgb(0, 255, 0)
+          && e.image().pixel(350, 50) == qRgb(0, 255, 0));
+    QTemporaryDir tmp;
+    QString err;
+    CHECK(e.save(tmp.path() + "/m.psd", 90, &err));
+    std::unique_ptr<Document> back(Document::load(tmp.path() + "/m.psd", &err));
+    CHECK(back && back->root()->children[1]->liveMask && back->root()->children[1]->mask.valueAt(50, 50) == 255
+          && worst(back->image(), e.image()) == 0);
+    Psd::setIgnoreOwnData(true);
+    std::unique_ptr<Document> other(Document::load(tmp.path() + "/m.psd", &err));
+    Psd::setIgnoreOwnData(false);
+    CHECK(other && !other->root()->children[1]->liveMask && worst(other->image(), e.image()) <= 1);
+    // As an ordinary mask it looks the same.
+    top->mask = LiveMasks::baked(*top, e.size());
+    top->liveMask.reset();
+    const QImage was = e.image().copy();
+    e.refresh();
+    CHECK(worst(was, e.image()) <= 1);
+}
+
+void StudioChecks::retouch()
+{
+    // Frequency Separation gives back the original exactly.
+    const QImage pic = scene(300, 200);
+    for (int method : {0, 1, 2}) {
+        const FrequencySplit::Result r = FrequencySplit::split(pic, QImage(), 6, method);
+        Document d(r.tones);
+        auto t = Layer::createPixelLayer("t", r.texture);
+        t->blend = BlendMode::LinearLight;
+        t->clipped = true;
+        d.root()->addChild(t);
+        d.refresh();
+        CHECK(worst(d.image(), pic) <= 1);
+    }
+    // Tone Brush: a bright, reddish object over a dark blue backdrop takes on its light, detail stays.
+    QImage back(300, 200, QImage::Format_ARGB32_Premultiplied);
+    back.fill(qRgb(40, 50, 90));
+    QImage obj(120, 100, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < 100; ++y)
+        for (int x = 0; x < 120; ++x)
+            obj.setPixel(x, y, (x / 3) % 2 ? qRgb(230, 170, 150) : qRgb(200, 140, 120));
+    const QImage m = ToneBrushTool::matched(obj, QPoint(80, 40), back, 60, true);
+    long sum[3] = {0, 0, 0};
+    for (int y = 40; y < 60; ++y)
+        for (int x = 40; x < 80; ++x) {
+            sum[0] += qRed(m.pixel(x, y));
+            sum[1] += qGreen(m.pixel(x, y));
+            sum[2] += qBlue(m.pixel(x, y));
+        }
+    CHECK(std::abs(sum[0] / 800 - 40) < 8 && std::abs(sum[1] / 800 - 50) < 8 && std::abs(sum[2] / 800 - 90) < 8);
+    CHECK(qRed(m.pixel(60, 50)) != qRed(m.pixel(63, 50)));
+    MainWindow w;
+    w.addDocument(new Document(back), true);
+    CanvasView* v = w.currentView();
+    Document* d = v->document();
+    d->root()->addChild(Layer::createPixelLayer("obj", obj, QPoint(80, 40)));
+    d->setActiveLayer(d->root()->children[1].get());
+    d->commit("paste");
+    ToneBrushTool tool(v, &w.m_settings);
+    ToolEvent e;
+    e.pos = QPointF(140, 90);
+    e.button = Qt::LeftButton;
+    tool.press(e);
+    tool.release(e);
+    CHECK(d->root()->children.size() == 3 && d->root()->children[2]->clipped);
+    CHECK(qRed(d->image().pixel(140, 90)) < 80 && d->image().pixel(90, 45) == obj.pixel(10, 5));
+    tool.press(e);
+    tool.release(e);
+    CHECK(d->root()->children.size() == 3);
+}
+
+void StudioChecks::stars()
+{
+    // A sky that turns behind a dark hill, with noise, town glow, one plane and one hot pixel.
+    const int w = 900, h = 600, n = 8;
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> u(0, 1);
+    struct S {
+        double x, y, f;
+    };
+    std::vector<S> sky;
+    for (int i = 0; i < 900; ++i)
+        sky.push_back({u(rng) * 1400 - 250, u(rng) * 1000 - 250, 0.02 + 0.5 * std::pow(u(rng), 6)});
+    auto frame = [&](int k, bool noisy) {
+        StarStack::Frame f;
+        f.w = w;
+        f.h = h;
+        f.d.assign(size_t(w) * h * 3, 0.f);
+        std::mt19937 r(unsigned(100 + k));
+        std::normal_distribution<float> g(0.f, 0.012f);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                for (size_t c = 0; c < 3; ++c)
+                    f.d[(size_t(y) * w + x) * 3 + c] = 0.02f + 0.04f * float(y) / h * (c == 0 ? 1.3f : 1.f);
+        const double a = k * 0.6 * 3.14159265 / 180, cx = 450, cy = -300;
+        for (const S& s : sky) {
+            const double dx = s.x - cx, dy = s.y - cy;
+            const double x = cx + dx * std::cos(a) - dy * std::sin(a), y = cy + dx * std::sin(a) + dy * std::cos(a);
+            for (int j = int(y) - 4; j <= int(y) + 5; ++j)
+                for (int i = int(x) - 4; i <= int(x) + 5; ++i)
+                    if (i >= 0 && j >= 0 && i < w && j < h)
+                        for (size_t c = 0; c < 3; ++c)
+                            f.d[(size_t(j) * w + i) * 3 + c] += float(s.f * std::exp(-((i - x) * (i - x) + (j - y) * (j - y)) / 2.4));
+        }
+        if (k == 3 && noisy)
+            for (int x = 0; x < w; ++x)
+                for (size_t c = 0; c < 3; ++c)
+                    f.d[(size_t(150 + x / 9) * w + x) * 3 + c] = 0.8f;
+        for (int y = 440; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                for (size_t c = 0; c < 3; ++c)
+                    f.d[(size_t(y) * w + x) * 3 + c] = (x / 10 + y / 10) % 2 ? 0.03f : 0.005f;
+        if (noisy)
+            for (float& v : f.d)
+                v = std::max(0.f, v + g(r));
+        return f;
+    };
+    const auto found = StarStack::findStars(frame(0, true));
+    CHECK(found.size() > 60);
+    const StarStack::Warp warp = StarStack::match(found, StarStack::findStars(frame(6, true)), w, h);
+    CHECK(warp.matched > 20);
+    // A star of the first photo is where the turn puts it.
+    const double a = 6 * 0.6 * 3.14159265 / 180;
+    const QPointF p = warp.map(500, 200), q(450 + 50 * std::cos(a) - 500 * std::sin(a), -300 + 50 * std::sin(a) + 500 * std::cos(a));
+    QTextStream(stdout) << "stars " << found.size() << " matched " << warp.matched << " off " << std::hypot(p.x() - q.x(), p.y() - q.y()) << "\n";
+    CHECK(std::hypot(p.x() - q.x(), p.y() - q.y()) < 0.5);
+    StarStack::Options o;
+    StarStack::Result r = StarStack::runFrames(n, [&](int k) { return frame(k, true); }, {}, o, {}, nullptr);
+    CHECK(r.used == n && r.skipped.empty() && !r.ground.isNull());
+    // Less noise, and no trace of the plane.
+    const StarStack::Frame clean = frame(0, false);
+    auto error = [&](const StarStack::Frame& f, int y0, int y1) {
+        double s = 0;
+        int m = 0;
+        for (int y = y0; y < y1; ++y)
+            for (int x = 60; x < w - 60; ++x, ++m)
+                s += std::pow(f.d[(size_t(y) * w + x) * 3 + 1] - clean.d[(size_t(y) * w + x) * 3 + 1], 2.0);
+        return std::sqrt(s / m);
+    };
+    const double one = error(frame(0, true), 60, 300), many = error(r.sky, 60, 300), hill = error(r.ground, 500, 590);
+    QTextStream(stdout) << "noise " << one << " -> " << many << " ground " << hill << "\n";
+    CHECK(many < one * 0.55 && hill < one * 0.55);
+    CHECK(qGray(r.groundMask.pixel(450, 590)) > 250 && qGray(r.groundMask.pixel(450, 300)) < 5);
+    CHECK(StarStack::match(found, {}, w, h).matched == 0);
+    StarStack::finish(r.sky, r.ground, r.groundMask, {});
+    const QImage out = StarStack::toImage(r.sky).convertToFormat(QImage::Format_ARGB32);
+    // An even sky: top and bottom, red and blue differ far less than before.
+    auto mean = [&](int x0, int y0) {
+        std::vector<int> v, b;
+        for (int y = y0; y < y0 + 40; ++y)
+            for (int x = x0; x < x0 + 40; ++x) {
+                v.push_back(qRed(out.pixel(x, y)));
+                b.push_back(qBlue(out.pixel(x, y)));
+            }
+        std::sort(v.begin(), v.end());
+        std::sort(b.begin(), b.end());
+        return QPoint(v[v.size() / 2], b[b.size() / 2]);
+    };
+    const QPoint top = mean(400, 40), low = mean(400, 380);
+    QTextStream(stdout) << "sky " << top.x() << "," << top.y() << " / " << low.x() << "," << low.y() << "\n";
+    CHECK(std::abs(top.x() - low.x()) < 12 && std::abs(low.x() - low.y()) < 12 && top.x() > 10 && top.x() < 90);
+    if (const QString dir = qEnvironmentVariable("PEP_STUDIO_SHOTS"); !dir.isEmpty()) {
+        StarStack::toImage(frame(0, true)).save(dir + "/stars-one.png");
+        out.save(dir + "/stars-stacked.png");
+    }
+}
+
+void StudioChecks::sphere()
+{
+    const QImage pic = Panorama360::look(scene(1024, 512), {0, 0, 0, 90}, {8, 8}); // (any picture works)
+    CHECK(pic.size() == QSize(8, 8));
+    QImage ball(1024, 512, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < 512; ++y)
+        for (int x = 0; x < 1024; ++x)
+            ball.setPixel(x, y, qRgb(int(127 + 120 * std::sin(x * 2 * 3.14159265 / 1024)), y / 2, 90));
+    CHECK(Panorama360::looksLikeOne(ball.size()) && !Panorama360::looksLikeOne({1000, 700}));
+    // Straight ahead is the middle; a quarter to the right is three quarters across.
+    const QImage a = Panorama360::look(ball, {0, 0, 0, 60}, {201, 151}), b = Panorama360::look(ball, {90, 0, 0, 60}, {201, 151}), c = Panorama360::look(ball, {0, 90, 0, 60}, {201, 151});
+    CHECK(std::abs(qRed(a.pixel(100, 75)) - 127) < 4 && std::abs(qRed(b.pixel(100, 75)) - 7) < 4 && qGreen(c.pixel(100, 75)) < 3);
+    CHECK(std::abs(qGreen(a.pixel(100, 75)) - 128) < 3 && qRed(a.pixel(150, 75)) < 110);
+    // Retouching a view across the seam changes only that spot.
+    const Panorama360::View v{175, 30, 0, 70};
+    const QImage flat = Panorama360::look(ball, v, Panorama360::fullSize(ball.size(), v));
+    QImage done = flat;
+    const QPoint m(flat.width() / 2, flat.height() / 2);
+    QPainter p(&done);
+    p.fillRect(QRect(m - QPoint(20, 20), QSize(40, 40)), Qt::white);
+    p.end();
+    QPoint at;
+    const QImage patch = Panorama360::putBack(flat, done, v, ball.size(), &at);
+    CHECK(!patch.isNull());
+    QImage back = ball;
+    QPainter g(&back);
+    g.drawImage(at, patch);
+    g.end();
+    const QImage again = Panorama360::look(back, v, flat.size());
+    CHECK(qBlue(again.pixel(m)) > 250 && worst(again, flat, QRect(0, 0, flat.width() / 4, flat.height())) <= 1);
+    CHECK(Panorama360::putBack(flat, flat, v, ball.size(), &at).isNull());
+    // Turning there and back again.
+    const QImage t = Panorama360::turn(Panorama360::turn(ball, 40, 0, 0), -40, 0, 0);
+    CHECK(worst(t, ball, QRect(0, 60, 1024, 390)) <= 3);
+    CHECK(Panorama360::littlePlanet(ball, 300, 1, 0, false).size() == QSize(300, 300));
+    // The note in the file.
+    auto info = PhotoInfo::with360({}, ball.size(), true);
+    CHECK(PhotoInfo::is360(info) && !PhotoInfo::is360(PhotoInfo::with360(info, ball.size(), false)));
+    PhotoInfo::Details det;
+    det.author = "Someone";
+    CHECK(PhotoInfo::is360(PhotoInfo::withDetails(info, det)));
+    QTemporaryDir dir;
+    ball.save(dir.filePath("a.jpg"), nullptr, 95);
+    CHECK(PhotoInfo::embed(dir.filePath("a.jpg"), info, ball.size()) && PhotoInfo::is360(PhotoInfo::read(dir.filePath("a.jpg"))));
+    // The whole way through the window.
+    MainWindow w;
+    w.addDocument(new Document(ball), true);
+    Document* d = w.currentView()->document();
+    auto* f = new Document(flat);
+    w.addDocument(f, true);
+    w.m_panoViews.insert(f, {d, v, f->composite8()});
+    f->root()->children[0]->image = done;
+    f->refresh(QRect(QPoint(), flat.size()));
+    f->commit("paint");
+    CHECK(w.saveDocument(w.currentView()));
+    CHECK(d->root()->children.size() == 2 && d->root()->children[1]->name == "360° Retouch" && !f->isModified());
+    CHECK(w.saveDocument(w.currentView()) && d->root()->children.size() == 2);
+}
+
+static bool waitFor(const std::function<bool()>& f, int ms = 8000)
+{
+    QElapsedTimer t;
+    t.start();
+    while (!f() && t.elapsed() < ms) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(2);
+    }
+    return f();
+}
+
+void StudioChecks::browser()
+{
+    using namespace PhotoLibrary;
+    QTemporaryDir dir;
+    QDir().mkpath(dir.filePath("in/deeper"));
+    const QString in = dir.filePath("in");
+    const QImage pic = scene(400, 300);
+    for (int i = 1; i <= 12; ++i)
+        pic.save(QString("%1/photo %2.jpg").arg(in).arg(i));
+    pic.save(in + "/deeper/lake.png");
+    PhotoInfo::Details d;
+    d.rating = 4;
+    d.keywords = {"harbor", "boats"};
+    PhotoInfo::embed(in + "/photo 3.jpg", PhotoInfo::withDetails({}, d), pic.size());
+    QFile(in + "/notes.txt").open(QIODevice::WriteOnly);
+    Marks::get().setFile(dir.filePath("marks.json"));
+    CHECK(isPhoto("a.CR2") && isPhoto("b.psd") && !isPhoto("notes.txt"));
+    PhotoBrowser b;
+    b.resize(1100, 700);
+    b.showFolder(in);
+    b.show();
+    CHECK(waitFor([&] { return b.m_model->rowCount() == 12 && b.m_model->item(b.m_model->rowOf(in + "/photo 3.jpg")).facts.read; }));
+    // Numbers in order, the stars that are in a file, words in it.
+    CHECK(b.m_filter->index(1, 0).data().toString() == "photo 2.jpg" && b.m_filter->index(11, 0).data().toString() == "photo 12.jpg");
+    b.m_search->setText("harbor");
+    b.refilter();
+    CHECK(b.m_filter->rowCount() == 1);
+    b.m_search->clear();
+    b.m_stars->setCurrentIndex(4);
+    b.refilter();
+    CHECK(b.m_filter->rowCount() == 1);
+    b.m_stars->setCurrentIndex(0);
+    b.refilter();
+    // Keys give stars, a second press takes them off; labels and picks leave the stars alone.
+    b.m_view->setCurrentIndex(b.m_filter->index(4, 0));
+    QTest::keyClick(b.m_view, Qt::Key_3);
+    QTest::keyClick(b.m_view, Qt::Key_7);
+    QTest::keyClick(b.m_view, Qt::Key_P);
+    const Mark m = Marks::get().of(in + "/photo 5.jpg");
+    CHECK(m.stars == 3 && m.label == 2 && m.flag == 1);
+    QTest::keyClick(b.m_view, Qt::Key_3);
+    CHECK(Marks::get().of(in + "/photo 5.jpg").stars == 0 && Marks::get().of(in + "/photo 5.jpg").label == 2);
+    // Kept in the file, follows a rename.
+    Marks::get().moved(in + "/photo 5.jpg", in + "/boat.jpg");
+    Marks::get().setFile(dir.filePath("other.json"));
+    Marks::get().setFile(dir.filePath("marks.json"));
+    CHECK(Marks::get().of(in + "/boat.jpg").label == 2 && Marks::get().of(in + "/photo 5.jpg").isEmpty());
+    // Stars for other programs.
+    Marks::setWritesSidecars(true);
+    Marks::get().set({in + "/photo 7.jpg"}, {5, 0, 0});
+    Marks::setWritesSidecars(false);
+    CHECK(QFile::exists(in + "/photo 7.xmp") && facts(in + "/photo 7.jpg").stars == 5);
+    b.m_deep->setChecked(true);
+    CHECK(waitFor([&] { return b.m_model->rowCount() == 13; }));
+    CHECK(thumbnail(in + "/deeper/lake.png").width() == 320);
+    CHECK(waitFor([&] { return !b.m_model->thumbnail(0).isNull(); }));
+    const QStringList info = picture(in + "/photo 3.jpg");
+    CHECK(info.contains("Keywords\tharbor, boats") || info.join("|").contains("harbor"));
+    b.m_view->setCurrentIndex(b.m_filter->index(2, 0));
+    QTest::keyClick(b.m_view, Qt::Key_Space);
+    CHECK(b.m_big && b.m_big->isVisible());
+    QTest::keyClick(b.m_big, Qt::Key_Right);
+    CHECK(b.m_view->currentIndex().row() == 3);
+    QTest::keyClick(b.m_big, Qt::Key_Escape);
+    CHECK(!b.m_big->isVisible());
+}
+
+void StudioChecks::updates()
+{
+    CHECK(Updates::compare("0.1.9", "0.1.10") < 0 && Updates::compare("0.2", "0.1.300") > 0 && Updates::compare("1.0.0", "1.0") == 0);
+    QTemporaryDir dir;
+    const QByteArray setup = QByteArray(300000, 'x') + "setup";
+    QFile f(dir.filePath("setup.bin"));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(setup) == setup.size());
+    f.close();
+    auto page = [&](const QByteArray& version, const QByteArray& sha) {
+        QFile j(dir.filePath("latest.json"));
+        if (j.open(QIODevice::WriteOnly))
+            j.write("{\"tag_name\":\"v" + version + "\",\"html_url\":\"https://github.com/x\",\"body\":\"<!-- new -->\\n- Better\\n<!-- /new -->\\nmore\",\"assets\":["
+                    "{\"name\":\"PhotoEditorPlus-Setup-Classic-" + version + ".exe\",\"size\":1,\"browser_download_url\":\"https://github.com/no\"},"
+                    "{\"name\":\"PhotoEditorPlus-Setup-" + version + ".exe\",\"size\":" + QByteArray::number(setup.size()) + ",\"digest\":\"sha256:" + sha +
+                    "\",\"browser_download_url\":\"" + QUrl::fromLocalFile(dir.filePath("setup.bin")).toEncoded() + "\"}]}");
+    };
+    const QByteArray sha = QCryptographicHash::hash(setup, QCryptographicHash::Sha256).toHex();
+    Updates& u = Updates::get();
+    u.setSource(QUrl::fromLocalFile(dir.filePath("latest.json")), "0.1.120", dir.filePath("dl"));
+    page("0.1.120", sha);
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Current; }));
+    page("0.1.121", QByteArray(64, '0'));
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Available; }) && u.release().notes == "- Better" && u.release().size == setup.size());
+    // A file that isn't what the page says is thrown away.
+    u.download();
+    CHECK(waitFor([&] { return u.state() == Updates::Failed; }) && QDir(dir.filePath("dl")).isEmpty());
+    page("0.1.121", sha);
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Available; }));
+    u.download();
+    CHECK(waitFor([&] { return u.state() == Updates::Ready; }) && QFile::exists(u.installer()));
+    // Still there after a restart.
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Ready; }));
+    u.setSource(QUrl::fromLocalFile(dir.filePath("nothing.json")), "0.1.120", dir.filePath("dl"));
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Failed; }));
+}
+
+void StudioChecks::home()
+{
+    QTemporaryDir dir;
+    const QString a = dir.filePath("one.png"), b = dir.filePath("two.png");
+    scene(80, 60).save(a);
+    scene(80, 60).save(b);
+    const QStringList before = QSettings().value("recentFiles").toStringList();
+    QSettings().setValue("recentFiles", QStringList{a, b});
+    MainWindow w;
+    w.rebuildRecentMenus();
+    CHECK(w.m_home->m_list->count() == 2);
+    w.m_home->showRemove(w.m_home->m_list->item(0));
+    const QString gone = w.m_home->m_list->item(0)->data(Qt::UserRole).toString();
+    w.m_home->m_remove->click();
+    CHECK(waitFor([&] { return w.m_home->m_list->count() == 1; }) && QFile::exists(gone));
+    CHECK(!QSettings().value("recentFiles").toStringList().contains(gone) && !w.m_home->m_removeItem);
+    w.m_home->m_list->setCurrentRow(0);
+    QTest::keyClick(w.m_home->m_list, Qt::Key_Delete);
+    CHECK(waitFor([&] { return w.m_home->m_list->count() == 0; }) && QFile::exists(a) && QFile::exists(b));
+    QSettings().setValue("recentFiles", before);
+}
+
+void StudioChecks::panels()
+{
+    QImage half(200, 100, QImage::Format_ARGB32_Premultiplied);
+    half.fill(qRgb(0, 0, 0));
+    QPainter p(&half);
+    p.fillRect(100, 0, 100, 100, QColor(200, 100, 50));
+    p.end();
+    const Scopes::Histogram h = Scopes::histogram(half);
+    CHECK(h.count == 20000 && h.r[0] == 10000 && h.r[200] == 10000 && h.b[50] == 10000);
+    CHECK(std::abs(h.numbers(h.r).mean - 100) < 0.01 && std::abs(h.numbers(h.r).black - 0.5) < 1e-6);
+    QImage m(200, 100, QImage::Format_Grayscale8);
+    m.fill(0);
+    for (int y = 0; y < 100; ++y)
+        for (int x = 150; x < 200; ++x)
+            m.scanLine(y)[x] = 255;
+    CHECK(Scopes::histogram(half, m).r[0] == 0 && Scopes::histogram(half, m).count == 5000);
+    CHECK(qRed(Scopes::draw(Scopes::Parade, half, {}, {300, 128}).pixel(90, 127 - 200 * 127 / 255)) > 60);
+    // Opposites: cyan on the screen's wheel, green on the painter's.
+    CHECK(ColorHarmony::colors(Qt::red, ColorHarmony::Complementary, false)[1].hsvHue() == 180);
+    const int g = ColorHarmony::colors(Qt::red, ColorHarmony::Complementary, true)[1].hsvHue();
+    CHECK(g > 110 && g < 140);
+    for (int a = 0; a < 360; a += 7)
+        CHECK(std::fabs(ColorHarmony::fromPainter(ColorHarmony::toPainter(a)) - a) < 1e-6);
+    CHECK(ColorHarmony::colors(Qt::red, ColorHarmony::Square, true).size() == 4 && ColorHarmony::colors(Qt::white, ColorHarmony::Shades, true).size() == 5);
+    MainWindow w;
+    w.addDocument(new Document(half), true);
+    w.m_histogram->setDocument(w.currentView()->document());
+    w.m_histogram->refresh();
+    CHECK(w.m_histogram->histogram().r[200] == 10000);
+    w.m_toolBox->swatches()->setForeground(QColor(200, 100, 50));
+    w.m_colorWheel->setRule(ColorHarmony::Triad);
+    CHECK(w.m_colorWheel->colors().size() == 3 && w.m_colorWheel->colors()[0].rgb() == qRgb(200, 100, 50));
+}
+
+void StudioChecks::pdf()
+{
+    if (!Pdf::available()) {
+        QTextStream(stdout) << "pdf: no PDFium here (PEP_PDFIUM=<library>), left out\n";
+        return;
+    }
+    QTemporaryDir dir;
+    const QString file = dir.filePath("two.pdf");
+    {
+        QPdfWriter pw(file);
+        pw.setPageSize(QPageSize(QSizeF(360, 216), QPageSize::Point));
+        pw.setPageMargins(QMarginsF(0, 0, 0, 0));
+        pw.setResolution(72);
+        QPainter p(&pw);
+        p.fillRect(100, 50, 100, 60, QColor(200, 30, 40));
+        pw.newPage();
+        p.fillRect(0, 0, 360, 216, QColor(20, 60, 200));
+    }
+    QFile f(file);
+    CHECK(f.open(QIODevice::ReadOnly));
+    Pdf::Result r;
+    const auto p = Pdf::open(f.readAll(), {}, &r);
+    CHECK(p && r == Pdf::Ok && p->pages() == 2 && std::abs(p->size(0).width() - 360) < 0.5);
+    const QImage a = p->render(0, 144), t = p->render(0, 72, Qt::transparent);
+    CHECK(a.size() == QSize(720, 432) && qRed(a.pixel(300, 160)) == 200 && a.pixel(10, 10) == qRgb(255, 255, 255));
+    CHECK(qAlpha(t.pixel(5, 5)) == 0 && qAlpha(t.pixel(150, 80)) == 255);
+    CHECK(qBlue(p->render(1, 72).pixel(100, 100)) == 200);
+    Pdf::open("%PDF-1.4 nonsense", {}, &r);
+    CHECK(r == Pdf::Broken);
+    QString why;
+    CHECK(ExtraFormats::read(file, &why).width() == 1500 && !ExtraFormats::thumbnail(file, {200, 200}).isNull());
+    Document d(scene(400, 300));
+    CHECK(SmartObjects::placeFile(&d, file, &why, false) && d.root()->children.size() == 2);
+    // Through the window: both pages as layers, and never saved over the PDF.
+    MainWindow w;
+    QTimer::singleShot(50, [] {
+        auto* dlg = qobject_cast<PdfDialog*>(QApplication::activeModalWidget());
+        CHECK(dlg);
+        if (!dlg)
+            return;
+        dlg->findChild<QListWidget*>()->selectAll();
+        dlg->findChild<QDoubleSpinBox*>()->setValue(72);
+        dlg->findChild<QComboBox*>()->setCurrentIndex(1);
+        dlg->accept();
+    });
+    CHECK(w.openFile(file));
+    Document* o = w.currentView() ? w.currentView()->document() : nullptr;
+    CHECK(o && o->root()->children.size() == 2 && o->isUntitled() && o->size() == QSize(360, 216) && o->root()->children[1]->name == "Page 1");
+}
+
+static void s_shot(const QImage& img, const char* name)
+{
+    if (const QString dir = qEnvironmentVariable("PEP_STUDIO_SHOTS"); !dir.isEmpty())
+        img.save(dir + "/" + name + ".png");
+}
+
+// A circle and a box with openings in their lines.
+static QImage lineDrawing()
+{
+    QImage img(600, 400, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::white);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(Qt::black, 4, Qt::SolidLine, Qt::FlatCap));
+    p.drawEllipse(QPointF(150, 200), 100, 100);
+    p.drawRect(320, 100, 220, 200);
+    p.drawLine(430, 100, 430, 300);
+    p.setPen(Qt::NoPen);
+    p.setBrush(Qt::white);
+    p.drawRect(245, 194, 12, 12);  // openings: circle to the outside, 12 px
+    p.drawRect(424, 190, 12, 14);  // between the halves of the box, 14 px
+    return img;
+}
+
+static void mouse(CanvasView& v, const QPointF& from, const QPointF& to, Qt::KeyboardModifiers m = {}, int steps = 12)
+{
+    Tool* t = v.currentTool();
+    ToolEvent e;
+    e.modifiers = m;
+    e.button = Qt::LeftButton;
+    e.buttons = Qt::LeftButton;
+    e.pos = from;
+    t->press(e);
+    for (int i = 1; i <= steps; ++i) {
+        e.pos = from + (to - from) * double(i) / steps;
+        t->move(e);
+    }
+    t->release(e);
+}
+
+static void colorChecks()
+{
+    // Paint Bucket: with Close Gaps the circle fills, without it everything does.
+    const QImage art = lineDrawing();
+    auto filled = [](const QImage& m, int x, int y) { return m.constScanLine(y)[x] > 0; };
+    const QImage open = LineArt::floodMask(art, {150, 200}, 40, 0), closed = LineArt::floodMask(art, {150, 200}, 40, 20);
+    CHECK(filled(open, 150, 200) && filled(open, 20, 20));
+    CHECK(filled(closed, 150, 200) && filled(closed, 60, 200) && filled(closed, 150, 104) && !filled(closed, 20, 20) && !filled(closed, 280, 200));
+    CHECK(filled(LineArt::floodMask(art, {350, 150}, 40, 20), 422, 110) && !filled(LineArt::floodMask(art, {350, 150}, 40, 20), 500, 200));
+    // The outside, which is narrow in places, stays in one piece.
+    const QImage out = LineArt::floodMask(art, {5, 5}, 40, 20);
+    CHECK(filled(out, 595, 395) && filled(out, 285, 200) && filled(out, 40, 390));
+
+    Document d(art);
+    ToolSettings s;
+    s.foreground = QColor(220, 60, 40);
+    s.brushFor(int(ToolId::AutoColor)).size = 12;
+    s.autoColorGap = 20;
+    CanvasView v(&d, &s);
+    v.setTool(ToolId::AutoColor);
+    auto* t = dynamic_cast<AutoColorTool*>(v.currentTool());
+    CHECK(t);
+    if (!t)
+        return;
+    mouse(v, {110, 180}, {190, 230});
+    s.foreground = QColor(40, 90, 220);
+    mouse(v, {350, 150}, {390, 260});
+    s.foreground = QColor(50, 180, 70);
+    mouse(v, {470, 150}, {426, 250}); // slips over the line
+    const Layer* c = AutoColorTool::colorsLayer(&d);
+    CHECK(c && c->blend == BlendMode::Multiply && AutoColorTool::strokesLayer(&d) && !AutoColorTool::strokesLayer(&d)->visible);
+    if (!c)
+        return;
+    s_shot(c->image, "autocolor-colors");
+    s_shot(d.image(), "autocolor");
+    CHECK(c->image.pixel(150, 110) == qRgb(220, 60, 40) && qAlpha(c->image.pixel(20, 20)) == 0);
+    CHECK(c->image.pixel(330, 290) == qRgb(40, 90, 220) && c->image.pixel(530, 290) == qRgb(50, 180, 70) && c->image.pixel(420, 270) == qRgb(40, 90, 220));
+    CHECK(qRed(d.image().pixel(320, 200)) < 40); // the line is still black
+    // Painting a new color over a stroke changes it; two colors in one area meet halfway.
+    s.foreground = QColor(250, 220, 40);
+    mouse(v, {190, 160}, {200, 170});
+    c = AutoColorTool::colorsLayer(&d);
+    CHECK(c->image.pixel(215, 150) == qRgb(250, 220, 40) && c->image.pixel(80, 200) == qRgb(220, 60, 40));
+    s.autoColorEmpty = true;
+    mouse(v, {470, 150}, {470, 160});
+    CHECK(qAlpha(AutoColorTool::colorsLayer(&d)->image.pixel(480, 140)) == 0);
+    d.undo();
+    CHECK(AutoColorTool::colorsLayer(&d)->image.pixel(480, 140) == qRgb(50, 180, 70));
+    t->finish();
+    CHECK(!AutoColorTool::strokesLayer(&d) && d.activeLayer()->name == "Colors");
+    QElapsedTimer time;
+    time.start();
+    const QImage big = art.scaled(4000, 2667, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const auto a = LineArt::areas(LineArt::openParts(big, 50), big.width(), big.height(), 130);
+    QTextStream(stdout) << "  areas of 10.7 MP: " << time.elapsed() << " ms, " << a.count << "\n";
+    CHECK(a.count >= 4);
+}
+
+static void myPaintChecks()
+{
+    const auto& all = MyPaint::presets();
+    CHECK(all.size() >= 196 && !all[0].preview.isNull() && all[0].size() > 0);
+    // Every brush paints without trouble; most leave a mark on white paper.
+    int marks = 0;
+    QImage sheet(14 * 96, 14 * 96, QImage::Format_ARGB32_Premultiplied);
+    sheet.fill(Qt::white);
+    QPainter p(&sheet);
+    for (size_t i = 0; i < 196 && i < all.size(); ++i) {
+        const QImage s = MyPaint::sample(all[i].settings, {96, 96});
+        QImage white(96, 96, QImage::Format_ARGB32_Premultiplied);
+        white.fill(Qt::white);
+        marks += s != white;
+        p.drawImage(int(i % 14) * 96, int(i / 14) * 96, s);
+    }
+    p.end();
+    s_shot(sheet, "mypaint-samples");
+    QTextStream(stdout) << "  brushes that leave a mark: " << marks << "\n";
+    CHECK(marks > 150);
+    QJsonObject old;
+    QString why;
+    CHECK(MyPaint::read("version 2\nopaque 0.8 | pressure 0.0 0.0, 1.0 0.5\nradius_logarithmic 1.5\nhardness 0.3\n", &old, &why) && old.size() == 3);
+    CHECK(!MyPaint::read("hello", &old, &why) && !why.isEmpty());
+
+    Document d(QSize(600, 400));
+    ToolSettings s;
+    CanvasView v(&d, &s);
+    v.setTool(ToolId::MyPaint);
+    s.myPaintBrush = "Classic/Brush";
+    CHECK(MyPaint::preset(s.myPaintBrush).name == "Brush");
+    s.brushFor(int(ToolId::MyPaint)).size = 30;
+    s.foreground = QColor(200, 30, 30);
+    d.addLayer("Paint");
+    d.setSelection([] {
+        QImage m(600, 400, QImage::Format_Grayscale8);
+        m.fill(0);
+        QPainter q(&m);
+        q.fillRect(0, 0, 300, 400, Qt::white);
+        return m;
+    }());
+    const int steps = d.historyIndex();
+    mouse(v, {50, 200}, {550, 200}, {}, 60);
+    CHECK(d.historyIndex() == steps + 1);
+    const QImage img = d.image();
+    CHECK(qAlpha(img.pixel(200, 200)) > 200 && qRed(img.pixel(200, 200)) > 150 && qAlpha(img.pixel(400, 200)) == 0);
+    d.undo();
+    CHECK(qAlpha(d.image().pixel(200, 200)) == 0);
+}
+
+static void timeLapseChecks()
+{
+    TimeLapse::Options o;
+    o.seconds = 2, o.hold = 1, o.fps = 10;
+    QImage blank800(800, 600, QImage::Format_ARGB32_Premultiplied);
+    blank800.fill(Qt::white);
+    const auto plan = TimeLapse::plan(100, o);
+    CHECK(plan.size() == 30 && plan[0] == 0 && plan[19] == 99 && plan[29] == 99);
+    CHECK(TimeLapse::plan(3, o).size() == 30 && TimeLapse::plan(0, o).empty());
+    Document d(blank800);
+    TimeLapse& t = TimeLapse::instance();
+    CHECK(!t.recording(&d));
+    t.start(&d);
+    CHECK(t.recording(&d));
+    for (int i = 0; i < 4; ++i) {
+        QPainter p(&d.activeLayer()->image);
+        p.fillRect(i * 150, 100, 120, 300, QColor(200, 40 * i, 60));
+        p.end();
+        d.commit("Paint");
+        QTest::qWait(420);
+    }
+    d.commit("Nothing"); // looks the same: doesn't count
+    QTest::qWait(420);
+    t.finish();
+    const QStringList files = TimeLapse::frames(&d);
+    CHECK(files.size() == 5);
+    // Goes on after closing and opening.
+    QString why;
+    CHECK(Psd::write(d, "/tmp/lapse.psd", &why));
+    std::unique_ptr<Document> back(Psd::read("/tmp/lapse.psd", &why));
+    CHECK(back);
+    t.resume(back.get());
+    CHECK(t.recording(back.get()) && TimeLapse::folder(back.get()) == TimeLapse::folder(&d));
+    CHECK(TimeLapse::filmSize(files, 401) == QSize(400, 300));
+    o.side = 400;
+    for (const char* kind : {"gif", "h264"}) {
+        if (qstrcmp(kind, "gif") && !VideoFFmpeg::available()) {
+            QTextStream(stdout) << "  (no FFmpeg here: video not tried)\n";
+            continue;
+        }
+        o.format = kind;
+        const QString path = qstrcmp(kind, "gif") ? "/tmp/lapse.mp4" : "/tmp/lapse.gif";
+        QFile::remove(path);
+        CHECK(TimeLapse::save(files, path, o, [](int) { return true; }, &why) && QFileInfo(path).size() > 1000);
+        if (!why.isEmpty()) QTextStream(stdout) << "  " << kind << ": " << why << "\n";
+        CHECK(!TimeLapse::save(files, path + "x", o, [](int p) { return p < 40; }, &why) && !QFile::exists(path + "x"));
+    }
+    TimeLapseDialog dlg(files);
+    s_shot(dlg.grab().toImage(), "timelapse");
+    const QString dir = TimeLapse::folder(&d);
+    t.stop(back.get());
+    t.discard(&d);
+    CHECK(!QFile::exists(dir) && !t.recording(&d) && TimeLapse::folder(&d).isEmpty());
+}
+
+void StudioChecks::lessons()
+{
+    // Every tool of the tool bar has a walkthrough, and all the words lead somewhere.
+    for (const ToolGroup& g : defaultToolGroups())
+        for (const ToolVariant& v : g.items)
+            if (!Lessons::forTool(v.name)) {
+                QTextStream(stdout) << "  no walkthrough: " << v.name << "\n";
+                CHECK(false);
+            }
+    CHECK(Lessons::lessons().size() >= 12);
+    if (QGuiApplication::platformName() == "xcb")
+        Theme::apply(*qApp);
+    MainWindow w;
+    w.resize(1500, 950);
+    w.show();
+    for (const QString& p : Lessons::pictures()) {
+        std::unique_ptr<Document> d = Lessons::practice(p);
+        CHECK(d && d->size() == QSize(1200, 800));
+        s_shot(d->composite8(), qPrintable("lesson-" + p));
+    }
+    w.startLesson(*Lessons::find("first"), true);
+    QTest::qWait(50);
+    LessonCoach* c = w.m_coach;
+    CHECK(c && c->running() && c->step() == 0);
+    auto* bar = w.m_optionsBar;
+    int missing = 0;
+    auto word = [&](const QString& what, const QString& where) {
+        QTextStream(stdout) << "  not found: " << what << " (" << where << ")\n";
+        ++missing;
+    };
+    const QRegularExpression re("\\{(\\w+):([^}]*)\\}");
+    for (const QList<Lesson>* list : {&Lessons::lessons(), &Lessons::tools()})
+        for (const Lesson& l : *list) {
+            CHECK(!l.title.isEmpty() && !l.about.isEmpty() && l.steps.size() >= 2 && Lessons::pictures().contains(l.picture));
+            if (!l.tool.isEmpty() && !w.m_toolBox->selectTool(l.tool))
+                for (const ToolInfo& t : allTools())
+                    if (t.name == l.tool)
+                        bar->setTool(t.id);
+            for (const LessonStep& s : l.steps) {
+                if (s.spot.startsWith("tool:") && l.tool.isEmpty())
+                    w.m_toolBox->selectTool(s.spot.mid(5));
+                QStringList refs;
+                for (auto it = re.globalMatch(s.text); it.hasNext();) {
+                    const auto m = it.next();
+                    refs << m.captured(1) + ":" + m.captured(2);
+                }
+                if (s.spot.contains(':'))
+                    refs << s.spot;
+                for (const QString& r : refs) {
+                    const QString kind = r.section(':', 0, 0), what = r.section(':', 1);
+                    if (((kind == "menu" || kind == "keys") && !Shortcuts::findCommand(what)) || ((kind == "tool" || kind == "key") && !w.m_toolBox->slotOf(what))
+                        || (kind == "panel" && !w.m_panelArea->panelNames().contains(what)))
+                        word(r, l.title);
+                    if (kind == "option" && l.tool != "Free Transform" && l.tool != "Relight") {
+                        bool found = what == "0";
+                        for (QWidget* o : bar->findChild<QStackedWidget*>()->currentWidget()->findChildren<QWidget*>()) {
+                            if (auto* lab = qobject_cast<QLabel*>(o))
+                                found |= lab->text().startsWith(what);
+                            if (auto* b = qobject_cast<QAbstractButton*>(o))
+                                found |= b->text().startsWith(what) || b->toolTip().startsWith(what);
+                        }
+                        if (!found)
+                            word(r, l.title);
+                    }
+                }
+            }
+        }
+    CHECK(missing == 0);
+
+    // It notices what the person does and goes on.
+    CanvasView* v = w.currentView();
+    c->go(1);
+    v->setZoom(v->zoom() * 2, QPointF(200, 200));
+    c->look();
+    QTest::qWait(1200);
+    CHECK(c->step() == 2);
+    c->go(4);
+    CHECK(c->text(c->lesson().steps[4].text).contains("(its key is B)"));
+    w.m_toolBox->selectTool(ToolId::Brush);
+    QTest::qWait(1500);
+    CHECK(c->step() == 5);
+    v->document()->commit("Paint");
+    QTest::qWait(1500);
+    CHECK(c->step() == 6);
+    s_shot(c->grab().toImage(), "lesson-card");
+    if (QGuiApplication::platformName() == "xcb") // (a real screen: the card and the ring on the program)
+        s_shot(w.screen()->grabWindow(0).toImage(), "lesson-screen");
+    v->document()->undo();
+    QTest::qWait(1500);
+    CHECK(c->step() == 7);
+    c->go(int(c->lesson().steps.size()));
+    CHECK(Lessons::isDone("first"));
+    c->stop();
+    CHECK(!c->running());
+    // Show Me opens a menu that lies deeper.
+    w.startLesson(*Lessons::find("pop"), true);
+    QTest::qWait(50);
+    CHECK(c->running() && c->text(c->lesson().steps[0].text).contains("Layer &gt; New Adjustment Layer &gt; Levels"));
+    c->stop();
+    LessonsDialog dlg(true, "tool:Clone Stamp Tool");
+    CHECK(dlg.chosen() && dlg.chosen()->tool == "Clone Stamp Tool");
+    dlg.show();
+    s_shot(dlg.grab().toImage(), "lessons");
+    dlg.findChild<QLineEdit*>()->setText("comic");
+    CHECK(dlg.chosen() && dlg.chosen()->id == "comic");
+    dlg.findChild<QLineEdit*>()->setText("qqqq");
+    CHECK(!dlg.chosen());
+}
+
+static void comicChecks()
+{
+    QImage paper(1000, 1400, QImage::Format_ARGB32_Premultiplied);
+    paper.fill(QColor(180, 200, 220));
+    Document d(paper);
+    ToolSettings s;
+    for (int i = 0; i < Comic::layouts().size(); ++i) {
+        const auto l = Comic::layout(i, d.size(), {});
+        CHECK(!l.empty());
+        for (size_t a = 0; a < l.size(); ++a)
+            for (size_t b = a + 1; b < l.size(); ++b)
+                CHECK(l[a].intersected(l[b]).isEmpty() || l[a].intersected(l[b]).boundingRect().width() < 0.1);
+    }
+    CanvasView v(&d, &s);
+    v.setTool(ToolId::ComicPanel);
+    CHECK(Comic::addPage(&d, 3, {24, 60, 6}) && Comic::panels(&d).size() == 4);
+    const QImage page = d.image();
+    CHECK(page.pixel(30, 30) == qRgb(180, 200, 220) && page.pixel(62, 300) == qRgb(0, 0, 0) && page.pixel(300, 300) == qRgb(255, 255, 255));
+    CHECK(page.pixel(500, 300) == qRgb(180, 200, 220)); // the gutter
+    CHECK(d.activeLayer()->name == "Drawing" && d.activeLayer()->parent->name == "Panel 1");
+    // Cut the first panel across, move the gutter, join again.
+    mouse(v, {100, 300}, {400, 305});
+    CHECK(Comic::panels(&d).size() == 5 && d.image().pixel(300, 300) == qRgb(180, 200, 220));
+    mouse(v, {488, 200}, {588, 200}); // the edge beside the upper left panel: the right one follows
+    CHECK(d.image().pixel(500, 200) != qRgb(180, 200, 220) && d.image().pixel(600, 200) == qRgb(180, 200, 220) && d.image().pixel(660, 200) == qRgb(255, 255, 255));
+    CHECK(d.image().pixel(560, 500) == qRgb(255, 255, 255)); // and the lower half beside it comes along
+    s_shot(d.image(), "comic-cut");
+    d.undo();
+    mouse(v, {300, 300}, {300, 300}, Qt::AltModifier, 1);
+    CHECK(Comic::panels(&d).size() == 4 && d.image().pixel(300, 300) == qRgb(255, 255, 255));
+    // A slanted cut through two panels at once, exactly as drawn.
+    mouse(v, {80, 1000}, {920, 1200}, Qt::ControlModifier);
+    CHECK(Comic::panels(&d).size() == 6);
+    // Drawing stays inside its panel, and it all survives a PSD file.
+    Layer* draw = Comic::drawing(Comic::panels(&d).back());
+    draw->image.fill(QColor(200, 40, 40));
+    d.commit("Fill");
+    const QImage before = d.image();
+    s_shot(before, "comic-page");
+    CHECK(before.pixel(30, 1390) == qRgb(180, 200, 220));
+    QString why;
+    CHECK(Psd::write(d, "/tmp/comic.psd", &why));
+    std::unique_ptr<Document> back(Psd::read("/tmp/comic.psd", &why));
+    CHECK(back && Comic::panels(back.get()).size() == 6);
+    if (back) {
+        int off = 0;
+        for (int y = 0; y < before.height(); y += 3)
+            for (int x = 0; x < before.width(); x += 3)
+                off = std::max(off, std::abs(qGreen(before.pixel(x, y)) - qGreen(back->image().pixel(x, y))));
+        CHECK(off <= 2);
+    }
+    // Effects on a whole group (these used to prepare themselves without end).
+    Document fx(paper);
+    fx.root()->addChild(Layer::createGroup("G"));
+    Layer* g = fx.root()->children.back().get();
+    QImage dot(100, 100, QImage::Format_ARGB32_Premultiplied);
+    dot.fill(Qt::white);
+    g->addChild(Layer::createPixelLayer("Dot", dot, {200, 200}));
+    auto style = std::make_shared<LayerStyle>();
+    style->stroke.on = true;
+    style->stroke.size = 10;
+    style->stroke.fill.color = Qt::red;
+    g->style = style;
+    fx.commit("Effects");
+    CHECK(fx.image().pixel(195, 250) == qRgb(255, 0, 0) && fx.image().pixel(250, 250) == qRgb(255, 255, 255));
+
+    Document e(paper);
+    CanvasView w(&e, &s);
+    w.setTool(ToolId::ComicPanel);
+    mouse(w, {100, 100}, {600, 500});
+    CHECK(Comic::panels(&e).size() == 1 && e.image().pixel(300, 300) == qRgb(255, 255, 255));
+}
+
+static void guideChecks()
+{
+    using namespace DrawGuides;
+    Document d(QSize(800, 600));
+    ToolSettings s;
+    CanvasView v(&d, &s);
+    v.setTool(ToolId::DrawingGuide);
+    s.guideKind = DrawGuides::Ruler;
+    mouse(v, {100, 100}, {700, 300});
+    Set set = load(&d);
+    CHECK(set.list.size() == 1 && set.list[0].pts[1] == QPointF(700, 300));
+    Follower f;
+    auto stroke = [&](const std::vector<QPointF>& pts) {
+        std::vector<QPointF> out{f.begin(&d, pts[0], 1, true)};
+        for (size_t i = 1; i < pts.size(); ++i) {
+            const auto way = f.to(pts[i], 1);
+            out.insert(out.end(), way.begin(), way.end());
+        }
+        return out;
+    };
+    auto most = [](const std::vector<QPointF>& pts, auto off) {
+        double m = 0;
+        for (const QPointF& p : pts)
+            m = std::max<double>(m, std::fabs(off(p)));
+        return m;
+    };
+    auto way = stroke({{200, 145}, {300, 150}, {500, 260}});
+    CHECK(way.size() == 3 && most(way, [](const QPointF& p) { return (p.y() - 100) - (p.x() - 100) / 3; }) < 1e-6);
+    stroke({{200, 400}, {300, 500}});
+    CHECK(!f.active()); // too far from the ruler: free
+    auto only = [&](const DrawGuides::Guide& g) {
+        Set o;
+        o.list = {g};
+        save(&d, o);
+    };
+    only(make(Ellipse, {200, 200}, {600, 400}));
+    auto onEllipse = [](const QPointF& p) { return std::hypot((p.x() - 400) / 200, (p.y() - 300) / 100) - 1; };
+    way = stroke({{395, 205}, {620, 290}, {400, 420}, {210, 290}});
+    CHECK(way.size() > 100 && most(way, onEllipse) < 0.01 && way.back().x() < 210);
+    only(make(Concentric, {200, 200}, {600, 400}));
+    way = stroke({{400, 250}, {520, 300}, {400, 380}});
+    CHECK(most(way, [&](const QPointF& p) { return onEllipse(p) + 0.5; }) < 0.01 && f.active());
+    only(make(Curve, {100, 300}, {700, 300}));
+    way = stroke({{100, 305}, {400, 200}, {690, 290}});
+    CHECK(way.size() > 100 && most(way, [&](const QPointF& p) { return distance(load(&d).list[0], p); }) < 0.01);
+    only(make(Isometric, {100, 100}, {180, 100}));
+    way = stroke({{300, 300}, {303, 302}, {400, 350}, {480, 410}});
+    CHECK(way.size() == 3 && std::fabs((way[2].y() - 300) / (way[2].x() - 300) - std::tan(std::acos(-1.0) / 6)) < 1e-6);
+    only(make(FishEye, {400, 300}, {600, 300}));
+    way = stroke({{400, 200}, {450, 203}, {560, 250}});
+    // An arc from pole to pole (200, 300), (600, 300): it is lower further out.
+    CHECK(way.size() > 10 && way.back().y() > 230 && way.back().y() < 262 && std::fabs(way.front().y() - 200) < 1e-6);
+    // Through the brush: a wobbly stroke comes out as a clean ellipse.
+    only(make(Ellipse, {200, 200}, {600, 400}));
+    v.setTool(ToolId::Brush);
+    s.brushFor(int(ToolId::Brush)).size = 6;
+    s.foreground = Qt::black;
+    d.addLayer("Ink");
+    ToolEvent e;
+    e.button = Qt::LeftButton;
+    e.buttons = Qt::LeftButton;
+    for (int i = 0; i <= 60; ++i) {
+        const double a = i * std::acos(-1.0) / 30, r = 1 + (i % 3 - 1) * 0.05;
+        e.pos = QPointF(400 + 200 * r * std::cos(a), 300 + 100 * r * std::sin(a));
+        i ? v.currentTool()->move(e) : v.currentTool()->press(e);
+    }
+    v.currentTool()->release(e);
+    const QImage ink = d.activeLayer()->image;
+    const QPoint at = d.activeLayer()->offset;
+    int off = 0, on = 0;
+    for (int y = 0; y < ink.height(); ++y)
+        for (int x = 0; x < ink.width(); ++x)
+            if (qAlpha(ink.pixel(x, y)) > 100)
+                (std::fabs(onEllipse(QPointF(x + at.x() + 0.5, y + at.y() + 0.5))) < 0.15 ? on : off)++;
+    QTextStream(stdout) << "  ink on " << on << " off " << off << " zoom " << v.zoom() << "\n";
+    s_shot(ink, "guide-ink");
+    CHECK(off == 0 && on > 3000);
+    // All kinds drawn, for a look.
+    Set all;
+    for (int k = 0; k < KindCount; ++k)
+        all.list.push_back(make(k, {100.0 + k * 20, 100}, {500, 300.0 + k * 20}));
+    save(&d, all);
+    v.setTool(ToolId::DrawingGuide);
+    v.resize(900, 700);
+    for (int k = 0; k < KindCount; ++k) {
+        only(make(k, {200, 150}, {600, 420}));
+        s_shot(v.grab().toImage(), qPrintable(QString("guide-%1").arg(k)));
+    }
+    QString why;
+    CHECK(Psd::write(d, "/tmp/guides.psd", &why));
+    std::unique_ptr<Document> back(Psd::read("/tmp/guides.psd", &why));
+    CHECK(back && load(back.get()) == load(&d));
+}
+
+int runStudioChecks()
+{
+    s_failed = 0;
+    const QString only = qEnvironmentVariable("PEP_STUDIO"); // just one part, while working on it
+    auto part = [&](const char* name, void (*fn)()) {
+        if (!only.isEmpty() && only != name)
+            return;
+        QElapsedTimer t;
+        t.start();
+        fn();
+        QTextStream(stdout) << "studio " << name << ": " << t.elapsed() << " ms\n";
+    };
+    part("live", StudioChecks::liveFilters);
+    part("masks", StudioChecks::liveMasks);
+    part("retouch", StudioChecks::retouch);
+    part("stars", StudioChecks::stars);
+    part("sphere", StudioChecks::sphere);
+    part("browser", StudioChecks::browser);
+    part("updates", StudioChecks::updates);
+    part("home", StudioChecks::home);
+    part("panels", StudioChecks::panels);
+    part("pdf", StudioChecks::pdf);
+    part("color", colorChecks);
+    part("mypaint", myPaintChecks);
+    part("lapse", timeLapseChecks);
+    part("lessons", StudioChecks::lessons);
+    part("comic", comicChecks);
+    part("guides", guideChecks);
+    return s_failed;
+}

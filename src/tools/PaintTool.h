@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DrawGuides.h"
 #include "Perspective.h"
 #include "tools/Tool.h"
 
@@ -111,6 +112,7 @@ private:
     QPointF m_last;
     QPointF m_smoothPos;
     Perspective::Follower m_follow;
+    DrawGuides::Follower m_guide; // comes before the perspective lines
     // Tools that draw lines: smoothing and perspective guides are for them.
     bool smoothingKind() const
     {
