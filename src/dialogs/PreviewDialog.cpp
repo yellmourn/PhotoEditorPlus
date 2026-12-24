@@ -95,6 +95,12 @@ QWidget* PreviewDialog::section()
     return m_section;
 }
 
+void PreviewDialog::useCanvas(QWidget* w)
+{
+    static_cast<QBoxLayout*>(layout())->insertWidget(0, w, 1);
+    m_canvas->hide();
+}
+
 void PreviewDialog::end() { m_section = nullptr; }
 
 void PreviewDialog::heading(const QString& text)

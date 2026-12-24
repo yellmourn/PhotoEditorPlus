@@ -54,6 +54,7 @@ protected:
     void line(const QString& key, const QString& label, const QString& def, const QString& hint = {});
     QPushButton* button(const QString& text, const QString& tip, const std::function<void()>& run);
     void widget(QWidget* w);
+    void useCanvas(QWidget* w); // something else than a picture on the left
     // A group of controls that can be hidden together; end() goes back to the window's side.
     QWidget* section();
     void end();

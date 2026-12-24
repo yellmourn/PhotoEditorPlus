@@ -675,6 +675,10 @@ void MainWindow::createMenus()
     importMenu->addAction("Video Frames to Layers…", this, [this] { importVideo(); });
     importMenu->addAction("Audio…", this, [this] { addAudio(); });
     importMenu->addSeparator();
+    importMenu->addAction("Screenshot…", this, [this] { makerCommand("screenshot"); });
+    importMenu->addAction("Webcam…", this, [this] { makerCommand("webcam"); });
+    importMenu->addAction("Scanner…", this, [this] { makerCommand("scanner"); });
+    importMenu->addSeparator();
     importMenu->addAction("Presets from Photoshop…", this, [this] { importPresets(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
     docAction(file->addAction("&Close", QKeySequence("Ctrl+W"), this, [this] { closeTab(m_tabs->currentIndex()); }));
@@ -701,6 +705,8 @@ void MainWindow::createMenus()
     docAction(automate->addAction("Fit Image…", this, [this] { fitImage(); }));
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
+    automate->addAction("Collage…", this, [this] { makerCommand("collage"); })->setToolTip("Several photos on one page");
+    docAction(automate->addAction("Mockup…", this, [this] { makerCommand("mockup"); }))->setToolTip("Shows your design on a shirt, a mug, a phone, a framed poster...");
     automate->addAction("Sort a Photo Shoot…", this, [this] { sortShoot(); })->setToolTip("Finds blurry photos, closed eyes and near-duplicates, and suggests the best ones");
     automate->addAction("Stack Night Sky Photos…", this, [this] { stackNightSky(); });
     QMenu* scripts = file->addMenu("Scr&ipts");

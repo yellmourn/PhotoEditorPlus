@@ -3,6 +3,16 @@
 #include "DepthTools.h"
 #include "FilmNegative.h"
 #include "FilterUtil.h"
+#include "Collage.h"
+#include "Mockup.h"
+#include "Watermark.h"
+#include "QrCode.h"
+#include "CanvasView.h"
+#include "Document.h"
+#include "PsdFormat.h"
+#include "dialogs/GrabDialogs.h"
+#include "dialogs/MockupDialog.h"
+#include "dialogs/ShareDialogs.h"
 #include "MainWindow.h"
 #include "PhotoRepair.h"
 #include "PhotoSort.h"
@@ -16,6 +26,8 @@
 #include "ai/AiMake.h"
 
 #include <QApplication>
+#include <QBuffer>
+#include <QStandardPaths>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QPainter>
@@ -103,6 +115,9 @@ public:
     static void negative();
     static void repair();
     static void photoWindows();
+    static void mockups();
+    static void qr();
+    static void share();
 };
 
 void MakerChecks::portrait()
@@ -317,6 +332,195 @@ void MakerChecks::repair()
     shot(fresh, "unfade-after");
 }
 
+// A design with a frame, a circle and words, to see where it ends up.
+QImage poster(int w, int h)
+{
+    QImage img(w, h, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    QLinearGradient g(0, 0, w, h);
+    g.setColorAt(0, QColor(240, 110, 70));
+    g.setColorAt(1, QColor(70, 60, 160));
+    p.setBrush(g);
+    p.setPen(Qt::NoPen);
+    p.drawRoundedRect(QRectF(0, 0, w, h), w * 0.06, w * 0.06);
+    p.setBrush(QColor(255, 225, 120));
+    p.drawEllipse(QPointF(w * 0.5, h * 0.42), std::min(w, h) * 0.24, std::min(w, h) * 0.24);
+    QFont f("Inter");
+    f.setBold(true);
+    f.setPixelSize(int(std::min(w, h) * 0.17));
+    p.setFont(f);
+    p.setPen(Qt::white);
+    p.drawText(QRectF(0, h * 0.68, w, h * 0.25), Qt::AlignCenter, "SUMMER");
+    return img;
+}
+
+void MakerChecks::mockups()
+{
+    const QImage design = poster(900, 1100);
+    for (const Mockup::Kind& k : Mockup::kinds()) {
+        QElapsedTimer t;
+        t.start();
+        const QJsonObject set{{"kind", k.id}, {"color", k.color}};
+        const auto frame = Mockup::shape(set, 900.0 / 1100, QSize(800, 600), 2);
+        const qint64 t1 = t.restart();
+        const Mockup::Result r = Mockup::color(*frame, design, set);
+        QTextStream(stdout) << k.id << " " << t1 << " + " << t.elapsed() << " ms\n";
+        QImage both = r.object;
+        { QPainter p(&both); p.drawImage(0, 0, r.design); }
+        shot(both, QString("mockup-") + k.id);
+        int inked = 0;
+        for (int y = 0; y < 600; y += 5)
+            for (int x = 0; x < 800; x += 5)
+                inked += qAlpha(r.design.pixel(x, y)) > 128;
+        CHECK(inked > 1200 && inked < 14000);
+        CHECK(qAlpha(r.design.pixel(3, 3)) == 0);
+    }
+}
+
+void MakerChecks::qr()
+{
+    // A code made with another program (segno, version 1-M, mask chosen by the standard's rules).
+    const Qr::Code c = Qr::encode("https://example.com/a?b=1", 1);
+    CHECK(c.size == 25 && c.at(0, 0) && c.at(6, 6) && !c.at(7, 7) && c.at(8, c.size - 8));
+    CHECK(Qr::encode(QByteArray(2953, 'x'), 0).size == 177 && Qr::encode(QByteArray(2954, 'x'), 0).size == 0);
+    CHECK(Qr::content({{"kind", 1}, {"network", "My;Net"}, {"password", "a:b"}}) == "WIFI:T:WPA;S:My\\;Net;P:a\\:b;;");
+    CHECK(Qr::content({{"kind", 2}, {"name", "Ann Lee"}, {"phone", "123"}}).contains("N:Lee;Ann;;;"));
+    int i = 0;
+    for (const QByteArray& t : {QByteArray("https://example.com/a?b=1"), QByteArray("Gr\xC3\xBC\xC3\x9F" "e"), QByteArray(300, 'a'), QByteArray(1200, 'Q')})
+        for (int style = 0; style < 3; ++style)
+            shot(Qr::draw(Qr::encode(t, 1), {{"style", style}, {"dark", "#103060"}}, 1200), QString("qr-%1-%2").arg(i++ / 3).arg(style));
+    QImage logo(80, 80, QImage::Format_ARGB32);
+    logo.fill(Qt::red);
+    QByteArray png;
+    QBuffer b(&png);
+    b.open(QIODevice::WriteOnly);
+    logo.save(&b, "PNG");
+    shot(Qr::draw(Qr::encode("https://example.com/a?b=1", 3), {{"style", 1}, {"logo", QString::fromLatin1(png.toBase64())}}, 800), "qr-logo");
+}
+
+void MakerChecks::share()
+{
+    // Watermark: where it should be, and nowhere else.
+    QImage gray(600, 400, QImage::Format_ARGB32_Premultiplied);
+    gray.fill(QColor(100, 100, 100));
+    QImage w = Watermark::apply(gray, {{"text", "ME"}, {"font", "Inter"}, {"size", 20}, {"opacity", 80}, {"place", 8}, {"margin", 5}});
+    CHECK(w.copy(0, 0, 300, 400) == gray.copy(0, 0, 300, 400) && w.copy(400, 250, 200, 150) != gray.copy(400, 250, 200, 150));
+    w = Watermark::apply(gray, {{"text", "SAMPLE"}, {"font", "Inter"}, {"size", 25}, {"opacity", 40}, {"place", 9}, {"angle", -30}});
+    CHECK(w.copy(0, 0, 200, 200) != gray.copy(0, 0, 200, 200) && w.copy(400, 200, 200, 200) != gray.copy(400, 200, 200, 200));
+    shot(w, "watermark-all");
+
+    // Layouts cover the page without gaps or overlaps.
+    for (int n = 1; n <= 9; ++n)
+        for (const Collage::Layout& l : Collage::layouts(n, {}, 1.5, 1)) {
+            CHECK(int(l.cells.size()) == n);
+            double area = 0;
+            for (const QRectF& r : l.cells)
+                area += r.width() * r.height();
+            if (l.angles.empty())
+                CHECK(std::abs(area - 1) < 1e-6);
+        }
+    // Prints: 2 x 2 inch on 4 x 6 paper = 6 without margin.
+    CHECK(Collage::fits({101.6, 152.4}, 0, 0, {50.8, 50.8}) == 6);
+    std::vector<Collage::Print> list;
+    for (int i = 0; i < 9; ++i)
+        list.push_back({0, {50.8, 50.8}});
+    list.push_back({1, {127, 177.8}});
+    list.push_back({2, {88.9, 63.5}});
+    const auto pages = Collage::pack({215.9, 279.4}, 6, 2, list);
+    size_t placed = 0;
+    for (const auto& p : pages) {
+        placed += p.size();
+        for (size_t a = 0; a < p.size(); ++a) {
+            CHECK(QRectF(5.9, 5.9, 204.1, 267.6).contains(p[a].rect));
+            for (size_t b = 0; b < a; ++b)
+                CHECK(!p[a].rect.adjusted(0.1, 0.1, -0.1, -0.1).intersects(p[b].rect));
+        }
+    }
+    CHECK(placed == list.size() && pages.size() == 2);
+
+    auto look = [](PreviewDialog& d, const QString& name) {
+        d.show();
+        QTest::qWait(60);
+        d.waitForTest();
+        shot(d.grab().toImage(), "window-" + name);
+    };
+    MainWindow win;
+    win.resize(1300, 850);
+    {
+        WatermarkDialog d(scene(1200, 800), true);
+        look(d, "watermark");
+        QrDialog q({});
+        q.set("text", "https://example.com");
+        look(q, "qr");
+        CHECK(q.picture(300).width() == 300);
+        MockupDialog m(poster(800, 1000), {});
+        look(m, "mockup");
+    }
+    QTemporaryDir dir;
+    QStringList files;
+    for (int i = 0; i < 5; ++i) {
+        files << dir.filePath(QString("photo%1.png").arg(i));
+        const QImage s = scene(i % 2 ? 900 : 600, i % 2 ? 600 : 800, i + 1);
+        s.save(files.last());
+    }
+    {
+        CollageDialog d;
+        d.addPhotos(files);
+        look(d, "collage");
+        const auto pieces = d.pieces();
+        CHECK(pieces.size() == 5 && d.layoutCount() >= 8 && d.pixels() == QSize(2048, 2048));
+        QRect all;
+        for (const auto& p : pieces) {
+            CHECK(!p.mask.isNull() && QRect(p.at.toPoint(), p.image.size()).adjusted(-1, -1, 1, 1).contains(QRect(p.maskAt, p.mask.size())));
+            all |= QRect(p.maskAt, p.mask.size());
+        }
+        CHECK(all.width() > 1900 && all.height() > 1900);
+    }
+    {
+        const QString photo = qEnvironmentVariable("PEP_MAKER_FACE");
+        PrintLayoutDialog d([](const QImage&) { return QRectF(0.35, 0.1, 0.3, 0.35); });
+        d.addPhotos({photo.isEmpty() ? files[0] : photo});
+        look(d, "print-id");
+        const auto one = d.sheets();
+        CHECK(one.size() == 1 && one[0].size() == QSize(2550, 3300));
+        d.addPhotos({files[1], files[2]});
+        d.setSize(1, "4 x 6 in");
+        d.setSize(2, "Wallet 2.5 x 3.5 in");
+        look(d, "print-mixed");
+        CHECK(d.sheetCount() >= 1);
+        shot(d.sheets()[0].scaled(850, 1100, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), "print-sheet");
+    }
+    // A QR code stays a QR code in a PSD, moves, and asks before it's painted on.
+    auto* doc = Document::createBlank(400, 300, Qt::white, 72, "t", &win);
+    win.addDocument(doc, true);
+    const QImage code = Qr::draw(Qr::encode("abc", 1), {}, 100);
+    win.placeRecipe(nullptr, code, {50, 60}, {{"kind", "qr"}, {"text", "abc"}}, "QR Code", "QR Code");
+    CHECK(doc->activeLayer()->recipe && doc->activeLayer()->offset == QPoint(50, 60));
+    QString why;
+    CHECK(doc->save(dir.filePath("a.psd"), 90, &why, true));
+    const std::unique_ptr<Document> back(Document::load(dir.filePath("a.psd"), &why));
+    CHECK(back && back->activeLayer() && back->root()->children.back()->recipe && back->root()->children.back()->recipe->value("text").toString() == "abc");
+    doc->undo();
+    CHECK(doc->root()->children.size() == 1);
+
+    // Pictures from a camera's stream.
+    QByteArray stream = QByteArray("\xFF\xD8" "abc\xFF\xD9", 7) + QByteArray("\xFF\xD8" "de\xFF\xD9", 6) + QByteArray("\xFF\xD8x", 3);
+    CHECK(Grab::lastJpeg(stream) == QByteArray("\xFF\xD8" "de\xFF\xD9", 6) && stream.size() == 3);
+    if (!QStandardPaths::findExecutable("ffmpeg").isEmpty()) {
+        qputenv("PEP_TEST_CAMERA", "1");
+        WebcamDialog c(true);
+        c.show();
+        c.waitForTest();
+        c.takeNow();
+        CHECK(c.photo().size() == QSize(1280, 720));
+        shot(c.grab().toImage(), "window-webcam");
+        qunsetenv("PEP_TEST_CAMERA");
+    }
+    CHECK(!Grab::screens().isNull());
+}
+
 void MakerChecks::photoWindows()
 {
     auto look = [](PreviewDialog& d, const QString& name) {
@@ -418,6 +622,9 @@ int runMakerChecks()
     part("fog", MakerChecks::fog);
     part("negative", MakerChecks::negative);
     part("repair", MakerChecks::repair);
+    part("mockups", MakerChecks::mockups);
+    part("qr", MakerChecks::qr);
+    part("share", MakerChecks::share);
     part("photowindows", MakerChecks::photoWindows);
     return s_failed;
 }

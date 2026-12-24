@@ -226,6 +226,12 @@ private:
     void createSliceActions(QMenu* view);
     void webCommand(const QString& what);
     void makerCommand(const QString& what); // MainWindowMaker.cpp
+    void makeQr(Layer* old);
+    void collage();
+    void printLayout();
+    void grabPicture(const QString& from); // "screenshot", "webcam", "scanner"
+    Layer* placeRecipe(Layer* old, const QImage& img, QPoint at, const QJsonObject& recipe, const QString& name, const QString& step);
+    bool watermarkDialog();
     void repairPhoto();
     QImage repaired(const QImage& pic, const QImage& damage, int unfade, QString* why);
     void sortShoot(const QStringList& files = {});

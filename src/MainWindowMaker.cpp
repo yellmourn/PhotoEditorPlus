@@ -4,16 +4,22 @@
 
 #include "CanvasView.h"
 #include "ContentAware.h"
+#include "DocArea.h"
 #include "Document.h"
+#include "ExportFiles.h"
 #include "Layer.h"
 #include "PhotoRepair.h"
 #include "Portrait.h"
+#include "Watermark.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiEdit.h"
 #include "ai/AiMake.h"
+#include "dialogs/GrabDialogs.h"
+#include "dialogs/MockupDialog.h"
 #include "dialogs/PhotoHelpers.h"
 #include "dialogs/PhotoSortDialog.h"
+#include "dialogs/ShareDialogs.h"
 
 #include <QApplication>
 #include <QMessageBox>
@@ -45,13 +51,41 @@ void MainWindow::makerCommand(const QString& what)
         sortShoot();
         return;
     }
+    if (what == "collage") {
+        collage();
+        return;
+    }
+    if (what == "printLayout") {
+        printLayout();
+        return;
+    }
+    if (what == "screenshot" || what == "webcam" || what == "scanner") {
+        grabPicture(what);
+        return;
+    }
     CanvasView* v = currentView();
     if (!v)
         return;
     v->finishTool();
     Document* d = v->document();
 
-    if (what == "portrait") {
+    if (what == "qr") {
+        makeQr(nullptr);
+    } else if (what == "mockup") {
+        const Layer* l = d->activeLayer();
+        const bool several = d->root()->children.size() > 1 && l && l != d->root() && !l->isSpecial();
+        MockupDialog dlg(d->composite8(), several ? ExportFiles::trimmed(ExportFiles::renderAlone(d, l, true)) : QImage(), this);
+        if (dlg.exec() != QDialog::Accepted)
+            return;
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const Mockup::Result r = dlg.result();
+        auto* made = new Document(r.object, this);
+        made->root()->addChild(Layer::createPixelLayer("Design", r.design));
+        made->setUntitledName(QString("%1-%2").arg(dlg.kindName()).arg(++m_untitledCounter));
+        made->refresh();
+        addDocument(made, true);
+        QApplication::restoreOverrideCursor();
+    } else if (what == "portrait") {
         const QImage pic = d->composite8();
         std::vector<Portrait::Marks> faces;
         if (AiClient::hasTask(AiCatalog::kFaces)) {
@@ -154,9 +188,193 @@ void MainWindow::sortShoot(const QStringList& files)
         openFiles(dlg.chosen(1));
 }
 
+// A layer that one of our windows made: new, or `old` with new contents where it is now.
+Layer* MainWindow::placeRecipe(Layer* old, const QImage& img, QPoint at, const QJsonObject& recipe, const QString& name, const QString& step)
+{
+    Document* d = currentView()->document();
+    Layer* l = old;
+    if (old) {
+        l->image = img;
+        l->offset = at;
+        l->hi = QImage();
+    } else {
+        l = d->insertLayer(Layer::createPixelLayer(name, img, at));
+    }
+    l->recipe = std::make_shared<const QJsonObject>(recipe);
+    d->setMaskEditing(false);
+    d->commit(step);
+    return l;
+}
+
 bool MainWindow::editRecipe(Layer* l)
 {
-    if (!l || !l->recipe)
+    CanvasView* v = currentView();
+    if (!v || !l || !l->recipe || v->document()->refusesEdit(l))
         return false;
-    return false;
+    v->finishTool();
+    const QString kind = l->recipe->value("kind").toString();
+    if (kind == "qr")
+        makeQr(l);
+    else
+        return false;
+    return true;
+}
+
+// ------------------------------------------------------------------ print and share
+
+bool MainWindow::watermarkDialog()
+{
+    CanvasView* v = currentView();
+    WatermarkDialog dlg(v ? v->document()->composite8() : QImage(), v != nullptr, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return false;
+    QJsonObject s = dlg.values();
+    if (dlg.wantsLayer() && v) {
+        // Only this picture: exports stay as they were.
+        v->finishTool();
+        s["auto"] = Watermark::onExports();
+        Watermark::setSettings(s);
+        Document* d = v->document();
+        const QImage all = Watermark::alone(d->size(), s);
+        const QRect r = ExportFiles::visibleRect(all);
+        if (!r.isEmpty())
+            putOnTop(d, all.copy(r), r.topLeft(), "Watermark", "Watermark", false);
+        return true;
+    }
+    Watermark::setSettings(s);
+    statusBar()->showMessage(Watermark::onExports() ? "Every exported picture gets this watermark now." : "The watermark is saved. Export As has a box to switch it on.", 7000);
+    return true;
+}
+
+void MainWindow::makeQr(Layer* old)
+{
+    QrDialog dlg(old ? *old->recipe : QJsonObject(), this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    Document* d = currentView()->document();
+    int px = std::max(120, std::min(d->width(), d->height()) / 3);
+    QPoint at((d->width() - px) / 2, (d->height() - px) / 2);
+    if (old) {
+        px = std::max(8, std::min(old->image.width(), old->image.height()));
+        at = old->offset;
+    }
+    const QImage img = dlg.picture(px);
+    if (img.isNull())
+        return;
+    QJsonObject recipe = dlg.values();
+    const int content = recipe.value("kind").toInt();
+    recipe["qrKind"] = content;
+    recipe["kind"] = "qr";
+    placeRecipe(old, img, at, recipe, "QR Code", "QR Code");
+}
+
+void MainWindow::collage()
+{
+    CollageDialog dlg(this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    Document* d = Document::createBlank(dlg.pixels().width(), dlg.pixels().height(), QColor(dlg.text("paper")), 300, QString("Collage-%1").arg(++m_untitledCounter), this);
+    for (const CollageDialog::Piece& p : dlg.pieces()) {
+        LayerPtr l = Layer::createPixelLayer(p.name, p.image, p.at.toPoint());
+        if (!p.mask.isNull()) {
+            l->mask.image = p.mask;
+            l->mask.offset = p.maskAt;
+            l->mask.defaultColor = 0;
+        }
+        d->root()->addChild(l);
+    }
+    d->setActiveLayer(d->root()->children.back().get());
+    d->refresh();
+    d->resetHistory("Collage");
+    addDocument(d, true);
+    QApplication::restoreOverrideCursor();
+}
+
+void MainWindow::printLayout()
+{
+    PrintLayoutDialog dlg([this](const QImage& img) -> QRectF {
+        if (!AiClient::hasTask(AiCatalog::kFaces))
+            return {};
+        QString why;
+        AiMake::Quiet quiet;
+        const auto faces = AiMake::findFaces(img, quiet.runner(), &why, true);
+        QRectF best;
+        for (const AiMake::Face& f : faces) {
+            const Portrait::Marks m = f.mesh.empty() ? Portrait::fromPoints(f.points) : Portrait::fromMesh(f.mesh, f.points);
+            QRectF r = m.oval.boundingRect();
+            r.setTop(r.top() - r.height() * 0.22); // the hair
+            if (r.width() > best.width())
+                best = r;
+        }
+        return best.isEmpty() ? QRectF() : QRectF(best.x() / img.width(), best.y() / img.height(), best.width() / img.width(), best.height() / img.height());
+    }, this);
+    if (CanvasView* v = currentView())
+        dlg.addPicture(v->document()->composite8(), v->document()->displayName());
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    int n = 0;
+    ++m_untitledCounter;
+    CanvasView* first = nullptr;
+    for (const QImage& s : dlg.sheets()) {
+        auto* d = new Document(s, this);
+        d->setDpi(dlg.dpi());
+        d->setUntitledName(QString("Prints-%1%2").arg(m_untitledCounter).arg(dlg.sheetCount() > 1 ? QString(", sheet %1").arg(++n) : QString()));
+        addDocument(d, true);
+        if (!first)
+            first = currentView();
+    }
+    QApplication::restoreOverrideCursor();
+    if (dlg.wantsPrint() && first) {
+        m_tabs->setCurrentWidget(first);
+        printDocument(false);
+    }
+}
+
+void MainWindow::grabPicture(const QString& from)
+{
+    QImage img;
+    bool layer = false;
+    QString name;
+    if (from == "screenshot") {
+        ScreenshotDialog dlg(this);
+        if (dlg.exec() != QDialog::Accepted)
+            return;
+        img = dlg.take(this);
+        layer = dlg.asLayer();
+        name = "Screenshot";
+    } else if (from == "webcam") {
+        WebcamDialog dlg(currentView() != nullptr, this);
+        if (dlg.exec() != QDialog::Accepted)
+            return;
+        img = dlg.photo();
+        layer = dlg.asLayer();
+        name = "Webcam Photo";
+    } else {
+#ifdef Q_OS_WIN
+        QString why;
+        img = Grab::scan(this, &why);
+        if (img.isNull() && !why.isEmpty())
+            QMessageBox::information(this, "Scanner", why);
+#else
+        QMessageBox::information(this, "Scanner", "Scanners work on Windows only.");
+#endif
+        name = "Scan";
+    }
+    if (img.isNull())
+        return;
+    CanvasView* v = currentView();
+    if (layer && v) {
+        v->finishTool();
+        Document* d = v->document();
+        d->insertLayer(Layer::createPixelLayer(name, img, QPoint((d->width() - img.width()) / 2, (d->height() - img.height()) / 2)));
+        d->commit(name);
+        return;
+    }
+    auto* d = new Document(img, this);
+    if (from == "scanner" && img.dotsPerMeterX() > 1000)
+        d->setDpi(img.dotsPerMeterX() * 0.0254);
+    d->setUntitledName(QString("%1-%2").arg(name).arg(++m_untitledCounter));
+    addDocument(d, true);
 }

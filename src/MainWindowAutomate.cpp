@@ -1,6 +1,7 @@
 // File > Automate > Contact Sheet, File > Scripts > Image Processor / Browse (script files),
 // and Image > Variables > Data Sets (fill type layers, layer visibility and pictures from a CSV file).
 #include "MainWindow.h"
+#include "Watermark.h"
 #include "DocArea.h"
 #include "Actions.h"
 #include "AtnImport.h"
@@ -539,7 +540,7 @@ void MainWindow::imageProcessor()
                     p.end();
                     img = flat;
                 }
-                Document tmp(img);
+                Document tmp(Watermark::forExport(img));
                 tmp.setDpi(d->dpi());
                 ok = tmp.save(target, quality, &why, true);
             }
