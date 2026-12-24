@@ -334,6 +334,11 @@
   `MainWindowLooks.cpp`: applyLook/prepareLook, the bars and status rows of each style, `updateLook()` (one timer for all of them).
   `UiStyle::toolCells(style, persona)` = the tool box, cell by cell; a new tool must be named there or it lands under the "more" button.
   `OptionsBar` pages stand upright in the Tool Options panel in GIMP/Krita (`OptionLayout`), and own pages exist for the main tools (`page()`).
+  Windows inside the window: the graphics card canvas is a native window, so `AA_DontCreateNativeWidgetSiblings` is set (main.cpp and the
+  checks); without it panels become native too and are drawn twice after a move. Whatever floats over the canvas needs `Qt::WA_NativeWindow`.
+  `restoreSettings` reads the window state as a normal (not full screen) window, or Qt puts a stale bar layout back later. `lookscheck` =
+  these checks alone, run by CI on real Windows with the software graphics card (artifact "workspace-styles"); locally with Qt 6.8 + lavapipe
+  + xvfb + openbox. `PEP_TEST_NATIVE_CANVAS=1` = a stand-in native canvas for Qt 6.4.
   Own icons only, no logos of other programs. Checks: `tests/LooksChecks.cpp` (`PEP_ONLY_LOOKS=1`, `PEP_LOOK=<style>`,
   `PEP_LOOK_SHOTS=<dir>` = a picture per style and tool); windows in a style: `PEP_ONLY_POLISH=1 PEP_TOUR=<dir> PEP_TOUR_STYLE=<1 to 4>`.
 - Never name a member `slots`/`signals` (Qt macros).

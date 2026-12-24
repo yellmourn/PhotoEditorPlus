@@ -1118,7 +1118,7 @@ double CanvasView::lastGpuFrameMs() const
 void CanvasView::applyGpuSetting(bool rebuild)
 {
     const bool gpu = !m_gpuFailed && gpuAvailable();
-    if (gpu != m_gpu || rebuild) {
+    if (gpu != m_gpu || rebuild || (!m_gpuBox && qEnvironmentVariableIsSet("PEP_TEST_NATIVE_CANVAS"))) {
         if (m_gpuBox) {
             delete m_gpuBox; // deletes the window too
             m_gpuBox = nullptr;
@@ -1143,6 +1143,13 @@ void CanvasView::applyGpuSetting(bool rebuild)
             });
             if (qEnvironmentVariableIsSet("PEP_GPU_DEBUG"))
                 qInfo("GPU canvas on (%s)", qPrintable(Gpu::apiName(Gpu::activeApi())));
+        }
+        // (Checks without a graphics card: a window of its own in the canvas has the same effect on everything around it.)
+        if (!gpu && qEnvironmentVariableIsSet("PEP_TEST_NATIVE_CANVAS")) {
+            m_gpuBox = QWidget::createWindowContainer(new QWindow, viewport());
+            m_gpuBox->setAttribute(Qt::WA_TransparentForMouseEvents);
+            m_gpuBox->setGeometry(viewport()->rect().adjusted(0, 0, 0, -viewport()->height() / 2));
+            m_gpuBox->show();
         }
         // Widgets floating over the canvas (Contextual Task Bar) need windows of their own to stay above it.
         for (QWidget* w : findChildren<QWidget*>(Qt::FindDirectChildrenOnly))

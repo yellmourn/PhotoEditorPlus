@@ -628,10 +628,18 @@ void MainWindow::restoreSettings()
     QSettings s;
     if (!restoreGeometry(s.value("window/geometry").toByteArray()))
         resize(1400, 860);
+    // For a window that will open filling the screen, Qt (6.5 and later) keeps a copy of the saved layout and puts it back
+    // once the window has its real size. The workspace style has moved bars and panels by then, and that copy doesn't know
+    // about it: bars without a place, or a crash. So the window counts as a normal one while its layout is read.
+    const Qt::WindowStates filling = windowState();
+    setWindowState(filling & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
     restoreState(s.value("window/state").toByteArray(), kStateVersion);
+    setWindowState(filling);
     m_panelArea->setLocked(s.value("workspace/locked", false).toBool());
     const QJsonDocument panels = QJsonDocument::fromJson(s.value("panels/layout").toByteArray());
-    if (panels.isObject() && s.value("panels/version").toInt() == kStateVersion && !panels.object()["columns"].toArray().isEmpty())
+    // (In the Paint.NET style all panels are floating: a layout without any column.)
+    const bool some = !panels.object()["columns"].toArray().isEmpty() || !panels.object()["floaters"].toArray().isEmpty();
+    if (panels.isObject() && s.value("panels/version").toInt() == kStateVersion && some)
         m_panelArea->setLayoutJson(panels.object());
     s.setValue("panels/version", kStateVersion);
     m_panelAreaDock->show();

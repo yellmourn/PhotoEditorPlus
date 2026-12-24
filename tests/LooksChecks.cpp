@@ -24,13 +24,16 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPointer>
+#include <QScreen>
 #include <QSet>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QSvgRenderer>
 #include <QTextStream>
+#include <QToolBar>
 #include <QToolButton>
+#include <QWindow>
 #include <QtTest/QTest>
 
 namespace {
@@ -46,6 +49,40 @@ void collect(const QMenu* m, QSet<QAction*>* out)
         else
             out->insert(a);
     }
+}
+
+// Parts of the window that have a window of their own (the canvas drawn by the graphics card brings some along) must stand
+// where the program thinks they are: otherwise they are drawn a second time in the wrong place. Returns what is wrong.
+QStringList misplaced()
+{
+    QStringList out;
+    for (QWidget* w : QApplication::allWidgets()) {
+        if (w->isWindow() || !w->internalWinId() || !w->isVisible())
+            continue;
+        const QWidget* host = w->nativeParentWidget();
+        const QWindow* own = w->windowHandle();
+        if (!host || !own || w->size().isEmpty())
+            continue;
+        const QRect want(w->mapTo(host, QPoint(0, 0)), w->size());
+        if (own->geometry() != want)
+            out << QString("%1 '%2' is at %3,%4 %5x%6 instead of %7,%8 %9x%10").arg(w->metaObject()->className(), w->objectName())
+                       .arg(own->x()).arg(own->y()).arg(own->width()).arg(own->height()).arg(want.x()).arg(want.y()).arg(want.width()).arg(want.height());
+    }
+    return out;
+}
+
+// Panels are drawn by the window they are in. One with a window of its own gets drawn twice after a move.
+QStringList ownWindows()
+{
+    QStringList out;
+    for (const QWidget* host : QApplication::allWidgets()) {
+        if (!QStringList{"PanelFloat", "PanelAreaDock", "LeftPanelAreaDock"}.contains(host->objectName()))
+            continue;
+        for (const QWidget* c : host->findChildren<QWidget*>())
+            if (!c->isWindow() && c->testAttribute(Qt::WA_NativeWindow))
+                out << QString("a window of its own: %1 '%2' in '%3'").arg(c->metaObject()->className(), c->objectName(), c->parentWidget()->objectName());
+    }
+    return out;
 }
 } // namespace
 
@@ -68,6 +105,7 @@ class LooksChecks // (a friend of MainWindow)
 {
 public:
     static void run();
+    static void startAgain();
 };
 
 void LooksChecks::run()
@@ -142,6 +180,18 @@ void LooksChecks::run()
         for (int style : {1, 2, 3, 4, 0, 3, 1, 4, 2, 0}) {
             use(style);
             CHECK(Look::style() == style && w.m_appliedStyle == style);
+            if (const QString dir = qEnvironmentVariable("PEP_LOOK_SCREEN"); !dir.isEmpty()) {
+                QTest::qWait(300);
+                static int shot = 0;
+                w.screen()->grabWindow(0).save(QString("%1/switch-%2-to-%3.png").arg(dir).arg(++shot, 2, 10, QChar('0')).arg(style));
+            }
+            QTest::qWait(30);
+            const QRect middle(w.centralWidget()->mapToGlobal(QPoint(0, 0)), w.centralWidget()->size());
+            for (const QWidget* t : QApplication::topLevelWidgets())
+                if (t->objectName() == "PanelFloat" && t->isVisible())
+                    CHECK_THAT(middle.contains(t->geometry()), QString("style %1: a floating panel stands over the bars around the canvas").arg(style));
+            for (const QString& what : misplaced() + ownWindows())
+                CHECK_THAT(false, QString("style %1, round %2: ").arg(style).arg(round) + what);
             CHECK(w.toolsInPanel() == (style == UiStyle::Gimp || style == UiStyle::PaintNet));
             QSet<QAction*> now;
             for (QAction* a : w.menuBar()->actions())
@@ -213,9 +263,75 @@ void LooksChecks::run()
         static_cast<CanvasView*>(w.m_tabs->widget(i))->document()->setModified(false);
 }
 
+// Leave the program in one style, start it again in another, make a picture: the bars must be in their places.
+void LooksChecks::startAgain()
+{
+    auto start = [](int style, const QString& what, bool maximized = false) {
+        Prefs p = Preferences::get();
+        p.uiStyle = style;
+        Preferences::instance()->set(p);
+        MainWindow w;
+        w.show();
+        if (maximized)
+            w.showMaximized();
+        else
+            w.setGeometry(QRect(QPoint(0, 0), QSize(1700, 950).boundedTo(w.screen()->size() - QSize(0, 40))));
+        QTest::qWait(maximized ? 600 : 150);
+        QImage pic(600, 400, QImage::Format_RGB32);
+        pic.fill(Qt::white);
+        w.addDocument(new Document(pic), true);
+        QTest::qWait(300);
+        const QString where = QString("%1, style %2: ").arg(what).arg(style);
+        for (const QToolBar* bar : w.findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
+            if (bar->isVisible() && bar->orientation() == Qt::Horizontal)
+                CHECK_THAT(bar->width() == w.width() && bar->y() >= w.menuWidget()->height(),
+                           where + QString("%1 at %2,%3 is %4 wide").arg(bar->objectName()).arg(bar->x()).arg(bar->y()).arg(bar->width()));
+        CHECK_THAT(w.m_styleBar->isVisible() == (style == UiStyle::Krita || style == UiStyle::Affinity), where + "style bar");
+        int floating = 0;
+        const QRect middle(w.centralWidget()->mapToGlobal(QPoint(0, 0)), w.centralWidget()->size());
+        for (const QWidget* t : QApplication::topLevelWidgets())
+            if (t->objectName() == "PanelFloat" && t->isVisible()) {
+                ++floating;
+                CHECK_THAT(middle.contains(t->geometry()), where + "a floating panel stands over the bars around the canvas");
+            }
+        CHECK_THAT(floating == (style == UiStyle::PaintNet ? 4 : 0), where + QString("%1 floating panels").arg(floating));
+        // A panel opened from the column of icons shows in front of the canvas.
+        if (QToolButton* icon = style == UiStyle::Standard ? w.findChild<QToolButton*>("PanelIconButton") : nullptr) {
+            icon->click();
+            QTest::qWait(150);
+            const auto* fly = w.findChild<QWidget*>("PanelFlyout");
+            CHECK(fly && fly->isVisible() && fly->internalWinId());
+        }
+        for (const QString& m : misplaced())
+            CHECK_THAT(false, where + m);
+        for (const QString& m : ownWindows())
+            CHECK_THAT(false, where + m);
+        if (const QString shots = qEnvironmentVariable("PEP_LOOK_SHOTS"); !shots.isEmpty())
+            w.grab().save(QString("%1/start-%2-%3.png").arg(shots, QString(what).replace(' ', '-')).arg(style));
+        if (const QString dir = qEnvironmentVariable("PEP_LOOK_SCREEN"); !dir.isEmpty()) // what really is on the screen
+            w.screen()->grabWindow(0).save(QString("%1/%2-%3.png").arg(dir, QString(what).replace(' ', '-')).arg(style));
+        w.currentView()->document()->setModified(false);
+        w.close();
+        QTest::qWait(20);
+    };
+    // A window that fills the screen: Qt puts its saved layout back a second time when it gets its real size.
+    for (int style : {1, 2, 3, 4}) {
+        start(0, "before", true);
+        start(style, "filling the screen after Standard", true);
+        start(style, "filling the screen again", true);
+    }
+    for (int style : {1, 2, 3, 4}) {
+        start(0, "before");
+        start(style, "after Standard");
+        start(style, "the same again");
+    }
+}
+
 int runLooksChecks()
 {
     s_failed = 0;
+    if (!qEnvironmentVariableIsSet("PEP_LOOK"))
+        LooksChecks::startAgain();
     LooksChecks::run();
     QTextStream(stdout) << (s_failed ? "looks: FAILED\n" : "looks: ok\n");
     return s_failed;

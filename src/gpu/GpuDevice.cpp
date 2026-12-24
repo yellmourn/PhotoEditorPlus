@@ -33,12 +33,12 @@ int s_requested = -1;           // the setting when s_active was decided
 bool s_guardChecked = false;
 
 #ifdef PEP_HAVE_RHI
+#ifdef PEP_VULKAN
+std::unique_ptr<QVulkanInstance> s_vulkan; // (before s_rhi: it must outlive it when the program ends)
+#endif
 std::unique_ptr<QRhi> s_rhi;
 std::unique_ptr<QOffscreenSurface> s_fallbackSurface;
 QSurfaceFormat s_glFormat = QSurfaceFormat::defaultFormat();
-#ifdef PEP_VULKAN
-std::unique_ptr<QVulkanInstance> s_vulkan;
-#endif
 #endif
 
 QList<int> badApis()
