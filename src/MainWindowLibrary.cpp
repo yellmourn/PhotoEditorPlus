@@ -488,6 +488,18 @@ void MainWindow::annotationAction(const QString& what)
             pixelCommand(what.mid(6));
         return;
     }
+    if (what.startsWith("motion:")) {
+        motionCommand(what.mid(7));
+        return;
+    }
+    if (what.startsWith("balloon:")) {
+        balloonCommand(what.mid(8));
+        return;
+    }
+    if (what.startsWith("mesh:")) {
+        meshCommand(what.mid(5));
+        return;
+    }
     if (what.startsWith("draw:")) {
         drawCommand(what.mid(5));
         return;

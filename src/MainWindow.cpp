@@ -1668,6 +1668,10 @@ CanvasView* MainWindow::createView(Document* doc)
         if (applied && view == currentView())
             runFilter("relight", false, params);
     });
+    connect(view, &CanvasView::toolCommand, this, [this, view](const QString& what) {
+        if (view == currentView())
+            annotationAction(what);
+    }, Qt::QueuedConnection); // (after the mouse button is dealt with)
     connect(view, &CanvasView::cageFinished, this, [this, view](bool applied, const QJsonObject& params) {
         view->setTool(m_toolBox->currentTool());
         if (view == currentView())

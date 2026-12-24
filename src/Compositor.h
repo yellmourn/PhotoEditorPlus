@@ -11,6 +11,9 @@ namespace Compositor {
 // document-sized). Only the pixels inside `rect` are recomputed.
 void render(const Layer& root, QImage& target, const QRect& rect);
 
+// The part `area` of the canvas (it may reach past its edges); the image's top left pixel is area's.
+QImage renderArea(const Layer& root, const QRect& area);
+
 // Convenience: renders the whole tree to a new image of the given size.
 QImage render(const Layer& root, const QSize& size);
 // The same at 16 bits per channel (Format_RGBA64_Premultiplied).

@@ -73,6 +73,9 @@ enum class ToolId {
     DrawingGuide,    // rulers, ellipses, curves and grids that brush strokes follow
     MyPaint,         // the brushes of MyPaint
     TileMap,         // puts tiles on a tile layer
+    Balloon,         // speech balloons with tails
+    GradientMesh,    // a net of colors that flow into each other
+    Animate,         // keyframes of a video layer on the canvas; started from the Timeline, not shown in the tool bar
 };
 
 struct ToolInfo {
@@ -150,6 +153,9 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::AutoColor,   "Auto Color Tool",          ":/icons/auto-color.svg", QKeySequence("G"), true, false},
         {ToolId::ComicPanel,  "Comic Panel Tool",         ":/icons/comic-panel.svg", QKeySequence("K"), true, false},
         {ToolId::DrawingGuide, "Drawing Guide Tool",      ":/icons/drawing-guide.svg", QKeySequence("I"), true, false},
+        {ToolId::Balloon,     "Speech Balloon Tool",      ":/icons/balloon.svg",    QKeySequence("K"), true, false},
+        {ToolId::GradientMesh, "Gradient Mesh Tool",      ":/icons/gradient-mesh.svg", QKeySequence("G"), true, false},
+        {ToolId::Animate,     "Animate",                  ":/icons/move.svg",       QKeySequence(), true, false},
         {ToolId::CageWarp,    "Cage Warp",                ":/icons/move.svg",       QKeySequence(), true, false},
         {ToolId::Relight,     "Relight",                  ":/icons/move.svg",       QKeySequence(), true, false},
     };
@@ -207,7 +213,8 @@ inline const std::vector<ToolGroup>& defaultToolGroups()
           {"Slice Tool", ":/icons/slice.svg", "C", ToolId::Slice, 0, true},
           {"Slice Select Tool", ":/icons/slice-select.svg", "C", ToolId::SliceSelect, 0, true}}, false},
         {{{"Frame Tool", ":/icons/frame.svg", "K", ToolId::Frame, 0, true},
-          {"Comic Panel Tool", ":/icons/comic-panel.svg", "K", ToolId::ComicPanel, 0, true}}, false},
+          {"Comic Panel Tool", ":/icons/comic-panel.svg", "K", ToolId::ComicPanel, 0, true},
+          {"Speech Balloon Tool", ":/icons/balloon.svg", "K", ToolId::Balloon, 0, true}}, false},
         {{{"Eyedropper Tool", ":/icons/eyedropper.svg", "I", ToolId::Eyedropper, 0, true},
           {"Color Sampler Tool", ":/icons/color-sampler.svg", "I", ToolId::ColorSampler, 0, true},
           {"Ruler Tool", ":/icons/ruler.svg", "I", ToolId::Ruler, 0, true},
@@ -237,6 +244,7 @@ inline const std::vector<ToolGroup>& defaultToolGroups()
           {"Background Eraser Tool", ":/icons/eraser-bg.svg", "E", ToolId::BgEraser, 0, true},
           {"Magic Eraser Tool", ":/icons/eraser-magic.svg", "E", ToolId::MagicEraser, 0, true}}, false},
         {{{"Gradient Tool", ":/icons/gradient.svg", "G", ToolId::Gradient, 0, true},
+          {"Gradient Mesh Tool", ":/icons/gradient-mesh.svg", "G", ToolId::GradientMesh, 0, true},
           {"Paint Bucket Tool", ":/icons/bucket.svg", "G", ToolId::PaintBucket, 0, true},
           {"Auto Color Tool", ":/icons/auto-color.svg", "G", ToolId::AutoColor, 0, true}}, false},
         {{{"Blur Tool", ":/icons/blur.svg", "", ToolId::Blur, 0, true},

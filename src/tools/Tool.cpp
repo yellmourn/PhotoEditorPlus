@@ -72,6 +72,10 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
         }
         return nullptr;
     }
+    if (l->timeStand) {
+        emit doc->notice("Keyframes move this layer at this moment. Paint on it where it is in its own place, for example at its first keyframe.");
+        return nullptr;
+    }
     if (l->recipe && l->recipe->value("kind").toString() != "tiles") {
         const auto answer = QMessageBox::question(view, "Turn into Pixels",
             "This layer was made with its own window and can be changed there (double-click it in the Layers panel). "

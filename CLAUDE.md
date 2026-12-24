@@ -360,5 +360,21 @@
   Checks: `PEP_ONLY_GMIC=1 layerops`, every filter once with `PEP_GMIC_ALL=1` (`PEP_GMIC_ONLY=<name part>`, `PEP_GMIC_SHOTS=<dir>`), `aitool --gmic` (CI);
   `PEP_GMIC_HOST=<helper>` = another helper, `PEP_GMIC_DEBUG=1` = what G'MIC says when a filter fails. The Windows helper also runs in wine
   (`env -i ... /usr/lib/wine/wine64`).
+- Makers (checks: `PEP_ONLY_MAKER=1 layerops`, parts with `PEP_MAKER=<a,b>`, pictures `PEP_MAKER_SHOTS=<dir>`, real AI needs the PEP_AI_* settings and
+  `PEP_MAKER_FACE=<photo>`; commands in `MainWindowMaker.cpp` (`makerCommand`), `MainWindowGames.cpp`, `MainWindowMotion.cpp`):
+  Settings windows with a preview build on `dialogs/PreviewDialog` (`slider/combo/check/...`, `render` runs in another thread, give it fresh data on
+  `aboutToRender`; combo data never ""). `Layer::recipe` (JSON, "kind") = what a generated layer was made from; double-click on its thumbnail goes
+  to `MainWindow::editRecipe`, painting on it asks first (kind "tiles" stays paintable). `Render3d.h` = small ray marcher (mockups, pose figures).
+  Photos: `Portrait` (face mesh pack `aimodels/builtin/facemesh`, works roughly without AI), `DepthTools`, `FilmNegative`, `PhotoRepair`, `PhotoSort`.
+  Print and share: `Watermark` (also on every export), `QrCode`, `Collage`, `Mockup`, `dialogs/SheetCanvas` (print layout), `dialogs/GrabDialogs`
+  (scanner, webcam, screenshot: Windows parts never tried on real devices).
+  Games: `TextureSet`, `SpriteSheet`, `PixelArt` (`Layer::pixelArt` on the root = palette, tiles, locks; `watches`/`afterChange` hook in
+  `Document::structureChanged`: tile layers are redrawn when a tile was painted), `tools/TileTool`, `panels/PixelArtPanel`.
+  Drawing: `SmartShape` (`PaintTool::toShape` after 650 ms of rest; actions record it as event 3 = `Tool::rest`), `Balloon` + `tools/BalloonTool`
+  (group with a shape layer that holds the recipe and a type layer; `Balloon::data` works out moves and resizes from the outline), `GradientMesh` +
+  `tools/MeshTool`, `PoseFigure` + `dialogs/PoseDialog` (pose = directions of the limbs, so it fits every body).
+  Keyframes: `Video::Key`s in the clip JSON ("kf", times from the clip's start, "px"/"py" = pivot). `Video::apply` puts a moved picture on
+  `Layer::timeStand`; the Compositor draws that instead of the layer, whose own pixels never move. `tools/AnimateTool` (hidden tool, started by
+  `startAnimate`) + diamonds in `panels/VideoTimeline`. Tools ask the main window for things through `CanvasView::toolCommand("<area>:<command>")`.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

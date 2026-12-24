@@ -71,6 +71,7 @@ void MainWindow::createActionsDock(const std::function<QDockWidget*(const QStrin
     m_timelineDock->setMinimumHeight(150);
     connect(m_timeline, &TimelinePanel::importVideoRequested, this, [this] { importVideo(); });
     connect(m_timeline, &TimelinePanel::renderVideoRequested, this, [this] { renderVideo(); });
+    connect(m_timeline, &TimelinePanel::animateRequested, this, [this] { startAnimate(); });
     connect(m_timeline, &TimelinePanel::addAudioRequested, this, [this] { addAudio(); });
     connect(m_timeline, &TimelinePanel::exportRequested, this, [this] {
         CanvasView* v = currentView();

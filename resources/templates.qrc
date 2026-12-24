@@ -2,6 +2,8 @@
     <qresource prefix="/templates">
         <file alias="templates.json">templates/templates.json</file>
         <file alias="fonts/AbrilFatface-Regular.ttf">templates/fonts/AbrilFatface-Regular.ttf</file>
+        <file alias="fonts/Bangers-Regular.ttf">templates/fonts/Bangers-Regular.ttf</file>
+        <file alias="fonts/ComicNeue-Bold.ttf">templates/fonts/ComicNeue-Bold.ttf</file>
         <file alias="fonts/Anton-Regular.ttf">templates/fonts/Anton-Regular.ttf</file>
         <file alias="fonts/BebasNeue-Regular.ttf">templates/fonts/BebasNeue-Regular.ttf</file>
         <file alias="fonts/DMSerifDisplay-Italic.ttf">templates/fonts/DMSerifDisplay-Italic.ttf</file>

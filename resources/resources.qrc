@@ -177,6 +177,8 @@
         <file>icons/airbrush.svg</file>
         <file>icons/drawing-guide.svg</file>
         <file>icons/comic-panel.svg</file>
+        <file>icons/balloon.svg</file>
+        <file>icons/gradient-mesh.svg</file>
         <file>icons/auto-color.svg</file>
         <file>icons/tile-map.svg</file>
         <file>icons/panel-pixel-art.svg</file>

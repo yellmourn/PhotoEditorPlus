@@ -604,6 +604,108 @@
      ""
     ]
    ]
+  },
+  {
+   "id": "motion",
+   "title": "Make a picture move",
+   "minutes": 4,
+   "about": "Let a layer slide, grow and fade over time.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Open the Timeline panel and choose Create Video Timeline. Every layer gets a bar that shows when it is there.",
+     "panel:Timeline",
+     "history"
+    ],
+    [
+     "Click a layer in the Timeline, then the button Animate below it. The layer gets a frame with handles.",
+     "panel:Timeline",
+     ""
+    ],
+    [
+     "Drag the red marker in the Timeline a little to the right, then drag the layer on the canvas. That made a keyframe: the layer now goes there by itself.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Press the play button in the Timeline to see it. The yellow diamonds are the keyframes: drag them to make the movement faster or slower.",
+     "panel:Timeline",
+     ""
+    ],
+    [
+     "The corners change the size and the round handle turns the layer. Ready-Made in the options bar has finished movements: zoom, slide in, bounce and more.",
+     "",
+     ""
+    ],
+    [
+     "Save the film with Render Video in the menu of the Timeline.",
+     "panel:Timeline",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "pose",
+   "title": "Draw from a 3D figure",
+   "minutes": 4,
+   "about": "Pose a figure and use it as a model for a drawing.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Choose {menu:Layer/New/Pose Figure}. Pick a pose, then drag the blue dots to change it. Drag beside the figure to look at it from another side. Press Place in Picture.",
+     "menu:Layer/New/Pose Figure",
+     "history"
+    ],
+    [
+     "Double-click the small picture of the layer in the Layers panel whenever you want to change the pose.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Lower the opacity of the figure in the Layers panel, so that it stands back.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Make a new layer for your drawing with {menu:Layer/New/Layer}.",
+     "menu:Layer/New/Layer",
+     "history"
+    ],
+    [
+     "Take {tool:Brush Tool}{key:Brush Tool} and draw over the figure. Keep the pointer still at the end of a line or a circle and it becomes a clean one.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Hide the figure with its eye in the Layers panel. Your drawing stays.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "mockup",
+   "title": "Put your design on a shirt",
+   "minutes": 3,
+   "about": "Show a picture on a shirt, a mug or a phone.",
+   "picture": "logo",
+   "steps": [
+    [
+     "Choose {menu:File/Automate/Mockup}. Pick a thing, its color and how it stands. Press Make Mockup and you get a new document.",
+     "menu:File/Automate/Mockup",
+     ""
+    ],
+    [
+     "Your design stays as it was. Come back to it with its tab at the top and try another thing.",
+     "",
+     ""
+    ],
+    [
+     "{menu:File/Print Layout} puts several copies on one sheet of paper, for example ID photos.",
+     "menu:File/Print Layout",
+     ""
+    ]
+   ]
   }
  ],
  "tools": {
@@ -986,6 +1088,32 @@
     ]
    ]
   },
+  "Speech Balloon Tool": {
+   "about": "Draws speech balloons with tails you can drag.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Drag a box where the balloon should be, type what it says and press OK.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Drag the yellow dot to the one who speaks. The white dot bends the tail.",
+     "canvas",
+     ""
+    ],
+    [
+     "Other kinds of balloons are here: thoughts, shouts, whispers and more.",
+     "option:0",
+     ""
+    ],
+    [
+     "Double-click the balloon to change the words. Fit to Text makes it just as big as they need.",
+     "option:Fit to Text",
+     ""
+    ]
+   ]
+  },
   "Eyedropper Tool": {
    "about": "Picks a color out of the picture.",
    "picture": "scene",
@@ -1345,6 +1473,32 @@
     ]
    ]
   },
+  "Tile Map Tool": {
+   "about": "Builds game levels and patterns out of small squares.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Choose {menu:Layer/New/Tile Map} for a layer made of squares. The Pixel Art panel shows the tiles.",
+     "menu:Layer/New/Tile Map",
+     "history"
+    ],
+    [
+     "Choose a tile in the panel and drag over the picture to put it down.",
+     "panel:Pixel Art",
+     ""
+    ],
+    [
+     "Fill Area fills everything of one kind at once, and Erase takes tiles away. Alt+click picks a tile up from the picture.",
+     "option:0",
+     ""
+    ],
+    [
+     "Paint on a tile with the Pencil Tool: it changes everywhere it is used.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
   "Adjustment Brush Tool": {
    "about": "Makes just the part you paint lighter, darker or more colorful.",
    "picture": "scene",
@@ -1509,6 +1663,32 @@
     ],
     [
      "The line stays on the canvas. Drag its ends to change the gradient.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  "Gradient Mesh Tool": {
+   "about": "A net of points with colors that flow into each other.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Press New Mesh. The net takes its colors from the picture under it. With a selection it covers just that.",
+     "option:New Mesh",
+     "history"
+    ],
+    [
+     "Click a point, then choose another color for it here. Shift+click takes several points.",
+     "option:Opacity",
+     ""
+    ],
+    [
+     "Drag a point: the colors bend along with it.",
+     "canvas",
+     ""
+    ],
+    [
+     "Double-click between the points for more of them, where the colors should change quickly. Delete takes a point's lines away again.",
      "canvas",
      ""
     ]

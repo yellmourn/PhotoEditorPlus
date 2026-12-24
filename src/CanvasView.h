@@ -75,6 +75,8 @@ public:
     void actualPixels();
 
     void setTool(ToolId tool);
+    ToolId tool() const { return m_tool; }
+    void toolRested(); // the pointer rested during a stroke and that changed it (recorded actions)
     ToolId toolId() const { return m_tool; }
     // Slice Select: ids of the chosen slices (an automatic slice counts as minus its number).
     const QVector<int>& selectedSlices() const { return m_selectedSlices; }
@@ -145,6 +147,7 @@ signals:
     void panelRequested(const QString& name); // a tool wants a panel shown (Note tool: Notes)
     void puppetFinished(bool applied, const QJsonObject& params); // on-canvas Puppet Warp ended
     void cageFinished(bool applied, const QJsonObject& params);   // on-canvas Cage Warp ended
+    void toolCommand(const QString& what);                       // a tool asks for one of the options bar's commands ("balloon:text")
     void relightFinished(bool applied, const QJsonObject& params); // on-canvas Relight ended
     void blurGalleryFinished(bool applied, const QJsonObject& params); // on-canvas Blur Gallery ended
     void typeStateChanged();  // type tool: editing started/ended, cursor or style changed

@@ -209,6 +209,10 @@ public:
         bool operator!=(const TimeFx& o) const { return !(*this == o); }
     };
     TimeFx timeFx;
+    // Moved, scaled or turned by keyframes at the playhead: a picture of the layer that is drawn in its place (set by
+    // Video::apply, never saved), and what it was made from.
+    std::shared_ptr<const Layer> timeStand;
+    quint64 timeStandKey = 0;
     // 16-bit documents: the pixels at 16 bits per channel (see HighBit.h); null otherwise.
     QImage hi;
     QPoint hiOffset;

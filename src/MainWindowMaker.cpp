@@ -1,6 +1,7 @@
 // Photo helpers, print and share, textures and pixel art, and the drawing tools that came with them: the commands behind
 // their menu entries. The windows live in dialogs/, the work itself in modules of their own (see CLAUDE.md, "Makers").
 #include "MainWindow.h"
+#include "ToolBox.h"
 
 #include "CanvasView.h"
 #include "ContentAware.h"
@@ -215,6 +216,12 @@ bool MainWindow::editRecipe(Layer* l)
     const QString kind = l->recipe->value("kind").toString();
     if (kind == "qr")
         makeQr(l);
+    else if (kind == "pose")
+        poseFigure(l);
+    else if (kind == "mesh")
+        m_toolBox->selectTool(ToolId::GradientMesh);
+    else if (kind == "balloon")
+        m_toolBox->selectTool(ToolId::Balloon);
     else
         return false;
     return true;

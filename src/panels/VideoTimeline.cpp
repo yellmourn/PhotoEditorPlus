@@ -23,6 +23,7 @@ constexpr int kNameW = 150;
 constexpr int kRulerH = 24;
 constexpr int kTrackH = 30;
 constexpr double kEdge = 6;
+constexpr double kKeyY = 9; // middle of the keyframes, from the bottom of a track
 
 QString timeText(double t, double fps)
 {
@@ -121,6 +122,24 @@ double VideoTimeline::snap(double t, double px) const
     if (std::abs(t) * pxPerSec() < px)
         s = 0;
     return s;
+}
+
+int VideoTimeline::keyframeAt(const QPointF& pos, int track) const
+{
+    if (track < 0 || track >= int(tracks().size()))
+        return -1;
+    const Video::Clip c = Video::clip(m_doc, tracks()[size_t(track)]);
+    const double y = kRulerH + track * kTrackH + kTrackH - kKeyY;
+    int best = -1;
+    double near = 7;
+    for (size_t i = 0; i < c.keys.size(); ++i) {
+        const double d = std::hypot(pos.x() - timeToX(c.start + c.keys[i].t), pos.y() - y);
+        if (d < near) {
+            near = d;
+            best = int(i);
+        }
+    }
+    return best;
 }
 
 void VideoTimeline::paintEvent(QPaintEvent*)
@@ -233,11 +252,19 @@ void VideoTimeline::paintEvent(QPaintEvent*)
             wedge(r.left(), r.left() + c.fadeIn * pps, true, c.inType);
         if (c.fadeOut > 0)
             wedge(r.right() - c.fadeOut * pps, r.right(), false, c.outType);
+        for (size_t k = 0; k < c.keys.size(); ++k) {
+            const QPointF at(timeToX(c.start + c.keys[k].t), row.top() + kTrackH - kKeyY);
+            const bool held = m_drag == KeyMove && l->id() == m_dragLayer && m_dragKey == int(k);
+            const bool here = std::abs(c.start + c.keys[k].t - Video::time(m_doc)) < 0.5 / fps;
+            p.setPen(QPen(QColor(20, 20, 20), 1));
+            p.setBrush(held || here ? QColor(255, 120, 90) : QColor(255, 200, 61));
+            p.drawPolygon(QPolygonF{at + QPointF(0, -5), at + QPointF(5, 0), at + QPointF(0, 5), at + QPointF(-5, 0)});
+        }
         p.setRenderHint(QPainter::Antialiasing, false);
         p.setPen(Look::ui(QColor(240, 240, 240)));
         // The name starts after a labelled start transition, so the two don't overlap.
         const double nameLeft = c.fadeIn > 0 && c.inType != Video::Transition::Fade && c.fadeIn * pps > 40 ? c.fadeIn * pps + 4 : 6;
-        p.drawText(r.adjusted(nameLeft, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
+        p.drawText(r.adjusted(nameLeft, c.keys.empty() ? 0 : -9, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
                    p.fontMetrics().elidedText((c.sequence ? "▶ " : "") + l->name, Qt::ElideRight, int(r.width() - nameLeft) - 4));
         p.restore();
     }
@@ -399,7 +426,10 @@ void VideoTimeline::mousePressEvent(QMouseEvent* e)
     m_origClip = m_dragClip = c;
     m_origEnd = m_dragEnd = end;
     m_pressTime = xToTime(pos.x());
-    if (std::abs(pos.x() - r.left()) <= kEdge)
+    m_dragKey = keyframeAt(pos, t);
+    if (m_dragKey >= 0)
+        m_drag = KeyMove;
+    else if (std::abs(pos.x() - r.left()) <= kEdge)
         m_drag = TrimStart;
     else if (std::abs(pos.x() - r.right()) <= kEdge)
         m_drag = TrimEnd;
@@ -419,7 +449,9 @@ void VideoTimeline::mouseMoveEvent(QMouseEvent* e)
         if (t >= 0 && pos.x() > kNameW) {
             Layer* l = tracks()[size_t(t)];
             const QRectF r = clipRect(t, Video::clip(m_doc, l), Video::clipEnd(m_doc, l));
-            if (std::abs(pos.x() - r.left()) <= kEdge || std::abs(pos.x() - r.right()) <= kEdge)
+            if (keyframeAt(pos, t) >= 0)
+                shape = Qt::PointingHandCursor;
+            else if (std::abs(pos.x() - r.left()) <= kEdge || std::abs(pos.x() - r.right()) <= kEdge)
                 shape = Qt::SizeHorCursor;
             else if (r.contains(pos))
                 shape = Qt::OpenHandCursor;
@@ -491,7 +523,22 @@ void VideoTimeline::mouseMoveEvent(QMouseEvent* e)
         m_dragClip.length = m_origEnd - s;
         if (m_origClip.sequence)
             m_dragClip.inPoint = std::max(0.0, m_origClip.inPoint + (s - m_origClip.start));
+        m_dragClip.keys = m_origClip.keys; // the movement stays where it was
+        for (Video::Key& k : m_dragClip.keys)
+            k.t -= s - m_origClip.start;
         m_dragEnd = m_origEnd;
+        break;
+    }
+    case KeyMove: {
+        // Between its neighbors, never on top of one.
+        const std::vector<Video::Key>& keys = m_origClip.keys;
+        const size_t i = size_t(m_dragKey);
+        double at = std::max(0.0, snap(m_origClip.start + keys[i].t + (tNow - m_pressTime), 6) - m_origClip.start);
+        if (i > 0)
+            at = std::max(at, keys[i - 1].t + minLen);
+        if (i + 1 < keys.size())
+            at = std::min(at, keys[i + 1].t - minLen);
+        m_dragClip.keys[i].t = at;
         break;
     }
     case TrimEnd: {
@@ -527,6 +574,20 @@ void VideoTimeline::mouseReleaseEvent(QMouseEvent*)
             if (end > Video::duration(m_doc) + 1e-9)
                 Video::setDuration(m_doc, end);
             Audio::setClips(m_doc, audio, d == Move ? "Move Audio" : "Trim Audio");
+        }
+        update();
+        return;
+    }
+    if (d == KeyMove) {
+        Layer* l = m_doc->findLayer(m_dragLayer);
+        const size_t i = size_t(m_dragKey);
+        m_dragKey = -1;
+        if (l && i < m_dragClip.keys.size()) {
+            const double at = m_dragClip.keys[i].t;
+            if (std::abs(at - m_origClip.keys[i].t) > 1e-9)
+                Video::setKeys(m_doc, l, m_dragClip.keys, "Move Keyframe in Time");
+            Video::setTime(m_doc, m_dragClip.start + at);
+            emit timeScrubbed();
         }
         update();
         return;
@@ -644,6 +705,45 @@ void VideoTimeline::contextMenuEvent(QContextMenuEvent* e)
     const quint64 id = l->id();
     QPointer<Document> doc = m_doc;
     QMenu menu(this);
+    if (!l->adjustment) {
+        const int under = keyframeAt(e->pos(), t);
+        const double head = Video::time(m_doc);
+        const bool inside = head >= Video::clip(m_doc, l).start - 1e-6 && head <= Video::clipEnd(m_doc, l) + 1e-6;
+        auto with = [doc, id](const std::function<void(Layer*)>& f) {
+            return [doc, id, f] {
+                if (Layer* layer = doc ? doc->findLayer(id) : nullptr)
+                    if (!doc->refusesEdit(layer))
+                        f(layer);
+            };
+        };
+        menu.addAction("Animate on Canvas", this, [this] { emit animateRequested(); });
+        if (under >= 0) {
+            menu.addAction("Delete This Keyframe", this, with([doc, under](Layer* layer) { Video::removeKey(doc, layer, under); }));
+            QMenu* ease = menu.addMenu("Movement After It");
+            for (int i = 0; i < int(Video::Ease::Count); ++i) {
+                QAction* a = ease->addAction(Video::easeName(Video::Ease(i)), this, with([doc, under, i](Layer* layer) {
+                    std::vector<Video::Key> keys = Video::clip(doc, layer).keys;
+                    if (under < int(keys.size())) {
+                        keys[size_t(under)].ease = Video::Ease(i);
+                        Video::setKeys(doc, layer, keys, "Keyframe Movement");
+                    }
+                }));
+                a->setCheckable(true);
+                a->setChecked(int(Video::clip(m_doc, l).keys[size_t(under)].ease) == i);
+            }
+        } else {
+            menu.addAction("Add Keyframe at Playhead", this, with([doc, head](Layer* layer) {
+                Video::setKey(doc, layer, head, Video::motion(doc, layer, head), "Add Keyframe");
+            }))->setEnabled(inside);
+        }
+        QMenu* moves = menu.addMenu("Ready-Made Movements");
+        const QStringList names = Video::presetNames();
+        for (int i = 0; i < names.size(); ++i)
+            moves->addAction(names[i], this, with([doc, i](Layer* layer) { Video::applyPreset(doc, layer, i); }));
+        menu.addAction("Clear Keyframes", this, with([doc](Layer* layer) { Video::setKeys(doc, layer, {}, "Clear Keyframes"); }))
+            ->setEnabled(!Video::clip(m_doc, l).keys.empty());
+        menu.addSeparator();
+    }
     addTransitionMenus(&menu, m_doc, id, this);
     menu.addAction("Split at Playhead", this, [doc, id] {
         if (Layer* layer = doc ? doc->findLayer(id) : nullptr)

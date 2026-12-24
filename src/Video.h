@@ -1,8 +1,11 @@
 #pragma once
 
 #include <QImage>
+#include <QPointF>
+#include <QRectF>
 #include <QRgb>
 #include <QString>
+#include <QTransform>
 
 #include <functional>
 #include <vector>
@@ -34,6 +37,24 @@ enum class Transition {
 };
 QString transitionName(Transition t);
 
+// How a keyframe goes on to the next one.
+enum class Ease { Smooth, Linear, SlowStart, SlowEnd, Hold, Bounce, Overshoot, Count };
+QString easeName(Ease e);
+
+// A layer's place, size, angle and strength at one moment, compared with how it is in the picture.
+struct Motion {
+    double x = 0, y = 0;     // px
+    double scale = 100;      // %
+    double angle = 0;        // degrees, clockwise
+    double opacity = 100;    // %
+    bool still() const { return x == 0 && y == 0 && scale == 100 && angle == 0; }
+};
+struct Key {
+    double t = 0;            // seconds from the start of the clip
+    Motion m;
+    Ease ease = Ease::Smooth;
+};
+
 struct Clip {
     double start = 0;     // seconds
     double length = 0;    // seconds; 0 = to the end of the timeline
@@ -45,6 +66,8 @@ struct Clip {
     Transition inType = Transition::Fade;  // used over fadeIn seconds
     Transition outType = Transition::Fade; // used over fadeOut seconds
     QRgb color = 0xff000000;               // Transition::Color
+    std::vector<Key> keys;                 // in order of time
+    QPointF pivot;                         // what it turns and grows around (document pixels)
 };
 
 // Everything the timeline does to a layer at one moment.
@@ -55,6 +78,8 @@ struct LayerState {
     double reveal = 1;
     QRgb tint = 0;
     double tintAmount = 0;
+    Motion motion;         // from the keyframes
+    QPointF pivot;
 };
 LayerState stateAt(const Document* doc, const Layer* layer, double t);
 
@@ -79,6 +104,23 @@ void setFps(Document* doc, double fps);
 void setDuration(Document* doc, double seconds);
 // Adds a group of frames as a video layer at the top, starting at the playhead.
 Layer* addVideoLayer(Document* doc, const QString& name, const std::vector<QImage>& frames, double fps);
+
+// ---- keyframes
+Motion motionAt(const std::vector<Key>& keys, double t);
+Motion motion(const Document* doc, const Layer* layer, double t); // t: timeline time
+// The layer looks like this at time `t`. The first one also keeps how it was at the start of the clip.
+void setKey(Document* doc, const Layer* layer, double t, const Motion& m, const QString& history = "Keyframe");
+// While something is dragged: the layer looks like this instead, without a keyframe (nullptr = no longer).
+void setPreview(Document* doc, quint64 layer, const Motion* m);
+int keyAt(const Document* doc, const Layer* layer, double t); // index of the keyframe at this time, or -1
+void removeKey(Document* doc, const Layer* layer, int index);
+void setKeys(Document* doc, const Layer* layer, const std::vector<Key>& keys, const QString& history);
+// Ready-made movements over the whole clip.
+QStringList presetNames();
+void applyPreset(Document* doc, const Layer* layer, int preset);
+// Where the layer's own rectangle is at a time.
+QRectF restRect(const Document* doc, const Layer* layer);
+QTransform transformOf(const Motion& m, const QPointF& pivot);
 
 // Moves the playhead and shows that moment on the canvas (no history step).
 void setTime(Document* doc, double seconds);

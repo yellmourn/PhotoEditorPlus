@@ -504,6 +504,80 @@ void PaintTool::beginStroke(const ToolEvent& e)
         strokeTo(e.pos, e.pressure);
     if (!smudgeLike())
         composite(m_dirty);
+
+    m_smart = {};
+    m_way = {e.pos};
+    m_pressures = e.pressure;
+    m_restPos = e.pos;
+    m_watching = shapeable() && start == e.pos;
+    if (m_watching) {
+        if (!m_hold) {
+            m_hold = std::make_unique<QTimer>();
+            m_hold->setSingleShot(true);
+            m_hold->setInterval(650);
+            QObject::connect(m_hold.get(), &QTimer::timeout, m_view, [this] { toShape(); });
+        }
+        m_hold->start();
+    }
+}
+
+bool PaintTool::shapeable() const
+{
+    return m_settings->smartShape && !m_settings->dyn.buildup && !m_guide.active() && m_strokeName.isEmpty()
+           && (m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser);
+}
+
+void PaintTool::toShape()
+{
+    if (!m_painting || !m_layer || m_smart.kind != SmartShape::Shape::None)
+        return;
+    m_smart = SmartShape::recognize(m_way, 1 / m_view->zoom());
+    if (m_smart.kind == SmartShape::Shape::None)
+        return;
+    repaint(m_smart.outline(2), m_pressures / double(m_way.size()));
+    m_view->toolRested();
+    status(m_smart.name() + ". Keep holding and drag to change it, with Shift for " + (m_smart.kind == SmartShape::Shape::Line ? "straight angles." : "a perfect shape."));
+}
+
+void PaintTool::repaint(const QPolygonF& line, qreal pressure)
+{
+    if (line.isEmpty())
+        return;
+    // Take the stroke back ...
+    const QRect old = m_strokeBounds.translated(-m_layer->offset) & m_base.rect();
+    for (int y = old.top(); y <= old.bottom(); ++y) {
+        std::memcpy(m_layer->image.scanLine(y) + old.left() * 4, m_base.constScanLine(y) + old.left() * 4, size_t(old.width()) * 4);
+        if (!m_base16.isNull()) {
+            const int k = m_base16.depth() / 8;
+            std::memcpy(m_hi16.scanLine(y) + old.left() * k, m_base16.constScanLine(y) + old.left() * k, size_t(old.width() * k));
+        }
+    }
+    clearStrokeBuffers();
+    // ... and paint the line from the start.
+    m_last = m_smoothPos = line.first();
+    m_carry = 0;
+    m_dabIndex = 0;
+    m_haveInitialAngle = false;
+    m_bristles.clear();
+    m_travelled = 0;
+    m_dualCarry = 0;
+    m_lastPressure = pressure;
+    m_awaitingDirection = turnsWithStroke() && !pixelLines();
+    if (pixelLines()) {
+        std::vector<QPointF> at;
+        m_line = PixelArt::Line();
+        m_line.begin(m_last, params().size % 2 == 0, &at);
+        pixelDabs(at, pressure);
+    } else if (!m_awaitingDirection) {
+        dab(m_last, pressure);
+    }
+    if (m_settings->dyn.dualOn)
+        strokeDual(m_last, m_last, pressure);
+    for (int i = 1; i < line.size(); ++i)
+        strokeTo(line[i], pressure);
+    m_dirty |= old;
+    composite(m_dirty);
+    updateView();
 }
 
 void PaintTool::prepareSource()
@@ -652,6 +726,20 @@ void PaintTool::move(const ToolEvent& e)
             updateView();
         return;
     }
+    if (m_smart.kind != SmartShape::Shape::None) { // the shape follows the pointer now
+        if (QLineF(m_restPos, e.pos).length() * m_view->zoom() < 4)
+            return;
+        repaint(SmartShape::dragged(m_smart, m_restPos, e.pos, e.modifiers & Qt::ShiftModifier).outline(2), m_pressures / double(m_way.size()));
+        return;
+    }
+    if (m_watching) {
+        m_way << e.pos;
+        m_pressures += e.pressure;
+        if (QLineF(m_restPos, e.pos).length() * m_view->zoom() > 3) { // (a hand is never quite still)
+            m_restPos = e.pos;
+            m_hold->start();
+        }
+    }
     if (m_guide.active()) { // a drawing guide: it is smooth already
         const std::vector<QPointF> way = m_guide.to(e.pos, m_view->zoom());
         if (way.empty())
@@ -710,6 +798,11 @@ void PaintTool::release(const ToolEvent& e)
 {
     if (!m_painting)
         return;
+    if (m_smart.kind != SmartShape::Shape::None) { // it stays as it is
+        m_lastStrokeEnd = m_last;
+        endStroke();
+        return;
+    }
     const BrushDynamics& dyn = m_settings->dyn;
     const bool smoothed = (m_kind == ToolId::Brush || m_kind == ToolId::Pencil || m_kind == ToolId::Eraser
                            || m_kind == ToolId::MixerBrush) && dyn.smoothingOn && dyn.smoothing > 0;
@@ -1963,6 +2056,9 @@ void PaintTool::endStroke()
     m_painting = false;
     if (m_airbrush)
         m_airbrush->stop();
+    if (m_hold)
+        m_hold->stop();
+    m_watching = false;
     Document* d = doc();
     const QRect layerBounds = m_strokeBounds.translated(-m_layer->offset) & m_base.rect();
     if (!layerBounds.isEmpty() && (m_kind == ToolId::Heal || m_kind == ToolId::SpotHeal)) {

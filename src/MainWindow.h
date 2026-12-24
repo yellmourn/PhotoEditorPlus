@@ -89,6 +89,11 @@ private:
     bool startTransform(int mode, bool selectionOnly);
     void startPuppetWarp();
     void startCageWarp();
+    void balloonCommand(const QString& what);
+    void meshCommand(const QString& what);
+    void poseFigure(Layer* old = nullptr);           // Layer > New > Pose Figure (3D)
+    void startAnimate();                     // keyframes on the canvas (MainWindowVideo.cpp)
+    void motionCommand(const QString& what); // ... its options bar
     bool startRelight();
     void colorRange();
     void modifySelection(int kind); // 0 border, 1 smooth, 2 expand, 3 contract, 4 feather

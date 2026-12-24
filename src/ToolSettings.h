@@ -281,6 +281,16 @@ struct ToolSettings {
     int tilesWide = 1;
     int tileMode = 0;               // ... 0 stamp, 1 fill, 2 erase
     bool tileGrid = true;
+    bool smartShape = true;         // Brush, Pencil, Eraser: hold still at the end of a stroke for a clean shape
+    int balloonStyle = 0;           // Speech Balloon: Balloon::Style
+    int balloonLine = 4;            // ... outline, px
+    QColor balloonFill = Qt::white, balloonInk = Qt::black;
+    int meshRows = 3, meshColumns = 3; // Gradient Mesh: squares of a new one
+    bool meshFromPicture = true;    // ... its colors come from the picture (otherwise the foreground color)
+    QColor meshColor = Qt::white;   // ... color and opacity of the chosen points
+    int meshOpacity = 100;
+    int moveX = 0, moveY = 0, moveSize = 100, moveTurn = 0, moveOpacity = 100; // Animate: at the playhead
+    int moveEase = 0;               // ... Video::Ease
     int comicLayout = 4;            // Comic Panel: Comic::layouts()
     int comicGutter = 24, comicMargin = 60, comicBorder = 6; // px
     int guideKind = 0;              // Drawing Guide: DrawGuides::Kind of the next one
