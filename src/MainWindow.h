@@ -10,6 +10,7 @@
 
 #include <functional>
 
+namespace ImageTrace { struct Result; }
 class TextSearch;
 class QAction;
 class QDockWidget;
@@ -317,6 +318,10 @@ private:
     void editLiveMask(const struct LiveMask* start); // null = the layer's own, or highlights
     void liveMaskQuick(int what); // 0 on/off, 1 to an ordinary mask, 2 remove
     void frequencySeparation();
+    // Image Trace and SVG files (MainWindowTrace.cpp)
+    void imageTrace();
+    void placeTrace(Document* d, Layer* l, const ImageTrace::Result& r, const QPoint& at, int output, bool hide);
+    void saveAsSvg();
     // Night sky stacking, 360-degree photos (MainWindowStudio.cpp)
     void stackNightSky(const QStringList& files = {});
     void panorama360();

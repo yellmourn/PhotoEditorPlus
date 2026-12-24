@@ -341,5 +341,9 @@
   + xvfb + openbox. `PEP_TEST_NATIVE_CANVAS=1` = a stand-in native canvas for Qt 6.4.
   Own icons only, no logos of other programs. Checks: `tests/LooksChecks.cpp` (`PEP_ONLY_LOOKS=1`, `PEP_LOOK=<style>`,
   `PEP_LOOK_SHOTS=<dir>` = a picture per style and tool); windows in a style: `PEP_ONLY_POLISH=1 PEP_TOUR=<dir> PEP_TOUR_STYLE=<1 to 4>`.
+- Image Trace: `ImageTrace` (engine, any thread: palette without soft edge pixels -> labels -> outlines at sub-pixel places -> corners ->
+  Bezier fits; `unit` = width of a soft edge in working pixels, every length in `Fit` is measured in it; Lines mode = thinned center lines
+  with widths), `dialogs/ImageTraceDialog`, `MainWindowTrace.cpp` (layers/path from a result, action playback, File > Export > Save as SVG through
+  `ImageAssets::svg` of the root). Checks: `PEP_ONLY_STUDIO=1 PEP_STUDIO=trace layerops`.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

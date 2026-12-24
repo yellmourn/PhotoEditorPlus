@@ -141,6 +141,7 @@ void MainWindow::showLayerContextMenu(const QPoint& globalPos, bool labelsOnly)
     add("Layer|Convert to Frame", QString(), !fixed && pixels && !l->isBackground);
     menu.addSeparator();
     add("Layer|Smart Objects|Convert to Smart Object", QString(), !fixed && !l->smart);
+    add("Layer|Image Trace…", QString(), !l->isSpecial());
     menu.addSeparator();
     if (l->text) {
         add("Type|Rasterize Type Layer", "Rasterize Type");

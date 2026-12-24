@@ -37,6 +37,13 @@
 #include <QStackedWidget>
 #include <QRegularExpression>
 #include "TimeLapse.h"
+#include "Actions.h"
+#include "ImageAssets.h"
+#include "ImageTrace.h"
+#include "VectorPath.h"
+#include "dialogs/ImageTraceDialog.h"
+#include <QSvgRenderer>
+#include <QBuffer>
 #include "Theme.h"
 #include <QScreen>
 #include "VideoFFmpeg.h"
@@ -134,6 +141,7 @@ public:
     static void panels();
     static void pdf();
     static void lessons();
+    static void trace();
 };
 
 void StudioChecks::liveFilters()
@@ -768,7 +776,7 @@ void StudioChecks::pdf()
         dlg->findChild<QListWidget*>()->selectAll();
         dlg->findChild<QDoubleSpinBox*>()->setValue(72);
         dlg->findChild<QComboBox*>()->setCurrentIndex(1);
-        dlg->accept();
+        static_cast<QDialog*>(dlg)->accept();
     });
     CHECK(w.openFile(file));
     Document* o = w.currentView() ? w.currentView()->document() : nullptr;
@@ -1254,6 +1262,217 @@ static void guideChecks()
     CHECK(back && load(back.get()) == load(&d));
 }
 
+// A logo with flat colors, soft edges and a see-through hole nowhere.
+static QImage traceLogo(double k = 1)
+{
+    QImage img(int(400 * k), int(300 * k), QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::white);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(k, k);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(20, 60, 140));
+    p.drawEllipse(QPointF(100, 100), 70, 70);
+    p.setBrush(QColor(250, 190, 30));
+    p.drawEllipse(QPointF(100, 100), 40, 25);
+    p.setBrush(QColor(200, 30, 40));
+    p.drawRect(QRectF(200.5, 30.5, 150, 90));
+    p.setBrush(QColor(30, 30, 30));
+    p.drawPolygon(QPolygonF({{60, 280}, {160, 190}, {260, 280}}));
+    return img;
+}
+
+static QImage drawn(const ImageTrace::Result& r, const QColor& back = Qt::transparent)
+{
+    QImage img(r.size, QImage::Format_ARGB32_Premultiplied);
+    img.fill(back);
+    QPainter p(&img);
+    ImageTrace::draw(p, r);
+    return img;
+}
+
+void StudioChecks::trace()
+{
+    using namespace ImageTrace;
+    const QImage logo = traceLogo();
+    const Result r = ImageTrace::trace(logo, Options());
+    CHECK(r.shapes.size() == 5 && r.pieces == 5);
+    CHECK(worst(logo, drawn(r)) < 40);
+    // The very colors, exact circles and corners.
+    auto find = [](const Result& res, const QColor& c) -> const Shape* {
+        for (const Shape& s : res.shapes)
+            if (s.color == c)
+                return &s;
+        return nullptr;
+    };
+    const Shape *disc = find(r, QColor(20, 60, 140)), *box = find(r, QColor(200, 30, 40)), *hill = find(r, QColor(30, 30, 30));
+    CHECK(disc && disc->path.subs.size() == 1 && disc->path.subs[0].pts.size() == 4); // (the yellow one lies on top, no hole)
+    CHECK(box && box->path.subs[0].pts.size() == 4);
+    CHECK(hill && hill->path.subs[0].pts.size() == 3);
+    if (disc && box) {
+        const QRectF a = disc->path.toPainterPath().boundingRect(), b = box->path.toPainterPath().boundingRect();
+        CHECK(std::abs(a.left() - 30) < 0.15 && std::abs(a.right() - 170) < 0.15 && std::abs(a.bottom() - 170) < 0.15);
+        CHECK(std::abs(b.left() - 200.5) < 0.15 && std::abs(b.right() - 350.5) < 0.15 && std::abs(b.bottom() - 120.5) < 0.15);
+    }
+    // Side by side: the same picture, and neighbors share their edge exactly.
+    Options o;
+    o.overlap = false;
+    const Result side = ImageTrace::trace(logo, o);
+    const Shape* ring = find(side, QColor(20, 60, 140));
+    const Shape* yolk = find(side, QColor(250, 190, 30));
+    CHECK(ring && yolk && ring->path.subs.size() == 2 && yolk->path.subs.size() == 1);
+    if (ring && yolk && ring->path.subs.size() == 2)
+        CHECK((ring->path.outline(1).boundingRect().center() - yolk->path.outline(0).boundingRect().center()).manhattanLength() < 0.01
+              && std::abs(ring->path.outline(1).boundingRect().width() - yolk->path.outline(0).boundingRect().width()) < 0.01);
+    // Leaving out the background.
+    o = Options();
+    o.background = Options::LeaveOutAround;
+    const QImage cut = drawn(ImageTrace::trace(logo, o));
+    CHECK(qAlpha(cut.pixel(5, 5)) == 0 && qAlpha(cut.pixel(100, 60)) == 255);
+    // A blurry enlargement and a JPEG still give five clean colors and few points.
+    const Result blurry = ImageTrace::trace(logo.scaled(1600, 1200, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), Options());
+    CHECK(blurry.shapes.size() == 5 && blurry.points < 60);
+    QByteArray jpg;
+    QBuffer buf(&jpg);
+    buf.open(QIODevice::WriteOnly);
+    logo.save(&buf, "JPG", 80);
+    CHECK(ImageTrace::trace(QImage::fromData(jpg, "JPG"), Options()).shapes.size() == 5);
+    // See-through pictures stay see-through, tiny and empty ones are no trouble.
+    QImage glass(200, 200, QImage::Format_ARGB32_Premultiplied);
+    glass.fill(Qt::transparent);
+    CHECK(ImageTrace::trace(glass, Options()).isEmpty());
+    {
+        QPainter p(&glass);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(Qt::black, 8));
+        p.setBrush(QColor(0, 150, 90));
+        p.drawEllipse(QPointF(100, 100), 60, 40);
+    }
+    const Result clear = ImageTrace::trace(glass, Options());
+    CHECK(clear.shapes.size() == 2 && worst(glass, drawn(clear)) < 60);
+    for (int n : {1, 2, 3, 5})
+        for (int mode = 0; mode < 4; ++mode) {
+            QImage dot(n, n + 1, QImage::Format_ARGB32_Premultiplied);
+            dot.fill(Qt::black);
+            dot.setPixelColor(0, 0, Qt::white);
+            Options t;
+            t.mode = mode;
+            t.noise = 1;
+            ImageTrace::trace(dot, t);
+        }
+    // Every preset on a busy picture, and stopping halfway.
+    const QImage busy = scene(320, 240);
+    for (const Preset& p : presets()) {
+        const Result b = ImageTrace::trace(busy, p.options);
+        CHECK(b.size == busy.size() && p.options == Options::fromJson(p.options.toJson()));
+        for (const Shape& s : b.shapes) {
+            const QRectF at = s.path.bounds();
+            CHECK(at.left() > -12 && at.top() > -12 && at.right() < 332 && at.bottom() < 252);
+            CHECK(s.piece.size() == s.path.subs.size());
+        }
+    }
+    const std::atomic<bool> stopped{true};
+    CHECK(ImageTrace::trace(busy, Options(), &stopped).isEmpty());
+    // Single lines: a cross and a ring, with their widths.
+    QImage pen(300, 200, QImage::Format_ARGB32_Premultiplied);
+    pen.fill(Qt::white);
+    {
+        QPainter p(&pen);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(20, 30, 120), 4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(20, 100, 140, 100);
+        p.drawLine(80, 40, 80, 160);
+        p.drawEllipse(QPointF(220, 100), 50, 50);
+    }
+    o = Options();
+    o.mode = Options::Lines;
+    const Result lines = ImageTrace::trace(pen, o);
+    CHECK(lines.shapes.size() == 1 && lines.pieces == 3 && lines.points <= 8);
+    CHECK(!lines.isEmpty() && std::abs(lines.shapes[0].stroke - 4) < 0.4 && worst(pen, drawn(lines, Qt::white)) < 110);
+    // SVG files show the same.
+    QSvgRenderer svg(ImageTrace::svg(r));
+    CHECK(svg.isValid() && svg.defaultSize() == logo.size());
+    QImage page(logo.size(), QImage::Format_ARGB32_Premultiplied);
+    page.fill(Qt::transparent);
+    {
+        QPainter p(&page);
+        p.setRenderHint(QPainter::Antialiasing);
+        svg.render(&p);
+    }
+    CHECK(worst(page, logo) < 45);
+
+    // In the program: the window, recording, playing, undo, files.
+    Theme::apply(*qApp);
+    QSettings().remove("imageTrace");
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    w.addDocument(new Document(logo), true);
+    Document* d = w.currentView()->document();
+    const quint64 first = d->activeLayer()->id();
+    QTimer::singleShot(100, &w, [&] {
+        auto* dlg = qobject_cast<ImageTraceDialog*>(QApplication::activeModalWidget());
+        CHECK(dlg);
+        if (!dlg)
+            return;
+        dlg->waitForTest();
+        s_shot(dlg->grab().toImage(), "trace-window");
+        CHECK(dlg->result().shapes.size() == 5);
+        static_cast<QDialog*>(dlg)->accept();
+    });
+    QAction* a = Shortcuts::findCommand("Layer/Image Trace");
+    CHECK(a);
+    if (!a)
+        return;
+    a->trigger();
+    Layer* g = d->activeLayer();
+    CHECK(g->isGroup && g->children.size() == 5 && g->children[0]->shape);
+    CHECK(!d->findLayer(first)->visible && worst(d->composite8(), logo) < 40);
+    // Photoshop's own shape data (without ours) gives the same picture back.
+    QString why;
+    CHECK(Psd::write(*d, "/tmp/trace.psd", &why));
+    Psd::setIgnoreOwnData(true);
+    std::unique_ptr<Document> back(Psd::read("/tmp/trace.psd", &why));
+    Psd::setIgnoreOwnData(false);
+    CHECK(back && worst(back->composite8(), d->composite8()) < 12);
+    QSvgRenderer whole(ImageAssets::svg(d, d->root(), true));
+    CHECK(whole.isValid() && whole.defaultSize() == logo.size());
+    d->undo();
+    CHECK(d->findLayer(first)->visible && d->root()->children.size() == 1);
+    // As an action step, only inside the selection, one layer for each shape.
+    QImage sel(logo.size(), QImage::Format_Grayscale8);
+    sel.fill(0);
+    QPainter(&sel).fillRect(QRect(0, 0, 200, 180), Qt::white);
+    d->setActiveLayer(d->findLayer(first));
+    d->setSelection(sel);
+    ActionStep step;
+    step.type = "menu";
+    step.id = "Layer/Image Trace";
+    step.name = "Image Trace";
+    o = Options();
+    o.background = Options::LeaveOutAround;
+    step.params = {{"options", o.toJson()}, {"output", 1}, {"hide", true}};
+    ActionManager::get().setPlaying(true);
+    CHECK(w.playStep(step, nullptr).isEmpty());
+    step.params["output"] = 2;
+    d->setActiveLayer(d->findLayer(first));
+    CHECK(w.playStep(step, nullptr).isEmpty());
+    ActionManager::get().setPlaying(false);
+    CHECK(d->root()->children.size() == 2 && d->root()->children[1]->children.size() == 2);
+    CHECK(d->root()->paths && d->root()->paths->paths.back().name == "Image Trace");
+    const QRect made = d->root()->children[1]->contentBounds();
+    CHECK(std::abs(made.left() - 28) < 4 && std::abs(made.bottom() - 171) < 4);
+    // A locked layer is traced too, but isn't hidden or changed.
+    d->deselect();
+    d->findLayer(first)->visible = true;
+    d->findLayer(first)->isBackground = false;
+    d->findLayer(first)->locks = Layer::LockAll;
+    d->commit("Lock");
+    d->setActiveLayer(d->findLayer(first));
+    w.placeTrace(d, d->findLayer(first), r, {0, 0}, 0, true);
+    CHECK(d->findLayer(first)->visible && d->root()->children.size() == 3);
+}
+
 int runStudioChecks()
 {
     s_failed = 0;
@@ -1279,6 +1498,7 @@ int runStudioChecks()
     part("color", colorChecks);
     part("mypaint", myPaintChecks);
     part("lapse", timeLapseChecks);
+    part("trace", StudioChecks::trace);
     part("lessons", StudioChecks::lessons);
     part("comic", comicChecks);
     part("guides", guideChecks);

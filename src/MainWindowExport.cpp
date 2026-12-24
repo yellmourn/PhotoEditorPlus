@@ -293,6 +293,7 @@ void MainWindow::createExportMenu(QMenu* file)
     QMenu* exp = file->addMenu("Expor&t");
     doc(exp->addAction("Quick Export as PNG", QKeySequence("Shift+Ctrl+'"), this, [this] { quickExport(); }));
     doc(exp->addAction("&Export As…", QKeySequence("Alt+Shift+Ctrl+W"), this, [this] { exportAs(); }));
+    doc(exp->addAction("Save as SVG…", this, [this] { saveAsSvg(); }))->setProperty("pepSelfRecord", true);
     exp->addSeparator();
     doc(exp->addAction("Artboards to Files…", this, [this] { exportToFiles(0); }));
     doc(exp->addAction("Layer Comps to Files…", this, [this] { exportToFiles(1); }));

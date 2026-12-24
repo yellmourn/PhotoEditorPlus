@@ -209,7 +209,7 @@ void MainWindow::arrangeMenus(int style)
         auto* vector = new QMenu("Vec&tor", this);
         auto* pixel = new QMenu("&Pixel", this);
         m_styleMenus << vector << pixel;
-        for (const char* id : {"Edit/Define Custom Shape", "Type/Create Work Path", "Type/Convert to Shape", "Type/Convert to Frame", "Select/Make Work Path",
+        for (const char* id : {"Layer/Image Trace", "Edit/Define Custom Shape", "Type/Create Work Path", "Type/Convert to Shape", "Type/Convert to Frame", "Select/Make Work Path",
                                "Edit/Free Transform", "View/Snap", "Layer/Vector Mask/Reveal All", "Layer/Vector Mask/Current Path", "Layer/Rasterize/Shape"})
             if (QAction* a = command(id))
                 vector->addAction(a);

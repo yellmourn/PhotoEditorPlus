@@ -40,7 +40,7 @@ const QList<Lesson>& tools();              // in the order of the tool bar
 const Lesson* find(const QString& id);
 const Lesson* forTool(const QString& name);
 
-// Practice pictures, drawn by the program: scene, dull, layers, face, sign, lines, shape, blank.
+// Practice pictures, drawn by the program: scene, dull, layers, face, sign, logo, lines, shape, blank.
 QStringList pictures();
 std::unique_ptr<Document> practice(const QString& picture);
 

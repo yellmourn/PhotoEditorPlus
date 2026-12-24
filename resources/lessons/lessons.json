@@ -482,6 +482,45 @@
      ""
     ]
    ]
+  },
+  {
+   "id": "trace",
+   "title": "Turn a logo into sharp shapes",
+   "minutes": 3,
+   "about": "Make a small, blurry logo sharp at any size.",
+   "picture": "logo",
+   "steps": [
+    [
+     "This logo was too small and has been enlarged, so it is blurry. Hold Ctrl and turn the mouse wheel over it to see the soft edges.",
+     "canvas",
+     "zoom"
+    ],
+    [
+     "Choose {menu:Layer/Image Trace} and take the preset \"Logo Without Background\". Hold Compare to see the difference, then press OK.",
+     "menu:Layer/Image Trace",
+     "history"
+    ],
+    [
+     "Look at the Layers panel: the logo is now a group with one shape for each color. The blurry original is still there, only hidden.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Open the group and click one of the shapes. In Properties you can give it another color.",
+     "panel:Properties",
+     "history"
+    ],
+    [
+     "Choose {menu:Edit/Free Transform}, drag a corner to make the shape much bigger and press Enter. It stays sharp.",
+     "menu:Edit/Free Transform",
+     "history"
+    ],
+    [
+     "{menu:File/Export/Save as SVG} saves it for other drawing programs, cutting machines and web pages.",
+     "menu:File/Export/Save as SVG",
+     ""
+    ]
+   ]
   }
  ],
  "tools": {

@@ -604,6 +604,10 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
     smart->addSeparator();
     doc(smart->addAction("Rasterize", this, [this] { rasterizeLayer(2); }));
     layer->insertMenu(rasterize->menuAction(), smart);
+    auto* trace = new QAction("Image Trace…", layer);
+    trace->setToolTip("Turns a logo, a drawing or a photo into shapes that stay sharp at any size");
+    connect(trace, &QAction::triggered, this, [this] { imageTrace(); });
+    layer->insertAction(rasterize->menuAction(), doc(trace));
 
     rasterize->addAction("Fill Content", this, [this] { rasterizeLayer(0); });
     rasterize->addAction("Layer Style", this, [this] { rasterizeLayer(1); });
