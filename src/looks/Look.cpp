@@ -182,6 +182,7 @@ QString extraSheet()
     switch (style()) {
     case UiStyle::Krita:
         return R"(
+        QLabel#TitleText { color: #000000; }
         QMainWindow::separator { background: #474747; width: 6px; height: 6px; }
         QMenuBar { background: #474747; border: none; }
         QMenuBar::item { padding: 3px 7px 3px 6px; }
@@ -199,12 +200,12 @@ QString extraSheet()
         QLineEdit, QSpinBox, QDoubleSpinBox { background: #383838; border: 1px solid #333333; }
         QStatusBar { background: #474747; border-top: 1px solid #3a3a3a; color: #d2d2d2; }
         QTabWidget#DocumentTabs > QTabBar { background: #484848; }
-        QTabWidget#DocumentTabs > QTabBar::tab { background: #434343; color: #a8a8a8; padding: 7px 8px; border: 1px solid #3a3a3a; }
+        QTabWidget#DocumentTabs > QTabBar::tab { background: #434343; color: #a8a8a8; padding: 5px 8px; border: 1px solid #3a3a3a; }
         QTabWidget#DocumentTabs > QTabBar::tab:selected { background: #494949; color: #d8d8d8; border-top-color: #585858; }
         QTabWidget#DocumentTabs > QTabBar::close-button { image: url(:/icons/tab-close-hover.svg); }
         QWidget#PanelColumnEdge { background: #474747; }
         QWidget#PanelGroup, QWidget#PanelScroll, QWidget#PanelColumn, QWidget#PanelGroupHeader { background: #474747; }
-        QTabBar#PanelTabs::tab { background: #424242; color: #d2d2d2; border: 1px solid #333333; border-bottom: none; padding: 4px 9px 3px 9px;
+        QTabBar#PanelTabs::tab { background: #424242; color: #d2d2d2; border: 1px solid #333333; border-bottom: none; padding: 4px 8px 3px 8px;
                         margin-top: 2px; border-top-left-radius: 3px; border-top-right-radius: 3px; }
         QTabBar#PanelTabs::tab:selected { background: #494949; margin-top: 0; }
         QScrollBar:vertical { background: #3c3c3c; width: 13px; margin: 13px 0; }
@@ -226,6 +227,7 @@ QString extraSheet()
         )";
     case UiStyle::Gimp:
         return R"(
+        QLabel#TitleText { color: #ffffff; }
         QMainWindow::separator { background: #3c3c3c; width: 5px; height: 5px; }
         QMenuBar { background: #3c3c3c; border-bottom: 1px solid #2a2a2a; }
         QMenuBar::item { padding: 4px 8px; }
@@ -264,7 +266,7 @@ QString extraSheet()
         QMenuBar::item { padding: 8px 10px; }
         QMenuBar::item:selected { background: #404040; border-radius: 4px; }
         QToolBar#StyleBar { background: #404040; border: none; border-bottom: 1px solid #1b1b1b; padding: 0; }
-        QToolBar#OptionsBar { background: #3b3b3b; border: none; border-bottom: 1px solid #0d0d0d; padding: 0 8px; }
+        QToolBar#OptionsBar { background: #3b3b3b; border: none; border-bottom: 1px solid #0d0d0d; padding: 0; }
         QToolBar#ToolBox { background: #404040; border: none; border-right: 1px solid #1b1b1b; }
         QToolBar#ToolBox QToolButton { border-radius: 7px; border: 1px solid transparent; }
         QToolBar#ToolBox QToolButton:hover { background: #4e4e4e; }
@@ -272,9 +274,11 @@ QString extraSheet()
         QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox { background: #2b2b2b; border: 1px solid #2b2b2b; border-radius: 3px; }
         QPushButton { background: #4f4f4f; border: none; border-radius: 4px; padding: 5px 9px; color: #f0f0f0; }
         QPushButton:hover { background: #5a5a5a; }
+        QToolBar#OptionsBar QPushButton { padding: 2px 9px; min-height: 16px; }
+        QToolBar#OptionsBar QComboBox, QToolBar#OptionsBar QLineEdit { padding: 0 4px; min-height: 19px; }
         QStatusBar { background: #404040; border-top: 1px solid #0d0d0d; color: #c8c8c8; }
         QTabWidget#DocumentTabs > QTabBar { background: #363636; }
-        QTabWidget#DocumentTabs > QTabBar::tab { background: #2c2c2c; color: #a8a8a8; border: none; border-right: 1px solid #1b1b1b; padding: 6px 9px; }
+        QTabWidget#DocumentTabs > QTabBar::tab { background: #2c2c2c; color: #a8a8a8; border: none; border-right: 1px solid #1b1b1b; padding: 5px 9px; }
         QTabWidget#DocumentTabs > QTabBar::tab:selected { background: #363636; color: #f0f0f0; }
         QTabWidget#DocumentTabs > QTabBar::close-button { image: url(:/icons/tab-close-hover.svg); }
         QWidget#PanelColumnEdge { background: #0d0d0d; }
@@ -304,6 +308,7 @@ QString extraSheet()
         )";
     case UiStyle::PaintNet:
         return R"(
+        QLabel#TitleText { color: #000000; }
         QMainWindow::separator { background: #cfcfcf; width: 3px; height: 3px; }
         QMenuBar { background: #ffffff; border: none; }
         QMenuBar::item { padding: 5px 8px 6px 9px; background: transparent; }
@@ -312,7 +317,9 @@ QString extraSheet()
         QMenu::item:selected { background: #c5dff4; color: #000000; }
         QToolBar { background: #ffffff; }
         QToolBar#StyleBar { border: none; padding: 0 3px; spacing: 0; }
-        QToolBar#OptionsBar { background: #ffffff; border-bottom: 1px solid #b4b4b4; padding: 0 6px; }
+        QToolBar#OptionsBar { background: #ffffff; border-bottom: 1px solid #b4b4b4; padding: 0; }
+        QToolBar#OptionsBar QComboBox, QToolBar#OptionsBar QLineEdit { padding: 0 4px; min-height: 19px; }
+        QToolBar#OptionsBar QPushButton { padding: 1px 9px; min-height: 17px; }
         QToolBar#ToolBox { background: transparent; border: none; padding: 0; }
         QToolBar#ToolBox QToolButton { border-radius: 0; border: 1px solid transparent; }
         QToolBar#ToolBox QToolButton:hover { background: #dcebf8; border-color: #a9cdec; }

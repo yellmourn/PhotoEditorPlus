@@ -1,7 +1,6 @@
 #include "ColorPanel.h"
 
 #include "ColorSwatches.h"
-#include "SwatchLibrary.h"
 #include "UiStyle.h"
 #include "dialogs/ColorPickerDialog.h"
 #include "looks/Icons.h"
@@ -11,6 +10,7 @@
 #include <QGridLayout>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QSettings>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <functional>
@@ -151,8 +151,8 @@ public:
         });
         m_dropper = button(":/icons/eyedropper.svg", "Pick a color from the picture");
         connect(m_dropper, &QToolButton::clicked, m_panel, &ColorPanel::eyedropperRequested);
-        m_add = button(":/looks/common/plus.svg", "Add the color to the palette");
-        connect(m_add, &QToolButton::clicked, this, [this] { SwatchLibrary::instance()->add(m_panel->m_color); });
+        m_add = button(":/looks/common/plus.svg", "Put the color into the palette: click here, then on a place in the palette");
+        m_add->setCheckable(true);
         m_hex = new QLineEdit(this);
         m_hex->setValidator(new QRegularExpressionValidator(QRegularExpression("#?[0-9a-fA-F]{0,6}"), m_hex));
         connect(m_hex, &QLineEdit::editingFinished, this, [this] {
@@ -162,7 +162,9 @@ public:
                 emit m_panel->colorEdited(c);
             }
         });
+        m_hex->setStyleSheet("QLineEdit { background: #262626; border: none; padding: 0 2px; min-height: 16px; }");
         m_more = new QPushButton("More >>", this);
+        m_more->setStyleSheet("QPushButton { padding: 0; }");
         m_more->setFocusPolicy(Qt::NoFocus);
         connect(m_more, &QPushButton::clicked, this, [this] {
             m_panel->m_more = !m_panel->m_more;
@@ -179,7 +181,16 @@ public:
         m_percent = new QLabel(this);
         m_percent->setAlignment(Qt::AlignCenter);
         m_percent->setStyleSheet("background: #262626;");
-        connect(SwatchLibrary::instance(), &SwatchLibrary::changed, this, [this] { update(); });
+        // Paint.NET style: grays, then a turn around the hues, bright above dark. People put their own colors in.
+        const QStringList own = QSettings().value("color/palette32").toStringList();
+        for (int i = 0; i < 32; ++i) {
+            const int col = i % 16, row = i / 16;
+            const double hue = std::max(0, col - 2) / 14.0;
+            m_palette[i] = col == 0 ? (row ? QColor(Qt::white) : QColor(Qt::black)) : col == 1 ? (row ? QColor(0xa0, 0xa0, 0xa0) : QColor(0x40, 0x40, 0x40))
+                         : QColor::fromHsvF(float(hue), 1.0f, row ? 0.5f : 1.0f);
+            if (const QColor c(own.value(i)); own.size() == 32 && c.isValid())
+                m_palette[i] = c;
+        }
     }
 
     void apply()
@@ -247,9 +258,8 @@ protected:
             p.drawEllipse(QRectF(21, height() - 22, 14, 14)); // the color, beside its slider
             p.drawEllipse(QRectF(83, 17, 13, 13));
         } else if (Look::style() == UiStyle::PaintNet) {
-            const auto& all = SwatchLibrary::instance()->swatches();
-            for (int i = 0; i < 32 && i < int(all.size()); ++i)
-                p.fillRect(cell(i), all[size_t(i)].color);
+            for (int i = 0; i < 32; ++i)
+                p.fillRect(cell(i), m_palette[i]);
         }
     }
     void mousePressEvent(QMouseEvent* e) override
@@ -261,10 +271,21 @@ protected:
                 if (chip(i).contains(at))
                     c = i ? Qt::white : Qt::black;
         if (Look::style() == UiStyle::PaintNet) {
-            const auto& all = SwatchLibrary::instance()->swatches();
-            for (int i = 0; i < 32 && i < int(all.size()); ++i)
-                if (cell(i).contains(at))
-                    c = all[size_t(i)].color;
+            for (int i = 0; i < 32; ++i) {
+                if (!cell(i).contains(at))
+                    continue;
+                if (m_add->isChecked()) {
+                    m_add->setChecked(false);
+                    m_palette[i] = m_panel->m_color;
+                    QStringList names;
+                    for (const QColor& one : m_palette)
+                        names << one.name();
+                    QSettings().setValue("color/palette32", names);
+                    update();
+                    return;
+                }
+                c = m_palette[i];
+            }
         }
         if (!c.isValid())
             return;
@@ -322,6 +343,7 @@ private:
     QSlider* m_opacity;
     QLabel* m_percent;
     bool m_quiet = false;
+    QColor m_palette[32];
 };
 
 ColorPanel::ColorPanel(QWidget* parent)

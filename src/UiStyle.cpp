@@ -232,13 +232,16 @@ QJsonObject panelLayout(int style)
         break;
     case Affinity:
         // The studio.
-        cols = {column(false, {group({"Color", "Swatches", "Gradients", "Styles"}, 265), group({"Layers", "Brushes", "Adjustments", "Channels"}, 320),
+        cols = {column(false, {group({"Color", "Swatches", "Adjustments"}, 265), group({"Layers", "Channels", "Brushes", "Styles"}, 320),
                                group({"Properties", "Navigator", "History"}, 330, 2)}, 264)};
         break;
-    case PaintNet:
-        floats = {corner(1, {"Tools"}, QSize(51, 284), QPoint(5, 6)), corner(2, {"History"}, QSize(180, 210), QPoint(6, 6)),
+    case PaintNet: {
+        QJsonObject tools = corner(1, {"Tools"}, QSize(51, 284), QPoint(5, 6));
+        tools["bare"] = true; // as large as the tools
+        floats = {tools, corner(2, {"History"}, QSize(180, 210), QPoint(6, 6)),
                   corner(4, {"Layers"}, QSize(180, 210), QPoint(6, 6)), corner(3, {"Color"}, QSize(209, 248), QPoint(5, 6))};
         break;
+    }
     default:
         break; // the Essentials workspace
     }

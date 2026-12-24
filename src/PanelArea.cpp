@@ -1122,6 +1122,9 @@ void PanelArea::updateWidth()
     setFixedWidth(std::max(1, total[0]));
     m_leftHost->setFixedWidth(std::max(1, total[1]));
     updateGeometry();
+    // Nothing on this side: no strip along the edge of the window either.
+    if (auto* dock = qobject_cast<QWidget*>(parentWidget()); dock && !Look::standard() && !m_suspended)
+        dock->setVisible(total[0] > 0);
 }
 
 // ---------------------------------------------------------------- floating windows that keep to a corner
@@ -1172,7 +1175,7 @@ void PanelArea::addTitleButtons(QHBoxLayout* row, const Addr& a, QWidget* parent
     lock->setChecked(m_locked);
     connect(lock, &QToolButton::toggled, this, [this](bool on) { setLocked(on); });
     row->addWidget(lock);
-    auto* name = new QLabel(current(), parent);
+    auto* name = new QLabel(panelTitle(current()), parent);
     name->setObjectName("PanelTitleName");
     name->setAttribute(Qt::WA_TransparentForMouseEvents);
     row->addWidget(name);
@@ -1213,6 +1216,12 @@ QWidget* PanelArea::buildGroup(const Addr& a, QWidget* parent, bool flyout)
         }
     }
     tabs->setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
+    if (look() == UiStyle::Affinity || look() == UiStyle::Krita) { // (many names in a narrow column)
+        QFont f = tabs->font();
+        f.setPixelSize(std::max(11, QFontInfo(f).pixelSize() - 1));
+        tabs->setFont(f);
+        tabs->setElideMode(Qt::ElideNone);
+    }
     tabs->setCurrentIndex(g->current);
     if (look() == UiStyle::Affinity) {
         auto* grip = new GroupGrip(this, a, false, header);
@@ -1231,6 +1240,8 @@ QWidget* PanelArea::buildGroup(const Addr& a, QWidget* parent, bool flyout)
     QToolButton* menu = look() == UiStyle::Gimp ? new HeaderButton(4, "Panel menu", header)
                         : look() == UiStyle::Affinity ? new HeaderButton(5, "Panel menu", header)
                                                       : smallButton(QString::fromUtf8("\u2261"), "Panel menu", header);
+    if (look() == UiStyle::Krita)
+        menu->hide(); // (a right-click on the title row has it)
     connect(menu, &QToolButton::clicked, this, [this, a, menu] { groupMenu(a, menu->mapToGlobal(QPoint(0, menu->height()))); });
     h->addWidget(menu);
     v->addWidget(header);

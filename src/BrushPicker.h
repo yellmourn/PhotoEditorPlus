@@ -16,6 +16,7 @@ class BrushPicker : public QToolButton
 public:
     BrushPicker(BrushParams* params, ToolSettings* settings, QWidget* parent = nullptr);
     void refresh(); // re-read size/hardness
+    void setCard(int box); // other workspace styles: the tip in black on a white card of this size, no number
     void openPanelAt(const QPoint& global); // e.g. right-click on the canvas
     bool panelVisible() const;
 
@@ -23,6 +24,7 @@ signals:
     void changed();
 
 private:
+    int m_card = 0;
     void openPanel();
     void updateIcon();
     QPixmap tipPixmap(int box, qreal dpr) const;

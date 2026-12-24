@@ -45,6 +45,7 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     // The menus stand in the top bar (looks/TopBar.h). QMainWindow's own menuBar() would replace that bar: never call it.
     class QMenuBar* menuBar() const;
+    class QStatusBar* statusBar() const; // (the GIMP style has it under the picture only)
 
     void openFiles(const QStringList& paths);
     // A droplet: runs its job on the files dropped on it. False when windows were left open to look at.
@@ -64,6 +65,8 @@ private:
     void createMenus();
     void createDocks();
     void createStatusBar();
+    QStatusBar* m_statusBar = nullptr;
+    QWidget* m_center = nullptr;              // the pictures (m_central), and in the GIMP style the status bar
     QWidget* m_emptyPage = nullptr;           // GIMP style: what stands there without a picture
     // Status bar info readout (MainWindowStatus.cpp)
     void createStatusInfo();

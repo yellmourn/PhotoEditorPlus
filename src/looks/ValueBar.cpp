@@ -52,8 +52,8 @@ void ValueBar::updateSize()
         h = Theme::touch(21);
         w = labelWidth() + 2 * Theme::touch(17) + std::max(value + 16, m_field->m_slider ? 84 : 46);
     }
-    if (m_field->m_barWidth > 0)
-        w = m_field->m_barWidth;
+    if (m_field->m_barWidth > 0) // (Paint.NET: the bar alone, between its label and buttons)
+        w = m_field->m_barWidth + (krita() || gimp() ? 0 : labelWidth() + 2 * Theme::touch(17));
     setFixedHeight(h);
     if (m_field->m_barWidth < 0) {
         setMinimumWidth(std::min(w, 60));

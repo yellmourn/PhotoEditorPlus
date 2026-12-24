@@ -150,6 +150,8 @@ QString toolHint(ToolId t)
 
 QMenuBar* MainWindow::menuBar() const { return m_topBar->menus(); }
 
+QStatusBar* MainWindow::statusBar() const { return m_statusBar; }
+
 bool MainWindow::toolsInPanel() const { return m_toolHost && m_toolBox->parentWidget() == m_toolHost; }
 
 // ------------------------------------------------------------------ set up
@@ -186,6 +188,7 @@ void MainWindow::createLooks()
             f();
         for (const auto& f : m_stripRefresh)
             f();
+        m_colorPanel->refreshOpacity();
     });
 
     m_colorPanel->setSwatches(m_toolBox->swatches());
@@ -246,8 +249,8 @@ void MainWindow::createLooks()
 // Tools, panels and colors of a style, before its layout is set.
 void MainWindow::prepareLook(int style)
 {
-    if (style != UiStyle::Affinity)
-        m_persona = 1;
+    m_persona = std::clamp(QSettings().value("ui/persona", 0).toInt(), 0, 3);
+    m_toolBox->setPersona(m_persona);
     ToolLayout::use(style, style == UiStyle::Affinity ? m_persona : 0);
     Icons::forget();
     const bool inPanel = style == UiStyle::Gimp || style == UiStyle::PaintNet;
@@ -607,6 +610,7 @@ void MainWindow::setPersona(int persona)
     m_toolBox->setPersona(persona);
     m_toolBox->reloadGroups();
     // Bring the panels forward that go with it.
+    QSettings().setValue("ui/persona", persona);
     static const QStringList panels[4] = {{"Color", "Layers"}, {"Brushes", "Color"}, {"Swatches", "Layers"}, {"Layers", "Adjustments"}};
     for (const QString& p : panels[persona])
         if (m_panelArea->isPanelOpen(p))
@@ -791,6 +795,11 @@ void MainWindow::buildAffinityBar()
 void MainWindow::buildStatusStrip(int style)
 {
     m_stripRefresh.clear();
+    // GIMP: under the picture only, between the panels.
+    if (style == UiStyle::Gimp)
+        m_center->layout()->addWidget(m_statusBar);
+    else if (m_statusBar->parentWidget() == m_center)
+        setStatusBar(m_statusBar);
     delete m_statusLeft;
     delete m_statusStrip;
     m_statusLeft = m_statusStrip = nullptr;

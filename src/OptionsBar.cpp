@@ -4,6 +4,7 @@
 #include "UiStyle.h"
 #include <QMap>
 #include "OptionsBar.h"
+#include "Theme.h"
 #include <QDialogButtonBox>
 #include <QDialog>
 #include "Adjustments.h"
@@ -124,7 +125,7 @@ private:
                 continue;
             }
             const QSize want = w->sizeHint().expandedTo(w->minimumSize());
-            const bool small = !hint
+            const bool small = !hint && !w->property("pepRow").toBool()
                 && (qobject_cast<QToolButton*>(w) || qobject_cast<QPushButton*>(w)
                     || (!label && !w->findChildren<QToolButton*>().isEmpty() && w->findChildren<QLineEdit*>().isEmpty()
                         && w->findChildren<QComboBox*>().isEmpty()));
@@ -2035,8 +2036,13 @@ void OptionsBar::applyLook()
     for (QAction* a : m_barParts)
         a->setVisible(Look::standard());
     m_toolLabel->setVisible(Look::style() == UiStyle::PaintNet);
-    setMinimumHeight(Look::standard() ? 43 : Look::style() == UiStyle::PaintNet ? 27 : 31);
+    widgetForAction(m_toolLabel)->setContentsMargins(6, 0, 0, 0);
+    setMinimumHeight(Look::standard() ? 43 : Theme::touch(Look::style() == UiStyle::PaintNet ? 28 : 31));
     setMaximumHeight(Look::standard() ? QWIDGETSIZE_MAX : minimumHeight());
+    // The slim rows: pages are fitted in, however tall the tallest one would like to be.
+    m_holder->setMinimumHeight(Look::standard() ? 0 : minimumHeight() - 2);
+    m_holder->setMaximumHeight(Look::standard() ? QWIDGETSIZE_MAX : minimumHeight() - 2);
+    m_stack->setMinimumHeight(Look::standard() ? 0 : 1);
     if (!inPanel && m_stack->parentWidget() != m_holder) {
         m_holder->layout()->addWidget(m_stack);
         m_stack->setMinimumSize(0, 0);
@@ -2157,6 +2163,7 @@ namespace {
 QWidget* rowOf(QWidget* parent, std::initializer_list<QWidget*> list, int stretch)
 {
     auto* w = new QWidget(parent);
+    w->setProperty("pepRow", true); // as wide as the panel
     auto* lay = new QHBoxLayout(w);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(3);
@@ -2212,12 +2219,12 @@ QWidget* OptionsBar::buildGimpBrushPage(ToolId id)
     }
     slider("Opacity", 1, 100, "", &bp.opacity, 100);
     auto* picker = new BrushPicker(&bp, m_settings, w);
-    picker->setFixedSize(40, 40);
-    picker->setIconSize(QSize(34, 34));
+    picker->setCard(38);
     connect(picker, &BrushPicker::changed, this, &OptionsBar::brushPicked);
     auto* name = new QLabel(w);
     name->setTextFormat(Qt::RichText);
     name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    picker->setStyleSheet("/*color*/QToolButton { background: white; border: 1px solid #1e1e1e; border-radius: 3px; }");
     m_refreshers.push_back([this, picker, name] {
         picker->refresh();
         name->setText("Brush<br><b>" + (m_settings->tip.name.isEmpty() ? QString("Round") : m_settings->tip.name.toHtmlEscaped()) + "</b>");
@@ -2288,7 +2295,6 @@ QWidget* OptionsBar::buildGimpBrushPage(ToolId id)
         });
         lay->addWidget(color);
     }
-    lay->addWidget(heading(" ", w));
     check("Apply Jitter", "Scatters the brush along the stroke", [st] { return st->dyn.scatterOn; }, [st](bool on) {
         st->dyn.scatterOn = on;
         if (on && !st->dyn.scatter)
@@ -2356,6 +2362,7 @@ QWidget* OptionsBar::buildPaintNetBrushPage(ToolId id)
     auto* picker = new BrushPicker(&bp, m_settings, w);
     connect(picker, &BrushPicker::changed, this, &OptionsBar::brushPicked);
     m_refreshers.push_back([picker] { picker->refresh(); });
+    picker->setCard(22);
     lay->addWidget(picker);
     lay->addWidget(toggleButton(w, ":/icons/pressure-size.svg", "Pen pressure controls size", &m_settings->pressureSize, m_refreshers));
     lay->addWidget(toggleButton(w, ":/icons/pressure-opacity.svg", "Pen pressure controls opacity", &m_settings->pressureOpacity, m_refreshers));

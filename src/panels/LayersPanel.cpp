@@ -924,7 +924,11 @@ void LayersPanel::applyLook()
     QHeaderView* head = m_tree->header();
     head->moveSection(head->visualIndex(0), checksAtRight() ? 1 : 0);
     m_tree->header()->resizeSection(0, checksAtRight() ? 26 : 22);
+    head->setStretchLastSection(!checksAtRight());
     m_tree->setIconSize(QSize(thumbSize(), thumbSize()));
+    QPalette pal = m_tree->palette(); // (the strip before the row's first cell)
+    pal.setColor(QPalette::Highlight, Look::ui(selectedRow()));
+    m_tree->setPalette(pal);
 
     switch (style) {
     case UiStyle::Krita: {
@@ -1550,6 +1554,10 @@ void LayersPanel::rebuild()
     m_tree->clear();
     if (m_doc)
         addItems(m_doc->root(), nullptr);
+    bool groups = Look::standard(); // the other styles keep no room for arrows until there is a group
+    for (int i = 0; i < m_tree->topLevelItemCount() && !groups; ++i)
+        groups = m_tree->topLevelItem(i)->childCount() > 0;
+    m_tree->setRootIsDecorated(groups);
     if (m_doc)
         for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
             if (m_doc->isLayerSelected(layerFor(*it)))

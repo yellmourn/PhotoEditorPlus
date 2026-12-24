@@ -183,7 +183,13 @@ MainWindow::MainWindow(QWidget* parent)
     m_central = new QStackedWidget(this);
     m_central->addWidget(createWelcomePage());
     m_central->addWidget(m_tabs);
-    setCentralWidget(m_central);
+    m_center = new QWidget(this);
+    auto* center = new QVBoxLayout(m_center);
+    center->setContentsMargins(0, 0, 0, 0);
+    center->setSpacing(0);
+    center->addWidget(m_central, 1);
+    setCentralWidget(m_center);
+    m_statusBar = QMainWindow::statusBar();
 
     m_toolBox = new ToolBox(this);
     addToolBar(Qt::LeftToolBarArea, m_toolBox);
@@ -473,6 +479,7 @@ void MainWindow::showHome(bool on, bool asked)
         // That style keeps its tools and panels around an empty window.
         m_central->setCurrentWidget(m_emptyPage);
         leaveHome();
+        statusBar()->hide();
         return;
     }
     if (on) {
@@ -492,6 +499,8 @@ void MainWindow::showHome(bool on, bool asked)
     } else {
         m_central->setCurrentWidget(m_tabs);
         leaveHome();
+        if (Look::style() == UiStyle::Gimp)
+            statusBar()->show(); // (the empty window had none)
     }
 }
 

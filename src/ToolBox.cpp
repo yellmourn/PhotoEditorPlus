@@ -276,6 +276,8 @@ void ToolBox::selectEntry(int g, int index)
         b->setChecked(b->group() == g);
         if (toolGroups()[b->group()].extra && b->isHidden() == (b->group() == g)) { // shows only while it's in use
             b->setVisible(b->group() == g);
+            if (!Look::standard())
+                m_moreButton->setVisible(b->isHidden());
             m_gridHolder->adjustSize();
         }
     }
@@ -492,10 +494,14 @@ void ToolBox::layoutCells()
             place(m_slots[size_t(group++)]);
         }
     }
-    // Tools without a place of their own show up here while they are in use.
-    if (!groups.empty() && groups.back().extra)
-        place(m_slots.back());
+    // Tools without a place of their own show up in the last cell while they are in use, else the "more" button.
     m_moreButton->setFixedSize(cell);
+    if (!groups.empty() && groups.back().extra) {
+        m_grid->addWidget(m_slots.back(), row, col, Qt::AlignCenter);
+        m_moreButton->setVisible(m_slots.back()->isHidden());
+    } else {
+        m_moreButton->show();
+    }
     place(m_moreButton);
     m_grid->setSpacing(0);
     m_gridHolder->parentWidget()->layout()->setAlignment(m_gridHolder, style == UiStyle::Krita ? Qt::AlignLeft : Qt::AlignHCenter);

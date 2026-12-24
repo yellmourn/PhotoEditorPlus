@@ -126,7 +126,6 @@ QImage ColorDial::draw(qreal dpr) const
             if (m_kind == Turned)
                 hue = hue <= 0 ? 0 : 1 - hue;
             if (m_kind == Disc) {
-                hue = 1 - hue;
                 alpha = std::clamp((R - dist) * dpr + 0.5, 0.0, 1.0);
                 col = hsv(hue, dist / R, 1);
             } else if (dist >= r - 1) {
@@ -181,7 +180,7 @@ void ColorDial::paintEvent(QPaintEvent*)
         p.drawEllipse(at, r, r);
     };
     if (m_kind == Disc) {
-        const double a = 2 * kPi * (1 - m_h);
+        const double a = 2 * kPi * m_h;
         spot(c + QPointF(std::cos(a), std::sin(a)) * R * m_s, 3.8);
         return;
     }
@@ -250,7 +249,7 @@ void ColorDial::pick(const QPointF& p)
         double h = std::atan2(d.y(), d.x()) / (2 * kPi) + (m_kind == Triangle ? 0.5 : 0);
         m_h = h - std::floor(h);
     } else if (m_part == Inside && m_kind == Disc) {
-        double h = 1 - std::atan2(d.y(), d.x()) / (2 * kPi);
+        double h = std::atan2(d.y(), d.x()) / (2 * kPi);
         m_h = h - std::floor(h);
         m_s = std::min(1.0, std::hypot(d.x(), d.y()) / (dial().width() / 2));
         if (m_v < 0.02)

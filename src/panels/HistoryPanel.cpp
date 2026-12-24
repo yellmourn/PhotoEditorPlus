@@ -196,7 +196,11 @@ void HistoryPanel::rebuild()
     if (m_doc) {
         QListWidgetItem* current = nullptr;
         const QIcon brush = Icons::get(":/icons/history-brush.svg");
-        const auto& snaps = m_doc->snapshots();
+        const auto& all = m_doc->snapshots();
+        // The other styles leave out the snapshot made on opening, until there are more.
+        const bool plain = !Look::standard() && all.size() == 1 && m_doc->activeSnapshot() < 0;
+        const std::decay_t<decltype(all)> none;
+        const auto& snaps = plain ? none : all;
         for (auto it = m_snapThumbs.begin(); it != m_snapThumbs.end();)
             it = it->second.first.expired() ? m_snapThumbs.erase(it) : std::next(it);
         for (size_t i = 0; i < snaps.size(); ++i) {

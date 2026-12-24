@@ -63,6 +63,18 @@ std::shared_ptr<QSvgRenderer> renderer(const QString& path, const QColor& single
         // Black and white can be part of the picture (fills); the grays belong to the look.
         static const QRegularExpression light("#(d4d4d4|c8c8c8|d0d0d0|b8b8b8|e8e8e8|f0f0f0)\\b", QRegularExpression::CaseInsensitiveOption);
         svg.replace(light, Look::light() ? "#4a4a4a" : Look::style() == UiStyle::Krita ? "#d2d2d2" : "#dcdcdc");
+        if (Look::style() == UiStyle::Gimp || Look::style() == UiStyle::Krita) { // bolder pictures there
+            static const QRegularExpression pen("stroke-width=\"([0-9.]+)\"");
+            const double k = Look::style() == UiStyle::Gimp ? 1.35 : 1.2;
+            QString bold;
+            qsizetype at = 0;
+            for (auto it = pen.globalMatch(svg); it.hasNext();) {
+                const auto m = it.next();
+                bold += svg.mid(at, m.capturedStart(1) - at) + QString::number(m.captured(1).toDouble() * k);
+                at = m.capturedEnd(1);
+            }
+            svg = bold + svg.mid(at);
+        }
     }
     r = std::make_shared<QSvgRenderer>(svg.toUtf8());
     r->setAspectRatioMode(Qt::KeepAspectRatio);

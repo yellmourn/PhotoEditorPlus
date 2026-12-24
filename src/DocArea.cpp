@@ -12,6 +12,8 @@
 #include <QScreen>
 #include <QShortcut>
 #include <QSplitter>
+#include <QStyleOptionTab>
+#include <QStylePainter>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
@@ -26,6 +28,33 @@
 #endif
 
 namespace {
+// Tabs as wide as the window have their names at the left in the Affinity style.
+class DocTabs : public QTabBar
+{
+protected:
+    void paintEvent(QPaintEvent* e) override
+    {
+        if (Look::style() != UiStyle::Affinity)
+            return QTabBar::paintEvent(e);
+        QStylePainter p(this);
+        for (int i = 0; i < count(); ++i) {
+            QStyleOptionTab o;
+            initStyleOption(&o, i);
+            const QString text = o.text;
+            o.text.clear();
+            p.drawControl(QStyle::CE_TabBarTabShape, o);
+            const QRect r = tabRect(i).adjusted(9, 0, -26, 0);
+            p.setPen(i == currentIndex() ? QColor(0xf0, 0xf0, 0xf0) : QColor(0xa8, 0xa8, 0xa8));
+            p.drawText(r, Qt::AlignVCenter | Qt::AlignLeft, fontMetrics().elidedText(text, Qt::ElideMiddle, r.width()));
+        }
+    }
+};
+class DocPane : public QTabWidget
+{
+public:
+    DocPane() { setTabBar(new DocTabs); }
+};
+
 bool leftButtonDown()
 {
 #ifdef Q_OS_WIN
@@ -104,13 +133,13 @@ int DocArea::indexOf(QWidget* w) const
 
 QTabWidget* DocArea::newPane()
 {
-    auto* pane = new QTabWidget;
+    auto* pane = new DocPane;
     pane->setObjectName("DocumentTabs");
     pane->setDocumentMode(true);
     pane->setTabsClosable(true);
     pane->setMovable(true);
     pane->setElideMode(Qt::ElideMiddle);
-    pane->tabBar()->setExpanding(Look::style() == UiStyle::Krita);
+    pane->tabBar()->setExpanding(Look::style() == UiStyle::Krita || Look::style() == UiStyle::Affinity);
     pane->tabBar()->setVisible(Look::style() != UiStyle::PaintNet);
     pane->tabBar()->installEventFilter(this);
     pane->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -375,7 +404,7 @@ void DocArea::setTabText(int index, const QString& text)
 void DocArea::applyLook()
 {
     for (QTabWidget* pane : m_panes) {
-        pane->tabBar()->setExpanding(Look::style() == UiStyle::Krita);
+        pane->tabBar()->setExpanding(Look::style() == UiStyle::Krita || Look::style() == UiStyle::Affinity);
         pane->tabBar()->setVisible(Look::style() != UiStyle::PaintNet); // (the strip of pictures is at the top there)
         pane->setElideMode(Look::style() == UiStyle::Krita ? Qt::ElideRight : Qt::ElideMiddle);
     }

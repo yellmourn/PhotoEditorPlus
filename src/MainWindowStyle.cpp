@@ -65,6 +65,8 @@ void MainWindow::applyUiStyle(int style, bool relayout)
         resetWorkspace();
         if (style != UiStyle::Standard) {
             m_panelArea->setLayoutJson(UiStyle::panelLayout(style));
+            if (style != UiStyle::Affinity)
+                m_toolBox->selectTool(ToolId::Brush); // what those programs start with
         }
     }
     applyLook(style);

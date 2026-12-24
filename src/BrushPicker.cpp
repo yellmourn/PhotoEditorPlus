@@ -66,12 +66,39 @@ QPixmap BrushPicker::tipPixmap(int box, qreal dpr) const
     return pm;
 }
 
+void BrushPicker::setCard(int box)
+{
+    m_card = box;
+    m_iconSize = -1;
+    m_iconTip = -1;
+    setToolButtonStyle(Qt::ToolButtonIconOnly);
+    setFixedSize(box, box);
+    updateIcon();
+}
+
 void BrushPicker::updateIcon()
 {
     const qint64 tip = m_settings->tip.sampled.isNull() ? 0 : m_settings->tip.sampled.cacheKey();
     if (m_iconTip != tip || (!tip && (m_iconSize != m_params->size || m_iconHardness != m_params->hardness))) {
-        setIcon(QIcon(tipPixmap(22, devicePixelRatioF())));
-        setIconSize(QSize(22, 22));
+        if (m_card) {
+            QImage dark = tipPixmap(m_card, devicePixelRatioF()).toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            QPixmap card(dark.size());
+            card.fill(Qt::white);
+            QPainter p(&dark);
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(QRect(QPoint(), dark.size()), Qt::black);
+            p.end();
+            QPainter c(&card);
+            dark.setDevicePixelRatio(1);
+            c.drawImage(0, 0, dark);
+            c.end();
+            card.setDevicePixelRatio(devicePixelRatioF());
+            setIcon(QIcon(card));
+            setIconSize(QSize(m_card - 2, m_card - 2));
+        } else {
+            setIcon(QIcon(tipPixmap(22, devicePixelRatioF())));
+            setIconSize(QSize(22, 22));
+        }
         m_iconTip = tip;
         m_iconSize = m_params->size;
         m_iconHardness = m_params->hardness;
