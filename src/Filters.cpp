@@ -1563,6 +1563,12 @@ void registerExternal(std::vector<Def> defs)
     externalDefs() = std::move(defs);
 }
 
+void addExternal(std::vector<Def> defs)
+{
+    for (Def& d : defs)
+        externalDefs().push_back(std::move(d));
+}
+
 const std::vector<Def>& external()
 {
     return externalDefs();

@@ -254,12 +254,13 @@ struct TextRaster {
 };
 
 namespace TextEngine {
-// Dynamic text: {date}, {time}, {file}, {width}, {height}, {dpi} in type layers are replaced with the
+// Dynamic text: {date}, {time}, {file}, {width}, {height}, {dpi}, {page}, {pages} in type layers are replaced with the
 // document's values when the layer is drawn (the layer keeps the codes, so they stay up to date).
 struct DynamicContext {
     QString fileName;
     int width = 0, height = 0;
     double dpi = 72;
+    int page = 1, pages = 1;
 };
 bool hasDynamic(const TextData& data);
 TextData expandDynamic(const TextData& data, const DynamicContext& ctx);

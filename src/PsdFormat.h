@@ -13,6 +13,8 @@ class QObject;
 namespace Psd {
 
 Document* read(const QString& path, QString* errorMessage, QObject* parent = nullptr);
+// The same from memory. Linked files next to the document aren't found this way.
+Document* fromBytes(const QByteArray& psd, QString* errorMessage, QObject* parent = nullptr);
 bool write(const Document& doc, const QString& path, QString* errorMessage);
 
 // What saving this document as a Photoshop file would lose of the file it came from, in plain words

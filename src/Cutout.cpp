@@ -137,6 +137,7 @@ Document* deliver(Document* doc, const QImage& mask, Output out, double decon, c
         name.truncate(dot);
     Document* fresh = Document::fromState(doc->currentState(), name + " cut-out", nullptr);
     fresh->meta() = doc->meta();
+    fresh->adoptPages(nullptr, fresh->livePage()); // (only this page)
     const LayerPtr copy = cutFrom(fresh);
     Layer* root = fresh->root();
     root->children.clear();

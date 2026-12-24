@@ -290,7 +290,7 @@ void MainWindow::createTypeMenu(QMenuBar* mb)
     });
     QMenu* dyn = type->addMenu("Insert Dynamic Text");
     const QStringList codes = TextEngine::dynamicCodes();
-    const QStringList labels = {"Date", "Time", "File Name", "Width (px)", "Height (px)", "Resolution"};
+    const QStringList labels = {"Date", "Time", "File Name", "Width (px)", "Height (px)", "Resolution", "Page Number", "Number of Pages"};
     for (int i = 0; i < codes.size(); ++i) {
         const QString code = codes[i];
         dyn->addAction(labels.value(i) + "   " + code, this, [this, code] {

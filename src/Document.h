@@ -2,6 +2,7 @@
 
 #include "HistoryPixels.h"
 #include "Layer.h"
+#include "Pages.h"
 
 #include <QImage>
 #include <QObject>
@@ -190,6 +191,31 @@ public:
         return m_selection.isNull() ? 255 : m_selection.constScanLine(y)[x];
     }
 
+    // ---- pages (Pages.h). Ordinary documents have none of this: hasPages() is false.
+    bool hasPages() const { return bool(m_pages); }
+    // Every page as it is now, the one being worked on included.
+    PageSetPtr pages() const;
+    // The same with master pages and page numbers up to date everywhere, e.g. for saving.
+    PageSetPtr preparedPages() const;
+    DocPagePtr preparedPage(quint64 id) const;     // one page
+    // The page order and what is known without looking at the live page (its entry may be old).
+    const PageSetPtr& pageList() const { return m_pages; }
+    quint64 livePage() const { return m_livePage; } // the page being worked on
+    void showPage(quint64 id);               // not a history step
+    // One history step: other pages, in another order... `show` = the page to work on afterwards.
+    void setPages(const PageSetPtr& set, quint64 show, const QString& historyName);
+    // After opening a file: the open picture is page `live` of `set` (its entry there may be empty).
+    void adoptPages(const PageSetPtr& set, quint64 live);
+    // One page as a document of its own (also the current one); refresh() it before looking at image().
+    std::unique_ptr<Document> pageDocument(const PageSet& set, const DocPagePtr& page) const;
+    DocPage::Extras extrasOf(quint64 id) const; // guides and notes of a page
+    // Guides, notes and pages' notes of the document this one is a copy of.
+    void takeExtras(const Document& from);
+    // What {page} and {pages} stand for in type.
+    int pageNumber() const;
+    int pageTotal() const;
+    void setPageNumbers(int number, int total) { m_pageNumber = number; m_pageTotal = total; }
+
     // ---- canvas size changes (crop, resize); layers are adjusted by the caller
     void setCanvasSize(const QSize& size);
 
@@ -204,6 +230,10 @@ public:
         // Painted layers by id: their pixels are kept here (whole or as changed tiles) and their image in
         // `root` is empty. Use stateAt() / unpacked() to get a state with every pixel in place.
         std::map<quint64, HistoryPixels::Ptr> packed;
+        // Documents with pages: `root` is page `page`, the others are in `pages` (whose entry for `page` is old).
+        PageSetPtr pages;
+        quint64 page = 1;
+        quint64 changedOn = 1;      // where the change was made: undo and redo show that page
     };
     void resetHistory(const QString& firstStateName);
     void pushHistory(const QString& name);   // record the current state as a new step
@@ -263,6 +293,7 @@ signals:
     void maskEditingChanged(bool on);
     void guidesChanged();
     void sizeChanged();
+    void pagesChanged();       // pages added, moved, renamed..., or another one is shown
     void historyChanged();
     void annotationsChanged(); // samplers, notes, counts, ruler, measurement log (Annotations)
 
@@ -274,6 +305,15 @@ private:
     int m_wholeDocument = 0;
     HistoryEntry captureState(const QString& name) const;
     void restoreState(const HistoryEntry& e);
+    HistoryEntry onPage(const HistoryEntry& e, quint64 id) const; // the same state while showing another page
+    void switchExtras(quint64 to, const PageSetPtr& set);
+    PageSetPtr withLivePage(const PageSetPtr& set, const HistoryEntry& live, bool changed) const;
+    mutable PageSetPtr m_pages;            // (preparedPage() brings entries up to date)
+    mutable QString m_liveRev;             // rev of the live page, when it is a master page that was changed
+    quint64 m_livePage = 1;
+    bool m_pageChanged = false;    // the live page is newer than its entry in m_pages
+    std::map<quint64, DocPage::Extras> m_pageExtras; // pages that aren't shown right now
+    int m_pageNumber = 1, m_pageTotal = 1;           // when this document is one page of another (pageDocument)
     Layer* findBelow(Layer* layer) const;
 
     QSize m_size;
@@ -312,6 +352,7 @@ private:
     void joinHistory();
     mutable HistoryEntry m_unpacked;                 // last packed step asked for with stateAt()
     mutable std::weak_ptr<Layer> m_unpackedFor;
+    mutable quint64 m_unpackedPage = 0;
     std::vector<Snapshot> m_snapshots;
     int m_activeSnapshot = -1;
     int m_sourceSnapshot = -1;

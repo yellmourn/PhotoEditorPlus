@@ -1696,7 +1696,7 @@ namespace TextEngine {
 
 QStringList dynamicCodes()
 {
-    return {"{date}", "{time}", "{file}", "{width}", "{height}", "{dpi}"};
+    return {"{date}", "{time}", "{file}", "{width}", "{height}", "{dpi}", "{page}", "{pages}"};
 }
 
 bool hasDynamic(const TextData& data)
@@ -1719,6 +1719,8 @@ TextData expandDynamic(const TextData& data, const DynamicContext& ctx)
         if (code == "{width}") return QString::number(ctx.width);
         if (code == "{height}") return QString::number(ctx.height);
         if (code == "{dpi}") return QString::number(ctx.dpi, 'g', 4);
+        if (code == "{page}") return QString::number(ctx.page);
+        if (code == "{pages}") return QString::number(ctx.pages);
         return code;
     };
     // Rebuild the text and the style run lengths around each code.

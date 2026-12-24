@@ -148,6 +148,7 @@ public:
     FilterScope& operator=(const FilterScope&) = delete;
 };
 // Hooks for Filters::util::toF / fromF: deep floats for an 8-bit image, or false.
+bool filterIsDeep(const QImage& img8); // there are such floats
 bool filterSource(const QImage& img8, std::vector<float>& out);
 void filterResult(const QImage& img8, const std::vector<float>& d, int w, int h);
 

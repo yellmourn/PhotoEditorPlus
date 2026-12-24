@@ -84,6 +84,8 @@ TextData expanded(const Document* doc, const TextData& data)
     ctx.width = doc->width();
     ctx.height = doc->height();
     ctx.dpi = doc->dpi();
+    ctx.page = doc->pageNumber();
+    ctx.pages = doc->pageTotal();
     return TextEngine::expandDynamic(data, ctx);
 }
 } // namespace

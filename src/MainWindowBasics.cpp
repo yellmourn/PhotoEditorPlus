@@ -93,7 +93,7 @@ void MainWindow::duplicateImage()
         ActionManager::get().setPendingParams({{"merged", merged}});
     }
     Document* copy = Document::fromState(d->currentState(), name, nullptr);
-    copy->meta() = d->meta();
+    copy->takeExtras(*d);
     copy->setGuides(d->guides());
     if (merged)
         copy->flatten();

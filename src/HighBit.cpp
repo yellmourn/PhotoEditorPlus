@@ -248,6 +248,8 @@ QImage FilterScope::result(const QImage& final8In, int bits) const
     return out;
 }
 
+bool filterIsDeep(const QImage& img8) { return t_filterKey && t_filterKey == img8.cacheKey() && !t_filterImg.isNull(); }
+
 bool filterSource(const QImage& img8, std::vector<float>& out)
 {
     if (t_scope == 0 || t_filterImg.isNull() || img8.cacheKey() != t_filterKey || img8.size() != t_filterImg.size())

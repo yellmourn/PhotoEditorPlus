@@ -108,6 +108,8 @@ int runCloudChecks();
 int runLooksChecks();                      // LooksChecks.cpp
 int runColorChecks();                      // ColorChecks.cpp
 int runTypeChecks();                       // TypeChecks.cpp
+int runGmicChecks();                       // GmicChecks.cpp
+int runPagesChecks();                      // PagesChecks.cpp
 
 int main(int argc, char* argv[])
 {
@@ -133,6 +135,10 @@ int main(int argc, char* argv[])
         return runPhotoChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_COLOR")) // just color profiles, spot inks and ink libraries
         return runColorChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_GMIC")) // just G'MIC's filters
+        return runGmicChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_PAGES")) // just documents with several pages
+        return runPagesChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes
         return runTypeChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_CLOUD")) // just cloud storage
