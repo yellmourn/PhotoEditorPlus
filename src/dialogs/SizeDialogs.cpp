@@ -3,6 +3,7 @@
 #include "Resample.h"
 #include "Theme.h"
 #include "dialogs/ColorPickerDialog.h"
+#include "looks/Look.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -453,9 +454,9 @@ void CanvasSizeDialog::drawAnchor()
         pm.fill(Qt::transparent);
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(QColor(0xd0, 0xd0, 0xd0), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(Look::ui(QColor(0xd0, 0xd0, 0xd0)), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         if (dx == 0 && dy == 0) {
-            p.setBrush(QColor(0xd0, 0xd0, 0xd0));
+            p.setBrush(Look::ui(QColor(0xd0, 0xd0, 0xd0)));
             p.drawEllipse(QPointF(9, 9), 3, 3);
         } else if (std::abs(dx) <= 1 && std::abs(dy) <= 1) {
             // Outwards where the canvas grows, inwards where it gets smaller.

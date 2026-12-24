@@ -62,6 +62,10 @@ private:
     void buildFilterRow(QHBoxLayout* row);
     void buildLockRow(QHBoxLayout* row);
     void filterKindChanged();
+    void applyLook();                     // the workspace style: what stands where
+    QWidget* m_filterRow = nullptr;
+    QWidget* m_lockRow = nullptr;
+    QList<QWidget*> m_lookParts;          // made for the style in use
     void applyFilter();
     bool matchesFilter(const Layer& l) const;
     void addItems(Layer* group, QTreeWidgetItem* parentItem);

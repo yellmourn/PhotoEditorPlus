@@ -135,7 +135,7 @@ void options(CanvasView* view, int id)
     QColor color = s.background;
     auto show = [bg, &color] {
         bg->setText(color.isValid() ? color.name().toUpper() : "None");
-        bg->setStyleSheet(color.isValid() ? QString("background: %1; color: %2;").arg(color.name(), color.lightness() > 130 ? "#000" : "#fff") : QString());
+        bg->setStyleSheet(color.isValid() ? QString("/*color*/background: %1; color: %2;").arg(color.name(), color.lightness() > 130 ? "#000" : "#fff") : QString());
     };
     show();
     auto* none = new QPushButton("Clear", &dlg);

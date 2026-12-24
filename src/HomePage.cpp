@@ -1,4 +1,6 @@
 #include "HomePage.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 
 #include "PsdFormat.h"
 #include "cloud/CloudSync.h"
@@ -30,12 +32,12 @@ QIcon framedIcon(const QImage& thumb, int box, qreal dpr)
 {
     QPixmap pm(QSize(box, box) * dpr);
     pm.setDevicePixelRatio(dpr);
-    pm.fill(QColor(0x30, 0x30, 0x30));
+    pm.fill(Look::ui(QColor(0x30, 0x30, 0x30)));
     QPainter p(&pm);
     if (thumb.isNull()) {
         // Plain page outline while loading or if there is no preview.
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(QColor(150, 150, 150), 1.5));
+        p.setPen(QPen(Look::ui(QColor(150, 150, 150)), 1.5));
         p.drawRect(QRectF(box * 0.33, box * 0.25, box * 0.34, box * 0.5));
         return QIcon(pm);
     }
@@ -153,7 +155,7 @@ HomePage::HomePage(QWidget* parent)
     line->setStyleSheet("color: #3a3a3a;");
     sideLay->addWidget(line);
     sideLay->addSpacing(10);
-    auto* home = new QPushButton(QIcon(":/icons/home.svg"), "  Home", side);
+    auto* home = new QPushButton(Icons::get(":/icons/home.svg"), "  Home", side);
     home->setIconSize(QSize(18, 18));
     home->setStyleSheet("QPushButton { background: #2f2f2f; color: white; border: none; border-radius: 3px;"
                         " text-align: left; padding: 7px 12px; font-size: 13px; font-weight: 600; }");

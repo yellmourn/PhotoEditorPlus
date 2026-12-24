@@ -16,6 +16,10 @@
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
+#include "looks/Look.h"
+#include "looks/TopBar.h"
+#include "panels/LookPanels.h"
+#include "UiStyle.h"
 #include "Video.h"
 #include "ContextTaskBar.h"
 #include <QJsonArray>
@@ -168,6 +172,8 @@ MainWindow::MainWindow(QWidget* parent)
     setDockOptions(AnimatedDocks | AllowTabbedDocks | AllowNestedDocks | GroupedDragging);
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
     setDocumentMode(true);
+    m_topBar = new TopBar(this);
+    setMenuWidget(m_topBar);
 
     m_tabs = new DocArea(this);
     m_tabs->setShortcutSource(this);
@@ -177,7 +183,13 @@ MainWindow::MainWindow(QWidget* parent)
     m_central = new QStackedWidget(this);
     m_central->addWidget(createWelcomePage());
     m_central->addWidget(m_tabs);
-    setCentralWidget(m_central);
+    m_center = new QWidget(this);
+    auto* center = new QVBoxLayout(m_center);
+    center->setContentsMargins(0, 0, 0, 0);
+    center->setSpacing(0);
+    center->addWidget(m_central, 1);
+    setCentralWidget(m_center);
+    m_statusBar = QMainWindow::statusBar();
 
     m_toolBox = new ToolBox(this);
     addToolBar(Qt::LeftToolBarArea, m_toolBox);
@@ -325,7 +337,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     createDocks();
     createMenus();
-    WindowFrame::install(this);
+    WindowFrame::install(this, m_topBar);
     createStatusBar();
     setupCloud();
     connect(m_layers, &LayersPanel::contextMenuRequested, this, &MainWindow::showLayerContextMenu);
@@ -371,6 +383,8 @@ MainWindow::MainWindow(QWidget* parent)
     createStyleActions(sw); // X, D, Ctrl+F, F (keys change with the workspace style)
 
     registerPanels();
+    createLooks();
+    prepareLook(Preferences::get().uiStyle);
     resetWorkspace();
     restoreSettings();
     connect(m_optionsBar, &OptionsBar::searchRequested, this, &MainWindow::showCommandSearch);
@@ -387,7 +401,10 @@ MainWindow::MainWindow(QWidget* parent)
     {
         // The workspace style: laid out afresh only when it changed (e.g. picked in the installer).
         const int style = Preferences::get().uiStyle;
-        applyUiStyle(style, QSettings().value("ui/appliedStyle", 0).toInt() != style);
+        // The other styles were drawn anew once (looks/): lay them out afresh then too.
+        const bool newLook = style != UiStyle::Standard && QSettings().value("ui/lookVersion", 0).toInt() < 2;
+        QSettings().setValue("ui/lookVersion", 2);
+        applyUiStyle(style, newLook || QSettings().value("ui/appliedStyle", 0).toInt() != style);
     }
     if (qEnvironmentVariableIsSet("PEP_DUMP_MENUS")) {
         // Developer aid: every menu command id with its keys (used to write the style shortcut tables).
@@ -454,10 +471,17 @@ QWidget* MainWindow::createWelcomePage()
 
 // The Home screen hides the tools and panels (like the familiar editor) and brings
 // them back when a document is shown.
-void MainWindow::showHome(bool on)
+void MainWindow::showHome(bool on, bool asked)
 {
     if (!on && m_tabs->count() == 0)
         return; // nothing else to show
+    if (on && !asked && Look::style() == UiStyle::Gimp && m_tabs->count() == 0) {
+        // That style keeps its tools and panels around an empty window.
+        m_central->setCurrentWidget(m_emptyPage);
+        leaveHome();
+        statusBar()->hide();
+        return;
+    }
     if (on) {
         m_central->setCurrentIndex(0);
         m_home->setHasDocuments(m_tabs->count() > 0);
@@ -474,22 +498,33 @@ void MainWindow::showHome(bool on)
         m_homeHiding = true;
     } else {
         m_central->setCurrentWidget(m_tabs);
-        if (!m_homeHiding)
-            return;
-        for (QWidget* w : m_hiddenForHome)
-            if (w)
-                w->show();
-        m_hiddenForHome.clear();
-        statusBar()->show();
-        if (m_panelArea)
-            m_panelArea->setSuspended(false);
-        m_homeHiding = false;
+        leaveHome();
+        if (Look::style() == UiStyle::Gimp)
+            statusBar()->show(); // (the empty window had none)
     }
+}
+
+void MainWindow::leaveHome()
+{
+    if (!m_homeHiding)
+        return;
+    m_homeHiding = false;
+    for (QWidget* w : m_hiddenForHome)
+        if (w)
+            w->show();
+    m_hiddenForHome.clear();
+    statusBar()->show();
+    if (m_panelArea)
+        m_panelArea->setSuspended(false);
 }
 
 QList<QWidget*> MainWindow::workspaceWidgets() const
 {
-    return {m_toolBox, m_optionsBar, m_panelAreaDock, m_timelineDock};
+    QList<QWidget*> list = {m_styleBar, m_optionsBar, m_panelAreaDock, m_leftDock, m_timelineDock};
+    if (!toolsInPanel())
+        list << m_toolBox;
+    list.removeAll(nullptr);
+    return list;
 }
 
 QList<QDockWidget*> MainWindow::allDocks() const
@@ -1275,9 +1310,17 @@ void MainWindow::createMenus()
     QAction* opts = m_optionsBar->toggleViewAction();
     opts->setText("Options");
     window->addAction(opts);
-    QAction* tools = m_toolBox->toggleViewAction();
-    tools->setText("Tools");
-    window->addAction(tools);
+    m_toolsAction = window->addAction("Tools", this, [this] {
+        if (toolsInPanel())
+            m_panelArea->togglePanel("Tools");
+        else
+            m_toolBox->setVisible(m_toolBox->isHidden());
+    });
+    m_toolsAction->setCheckable(true);
+    connect(window, &QMenu::aboutToShow, m_toolsAction, [this, opts] {
+        m_toolsAction->setChecked(toolsInPanel() ? m_panelArea->isPanelOpen("Tools") : !m_toolBox->isHidden());
+        opts->setVisible(m_appliedStyle != UiStyle::Gimp && m_appliedStyle != UiStyle::Krita); // a panel there
+    });
 
     // Help
     QMenu* help = mb->addMenu("&Help");
@@ -1642,7 +1685,13 @@ CanvasView* MainWindow::createView(Document* doc)
     connect(view, &CanvasView::cursorLeft, this, [this] {
         m_info->clearPixel();
         m_statusPos->clear();
+        if (m_cursorLabel)
+            m_cursorLabel->clear();
     });
+    connect(view, &CanvasView::rotationChanged, this, &MainWindow::updateLook);
+    connect(doc, &Document::sizeChanged, this, &MainWindow::updateLook);
+    connect(doc, &Document::imageChanged, m_pictureTimer, qOverload<>(&QTimer::start));
+    connect(view, &CanvasView::toolSettingsChanged, this, &MainWindow::updateLook);
     connect(view, &CanvasView::colorPicked, this, [this](const QColor& c, bool fg) {
         QColor opaque = c;
         opaque.setAlpha(255);
@@ -2199,6 +2248,11 @@ void MainWindow::updateTabTitle(CanvasView* view)
     const int i = m_tabs->indexOf(view);
     if (i < 0)
         return;
+    updateLook();
+    if (!Look::standard()) {
+        m_tabs->setTabText(i, lookTabText(view));
+        return;
+    }
     Document* d = view->document();
     const QString layerName = d->activeLayer() ? d->activeLayer()->name + ", " : QString();
     const ColorMode m = Channels::setup(d).mode;
@@ -2213,12 +2267,16 @@ void MainWindow::updateTabTitle(CanvasView* view)
 void MainWindow::updateWindowTitle()
 {
     CanvasView* v = currentView();
-    if (!v)
+    updateLook();
+    if (!Look::standard())
+        setWindowTitle(lookTitle(v));
+    else if (!v)
         setWindowTitle("PhotoEditorPlus");
     else
         setWindowTitle(QString("%1%2 @ %3 - PhotoEditorPlus")
                            .arg(v->document()->displayName(), v->document()->isModified() ? "*" : "",
                                 zoomText(v->screenZoom())));
+    m_topBar->setTitle(windowTitle());
 }
 
 void MainWindow::updateActions()
@@ -2338,6 +2396,8 @@ void MainWindow::rebuildRecentMenus()
     for (auto it = stored.begin(); it != stored.end(); ++it)
         times.insert(it.key(), it.value().toDateTime());
     m_home->setRecentFiles(recent, times);
+    if (m_documentHistory)
+        m_documentHistory->setFiles(recent);
     if (recent.isEmpty()) {
         m_recentMenu->addAction("(none)")->setEnabled(false);
     } else {
@@ -2352,10 +2412,14 @@ void MainWindow::onCursorMoved(const QPoint& pos, bool inside)
     if (!v || !inside) {
         m_info->clearPixel();
         m_statusPos->clear();
+        if (m_cursorLabel)
+            m_cursorLabel->clear();
         return;
     }
     m_info->setPixel(pos, v->document()->sampleColor(pos.x(), pos.y()));
     m_statusPos->setText(QString("X: %1  Y: %2").arg(pos.x()).arg(pos.y()));
+    if (m_cursorLabel)
+        m_cursorLabel->setText(QString("%1, %2").arg(pos.x()).arg(pos.y()));
 }
 
 // mode: 0 free, 1 scale, 2 rotate, 3 skew, 4 distort, 5 perspective, 6 warp
@@ -2504,6 +2568,8 @@ void MainWindow::onToolChanged(ToolId id)
     const ToolVariant& v = m_toolBox->currentEntry();
     if (v.id == id)
         m_optionsBar->setToolIcon(v.iconPath, v.name);
+    if (m_toolOptions)
+        m_toolOptions->setTool(v.id == id ? v.name : toolInfo(id).name);
     m_optionsBar->refresh();
     for (int i = 0; i < m_tabs->count(); ++i)
         static_cast<CanvasView*>(m_tabs->widget(i))->setTool(id);
@@ -2530,7 +2596,7 @@ void MainWindow::updateBrushTargets(ToolId id)
 
 bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr* result)
 {
-    if (WindowFrame::nativeEvent(this, eventType, message, result))
+    if (WindowFrame::nativeEvent(this, m_topBar, eventType, message, result))
         return true;
     return QMainWindow::nativeEvent(eventType, message, result);
 }

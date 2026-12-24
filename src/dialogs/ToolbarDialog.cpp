@@ -1,4 +1,5 @@
 #include "dialogs/ToolbarDialog.h"
+#include "looks/Icons.h"
 
 #include "Shortcuts.h"
 #include "ToolLayout.h"
@@ -56,7 +57,7 @@ QListWidgetItem* divider(bool line)
 QListWidgetItem* toolItem(const ToolVariant& v)
 {
     const QString key = Shortcuts::toolKey(v);
-    auto* it = new QListWidgetItem(QIcon(v.iconPath), key.isEmpty() ? v.name : v.name + "   (" + key + ")");
+    auto* it = new QListWidgetItem(Icons::get(v.iconPath), key.isEmpty() ? v.name : v.name + "   (" + key + ")");
     it->setData(kName, v.name);
     it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
     return it;
@@ -106,7 +107,7 @@ ToolbarDialog::ToolbarDialog(QWidget* parent)
                 delete it;
     }));
     middle->addStretch();
-    middle->addWidget(button("Restore Defaults", "The standard tool bar", [this] { fill(defaultToolGroups()); }));
+    middle->addWidget(button("Restore Defaults", "The standard tool bar", [this] { fill(ToolLayout::standard()); }));
     middle->addWidget(button("Load…", "Use a saved tool bar", [this] {
         const QString path = QFileDialog::getOpenFileName(this, "Load Toolbar", {}, "Tool bar (*.json)");
         if (path.isEmpty())

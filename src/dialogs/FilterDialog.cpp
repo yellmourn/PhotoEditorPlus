@@ -170,7 +170,7 @@ void FilterParamPanel::buildRow(QGridLayout* grid, int row, const Filters::Param
         auto* btn = new QPushButton(this);
         btn->setFixedSize(56, 22);
         auto paint = [this, btn, key] {
-            btn->setStyleSheet(QString("QPushButton { background: %1; border: 1px solid #777; }")
+            btn->setStyleSheet(QString("/*color*/QPushButton { background: %1; border: 1px solid #777; }")
                                    .arg(QColor(m_params.value(key).toString()).name()));
         };
         paint();

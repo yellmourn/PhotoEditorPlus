@@ -475,7 +475,7 @@ void CameraRawDialog::slider(QVBoxLayout* into, const QString& key, const QStrin
     auto* s = new QSlider(Qt::Horizontal, this);
     s->setRange(int(std::lround(min * k)), int(std::lround(max * k)));
     if (!gradient.isEmpty())
-        s->setStyleSheet(QString("QSlider::groove:horizontal { height: 4px; border-radius: 2px; "
+        s->setStyleSheet(QString("/*color*/QSlider::groove:horizontal { height: 4px; border-radius: 2px; "
                                  "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, %1); }"
                                  "QSlider::handle:horizontal { background: #ddd; width: 10px; margin: -5px 0; border-radius: 5px; }")
                              .arg([&] {
@@ -721,7 +721,7 @@ std::function<void(double)> CameraRawDialog::makeSlider(QVBoxLayout* into, const
     auto* s = new QSlider(Qt::Horizontal, this);
     s->setRange(int(std::lround(min * k)), int(std::lround(max * k)));
     if (!gradient.isEmpty())
-        s->setStyleSheet(QString("QSlider::groove:horizontal { height: 4px; border-radius: 2px; "
+        s->setStyleSheet(QString("/*color*/QSlider::groove:horizontal { height: 4px; border-radius: 2px; "
                                  "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, stop:1 %2); }"
                                  "QSlider::handle:horizontal { background: #ddd; width: 10px; margin: -5px 0; border-radius: 5px; }")
                              .arg(gradient.section(',', 0, 0).trimmed(), gradient.section(',', -1).trimmed()));

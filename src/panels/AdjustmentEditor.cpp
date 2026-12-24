@@ -1,4 +1,5 @@
 #include "panels/AdjustmentEditor.h"
+#include "looks/Look.h"
 #include <QMessageBox>
 #include <QFileInfo>
 #include <QFile>

@@ -1,5 +1,7 @@
 #include "ToolLayout.h"
 
+#include "UiStyle.h"
+
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -9,14 +11,55 @@
 #include <algorithm>
 
 namespace {
-const char* const kKey = "toolbar/layout";
+int g_style = 0, g_persona = 0;
+
+QString layoutKey()
+{
+    return g_style == 0 ? QString("toolbar/layout") : QString("toolbar/layout-style%1-%2").arg(g_style).arg(g_persona);
+}
+
+// The tool groups of a workspace style: one for each tool cell, the rest behind the "more" button.
+std::vector<ToolGroup> styleGroups()
+{
+    const UiStyle::ToolCells& c = UiStyle::toolCells(g_style, g_persona);
+    if (c.cells.isEmpty())
+        return defaultToolGroups();
+    QHash<QString, ToolVariant> all;
+    QStringList order;
+    for (const ToolGroup& g : defaultToolGroups())
+        for (const ToolVariant& v : g.items) {
+            all.insert(v.name, v);
+            order << v.name;
+        }
+    std::vector<ToolGroup> out;
+    for (const QString& cell : c.cells) {
+        if (cell.isEmpty() || cell == "-" || cell.startsWith("cmd:"))
+            continue;
+        ToolGroup g{{}, false};
+        for (const QString& name : cell.split('|'))
+            if (all.contains(name))
+                g.items.push_back(all.take(name));
+        if (!g.items.empty())
+            out.push_back(g);
+    }
+    ToolGroup rest{{}, false, true};
+    for (const QString& name : order)
+        if (all.contains(name))
+            rest.items.push_back(all.value(name));
+    if (!rest.items.empty())
+        out.push_back(rest);
+    return out;
+}
+
+std::vector<ToolGroup> load()
+{
+    const QJsonObject o = QJsonDocument::fromJson(QSettings().value(layoutKey()).toByteArray()).object();
+    return o.isEmpty() ? styleGroups() : ToolLayout::fromJson(o);
+}
 
 std::vector<ToolGroup>& current()
 {
-    static std::vector<ToolGroup> groups = [] {
-        const QJsonObject o = QJsonDocument::fromJson(QSettings().value(kKey).toByteArray()).object();
-        return o.isEmpty() ? defaultToolGroups() : ToolLayout::fromJson(o);
-    }();
+    static std::vector<ToolGroup> groups = load();
     return groups;
 }
 
@@ -24,7 +67,7 @@ void forgetChosen(size_t groups)
 {
     QSettings s;
     for (size_t g = 0; g < groups; ++g)
-        s.remove(QString("tools/group%1").arg(g)); // (numbers of tools in the old groups)
+        s.remove(ToolLayout::settingsPrefix() + QString("group%1").arg(g)); // (numbers of tools in the old groups)
 }
 } // namespace
 
@@ -102,14 +145,35 @@ void set(const std::vector<ToolGroup>& groups)
 {
     forgetChosen(std::max(groups.size(), current().size()));
     current() = fromJson(toJson(groups));
-    QSettings().setValue(kKey, QJsonDocument(toJson(current())).toJson(QJsonDocument::Compact));
+    QSettings().setValue(layoutKey(), QJsonDocument(toJson(current())).toJson(QJsonDocument::Compact));
 }
 
 void reset()
 {
-    forgetChosen(std::max(defaultToolGroups().size(), current().size()));
-    current() = defaultToolGroups();
-    QSettings().remove(kKey);
+    forgetChosen(std::max(standard().size(), current().size()));
+    current() = standard();
+    QSettings().remove(layoutKey());
+}
+
+void use(int style, int persona)
+{
+    g_style = style;
+    g_persona = persona;
+    current() = load();
+}
+
+QString settingsPrefix()
+{
+    return g_style == 0 ? QString("tools/") : QString("tools/style%1-%2/").arg(g_style).arg(g_persona);
+}
+
+bool isOwn() { return QSettings().contains(layoutKey()); }
+
+const std::vector<ToolGroup>& standard()
+{
+    static std::vector<ToolGroup> groups;
+    groups = styleGroups();
+    return groups;
 }
 
 } // namespace ToolLayout

@@ -2,6 +2,8 @@
 
 #include <QJsonArray>
 
+#include <algorithm>
+
 namespace UiStyle {
 
 QString name(int style)
@@ -199,46 +201,45 @@ QJsonObject column(bool iconic, const QJsonArray& groups, int width = 290)
     return o;
 }
 
-QJsonObject floater(const QStringList& panels, const QRect& r)
+// A small window that keeps its place in a corner: 1 top left, 2 top right, 3 bottom left, 4 bottom right.
+QJsonObject corner(int where, const QStringList& panels, const QSize& size, const QPoint& off)
 {
     QJsonObject o = group(panels, 0);
-    o["x"] = r.x();
-    o["y"] = r.y();
-    o["w"] = r.width();
-    o["h"] = r.height();
+    o["corner"] = where;
+    o["dx"] = off.x();
+    o["dy"] = off.y();
+    o["w"] = size.width();
+    o["h"] = size.height();
     return o;
 }
 } // namespace
 
-QJsonObject panelLayout(int style, const QRect& w)
+QJsonObject panelLayout(int style)
 {
     QJsonArray cols, floats;
     switch (style) {
-    case Gimp:
-        // GIMP keeps the layer stack and its brushes / patterns / gradients docks on the right.
-        cols = {column(true, {group({"Navigator", "Info"}, 0), group({"Brush Settings"}, 0), group({"Character", "Paragraph"}, 0),
-                              group({"Actions", "Properties", "Adjustments"}, 0)}),
-                column(false, {group({"Layers", "Channels", "Paths", "History"}, 430),
-                               group({"Brushes", "Patterns", "Gradients", "Swatches"}, 300)}, 300)};
+    case Gimp: {
+        // Left: the tool box, and below it the options of the tool. Right: brushes above layers.
+        QJsonObject tools = group({"Tools"}, 0);
+        tools["bare"] = true;
+        QJsonObject left = column(false, {tools, group({"Tool Options", "Info", "History", "Images"}, 700)}, 190);
+        left["left"] = true;
+        cols = {left, column(false, {group({"Brushes", "Patterns", "Character", "Document History"}, 455), group({"Layers", "Channels", "Paths"}, 500)}, 255)};
         break;
+    }
     case Krita:
-        // Krita's dockers: colour selector, layers, brush presets.
-        cols = {column(true, {group({"Brush Settings"}, 0), group({"History", "Navigator", "Info"}, 0),
-                              group({"Character", "Paragraph"}, 0), group({"Properties", "Adjustments"}, 0)}),
-                column(false, {group({"Color", "Swatches"}, 270), group({"Layers", "Channels"}, 330),
-                               group({"Brushes", "Tool Presets"}, 260)}, 300)};
+        cols = {column(false, {group({"Color", "Tool Options"}, 225), group({"Layers"}, 330), group({"Brushes"}, 360)}, 262)};
         break;
     case Affinity:
-        // The studio: colour / swatches / brushes above, layers / adjustments / styles / history below.
-        cols = {column(false, {group({"Color", "Swatches", "Brushes", "Navigator"}, 300),
-                               group({"Layers", "Adjustments", "Styles", "History", "Channels"}, 430)}, 300)};
+        // The studio.
+        cols = {column(false, {group({"Color", "Swatches", "Adjustments"}, 265), group({"Layers", "Channels", "Brushes", "Styles"}, 320),
+                               group({"Properties", "Navigator", "History"}, 330, 2)}, 264)};
         break;
     case PaintNet: {
-        // Floating windows: Layers and History on the right, Colors at the bottom left.
-        const int right = w.right() - 290;
-        floats = {floater({"History"}, QRect(right, w.top() + 140, 270, 260)),
-                  floater({"Layers"}, QRect(right, w.top() + 420, 270, 320)),
-                  floater({"Color", "Swatches"}, QRect(w.left() + 90, w.bottom() - 340, 300, 300))};
+        QJsonObject tools = corner(1, {"Tools"}, QSize(51, 284), QPoint(5, 6));
+        tools["bare"] = true; // as large as the tools
+        floats = {tools, corner(2, {"History"}, QSize(180, 210), QPoint(6, 6)),
+                  corner(4, {"Layers"}, QSize(180, 210), QPoint(6, 6)), corner(3, {"Color"}, QSize(209, 248), QPoint(5, 6))};
         break;
     }
     default:
@@ -250,6 +251,78 @@ QJsonObject panelLayout(int style, const QRect& w)
     return o;
 }
 
-bool twoColumnTools(int style) { return style == Gimp || style == Krita || style == PaintNet; }
+const ToolCells& toolCells(int style, int persona)
+{
+    static const ToolCells none;
+    static const QString type = "Horizontal Type Tool|Vertical Type Tool|Horizontal Type Mask Tool|Vertical Type Mask Tool";
+    static const QString heal = "Healing Brush Tool|Spot Healing Brush Tool|Patch Tool|Remove Tool|Content-Aware Move Tool|Red Eye Tool|Remove Wire Brush Tool";
+    static const ToolCells gimp{5, QSize(37, 34), 22,
+        {"Move Tool|Path Selection Tool|Artboard Tool|Hand Tool|Rotate View Tool", "Rectangular Marquee Tool|Elliptical Marquee Tool|Single Row Marquee Tool|Single Column Marquee Tool",
+         "Lasso Tool|Polygonal Lasso Tool|Magnetic Lasso Tool|Object Selection Tool", "Magic Wand Tool|Quick Selection Tool|Selection Brush Tool", "Crop Tool|Perspective Crop Tool|Slice Tool|Slice Select Tool",
+         "cmd:Edit/Free Transform|transform|Unified Transform", "cmd:Filter/Liquify|warp|Warp Transform", "Paint Bucket Tool|Gradient Tool|Auto Color Tool",
+         "Brush Tool|Pencil Tool|MyPaint Brush Tool|Mixer Brush Tool|Color Replacement Tool|History Brush Tool|Art History Brush Tool|Adjustment Brush Tool", "Eraser Tool|Background Eraser Tool|Magic Eraser Tool",
+         "Clone Stamp Tool|Pattern Stamp Tool|" + heal, "Smudge Tool|Blur Tool|Sharpen Tool|Dodge Tool|Burn Tool|Sponge Tool|Tone Brush Tool",
+         "Pen Tool|Freeform Pen Tool|Curvature Pen Tool|Direct Selection Tool|Add Anchor Point Tool|Delete Anchor Point Tool|Convert Point Tool", type,
+         "Eyedropper Tool|Color Sampler Tool|Ruler Tool|Note Tool|Count Tool|Perspective Guide Tool|Drawing Guide Tool",
+         "Zoom Tool", "Rectangle Tool|Ellipse Tool|Triangle Tool|Polygon Tool|Line Tool|Custom Shape Tool|Frame Tool|Comic Panel Tool"}};
+    static const ToolCells krita{2, QSize(26, 26), 18,
+        {"Path Selection Tool", type,
+         "Direct Selection Tool|Add Anchor Point Tool|Delete Anchor Point Tool|Convert Point Tool", "Freeform Pen Tool",
+         "Comic Panel Tool|Frame Tool|Artboard Tool", "", "-",
+         "Brush Tool|Eraser Tool|MyPaint Brush Tool|History Brush Tool", "Line Tool",
+         "Rectangle Tool", "Ellipse Tool",
+         "Polygon Tool", "Triangle Tool|Custom Shape Tool",
+         "Pen Tool", "Curvature Pen Tool",
+         "Pencil Tool", "Mixer Brush Tool|Art History Brush Tool", "-",
+         "cmd:Edit/Free Transform|transform|Transform a layer or a selection", "Move Tool",
+         "Crop Tool|Perspective Crop Tool|Slice Tool|Slice Select Tool", "", "-",
+         "Gradient Tool", "Eyedropper Tool|Color Sampler Tool",
+         "Auto Color Tool", "Patch Tool|Healing Brush Tool|Spot Healing Brush Tool|Remove Tool|Content-Aware Move Tool|Red Eye Tool|Clone Stamp Tool|Pattern Stamp Tool",
+         "Paint Bucket Tool", "Color Replacement Tool|Adjustment Brush Tool|Tone Brush Tool", "-",
+         "Perspective Guide Tool|Drawing Guide Tool", "Ruler Tool|Note Tool|Count Tool",
+         "cmd:View/Reference Image|pin|Reference Images", "", "-",
+         "Rectangular Marquee Tool|Single Row Marquee Tool|Single Column Marquee Tool", "Elliptical Marquee Tool",
+         "Polygonal Lasso Tool", "Lasso Tool",
+         "Magic Wand Tool|Quick Selection Tool", "cmd:Select/Color Range|select-color|Similar Color Selection",
+         "Selection Brush Tool|Object Selection Tool", "Magnetic Lasso Tool", "-",
+         "Zoom Tool", "Hand Tool|Rotate View Tool"}};
+    static const ToolCells pdn{2, QSize(25, 25), 18,
+        {"Rectangular Marquee Tool|Single Row Marquee Tool|Single Column Marquee Tool", "Move Tool",
+         "Lasso Tool|Polygonal Lasso Tool|Magnetic Lasso Tool", "Path Selection Tool|Direct Selection Tool",
+         "Elliptical Marquee Tool", "Zoom Tool",
+         "Magic Wand Tool|Quick Selection Tool|Object Selection Tool|Selection Brush Tool", "Hand Tool|Rotate View Tool",
+         "Paint Bucket Tool|Auto Color Tool", "Gradient Tool",
+         "Brush Tool|Mixer Brush Tool|MyPaint Brush Tool", "Eraser Tool|Background Eraser Tool|Magic Eraser Tool",
+         "Pencil Tool", "Eyedropper Tool|Color Sampler Tool",
+         "Clone Stamp Tool|Pattern Stamp Tool|" + heal, "Color Replacement Tool",
+         type, "Line Tool|Curvature Pen Tool|Pen Tool|Freeform Pen Tool",
+         "Rectangle Tool|Ellipse Tool|Triangle Tool|Polygon Tool|Custom Shape Tool"}};
+    // Affinity: each persona (Vector, Pixel, Layout, AI) brings its own tools.
+    static const QStringList viewTools = {"-", "Hand Tool|Rotate View Tool", "Zoom Tool", "-"};
+    static const QSize af(40, 36);
+    static const ToolCells affinity[4] = {
+        {1, af, 18, QStringList{"Move Tool", "Artboard Tool", "Direct Selection Tool|Path Selection Tool", "Convert Point Tool|Add Anchor Point Tool|Delete Anchor Point Tool",
+                    "Curvature Pen Tool", "Pen Tool", "Pencil Tool|Freeform Pen Tool", "Brush Tool|Mixer Brush Tool|MyPaint Brush Tool", "Gradient Tool|Paint Bucket Tool|Auto Color Tool",
+                    "Rectangle Tool|Ellipse Tool|Triangle Tool|Polygon Tool|Line Tool", "Custom Shape Tool|Comic Panel Tool", type, "Frame Tool",
+                    "Crop Tool|Perspective Crop Tool", "Ruler Tool|Perspective Guide Tool|Drawing Guide Tool|Note Tool|Count Tool", "Eyedropper Tool|Color Sampler Tool"} + viewTools},
+        {1, af, 18, QStringList{"Move Tool", "Crop Tool|Perspective Crop Tool", "Selection Brush Tool|Quick Selection Tool|Object Selection Tool|Magic Wand Tool",
+                    "Rectangular Marquee Tool|Elliptical Marquee Tool|Single Row Marquee Tool|Single Column Marquee Tool", "Lasso Tool|Polygonal Lasso Tool|Magnetic Lasso Tool",
+                    "Brush Tool|Pencil Tool|Mixer Brush Tool|Color Replacement Tool|MyPaint Brush Tool|Adjustment Brush Tool", "Eraser Tool|Background Eraser Tool|Magic Eraser Tool",
+                    "Gradient Tool|Paint Bucket Tool|Auto Color Tool", "Dodge Tool|Burn Tool|Sponge Tool|Tone Brush Tool", "Clone Stamp Tool|Pattern Stamp Tool", "History Brush Tool|Art History Brush Tool",
+                    heal, "Smudge Tool|Blur Tool|Sharpen Tool", type, "Eyedropper Tool|Color Sampler Tool"} + viewTools},
+        {1, af, 18, QStringList{"Move Tool", "Artboard Tool|Slice Tool|Slice Select Tool", "Direct Selection Tool|Path Selection Tool", "Pen Tool|Curvature Pen Tool|Freeform Pen Tool",
+                    type, "Frame Tool|Comic Panel Tool", "Rectangle Tool|Ellipse Tool|Triangle Tool|Polygon Tool|Line Tool|Custom Shape Tool", "Gradient Tool|Paint Bucket Tool",
+                    "Crop Tool", "Ruler Tool|Note Tool|Count Tool", "Eyedropper Tool|Color Sampler Tool"} + viewTools},
+        {1, af, 18, QStringList{"Move Tool", "Object Selection Tool|Quick Selection Tool|Selection Brush Tool|Magic Wand Tool", "Rectangular Marquee Tool|Elliptical Marquee Tool", "Lasso Tool|Polygonal Lasso Tool|Magnetic Lasso Tool",
+                    "Remove Tool|Spot Healing Brush Tool|Healing Brush Tool|Patch Tool|Red Eye Tool", "Content-Aware Move Tool", "cmd:Edit/Generative Fill|sparkle|Generative Fill",
+                    "cmd:Image/Generative Expand|expand|Generative Expand", "cmd:Filter/Neural Filters|wand-stars|Neural Filters", "Brush Tool|Pencil Tool", "Eraser Tool"} + viewTools}};
+    switch (style) {
+    case Gimp: return gimp;
+    case Krita: return krita;
+    case PaintNet: return pdn;
+    case Affinity: return affinity[std::clamp(persona, 0, 3)];
+    default: return none;
+    }
+}
 
 } // namespace UiStyle

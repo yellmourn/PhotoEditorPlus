@@ -1,4 +1,6 @@
 #include "panels/ActionsPanel.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 
 #include "Actions.h"
 
@@ -27,23 +29,21 @@ namespace {
 
 QIcon drawn(int kind) // 0 stop, 1 record, 2 play, 3 dialog toggle
 {
-    QPixmap pm(16, 16);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    switch (kind) {
-    case 0: p.setBrush(QColor(210, 210, 210)); p.drawRect(QRectF(4, 4, 8, 8)); break;
-    case 1: p.setBrush(QColor(230, 60, 60)); p.drawEllipse(QPointF(8, 8), 4.5, 4.5); break;
-    case 2: p.setBrush(QColor(210, 210, 210)); p.drawPolygon(QPolygonF({QPointF(5, 3), QPointF(13, 8), QPointF(5, 13)})); break;
-    default:
-        p.setPen(QPen(QColor(200, 200, 200), 1));
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(QRectF(2.5, 3.5, 11, 9));
-        p.fillRect(QRectF(3, 4, 10, 2), QColor(200, 200, 200));
-        break;
-    }
-    return QIcon(pm);
+    return Icons::drawn(16, [kind](QPainter& p, const QColor& line) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(line);
+        switch (kind) {
+        case 0: p.drawRect(QRectF(4, 4, 8, 8)); break;
+        case 1: p.setBrush(QColor(230, 60, 60)); p.drawEllipse(QPointF(8, 8), 4.5, 4.5); break;
+        case 2: p.drawPolygon(QPolygonF({QPointF(5, 3), QPointF(13, 8), QPointF(5, 13)})); break;
+        default:
+            p.setPen(QPen(line, 1));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(QRectF(2.5, 3.5, 11, 9));
+            p.fillRect(QRectF(3, 4, 10, 2), line);
+            break;
+        }
+    });
 }
 
 } // namespace
@@ -77,9 +77,9 @@ ActionsPanel::ActionsPanel(QWidget* parent)
     m_record = mk(drawn(1), "Begin recording into the selected action");
     m_record->setCheckable(true);
     m_play = mk(drawn(2), "Play selection");
-    m_newSet = mk(QIcon(":/icons/folder.svg"), "Create new set");
-    m_newAction = mk(QIcon(":/icons/layer-new.svg"), "Create new action");
-    m_delete = mk(QIcon(":/icons/trash.svg"), "Delete");
+    m_newSet = mk(Icons::get(":/icons/folder.svg"), "Create new set");
+    m_newAction = mk(Icons::get(":/icons/layer-new.svg"), "Create new action");
+    m_delete = mk(Icons::get(":/icons/trash.svg"), "Delete");
     m_menu = mk(QIcon(), "Actions menu");
     m_menu->setText("☰");
     m_menu->setPopupMode(QToolButton::InstantPopup);
@@ -321,7 +321,7 @@ void ActionsPanel::rebuild()
     selection(cs, ca, cst);
     m_tree->clear();
     const ActionManager& m = ActionManager::get();
-    const QIcon folder(":/icons/folder.svg");
+    const QIcon folder = Icons::get(":/icons/folder.svg");
     for (size_t s = 0; s < m.sets.size(); ++s) {
         auto* si = new QTreeWidgetItem(m_tree);
         si->setText(2, m.sets[s].name);

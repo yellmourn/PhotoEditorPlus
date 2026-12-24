@@ -255,7 +255,7 @@ void CameraRawDialog::syncPoints()
         const QJsonObject o = a.at(i).toObject();
         auto* b = new QToolButton(m_pointRow);
         b->setFixedSize(20, 20);
-        b->setStyleSheet(QString("background: %1; border: 2px solid %2; border-radius: 3px;")
+        b->setStyleSheet(QString("/*color*/background: %1; border: 2px solid %2; border-radius: 3px;")
                              .arg(QColor::fromRgbF(float(o.value("r").toDouble()), float(o.value("g").toDouble()), float(o.value("b").toDouble())).name(),
                                   i == m_point ? "#ffffff" : "#555555"));
         connect(b, &QToolButton::clicked, this, [this, i] {

@@ -43,6 +43,9 @@ public:
     void recoverDocuments();
     CanvasView* createView(Document* doc); // offer auto-saved copies left by a crash
     explicit MainWindow(QWidget* parent = nullptr);
+    // The menus stand in the top bar (looks/TopBar.h). QMainWindow's own menuBar() would replace that bar: never call it.
+    class QMenuBar* menuBar() const;
+    class QStatusBar* statusBar() const; // (the GIMP style has it under the picture only)
 
     void openFiles(const QStringList& paths);
     // A droplet: runs its job on the files dropped on it. False when windows were left open to look at.
@@ -58,10 +61,14 @@ protected:
 private:
     friend class MainWindowChecks; // tests/PolishChecks.cpp
     friend class StudioChecks;     // tests/StudioChecks.cpp
+    friend class LooksChecks;      // tests/LooksChecks.cpp
     // setup
     void createMenus();
     void createDocks();
     void createStatusBar();
+    QStatusBar* m_statusBar = nullptr;
+    QWidget* m_center = nullptr;              // the pictures (m_central), and in the GIMP style the status bar
+    QWidget* m_emptyPage = nullptr;           // GIMP style: what stands there without a picture
     // Status bar info readout (MainWindowStatus.cpp)
     void createStatusInfo();
     void updateStatusInfo();
@@ -73,7 +80,8 @@ private:
     class QSlider* m_exposureSlider = nullptr;
     class QToolButton* m_exposureValue = nullptr;
     QWidget* createWelcomePage();
-    void showHome(bool on);
+    void showHome(bool on, bool asked = false); // asked: not just because no picture is open
+    void leaveHome();
     bool startTransform(int mode, bool selectionOnly);
     void startPuppetWarp();
     void startCageWarp();
@@ -455,6 +463,38 @@ private:
     bool ensureDepthMap(Document* d); // Relight's AI depth map for the document (false when there's none) // AI-only commands show only when their models are installed
     void arrangeMenus(int style);
     void buildStyleBar(int style);
+    // Workspace style looks (MainWindowLooks.cpp)
+    void createLooks();                 // the parts that only some styles show
+    void prepareLook(int style);        // tools, panels and colors, before the layout
+    void applyLook(int style);          // top bar, tool rows and status bar
+    void buildKritaBar();
+    void buildPaintNetParts();
+    void buildAffinityBar();
+    void buildStatusStrip(int style);
+    void updateLook();                  // the parts follow the tool, brush, colors and picture (soon after the change)
+    void setPersona(int persona);
+    QString lookTitle(CanvasView* v) const;
+    QString lookTabText(CanvasView* v) const;
+    bool toolsInPanel() const;
+    class TopBar* m_topBar = nullptr;
+    QDockWidget* m_leftDock = nullptr;  // panel columns on the left (GIMP style)
+    QWidget* m_toolHost = nullptr;      // the tool box as a panel
+    class ToolOptionsPanel* m_toolOptions = nullptr;
+    class ImagesPanel* m_images = nullptr;
+    class RecentFilesPanel* m_documentHistory = nullptr;
+    QWidget* m_statusLeft = nullptr;
+    QWidget* m_statusStrip = nullptr;
+    QPointer<QLabel> m_cursorLabel;     // where the pointer is
+    QTimer* m_pictureTimer = nullptr;
+    QWidget* m_pdnCommands = nullptr;
+    class PictureStrip* m_pdnPictures = nullptr;
+    QWidget* m_pdnSwitches = nullptr;
+    QAction* m_homeAction = nullptr;
+    QAction* m_toolsAction = nullptr;
+    QTimer* m_lookTimer = nullptr;
+    std::vector<std::function<void()>> m_lookRefresh;    // tool bar parts of the style in use
+    std::vector<std::function<void()>> m_stripRefresh;   // status bar parts
+    int m_persona = 1;
     void fillStyleMenu(QMenu* m);
     void showPopupPalette(const QPoint& global);
     void createStyleActions(class ColorSwatches* sw);

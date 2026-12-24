@@ -24,8 +24,21 @@ QString description(int style);
 QHash<QString, QStringList> menuKeys(int style);
 QHash<QString, QString> toolKeys(int style); // empty for Standard (uses the tools' own letters)
 
-// The panel layout (PanelArea JSON). `window` places floating panels (Paint.NET-like style).
-QJsonObject panelLayout(int style, const QRect& window);
-bool twoColumnTools(int style);
+// The panel layout (PanelArea JSON).
+QJsonObject panelLayout(int style);
+
+// How a style's tool box looks and what stands where. A cell is one of
+//   "Brush Tool|Eraser Tool"            a tool (with others behind it: hold, or right-click)
+//   "cmd:Edit/Free Transform|icon|tip"  a menu command
+//   "-"                                 a line across, starting a new row
+//   ""                                  an empty place
+// Tools it doesn't name are under the "more" button. Standard has none: it uses defaultToolGroups().
+struct ToolCells {
+    int columns = 1;
+    QSize cell;
+    int icon = 18;
+    QStringList cells;
+};
+const ToolCells& toolCells(int style, int persona = 0);
 
 } // namespace UiStyle

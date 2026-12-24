@@ -14,6 +14,8 @@ struct ToolSettings;
 
 // Icon of an align (0-5) or distribute (6-13) button, in LayerAlign's order.
 QIcon alignIcon(int what);
+// Blending modes for a tool; `painting` adds Behind and Clear. `refreshers` gets a call that shows *value again.
+class QComboBox* paintModeCombo(QWidget* parent, int* value, bool painting, std::vector<std::function<void()>>& refreshers);
 
 // The bar across the top that shows settings for the selected tool.
 class OptionsBar : public QToolBar
@@ -32,9 +34,20 @@ public:
     std::function<std::pair<double, bool>()> viewTurn;   // how the current view is turned (degrees, flipped)
     std::function<class Document*()> docProvider; // the current document, for readouts (ruler, count)
 
+    // The other workspace styles: which parts the bar shows. Their Tool Options panel takes the pages out of the bar
+    // (it puts pages() inside itself) and asks how tall the current one is.
+    void applyLook();
+    QStackedWidget* pages() const { return m_stack; }
+    int pageHeight(int width) const;
+    void presetCommand(const QString& what, QWidget* under); // "save", "restore", "delete" or "reset"
+    void newPreset();
+    void resetTool();
+
     void editToolGradient(); // opens the Gradient Editor on the Gradient tool's gradient
 
 signals:
+    void pageChanged();                       // another tool's options are in front
+    void commandRequested(const QString& id); // a button that stands for a menu command
     void homeRequested();
     void searchRequested();
     void alignRequested(int what);
@@ -77,6 +90,13 @@ public:
     void setWorkspaceMenu(class QMenu* menu);
 
 private:
+    void turnPage(QWidget* page); // side by side, or below each other
+    QWidget* buildGimpBrushPage(ToolId id);
+    QWidget* buildPaintNetBrushPage(ToolId id);
+    QWidget* buildAffinityMovePage();
+    QList<QAction*> m_barParts;    // only in the Standard bar
+    QAction* m_toolLabel = nullptr;
+    QWidget* m_holder = nullptr;   // where the pages are in the bar
     int m_zoomOutIndex = 0;
     class QToolButton* m_workspaceButton = nullptr;
     QWidget* page(ToolId id);

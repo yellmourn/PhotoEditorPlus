@@ -1,7 +1,11 @@
 #include "ToolBox.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 
 #include "Shortcuts.h"
 #include "ColorSwatches.h"
+#include "ToolLayout.h"
+#include "UiStyle.h"
 
 #include <QAction>
 #include <QIcon>
@@ -76,7 +80,7 @@ void ToolSlotButton::paintEvent(QPaintEvent* e)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(200, 200, 200));
+    p.setBrush(Look::ui(QColor(200, 200, 200)));
     const QPointF br(width() - 2.5, height() - 2.5);
     QPolygonF tri;
     tri << br << br + QPointF(-3.5, 0) << br + QPointF(0, -3.5);
@@ -130,7 +134,7 @@ ToolBox::ToolBox(QWidget* parent)
     // Below the colours: Quick Mask and Screen Mode, and ⋯ for every tool in one list.
     auto small = [holder](const QString& icon, const QString& tip) {
         auto* b = new QToolButton(holder);
-        b->setIcon(QIcon(icon));
+        b->setIcon(Icons::get(icon));
         b->setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
         b->setFixedSize(Theme::touch(28), Theme::touch(24));
         b->setToolTip(tip);
@@ -161,7 +165,7 @@ ToolBox::ToolBox(QWidget* parent)
                 QString text = v.name;
                 if (!Shortcuts::toolKey(v).isEmpty())
                     text += "\t" + Shortcuts::toolKey(v);
-                menu.addAction(QIcon(v.iconPath), text, this, [this, g, i] { selectEntry(g, i); });
+                menu.addAction(Icons::get(v.iconPath), text, this, [this, g, i] { selectEntry(g, i); });
             }
         }
         menu.exec(more->mapToGlobal(QPoint(more->width(), 0)));
@@ -169,7 +173,10 @@ ToolBox::ToolBox(QWidget* parent)
     outer->addWidget(holder, 0, Qt::AlignHCenter);
     outer->addStretch(1);
     addWidget(body);
-    connect(header, &QToolButton::clicked, this, [this] { setTwoColumns(!m_twoColumns); });
+    connect(header, &QToolButton::clicked, this, [this] {
+        if (Look::standard())
+            setTwoColumns(!m_twoColumns);
+    });
     // Larger buttons don't fit in one column on a tablet's screen.
     const QScreen* display = QGuiApplication::primaryScreen();
     const bool tight = Preferences::get().touchUi && display && display->availableGeometry().height() < 1200;
@@ -197,7 +204,7 @@ void ToolBox::buildSlots()
         connect(b, &ToolSlotButton::flyoutRequested, this, &ToolBox::showFlyout);
         m_slots.push_back(b);
         // Remember the last tool picked in each group between sessions.
-        int idx = s.value(QString("tools/group%1").arg(g), 0).toInt();
+        int idx = s.value(ToolLayout::settingsPrefix() + QString("group%1").arg(g), 0).toInt();
         if (idx < 0 || idx >= int(groups[g].items.size()) || !groups[g].items[idx].implemented)
             idx = 0;
         m_chosen.push_back(idx);
@@ -248,7 +255,7 @@ void ToolBox::updateSlot(int g)
 {
     const ToolVariant& v = toolGroups()[g].items[m_chosen[g]];
     ToolSlotButton* b = m_slots[g];
-    b->setIcon(QIcon(v.iconPath));
+    b->setIcon(Icons::get(v.iconPath));
     const QString key = Shortcuts::toolKey(v);
     QString tip = key.isEmpty() ? v.name : QString("%1 (%2)").arg(v.name, key);
     if (!v.implemented)
@@ -263,12 +270,14 @@ void ToolBox::selectEntry(int g, int index)
     const ToolVariant& v = toolGroups()[g].items[index];
     m_chosen[g] = index;
     m_currentGroup = g;
-    QSettings().setValue(QString("tools/group%1").arg(g), index);
+    QSettings().setValue(ToolLayout::settingsPrefix() + QString("group%1").arg(g), index);
     updateSlot(g);
     for (ToolSlotButton* b : m_slots) {
         b->setChecked(b->group() == g);
         if (toolGroups()[b->group()].extra && b->isHidden() == (b->group() == g)) { // shows only while it's in use
             b->setVisible(b->group() == g);
+            if (!Look::standard())
+                m_moreButton->setVisible(b->isHidden());
             m_gridHolder->adjustSize();
         }
     }
@@ -332,7 +341,7 @@ void ToolBox::showFlyout(int g)
             text += "  (coming soon)";
         if (!Shortcuts::toolKey(v).isEmpty())
             text += "\t" + Shortcuts::toolKey(v);
-        QAction* a = menu.addAction(QIcon(v.iconPath), text);
+        QAction* a = menu.addAction(Icons::get(v.iconPath), text);
         a->setEnabled(v.implemented);
         a->setCheckable(true);
         a->setChecked(i == m_chosen[g]);
@@ -408,9 +417,157 @@ void ToolBox::rebuildShortcuts()
         updateSlot(g);
 }
 
+// The other workspace styles: every tool has its place (UiStyle::toolCells), menu commands stand between them.
+void ToolBox::layoutCells()
+{
+    const int style = Look::style();
+    const UiStyle::ToolCells& c = UiStyle::toolCells(style, m_persona);
+    while (QLayoutItem* it = m_grid->takeAt(0)) {
+        if (it->widget() && it->widget()->objectName() == "ToolGroupLine")
+            delete it->widget();
+        delete it;
+    }
+    qDeleteAll(m_cellExtras);
+    m_cellExtras.clear();
+    const QSize cell(Theme::touch(c.cell.width()), Theme::touch(c.cell.height()));
+    const QSize icon(Theme::touch(c.icon), Theme::touch(c.icon));
+    for (ToolSlotButton* b : m_slots) {
+        b->setFixedSize(cell);
+        b->setIconSize(icon);
+    }
+    const auto& groups = toolGroups();
+    int row = 0, col = 0, group = 0;
+    auto place = [&](QWidget* w) {
+        if (w)
+            m_grid->addWidget(w, row, col, Qt::AlignCenter);
+        if (++col == c.columns) {
+            col = 0;
+            ++row;
+        }
+    };
+    auto line = [&] {
+        if (col > 0) {
+            col = 0;
+            ++row;
+        }
+        auto* f = new QFrame(m_gridHolder);
+        f->setObjectName("ToolGroupLine");
+        f->setFixedHeight(style == UiStyle::Affinity ? 13 : 6);
+        m_grid->addWidget(f, row++, 0, 1, c.columns);
+        f->setStyleSheet(QString("QFrame { background: %1; margin: %2; }").arg(Look::window().lighter(120).name(),
+                                                                                style == UiStyle::Affinity ? "6px 6px" : "2px 3px 3px 3px"));
+        if (style == UiStyle::Affinity)
+            f->setStyleSheet("QFrame { background: #6a6a6a; margin: 6px 6px; }");
+    };
+    QStringList cells = c.cells;
+    if (ToolLayout::isOwn()) {
+        cells.clear(); // the person's own tool bar: just the tools, in their order
+        for (const ToolGroup& g : groups)
+            if (!g.extra)
+                cells << (g.separatorBefore && !cells.isEmpty() ? QStringList{"-", "tool"} : QStringList{"tool"});
+    }
+    for (const QString& text : cells) {
+        if (text == "-") {
+            line();
+        } else if (text.isEmpty()) {
+            place(nullptr);
+        } else if (text.startsWith("cmd:")) {
+            const QStringList parts = text.mid(4).split('|');
+            auto* b = new QToolButton(m_gridHolder);
+            b->setIcon(Icons::get(QString(":/looks/common/%1.svg").arg(parts.value(1))));
+            b->setIconSize(icon);
+            b->setFixedSize(cell);
+            b->setAutoRaise(true);
+            b->setFocusPolicy(Qt::NoFocus);
+            const QString id = parts.value(0);
+            const QAction* a = Shortcuts::findCommand(id);
+            const QString key = a ? a->shortcut().toString(QKeySequence::NativeText) : QString();
+            b->setToolTip(key.isEmpty() ? parts.value(2) : QString("%1 (%2)").arg(parts.value(2), key));
+            connect(b, &QToolButton::clicked, this, [id] {
+                if (QAction* cmd = Shortcuts::findCommand(id); cmd && cmd->isEnabled())
+                    cmd->trigger();
+            });
+            b->show();
+            m_cellExtras << b;
+            place(b);
+        } else if (group < int(groups.size()) && !groups[size_t(group)].extra) {
+            place(m_slots[size_t(group++)]);
+        }
+    }
+    // Tools without a place of their own show up in the last cell while they are in use, else the "more" button.
+    m_moreButton->setFixedSize(cell);
+    if (!groups.empty() && groups.back().extra) {
+        m_grid->addWidget(m_slots.back(), row, col, Qt::AlignCenter);
+        m_moreButton->setVisible(m_slots.back()->isHidden());
+    } else {
+        m_moreButton->show();
+    }
+    place(m_moreButton);
+    m_grid->setSpacing(0);
+    m_gridHolder->parentWidget()->layout()->setAlignment(m_gridHolder, style == UiStyle::Krita ? Qt::AlignLeft : Qt::AlignHCenter);
+
+    while (QLayoutItem* it = m_extrasGrid->takeAt(0))
+        delete it;
+    const bool colors = style == UiStyle::Gimp || style == UiStyle::Affinity;
+    m_extras->setVisible(colors);
+    m_quickMask->hide();
+    m_screenButton->hide();
+    if (colors) {
+        m_swatches->setLook(style == UiStyle::Gimp ? ColorSwatches::Large : ColorSwatches::Circles);
+        m_extrasGrid->addWidget(m_swatches, 0, 0, Qt::AlignHCenter);
+        m_extrasGrid->setContentsMargins(0, style == UiStyle::Gimp ? 6 : 14, 0, 4);
+    }
+    // Krita style: a strip to drag; the others have none.
+    m_header->setVisible(style == UiStyle::Krita);
+    m_header->setText(QString());
+    m_header->setToolTip(QString());
+    m_grid->setContentsMargins(0, style == UiStyle::Affinity ? 3 : style == UiStyle::Krita ? 6 : 0, 0, 2);
+    if (style == UiStyle::Krita)
+        setFixedWidth(Theme::touch(66));
+    else if (style == UiStyle::Affinity)
+        setFixedWidth(Theme::touch(41));
+    else {
+        setMinimumWidth(0);
+        setMaximumWidth(QWIDGETSIZE_MAX);
+    }
+    m_gridHolder->adjustSize();
+}
+
+void ToolBox::setPersona(int persona)
+{
+    m_persona = persona;
+    ToolLayout::use(Look::style(), persona);
+    reloadGroups();
+}
+
 // One column (the tools in their groups with thin lines between groups) or two (paired up).
 void ToolBox::setTwoColumns(bool two, bool remember)
 {
+    if (!Look::standard()) {
+        layoutCells();
+        return;
+    }
+    qDeleteAll(m_cellExtras);
+    m_cellExtras.clear();
+    for (ToolSlotButton* b : m_slots) {
+        b->setIconSize(QSize(Theme::touch(18), Theme::touch(18)));
+        b->setFixedSize(Theme::touch(30), Theme::touch(28));
+    }
+    m_header->show();
+    m_header->setFixedHeight(14);
+    m_header->setToolTip("Show the tools in one or two columns");
+    m_extras->show();
+    m_quickMask->show();
+    m_screenButton->show();
+    m_moreButton->setFixedSize(Theme::touch(28), Theme::touch(24));
+    m_moreButton->show();
+    m_grid->setContentsMargins(0, 2, 0, 2);
+    m_grid->setSpacing(1);
+    m_gridHolder->parentWidget()->layout()->setAlignment(m_gridHolder, Qt::AlignHCenter);
+    m_extrasGrid->setContentsMargins(0, 6, 0, 4);
+    m_swatches->setLook(ColorSwatches::ToolBar);
+    setMinimumWidth(0);
+    setMaximumWidth(QWIDGETSIZE_MAX);
     m_twoColumns = two;
     if (remember)
         QSettings().setValue("tools/twoColumns", two);

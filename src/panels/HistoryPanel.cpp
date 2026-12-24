@@ -1,4 +1,6 @@
 #include "HistoryPanel.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 
 #include "Compositor.h"
 #include "Document.h"
@@ -16,7 +18,10 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLabel>
 #include <QListWidget>
+#include <QSlider>
+#include "UiStyle.h"
 #include <QMenu>
 #include <QPainter>
 #include <QToolButton>
@@ -39,7 +44,7 @@ QIcon stateThumb(const Document::HistoryEntry& packedState)
     const QRect r((px - s.width()) / 2, (px - s.height()) / 2, s.width(), s.height());
     p.fillRect(r, QColor(255, 255, 255));
     p.drawImage(r, quickThumb(img, s));
-    p.setPen(QColor(0x18, 0x18, 0x18));
+    p.setPen(Look::ui(QColor(0x18, 0x18, 0x18)));
     p.drawRect(r.adjusted(0, 0, -1, -1));
     return QIcon(pm);
 }
@@ -47,7 +52,7 @@ QIcon stateThumb(const Document::HistoryEntry& packedState)
 QToolButton* footButton(const QString& icon, const QString& tip, QWidget* parent)
 {
     auto* b = new QToolButton(parent);
-    b->setIcon(QIcon(icon));
+    b->setIcon(Icons::get(icon));
     b->setIconSize(QSize(16, 16));
     b->setAutoRaise(true);
     b->setToolTip(tip);
@@ -101,8 +106,50 @@ HistoryPanel::HistoryPanel(QWidget* parent)
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);
+    m_foot = foot;
+    m_position = new QWidget(this);
+    auto* pos = new QHBoxLayout(m_position);
+    pos->setContentsMargins(10, 8, 9, 6);
+    pos->setSpacing(10);
+    pos->addWidget(new QLabel("Position:", m_position));
+    m_slider = new QSlider(Qt::Horizontal, m_position);
+    pos->addWidget(m_slider, 1);
+    connect(m_slider, &QSlider::valueChanged, this, [this](int v) {
+        if (!m_updating && m_doc && v != m_doc->historyIndex())
+            m_doc->jumpToHistory(v);
+    });
+    m_undoRow = new QWidget(this);
+    auto* ur = new QHBoxLayout(m_undoRow);
+    ur->setContentsMargins(2, 2, 2, 2);
+    ur->setSpacing(1);
+    m_undoBtn = footButton(":/icons/cmd-undo.svg", "Undo", m_undoRow);
+    m_redoBtn = footButton(":/icons/cmd-redo.svg", "Redo", m_undoRow);
+    ur->addWidget(m_undoBtn);
+    ur->addWidget(m_redoBtn);
+    ur->addStretch();
+    connect(m_undoBtn, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->undo(); });
+    connect(m_redoBtn, &QToolButton::clicked, this, [this] { if (m_doc) m_doc->redo(); });
+    lay->addWidget(m_position);
     lay->addWidget(m_list, 1);
     lay->addWidget(foot);
+    lay->addWidget(m_undoRow);
+    connect(Look::notifier(), &Look::Notifier::changed, this, &HistoryPanel::applyLook);
+    applyLook();
+}
+
+void HistoryPanel::applyLook()
+{
+    const bool paintNet = Look::style() == UiStyle::PaintNet;
+    m_foot->setVisible(!paintNet);
+    m_undoRow->setVisible(paintNet);
+    m_position->setVisible(Look::style() == UiStyle::Affinity);
+    m_list->setStyleSheet(paintNet ? QString("QListWidget { background: #262626; border: none; } QListWidget::item { padding: 1px; color: black; }"
+                                             "QListWidget::item:selected { background: #d2d7e3; border: 1px solid #409ae1; color: black; }")
+                                   : QString("QListWidget { background: #262626; border: none; }"
+                                             "QListWidget::item { padding: 3px; }"
+                                             "QListWidget::item:selected { background: #4a4a4a; color: white; }"));
+    if (m_doc)
+        rebuild();
 }
 
 void HistoryPanel::setDocument(Document* doc)
@@ -141,10 +188,19 @@ void HistoryPanel::rebuild()
     m_newDocBtn->setEnabled(on);
     m_snapBtn->setEnabled(on);
     m_deleteBtn->setEnabled(on);
+    m_undoBtn->setEnabled(on && m_doc->canUndo());
+    m_redoBtn->setEnabled(on && m_doc->canRedo());
+    m_slider->setEnabled(on);
+    m_slider->setRange(0, on ? std::max(0, int(m_doc->history().size()) - 1) : 0);
+    m_slider->setValue(on ? m_doc->historyIndex() : 0);
     if (m_doc) {
         QListWidgetItem* current = nullptr;
-        const QIcon brush(":/icons/history-brush.svg");
-        const auto& snaps = m_doc->snapshots();
+        const QIcon brush = Icons::get(":/icons/history-brush.svg");
+        const auto& all = m_doc->snapshots();
+        // The other styles leave out the snapshot made on opening, until there are more.
+        const bool plain = !Look::standard() && all.size() == 1 && m_doc->activeSnapshot() < 0;
+        const std::decay_t<decltype(all)> none;
+        const auto& snaps = plain ? none : all;
         for (auto it = m_snapThumbs.begin(); it != m_snapThumbs.end();)
             it = it->second.first.expired() ? m_snapThumbs.erase(it) : std::next(it);
         for (size_t i = 0; i < snaps.size(); ++i) {
@@ -172,7 +228,7 @@ void HistoryPanel::rebuild()
             sep->setData(KindRole, SeparatorItem);
             sep->setFlags(Qt::NoItemFlags);
             sep->setSizeHint(QSize(10, 5));
-            sep->setBackground(QColor(0x3a, 0x3a, 0x3a));
+            sep->setBackground(Look::ui(QColor(0x3a, 0x3a, 0x3a)));
         }
         const auto& h = m_doc->history();
         const bool nonLinear = Preferences::get().historyNonLinear;
@@ -203,9 +259,9 @@ void HistoryPanel::rebuild()
             if (source)
                 item->setToolTip("History Brush source");
             if (!nonLinear && int(i) > m_doc->historyIndex() && m_doc->activeSnapshot() < 0)
-                item->setForeground(QColor(0x70, 0x70, 0x70)); // steps you can redo
+                item->setForeground(Look::ui(QColor(0x70, 0x70, 0x70))); // steps you can redo
             if (m_doc->activeSnapshot() >= 0 && !nonLinear)
-                item->setForeground(QColor(0x70, 0x70, 0x70));
+                item->setForeground(Look::ui(QColor(0x70, 0x70, 0x70)));
             if (m_doc->activeSnapshot() < 0 && int(i) == m_doc->historyIndex())
                 current = item;
         }
@@ -230,7 +286,7 @@ void HistoryPanel::contextMenu(const QPoint& pos)
     QMenu menu(this);
     if (item && item->data(KindRole).toInt() == StepItem) {
         const int row = item->data(IndexRole).toInt();
-        menu.addAction(QIcon(":/icons/history-brush.svg"), "Set Source for History Brush",
+        menu.addAction(Icons::get(":/icons/history-brush.svg"), "Set Source for History Brush",
                        [this, row] { m_doc->setHistorySource(row); });
         menu.addAction("New Snapshot from This Step", [this, row] {
             m_doc->newSnapshot(m_doc->nextSnapshotName(), row);
@@ -243,7 +299,7 @@ void HistoryPanel::contextMenu(const QPoint& pos)
         del->setEnabled(row > 0);
     } else if (item && item->data(KindRole).toInt() == SnapshotItem) {
         const int idx = item->data(IndexRole).toInt();
-        menu.addAction(QIcon(":/icons/history-brush.svg"), "Set Source for History Brush",
+        menu.addAction(Icons::get(":/icons/history-brush.svg"), "Set Source for History Brush",
                        [this, idx] { m_doc->setHistorySourceSnapshot(idx); });
         menu.addAction("Rename Snapshot...", [this, idx] { renameSnapshot(idx); });
         menu.addAction("New Document from Snapshot", [this, idx] {

@@ -23,6 +23,7 @@ public:
     void setTarget(BrushParams* params); // the current tool's size/hardness
     void refresh();
     void apply(int index); // picks a preset from the library
+    void reapply();        // the chosen one again, as it was saved
 
 public slots:
     void fillPanelMenu(QMenu* menu);
@@ -30,10 +31,26 @@ public slots:
 signals:
     void brushChanged();
     void importRequested();
+    void settingsRequested();
 
 private:
     void newPreset();
     void removeCurrent();
+    void applyLook();                      // Krita and GIMP styles: a wall of tiles
+    int chosenPreset() const;
+    QString chosenGroup() const;
+    void showTiles();
+    QWidget* m_standard = nullptr;
+    QWidget* m_wall = nullptr;             // made when one of those styles is first used
+    class BrushTiles* m_tiles = nullptr;
+    class QComboBox* m_tag = nullptr;
+    class QLineEdit* m_find = nullptr;
+    class QCheckBox* m_inTag = nullptr;
+    QLabel* m_tileName = nullptr;
+    ScrubField* m_spacing = nullptr;
+    QWidget* m_kritaTop = nullptr;
+    QWidget* m_kritaFoot = nullptr;
+    QWidget* m_gimpFoot = nullptr;
     ToolSettings* m_settings;
     BrushParams* m_params = nullptr;
     class BrushList* m_list;

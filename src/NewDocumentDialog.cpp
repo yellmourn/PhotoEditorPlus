@@ -1,4 +1,6 @@
 #include "NewDocumentDialog.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 #include "ColorProfiles.h"
 #include "Channels.h"
 
@@ -256,7 +258,7 @@ void drawWatch(QPainter& g, bool round, double k, bool rugged)
     g.scale(k, k);
     g.drawRoundedRect(QRectF(-10, -27, 20, 10), 2, 2);
     g.drawRoundedRect(QRectF(-10, 17, 20, 10), 2, 2);
-    g.setBrush(QColor(0x2a, 0x2a, 0x2a));
+    g.setBrush(Look::ui(QColor(0x2a, 0x2a, 0x2a)));
     if (round)
         g.drawEllipse(QPointF(0, 0), 17, 17);
     else
@@ -279,7 +281,7 @@ QIcon presetIcon(const Preset& p, bool recent, qreal dpr)
     pm.fill(Qt::transparent);
     QPainter g(&pm);
     g.setRenderHint(QPainter::Antialiasing);
-    g.setPen(QPen(QColor(205, 205, 205), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    g.setPen(QPen(Look::ui(QColor(205, 205, 205)), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     g.setBrush(Qt::NoBrush);
     const double aspect = p.w / p.h;
 
@@ -328,7 +330,7 @@ QIcon presetIcon(const Preset& p, bool recent, qreal dpr)
         g.drawRoundedRect(r, 2, 2);
         const int n = s > 50 ? 10 : (s > 38 ? 8 : 6);
         g.setPen(Qt::NoPen);
-        g.setBrush(QColor(205, 205, 205));
+        g.setBrush(Look::ui(QColor(205, 205, 205)));
         for (int y = 1; y < n; ++y)
             for (int x = 1; x < n; ++x)
                 g.drawEllipse(QPointF(r.left() + x * s / n, r.top() + y * s / n), 0.9, 0.9);
@@ -366,9 +368,9 @@ QIcon presetIcon(const Preset& p, bool recent, qreal dpr)
     case IconFoldable: {
         const QRectF r(36 - 26, 36 - 28, 52, 56);
         g.drawRoundedRect(r, 5, 5);
-        g.setPen(QPen(QColor(205, 205, 205), 1.0, Qt::DashLine));
+        g.setPen(QPen(Look::ui(QColor(205, 205, 205)), 1.0, Qt::DashLine));
         g.drawLine(QPointF(36, r.top() + 2), QPointF(36, r.bottom() - 2));
-        g.setPen(QPen(QColor(205, 205, 205), 1.5));
+        g.setPen(QPen(Look::ui(QColor(205, 205, 205)), 1.5));
         g.drawEllipse(QPointF(r.right() - 7, r.top() + 5), 1.3, 1.3);
         break;
     }
@@ -541,7 +543,7 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
     m_name->setFixedHeight(30);
     m_name->setStyleSheet("QLineEdit { background: transparent; border: none; border-bottom: 1px solid #555; font-size: 13px; }");
     auto* saveBtn = new QToolButton(right);
-    saveBtn->setIcon(QIcon(":/icons/save-preset.svg"));
+    saveBtn->setIcon(Icons::get(":/icons/save-preset.svg"));
     saveBtn->setIconSize(QSize(20, 20));
     saveBtn->setAutoRaise(true);
     saveBtn->setToolTip("Save these settings as a preset (shows under Saved)");
@@ -572,7 +574,7 @@ NewDocumentDialog::NewDocumentDialog(const QString& defaultName, const QColor& b
     orient->setSpacing(4);
     auto makeOrient = [&](const char* icon, const char* tip) {
         auto* b = new QToolButton(right);
-        b->setIcon(QIcon(icon));
+        b->setIcon(Icons::get(icon));
         b->setIconSize(QSize(22, 22));
         b->setCheckable(true);
         b->setToolTip(tip);
@@ -930,7 +932,7 @@ void NewDocumentDialog::updateBackgroundSwatch()
         m_bgSwatch->setStyleSheet("QToolButton { border: 1px solid #777; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
                                   " stop:0 #fff, stop:0.49 #fff, stop:0.5 #bbb, stop:1 #bbb); }");
     else
-        m_bgSwatch->setStyleSheet(QString("QToolButton { border: 1px solid #777; background: %1; }").arg(c.name()));
+        m_bgSwatch->setStyleSheet(QString("/*color*/QToolButton { border: 1px solid #777; background: %1; }").arg(c.name()));
 }
 
 void NewDocumentDialog::savePreset()

@@ -1,4 +1,6 @@
 #include "panels/BrushList.h"
+#include "looks/Look.h"
+#include "looks/Icons.h"
 
 #include "BrushLibrary.h"
 
@@ -44,7 +46,7 @@ public:
         const int preset = index.data(kIndex).toInt();
         p->save();
         if (on || over)
-            p->fillRect(r, on ? QColor(0x4a, 0x4a, 0x4a) : QColor(0x33, 0x33, 0x33));
+            p->fillRect(r, on ? Look::ui(QColor(0x4a, 0x4a, 0x4a)) : Look::ui(QColor(0x33, 0x33, 0x33)));
         if (preset < 0) {
             p->setRenderHint(QPainter::Antialiasing);
             const bool open = o.state & QStyle::State_Open;
@@ -52,13 +54,13 @@ public:
             QPolygonF arrow = open ? QPolygonF({c + QPointF(-4, -2), c + QPointF(4, -2), c + QPointF(0, 3)})
                                    : QPolygonF({c + QPointF(-2, -4), c + QPointF(3, 0), c + QPointF(-2, 4)});
             p->setPen(Qt::NoPen);
-            p->setBrush(QColor(0xb8, 0xb8, 0xb8));
+            p->setBrush(Look::ui(QColor(0xb8, 0xb8, 0xb8)));
             p->drawPolygon(arrow);
-            QIcon(":/icons/folder.svg").paint(p, QRect(r.left() + 18, r.top() + 4, 16, 16));
-            p->setPen(QColor(0xd8, 0xd8, 0xd8));
+            Icons::get(":/icons/folder.svg").paint(p, QRect(r.left() + 18, r.top() + 4, 16, 16));
+            p->setPen(Look::ui(QColor(0xd8, 0xd8, 0xd8)));
             p->drawText(r.adjusted(40, 0, -36, 0), Qt::AlignVCenter,
                         o.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, r.width() - 78));
-            p->setPen(QColor(0x80, 0x80, 0x80));
+            p->setPen(Look::ui(QColor(0x80, 0x80, 0x80)));
             p->drawText(r.adjusted(0, 0, -6, 0), Qt::AlignVCenter | Qt::AlignRight, QString::number(index.model()->rowCount(index)));
             p->restore();
             return;
@@ -89,10 +91,10 @@ public:
         }
         if (showsName()) {
             const QRect line = showsStroke() ? QRect(left, r.bottom() - 16, right - left, 15) : QRect(left, r.top(), right - left, r.height());
-            p->setPen(on ? QColor(0xf0, 0xf0, 0xf0) : QColor(0xc4, 0xc4, 0xc4));
+            p->setPen(on ? Look::ui(QColor(0xf0, 0xf0, 0xf0)) : Look::ui(QColor(0xc4, 0xc4, 0xc4)));
             p->drawText(line.adjusted(0, 0, -sizeWidth - 4, 0), Qt::AlignVCenter,
                         fm.elidedText(b.name, Qt::ElideRight, line.width() - sizeWidth - 6));
-            p->setPen(QColor(0x88, 0x88, 0x88));
+            p->setPen(Look::ui(QColor(0x88, 0x88, 0x88)));
             p->drawText(line, Qt::AlignVCenter | Qt::AlignRight, size);
         }
         p->restore();
@@ -107,7 +109,7 @@ BrushList::BrushList(QWidget* parent) : QWidget(parent)
     m_search = new QLineEdit(this);
     m_search->setPlaceholderText("Search Brushes");
     m_search->setClearButtonEnabled(true);
-    m_search->addAction(QIcon(":/icons/search.svg"), QLineEdit::LeadingPosition);
+    m_search->addAction(Icons::get(":/icons/search.svg"), QLineEdit::LeadingPosition);
     m_tree = new QTreeWidget(this);
     m_tree->setHeaderHidden(true);
     m_tree->setRootIsDecorated(false);

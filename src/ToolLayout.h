@@ -11,4 +11,9 @@ QJsonObject toJson(const std::vector<ToolGroup>& groups);
 std::vector<ToolGroup> fromJson(const QJsonObject& o);
 void set(const std::vector<ToolGroup>& groups); // from now on, remembered; ToolBox::reloadGroups() shows it
 void reset();
+// Each workspace style (and each Affinity persona) has its own tool bar. ToolBox::reloadGroups() shows it.
+void use(int style, int persona = 0);
+QString settingsPrefix();                  // "tools/" or "tools/style2/"
+bool isOwn();                              // changed by the person: the style's cells don't apply
+const std::vector<ToolGroup>& standard();  // what "Restore Defaults" goes back to
 } // namespace ToolLayout

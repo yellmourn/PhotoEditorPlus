@@ -1,4 +1,5 @@
 #include "panels/SwatchesPanel.h"
+#include "looks/Icons.h"
 
 #include "SwatchLibrary.h"
 
@@ -221,7 +222,7 @@ SwatchesPanel::SwatchesPanel(QWidget* parent) : QWidget(parent)
     auto button = [this](const QString& icon, const QString& text, const QString& tip) {
         auto* b = new QToolButton(this);
         if (!icon.isEmpty())
-            b->setIcon(QIcon(icon));
+            b->setIcon(Icons::get(icon));
         else
             b->setText(text);
         b->setToolTip(tip);

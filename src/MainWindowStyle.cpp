@@ -1,8 +1,10 @@
 // Workspace styles (UiStyle.h): menus, panel layout, shortcuts and the extras each style brings
-// (GIMP Tools / Colors menus, Krita pop-up palette, Affinity persona bar, Paint.NET command bar).
+// (GIMP Tools / Colors menus, Krita pop-up palette). How a style looks is in MainWindowLooks.cpp.
 #include "MainWindow.h"
+#include "looks/Icons.h"
 
 #include "ColorSwatches.h"
+#include "DocArea.h"
 #include "OptionsBar.h"
 #include "PanelArea.h"
 #include "PopupPalette.h"
@@ -47,19 +49,29 @@ void MainWindow::createStyleActions(ColorSwatches* sw)
 void MainWindow::applyUiStyle(int style, bool relayout)
 {
     style = std::clamp(style, 0, UiStyle::kCount - 1);
+    // The Home screen hides tools and panels: bring them back while they are changed.
+    const bool home = m_homeHiding;
+    if (home)
+        leaveHome();
+    prepareLook(style);
     m_appliedStyle = style;
     Shortcuts::setStyle(style);
     m_toolBox->rebuildShortcuts();
     arrangeMenus(style);
-    buildStyleBar(style);
     if (relayout) {
-        m_toolBox->setTwoColumns(UiStyle::twoColumnTools(style));
+        if (style == UiStyle::Standard)
+            m_toolBox->setTwoColumns(false);
         QSettings().setValue("workspace/current", "Essentials");
         resetWorkspace();
         if (style != UiStyle::Standard) {
-            m_panelArea->setLayoutJson(UiStyle::panelLayout(style, geometry()));
+            m_panelArea->setLayoutJson(UiStyle::panelLayout(style));
+            if (style != UiStyle::Affinity)
+                m_toolBox->selectTool(ToolId::Brush); // what those programs start with
         }
     }
+    applyLook(style);
+    if (home || (isVisible() && m_tabs->count() == 0))
+        showHome(true);
     QSettings().setValue("ui/appliedStyle", style);
 }
 
@@ -113,7 +125,7 @@ void MainWindow::arrangeMenus(int style)
     auto nest = [this](QMenu* into, QMenu* m, const QString& title) {
         if (!into || !m)
             return;
-        into->addSeparator();
+        m_styleInserted.push_back({into, into->addSeparator()});
         m->setTitle(title);
         QAction* a = into->addMenu(m);
         m_styleInserted.push_back({into, a});
@@ -140,13 +152,17 @@ void MainWindow::arrangeMenus(int style)
                 const QString key = Shortcuts::toolKey(v);
                 if (!key.isEmpty())
                     text += "\t" + QKeySequence(key).toString(QKeySequence::NativeText);
-                QAction* a = m->addAction(QIcon(v.iconPath), text, this, [this, g, i] { m_toolBox->selectEntry(g, i); });
+                QAction* a = m->addAction(Icons::get(v.iconPath), text, this, [this, g, i] { m_toolBox->selectEntry(g, i); });
                 a->setIconVisibleInMenu(true);
             }
         }
         return m;
     };
-    const QStringList standardOrder = {"File", "Edit", "Image", "Layer", "Type", "Select", "Filter", "View", "Window", "Help"};
+    if (style != UiStyle::Standard) { // (there the options bar has the button)
+        QMenu* file = menus.value("File");
+        file->insertAction(file->actions().value(0), m_homeAction);
+        m_styleInserted.push_back({file, m_homeAction});
+    }
     switch (style) {
     case UiStyle::Gimp: {
         top(menus.value("File"));
@@ -185,18 +201,32 @@ void MainWindow::arrangeMenus(int style)
         top(menus.value("Help"));
         break;
     }
-    case UiStyle::Affinity:
+    case UiStyle::Affinity: {
         top(menus.value("File"));
         top(menus.value("Edit"));
-        top(menus.value("Type"), "&Text");
         top(menus.value("Image"), "&Document");
+        top(menus.value("Type"), "&Text");
+        auto* vector = new QMenu("Vec&tor", this);
+        auto* pixel = new QMenu("&Pixel", this);
+        m_styleMenus << vector << pixel;
+        for (const char* id : {"Edit/Define Custom Shape", "Type/Create Work Path", "Type/Convert to Shape", "Type/Convert to Frame", "Select/Make Work Path",
+                               "Edit/Free Transform", "View/Snap", "Layer/Vector Mask/Reveal All", "Layer/Vector Mask/Current Path", "Layer/Rasterize/Shape"})
+            if (QAction* a = command(id))
+                vector->addAction(a);
+        top(vector);
+        menus.value("Select")->setTitle("&Select");
+        pixel->addMenu(menus.value("Select"));
+        if (QMenu* m = takeAdjustments())
+            pixel->addMenu(m);
+        menus.value("Filter")->setTitle("&Filters");
+        pixel->addMenu(menus.value("Filter"));
+        top(pixel);
         top(menus.value("Layer"));
-        top(menus.value("Select"));
-        top(menus.value("Filter"), "Filte&rs");
         top(menus.value("View"));
         top(menus.value("Window"));
         top(menus.value("Help"));
         break;
+    }
     case UiStyle::PaintNet:
         top(menus.value("File"));
         top(menus.value("Edit"));
@@ -207,83 +237,13 @@ void MainWindow::arrangeMenus(int style)
         nest(menus.value("Layer"), menus.value("Type"), "Te&xt");
         top(takeAdjustments(), "&Adjustments");
         top(menus.value("Filter"), "Effe&cts");
-        top(menus.value("Window"));
-        top(menus.value("Help"));
+        nest(menus.value("View"), menus.value("Window"), "&Window");
+        nest(menus.value("File"), menus.value("Help"), "&Help");
         break;
     default:
         for (const auto& [m, title] : m_stdMenus)
             top(m);
         break;
-    }
-    Q_UNUSED(standardOrder);
-}
-
-void MainWindow::buildStyleBar(int style)
-{
-    if (!m_styleBar) {
-        m_styleBar = new QToolBar("Style Bar", this);
-        m_styleBar->setObjectName("StyleBar");
-        m_styleBar->setMovable(false);
-        m_styleBar->setIconSize(QSize(18, 18));
-        insertToolBar(m_optionsBar, m_styleBar);
-        insertToolBarBreak(m_optionsBar);
-    }
-    m_styleBar->clear();
-    auto run = [](const QString& id) {
-        if (QAction* a = Shortcuts::findCommand(id))
-            if (a->isEnabled())
-                a->trigger();
-    };
-    if (style == UiStyle::PaintNet) {
-        struct B { const char* icon; const char* tip; const char* id; };
-        const B buttons[] = {{"cmd-new", "New", "File/New"}, {"folder", "Open", "File/Open"}, {"cmd-save", "Save", "File/Save"},
-                             {"cmd-print", "Print", "File/Print"}, {nullptr, nullptr, nullptr},
-                             {"cmd-cut", "Cut", "Edit/Cut"}, {"duplicate", "Copy", "Edit/Copy"}, {"cmd-paste", "Paste", "Edit/Paste"},
-                             {nullptr, nullptr, nullptr}, {"crop", "Crop to Selection", "Image/Crop"},
-                             {"cmd-deselect", "Deselect", "Select/Deselect"}, {nullptr, nullptr, nullptr},
-                             {"cmd-undo", "Undo", "Edit/Undo"}, {"cmd-redo", "Redo", "Edit/Redo"}};
-        for (const B& b : buttons) {
-            if (!b.icon) {
-                m_styleBar->addSeparator();
-                continue;
-            }
-            QAction* src = command(b.id);
-            QString tip = b.tip;
-            if (src && !src->shortcut().isEmpty())
-                tip += " (" + src->shortcut().toString(QKeySequence::NativeText) + ")";
-            const QString id = b.id;
-            QAction* a = m_styleBar->addAction(QIcon(QString(":/icons/%1.svg").arg(b.icon)), tip, this, [run, id] { run(id); });
-            a->setToolTip(tip);
-        }
-        m_styleBar->show();
-    } else if (style == UiStyle::Affinity) {
-        // The persona bar: each persona opens the matching window of this app.
-        struct P { const char* name; const char* tip; const char* id; };
-        const P personas[] = {{"Photo", "Edit the photo (the normal window)", nullptr},
-                              {"Liquify", "Push and pull pixels (Liquify)", "Filter/Liquify"},
-                              {"Develop", "Develop the photo (Camera Raw)", "Filter/Camera Raw Filter"},
-                              {"Tone Mapping", "Tone map the image (HDR Toning)", "Image/Adjustments/HDR Toning"},
-                              {"Export", "Export the image (Export As)", "File/Export/Export As"}};
-        auto* group = new QActionGroup(m_styleBar);
-        QAction* photo = nullptr;
-        for (const P& p : personas) {
-            const QString id = p.id ? QString(p.id) : QString();
-            QAction* a = m_styleBar->addAction(p.name);
-            a->setToolTip(p.tip);
-            a->setCheckable(true);
-            group->addAction(a);
-            if (!photo)
-                photo = a;
-            connect(a, &QAction::triggered, this, [run, id, photo] {
-                if (!id.isEmpty())
-                    run(id);
-                photo->setChecked(true); // the windows return to the Photo persona when they close
-            });
-        }
-        photo->setChecked(true);
-        m_styleBar->show();
-    } else {
-        m_styleBar->hide();
     }
 }
 

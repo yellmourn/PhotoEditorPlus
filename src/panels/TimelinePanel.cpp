@@ -1,4 +1,5 @@
 #include "panels/TimelinePanel.h"
+#include "looks/Look.h"
 
 #include "Animation.h"
 #include "Document.h"
@@ -55,7 +56,7 @@ QIcon thumb(const QImage& img)
     // Checkerboard behind see-through areas.
     for (int y = r.top(); y < r.bottom(); y += 6)
         for (int x = r.left(); x < r.right(); x += 6)
-            p.fillRect(QRect(x, y, 6, 6).intersected(r), ((x - r.left()) / 6 + (y - r.top()) / 6) % 2 ? QColor(204, 204, 204) : Qt::white);
+            p.fillRect(QRect(x, y, 6, 6).intersected(r), ((x - r.left()) / 6 + (y - r.top()) / 6) % 2 ? Look::ui(QColor(204, 204, 204)) : Qt::white);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(r, img);
     p.end();

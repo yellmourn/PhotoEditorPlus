@@ -1,4 +1,8 @@
 #include "panels/BrushPanels.h"
+#include "looks/Icons.h"
+#include "looks/Look.h"
+#include "looks/LookWidgets.h"
+#include "UiStyle.h"
 
 #include "BrushLibrary.h"
 #include "Patterns.h"
@@ -36,13 +40,17 @@ const char* kListStyle = "QListWidget { background: #262626; border: none; }"
 
 BrushesPanel::BrushesPanel(ToolSettings* settings, QWidget* parent) : QWidget(parent), m_settings(settings)
 {
+    auto* all = new QVBoxLayout(this);
+    all->setContentsMargins(0, 0, 0, 0);
+    m_standard = new QWidget(this);
+    all->addWidget(m_standard);
     m_size = new ScrubField("Size:", 1, 5000, " px", true, this);
     m_size->setSliderMax(1000);
     m_list = new BrushList(this);
 
     auto button = [this](const QString& icon, const QString& tip) {
         auto* b = new QToolButton(this);
-        b->setIcon(QIcon(icon));
+        b->setIcon(Icons::get(icon));
         b->setToolTip(tip);
         b->setAutoRaise(true);
         return b;
@@ -56,7 +64,7 @@ BrushesPanel::BrushesPanel(ToolSettings* settings, QWidget* parent) : QWidget(pa
     bottom->addWidget(import);
     bottom->addWidget(create);
     bottom->addWidget(del);
-    auto* lay = new QVBoxLayout(this);
+    auto* lay = new QVBoxLayout(m_standard);
     lay->setContentsMargins(6, 6, 6, 6);
     lay->addWidget(m_size);
     lay->addWidget(m_list, 1);
@@ -77,6 +85,161 @@ BrushesPanel::BrushesPanel(ToolSettings* settings, QWidget* parent) : QWidget(pa
         fillPanelMenu(&menu);
         menu.exec(global);
     });
+    connect(Look::notifier(), &Look::Notifier::changed, this, &BrushesPanel::applyLook);
+    applyLook();
+}
+
+int BrushesPanel::chosenPreset() const { return m_standard->isHidden() ? m_tiles->current() : m_list->current(); }
+
+QString BrushesPanel::chosenGroup() const
+{
+    if (!m_standard->isHidden())
+        return m_list->currentGroup();
+    const int i = m_tiles->current();
+    const auto& all = BrushLibrary::instance()->presets();
+    return i >= 0 && i < int(all.size()) ? all[size_t(i)].group : m_tag->currentIndex() > 0 ? m_tag->currentText() : QString();
+}
+
+void BrushesPanel::showTiles()
+{
+    const bool krita = Look::style() == UiStyle::Krita;
+    const bool all = m_tag->currentIndex() <= 0 || (krita && !m_find->text().isEmpty() && !m_inTag->isChecked());
+    m_tiles->setFilter(all ? QString() : m_tag->currentText(), m_find->text());
+}
+
+void BrushesPanel::applyLook()
+{
+    const bool krita = Look::style() == UiStyle::Krita, gimp = Look::style() == UiStyle::Gimp;
+    m_standard->setVisible(!krita && !gimp);
+    if (m_wall)
+        m_wall->setVisible(krita || gimp);
+    if (!krita && !gimp)
+        return;
+    if (!m_wall) {
+        m_wall = new QWidget(this);
+        layout()->addWidget(m_wall);
+        auto row = [this] {
+            auto* w = new QWidget(m_wall);
+            auto* l = new QHBoxLayout(w);
+            l->setContentsMargins(0, 0, 0, 0);
+            l->setSpacing(4);
+            return w;
+        };
+        auto button = [](QWidget* in, const QString& icon, const QString& tip) {
+            auto* b = new QToolButton(in);
+            b->setIcon(Icons::get(":/looks/common/" + icon + ".svg"));
+            b->setIconSize(QSize(17, 17));
+            b->setAutoRaise(true);
+            b->setFocusPolicy(Qt::NoFocus);
+            b->setToolTip(tip);
+            in->layout()->addWidget(b);
+            return b;
+        };
+        auto menuAt = [this](QToolButton* b) {
+            connect(b, &QToolButton::clicked, this, [this, b] {
+                QMenu menu(this);
+                fillPanelMenu(&menu);
+                menu.exec(b->mapToGlobal(QPoint(0, b->height())));
+            });
+        };
+        m_tag = new QComboBox(m_wall);
+        m_tag->setFocusPolicy(Qt::NoFocus);
+        m_tag->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        m_find = new QLineEdit(m_wall);
+        m_find->setClearButtonEnabled(true);
+        m_tiles = new BrushTiles(m_wall);
+        m_kritaTop = row();
+        auto* tag = button(m_kritaTop, "bookmark", "Folders of brushes");
+        tag->setText("Tag");
+        tag->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        menuAt(tag);
+        auto* lines = button(m_kritaTop, "lines", "Brush presets menu");
+        menuAt(lines);
+        m_inTag = new QCheckBox("Filter in Tag", m_wall);
+        m_inTag->setChecked(true);
+        m_kritaFoot = row();
+        m_kritaFoot->layout()->addWidget(m_inTag);
+        m_tileName = new QLabel(m_wall);
+        m_tileName->setStyleSheet("font-style: italic;");
+        m_tileName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        m_spacing = new ScrubField("Spacing", 1, 1000, "", true, m_wall);
+        m_spacing->setSliderMax(200);
+        m_spacing->setBarWidth(-1);
+        connect(m_spacing, &ScrubField::valueChanged, this, [this](int v) {
+            m_settings->tip.spacing = v;
+            emit brushChanged();
+        });
+        m_gimpFoot = row();
+        auto stretch = [this] { static_cast<QHBoxLayout*>(m_gimpFoot->layout())->addStretch(); };
+        connect(button(m_gimpFoot, "edit", "Edit the brush (Brush Settings)"), &QToolButton::clicked, this, &BrushesPanel::settingsRequested);
+        stretch();
+        connect(button(m_gimpFoot, "new-layer", "New brush preset from the current brush"), &QToolButton::clicked, this, &BrushesPanel::newPreset);
+        stretch();
+        connect(button(m_gimpFoot, "open", "Import brushes (.abr)"), &QToolButton::clicked, this, &BrushesPanel::importRequested);
+        stretch();
+        connect(button(m_gimpFoot, "delete", "Delete the brush"), &QToolButton::clicked, this, &BrushesPanel::removeCurrent);
+        stretch();
+        connect(button(m_gimpFoot, "reload", "Draw the pictures anew"), &QToolButton::clicked, m_tiles, &BrushTiles::reload);
+        stretch();
+        menuAt(button(m_gimpFoot, "lines", "Brushes menu"));
+
+        connect(m_tiles, &BrushTiles::chosen, this, &BrushesPanel::apply);
+        connect(m_tiles, &BrushTiles::hovered, this, [this](int i) {
+            if (i < 0)
+                i = m_tiles->current();
+            const auto& all = BrushLibrary::instance()->presets();
+            m_tileName->setText(i < 0 || i >= int(all.size()) ? QString("(None)") : QString("%1 (%2 px)").arg(all[size_t(i)].name).arg(all[size_t(i)].size));
+        });
+        connect(m_tiles, &BrushTiles::menuRequested, this, [this](const QPoint& at) {
+            QMenu menu(this);
+            fillPanelMenu(&menu);
+            menu.exec(at);
+        });
+        connect(m_find, &QLineEdit::textChanged, this, [this] { showTiles(); });
+        connect(m_tag, &QComboBox::currentIndexChanged, this, [this] { showTiles(); });
+        connect(m_inTag, &QCheckBox::toggled, this, [this] { showTiles(); });
+        auto groups = [this] {
+            const QString now = m_tag->currentText();
+            QSignalBlocker b(m_tag);
+            m_tag->clear();
+            m_tag->addItem("All");
+            m_tag->addItems(BrushLibrary::instance()->groups());
+            m_tag->setCurrentIndex(std::max(0, m_tag->findText(now)));
+        };
+        groups();
+        connect(BrushLibrary::instance(), &BrushLibrary::changed, this, groups);
+    }
+    delete m_wall->layout();
+    auto* lay = new QVBoxLayout(m_wall);
+    lay->setSpacing(3);
+    m_kritaTop->setVisible(krita);
+    m_kritaFoot->setVisible(krita);
+    m_tileName->setVisible(gimp);
+    m_spacing->setVisible(gimp);
+    m_gimpFoot->setVisible(gimp);
+    m_find->setPlaceholderText(krita ? "Search" : "filter");
+    m_tiles->setLook(krita ? 4 : 7, gimp);
+    if (krita) {
+        lay->setContentsMargins(1, 1, 1, 1);
+        static_cast<QHBoxLayout*>(m_kritaTop->layout())->insertWidget(0, m_tag, 1);
+        static_cast<QHBoxLayout*>(m_kritaFoot->layout())->insertWidget(0, m_find, 1);
+        lay->addWidget(m_kritaTop);
+        lay->addWidget(m_tiles, 1);
+        lay->addWidget(m_kritaFoot);
+    } else {
+        lay->setContentsMargins(3, 4, 2, 3);
+        lay->addWidget(m_find);
+        lay->addWidget(m_tileName);
+        lay->addWidget(m_tiles, 1);
+        lay->addWidget(m_tag);
+        lay->addWidget(m_spacing);
+        lay->addWidget(m_gimpFoot);
+        emit m_tiles->hovered(-1);
+    }
+    m_tag->show();
+    m_find->show();
+    showTiles();
+    refresh();
 }
 
 void BrushesPanel::newPreset()
@@ -88,7 +251,7 @@ void BrushesPanel::newPreset()
         return;
     BrushPreset p = BrushLibrary::capture(name.trimmed(), *m_settings, m_params);
     // Next to the brush that is selected, when that is one of the user's folders.
-    const QString group = m_list->currentGroup();
+    const QString group = chosenGroup();
     const auto& all = BrushLibrary::instance()->presets();
     if (std::any_of(all.begin(), all.end(), [&](const BrushPreset& o) { return !o.builtIn && o.group == group; }))
         p.group = group;
@@ -99,8 +262,8 @@ void BrushesPanel::newPreset()
 void BrushesPanel::removeCurrent()
 {
     BrushLibrary* lib = BrushLibrary::instance();
-    const int i = m_list->current();
-    const QString group = m_list->currentGroup();
+    const int i = chosenPreset();
+    const QString group = chosenGroup();
     if (i < 0 && group.isEmpty())
         return;
     const auto& all = lib->presets();
@@ -122,8 +285,8 @@ void BrushesPanel::removeCurrent()
 void BrushesPanel::fillPanelMenu(QMenu* menu)
 {
     BrushLibrary* lib = BrushLibrary::instance();
-    const int i = m_list->current();
-    const QString group = m_list->currentGroup();
+    const int i = chosenPreset();
+    const QString group = chosenGroup();
     const bool own = i >= 0 && !lib->presets()[size_t(i)].builtIn;
     menu->addAction("New Brush Preset…", this, &BrushesPanel::newPreset);
     menu->addAction("Import Brushes…", this, &BrushesPanel::importRequested);
@@ -176,6 +339,8 @@ void BrushesPanel::apply(int index)
     emit brushChanged();
 }
 
+void BrushesPanel::reapply() { apply(chosenPreset()); }
+
 void BrushesPanel::setTarget(BrushParams* params)
 {
     m_params = params;
@@ -185,6 +350,8 @@ void BrushesPanel::setTarget(BrushParams* params)
 void BrushesPanel::refresh()
 {
     m_size->setEnabled(m_params != nullptr);
+    if (m_spacing)
+        m_spacing->setValue(m_settings->tip.spacing);
     if (m_params)
         m_size->setValue(m_params->size);
 }

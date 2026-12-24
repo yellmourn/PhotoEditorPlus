@@ -2,6 +2,7 @@
 
 #include "../Document.h"
 #include "../Tools.h"
+#include "looks/Icons.h"
 
 #include <QCheckBox>
 #include <QHBoxLayout>
@@ -18,14 +19,14 @@ namespace {
 QIcon iconOf(const Lesson& l)
 {
     if (l.tool.isEmpty())
-        return QIcon(":/icons/info.svg");
+        return Icons::get(":/icons/info.svg");
     for (const ToolGroup& g : defaultToolGroups())
         for (const ToolVariant& v : g.items)
             if (v.name == l.tool)
-                return QIcon(v.iconPath);
+                return Icons::get(v.iconPath);
     for (const ToolInfo& t : allTools())
         if (t.name == l.tool)
-            return QIcon(t.iconPath);
+            return Icons::get(t.iconPath);
     return {};
 }
 

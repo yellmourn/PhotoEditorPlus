@@ -48,6 +48,7 @@ public:
     void selectEntry(int group, int index);  // picks a specific tool of a group
     const ToolVariant& currentEntry() const;
     void rebuildShortcuts();                 // after the tool letters change
+    void setPersona(int persona);            // Affinity style: the tools of a persona (0-3)
     void reloadGroups();                     // after Edit > Customize Toolbar
     ColorSwatches* swatches() const { return m_swatches; }
     bool selectTool(const QString& name);    // a single tool of a group, by its name
@@ -68,6 +69,9 @@ private:
     void cycle(const QString& key);
     void updateSlot(int group);
     void buildSlots();
+    void layoutCells();
+    int m_persona = 0;
+    QList<QWidget*> m_cellExtras; // command buttons between the tools
 
     std::vector<ToolSlotButton*> m_slots;
     std::vector<int> m_chosen; // chosen index per group

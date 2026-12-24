@@ -1,4 +1,5 @@
 #include "panels/AdjustmentsPanel.h"
+#include "looks/Look.h"
 
 #include "Document.h"
 #include "QuickThumb.h"
@@ -41,13 +42,13 @@ AdjustmentData curves(std::initializer_list<double> rgb)
 QIcon thumbIcon(const QImage& img)
 {
     QImage t(kThumbW, kThumbH, QImage::Format_ARGB32_Premultiplied);
-    t.fill(QColor(40, 40, 40));
+    t.fill(Look::ui(QColor(40, 40, 40)));
     QPainter p(&t);
     if (!img.isNull()) {
         const QImage s = img.scaled(t.size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
         p.drawImage(QPoint((t.width() - s.width()) / 2, (t.height() - s.height()) / 2), s);
     }
-    p.setPen(QColor(20, 20, 20));
+    p.setPen(Look::ui(QColor(20, 20, 20)));
     p.drawRect(t.rect().adjusted(0, 0, -1, -1));
     p.end();
     QIcon icon;
