@@ -13,6 +13,7 @@
 #include "CrashLog.h"
 #include "ExtraFormats.h"
 #include "panels/ScopePanels.h"
+#include "panels/PixelArtPanel.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
@@ -350,6 +351,8 @@ MainWindow::MainWindow(QWidget* parent)
     connect(sw, &ColorSwatches::backgroundChanged, this, [this](const QColor& c) { m_settings.background = c; });
     connect(sw, &ColorSwatches::foregroundChanged, m_colorWheel, &ColorWheelPanel::setColor);
     connect(m_colorWheel, &ColorWheelPanel::colorEdited, sw, &ColorSwatches::setForeground);
+    connect(m_pixelPanel, &PixelArtPanel::colorPicked, sw, &ColorSwatches::setForeground);
+    connect(sw, &ColorSwatches::foregroundChanged, m_pixelPanel, &PixelArtPanel::refresh);
     connect(m_colorWheel, &ColorWheelPanel::backgroundPicked, sw, &ColorSwatches::setBackground);
     connect(m_colorPanel, &ColorPanel::colorEdited, sw, &ColorSwatches::setForeground);
     connect(sw, &ColorSwatches::foregroundChanged, m_swatches, &SwatchesPanel::setForeground);
@@ -584,6 +587,7 @@ void MainWindow::createDocks()
     m_paragraph = new ParagraphPanel(this);
     m_characterDock = makeDock("Character", "CharacterDock", m_character);
     m_paragraphDock = makeDock("Paragraph", "ParagraphDock", m_paragraph);
+    connect(m_layers, &LayersPanel::editRecipeRequested, this, [this](Layer* l) { editRecipe(l); });
     connect(m_layers, &LayersPanel::editTextRequested, this, [this](Layer* l) {
         CanvasView* v = currentView();
         if (!v)
@@ -674,6 +678,10 @@ void MainWindow::createMenus()
     importMenu->addAction("Video Frames to Layers…", this, [this] { importVideo(); });
     importMenu->addAction("Audio…", this, [this] { addAudio(); });
     importMenu->addSeparator();
+    importMenu->addAction("Screenshot…", this, [this] { makerCommand("screenshot"); });
+    importMenu->addAction("Webcam…", this, [this] { makerCommand("webcam"); });
+    importMenu->addAction("Scanner…", this, [this] { makerCommand("scanner"); });
+    importMenu->addSeparator();
     importMenu->addAction("Presets from Photoshop…", this, [this] { importPresets(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
     docAction(file->addAction("&Close", QKeySequence("Ctrl+W"), this, [this] { closeTab(m_tabs->currentIndex()); }));
@@ -700,6 +708,11 @@ void MainWindow::createMenus()
     docAction(automate->addAction("Fit Image…", this, [this] { fitImage(); }));
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
+    automate->addAction("Collage…", this, [this] { makerCommand("collage"); })->setToolTip("Several photos on one page");
+    automate->addAction("Sprite Sheet…", this, [this] { spriteSheet(); })->setToolTip("Many pictures on one sheet, with a list for games and web pages");
+    docAction(automate->addAction("Split Sprite Sheet…", this, [this] { splitSpriteSheet(); }))->setToolTip("The pictures of a sheet as layers, an animation or files");
+    docAction(automate->addAction("Mockup…", this, [this] { makerCommand("mockup"); }))->setToolTip("Shows your design on a shirt, a mug, a phone, a framed poster...");
+    automate->addAction("Sort a Photo Shoot…", this, [this] { sortShoot(); })->setToolTip("Finds blurry photos, closed eyes and near-duplicates, and suggests the best ones");
     automate->addAction("Stack Night Sky Photos…", this, [this] { stackNightSky(); });
     QMenu* scripts = file->addMenu("Scr&ipts");
     scripts->addAction("Image Processor…", this, [this] { imageProcessor(); });
@@ -1655,6 +1668,10 @@ CanvasView* MainWindow::createView(Document* doc)
         if (applied && view == currentView())
             runFilter("relight", false, params);
     });
+    connect(view, &CanvasView::toolCommand, this, [this, view](const QString& what) {
+        if (view == currentView())
+            annotationAction(what);
+    }, Qt::QueuedConnection); // (after the mouse button is dealt with)
     connect(view, &CanvasView::cageFinished, this, [this, view](bool applied, const QJsonObject& params) {
         view->setTool(m_toolBox->currentTool());
         if (view == currentView())
@@ -2268,6 +2285,7 @@ void MainWindow::currentTabChanged()
     m_layers->setDocument(view ? view->document() : nullptr);
     m_histogram->setDocument(view ? view->document() : nullptr);
     m_pagesPanel->setDocument(view ? view->document() : nullptr);
+    m_pixelPanel->setDocument(view ? view->document() : nullptr);
     setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {
         m_history->setDocument(view->document());

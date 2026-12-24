@@ -105,6 +105,7 @@ public:
 signals:
     void openRequested(const QStringList& paths);
     void cameraRawRequested(const QStringList& paths);
+    void sortRequested(const QStringList& paths);
     void stackRequested(const QStringList& paths);
 
 protected:

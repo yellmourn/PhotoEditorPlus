@@ -104,7 +104,8 @@ void MainWindow::registerPanels()
         {"Gradients", "gradients"}, {"Patterns", "patterns"}, {"Shapes", "shapes"}, {"Styles", "styles"},
         {"Glyphs", "glyphs"}, {"Character Styles", "char-styles"}, {"Paragraph Styles", "para-styles"},
         {"Tool Presets", "tool-presets"}, {"Clone Source", "clone-source"}, {"Notes", "notes"},
-        {"Measurement Log", "measure"}, {"Histogram", "histogram"}, {"Color Wheel", "wheel"}, {"Pages", "pages"}};
+        {"Measurement Log", "measure"}, {"Histogram", "histogram"}, {"Color Wheel", "wheel"}, {"Pages", "pages"},
+        {"Pixel Art", "pixel-art"}};
     auto add = [this](QDockWidget* d, const QString& icon) {
         QWidget* w = d->widget();
         if (!w)
@@ -129,6 +130,7 @@ void MainWindow::registerPanels()
         add(d, it == library.end() ? QString("properties") : "panel-" + it->second);
     }
     m_panelArea->setHome("Pages", {"Color", "Brushes", "Properties"});
+    m_panelArea->setHome("Pixel Art", {"Color", "Brushes", "Properties"});
 }
 
 void MainWindow::showPanel(QDockWidget* d)

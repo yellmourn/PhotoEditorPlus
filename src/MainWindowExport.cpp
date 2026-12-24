@@ -1,6 +1,7 @@
 // File menu: Export submenu (Quick Export, Save for Web, artboards/layers/comps to files),
 // Save a Copy, and printing.
 #include "MainWindow.h"
+#include "Watermark.h"
 #include "cloud/CloudSync.h"
 
 #include "BoxFormats.h"
@@ -295,12 +296,14 @@ void MainWindow::createExportMenu(QMenu* file)
     auto doc = [this](QAction* a) { m_docActions << a; return a; };
     QMenu* exp = file->addMenu("Expor&t");
     doc(exp->addAction("Quick Export as PNG", QKeySequence("Shift+Ctrl+'"), this, [this] { quickExport(); }));
+    exp->addAction("&Watermark…", this, [this] { watermarkDialog(); })->setToolTip("A text or logo to put on exported pictures");
     doc(exp->addAction("&Export As…", QKeySequence("Alt+Shift+Ctrl+W"), this, [this] { exportAs(); }));
     doc(exp->addAction("Save as SVG…", this, [this] { saveAsSvg(); }))->setProperty("pepSelfRecord", true);
     exp->addSeparator();
     doc(exp->addAction("Artboards to Files…", this, [this] { exportToFiles(0); }));
     doc(exp->addAction("Layer Comps to Files…", this, [this] { exportToFiles(1); }));
     doc(exp->addAction("Layers to Files…", this, [this] { exportToFiles(2); }));
+    doc(exp->addAction("Tile Map for Games…", this, [this] { pixelCommand("tileExport"); }))->setProperty("pepSelfRecord", true);
     doc(exp->addAction("Slices as Web Page…", this, [this] { exportSlices(); }));
     exp->addSeparator();
     doc(exp->addAction("Save for &Web (Legacy)…", QKeySequence("Alt+Shift+Ctrl+S"), this, [this] { saveForWeb(); }));
@@ -311,6 +314,7 @@ void MainWindow::createPrintMenu(QMenu* file)
 {
     m_docActions << file->addAction("File &Info…", QKeySequence("Alt+Shift+Ctrl+I"), this, [this] { fileInfo(); });
     file->addSeparator();
+    file->addAction("Print &Layout…", this, [this] { makerCommand("printLayout"); })->setToolTip("ID photos, or several photos and sizes on one sheet");
     m_docActions << file->addAction("&Print…", QKeySequence("Ctrl+P"), this, [this] { printDocument(false); });
     m_docActions << file->addAction("Print One Cop&y", QKeySequence("Alt+Shift+Ctrl+P"), this, [this] { printDocument(true); });
 }
@@ -445,6 +449,10 @@ void MainWindow::exportAs()
     form->addRow("Height:", height);
     form->addRow("Resample:", resample);
     form->addRow("Metadata:", metadata);
+    auto* watermark = new QCheckBox("Watermark", &dlg);
+    watermark->setToolTip("Puts your watermark on the picture (set it up in File > Export > Watermark)");
+    watermark->setChecked(Watermark::onExports());
+    form->addRow("", watermark);
     auto* right = new QVBoxLayout;
     right->addLayout(form);
     right->addWidget(new QLabel("Scale All (one file each):", &dlg));
@@ -477,6 +485,8 @@ void MainWindow::exportAs()
             p.end();
             img = flat;
         }
+        if (watermark->isChecked())
+            img = Watermark::apply(img, Watermark::settings());
         return img;
     };
     auto refresh = [=] {
@@ -533,6 +543,11 @@ void MainWindow::exportAs()
     QObject::connect(format, &QComboBox::currentTextChanged, &dlg, refresh);
     QObject::connect(quality, &QSpinBox::valueChanged, &dlg, refresh);
     QObject::connect(transparency, &QCheckBox::toggled, &dlg, refresh);
+    QObject::connect(watermark, &QCheckBox::toggled, &dlg, [this, watermark, refresh](bool on) {
+        if (on && Watermark::settings().isEmpty() && !watermarkDialog())
+            watermark->setChecked(false);
+        refresh();
+    });
     QObject::connect(resample, &QComboBox::currentIndexChanged, &dlg, refresh);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -589,7 +604,7 @@ void MainWindow::quickExport()
     if (QFileInfo::exists(path) && d->isUntitled())
         path = QDir(docDir(d)).filePath(docBase(d) + " copy.png");
     QString why;
-    if (!writeImage(d->image(), path, 92, d->dpi(), &why, infoFor(d, 1))) {
+    if (!writeImage(Watermark::forExport(d->image()), path, 92, d->dpi(), &why, infoFor(d, 1))) {
         QMessageBox::warning(this, "Quick Export", "Couldn't export: " + why);
         return;
     }
@@ -604,7 +619,10 @@ void MainWindow::saveForWeb()
     v->finishTool();
     Document* d = v->document();
     std::vector<double> delays;
-    const std::vector<QImage> frames = Anim::renderAll(d, &delays);
+    std::vector<QImage> frames = Anim::renderAll(d, &delays);
+    if (Watermark::onExports())
+        for (QImage& f : frames)
+            f = Watermark::forExport(f);
     SaveForWebDialog dlg(frames, delays, Anim::loops(d), QDir(docDir(d)).filePath(docBase(d)), this);
     dlg.setPhotoInfo(infoFor(d, 1));
     if (dlg.exec() == QDialog::Accepted)

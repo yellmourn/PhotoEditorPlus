@@ -2,6 +2,8 @@
 
 #include "DrawGuides.h"
 #include "Perspective.h"
+#include "PixelArt.h"
+#include "SmartShape.h"
 #include "tools/Tool.h"
 
 #include <QImage>
@@ -23,6 +25,7 @@ public:
     ~PaintTool() override;
     void press(const ToolEvent& e) override;
     void move(const ToolEvent& e) override;
+    void rest() override { toShape(); }
     void leave() override { m_hover = QPointF(-1e9, -1e9); }
     void release(const ToolEvent& e) override;
     bool key(QKeyEvent* e) override;
@@ -80,6 +83,12 @@ private:
     const QImage& sampledTip(const QImage& tip, int diameter) const;
     void clearStrokeBuffers();
     bool turnsWithStroke() const;
+    bool pixelLines() const { return m_kind == ToolId::Pencil && m_settings->pixelPerfect; }
+    // Hold for a Clean Shape: the pointer rests at the end of a stroke.
+    bool shapeable() const;
+    void toShape();              // the stroke becomes the shape it was meant to be
+    void repaint(const QPolygonF& line, qreal pressure); // this line instead of the stroke so far
+    void pixelDabs(const std::vector<QPointF>& at, qreal pressure);
     int media() const; // 0 plain, 1 oil, 2 watercolor: only the Brush paints with these
 
     ToolId m_kind;
@@ -123,6 +132,13 @@ private:
     double m_initialAngle = 0; // stroke direction at the start (degrees)
     bool m_haveInitialAngle = false;
     bool m_awaitingDirection = false; // the first dab waits for the stroke to go somewhere
+    std::unique_ptr<class QTimer> m_hold;
+    bool m_watching = false;     // a rest makes a shape
+    QPolygonF m_way;             // where the pointer was during this stroke
+    double m_pressures = 0;      // ... and how hard it was pressed, all together
+    QPointF m_restPos;           // the pointer rests here
+    SmartShape::Shape m_smart;   // what the stroke has become
+    PixelArt::Line m_line; // Pencil, Pixel Perfect
     double m_carry = 0;
     int m_dabIndex = 0;
     QRect m_dirty;

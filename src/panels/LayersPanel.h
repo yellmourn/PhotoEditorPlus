@@ -45,6 +45,7 @@ public:
     void findLayers(); // Select > Find Layers: puts the cursor in the name search
 
 signals:
+    void editRecipeRequested(Layer* layer);
     void editTextRequested(Layer* layer); // double-click on a type layer's thumbnail
     void layerStyleRequested();           // double-click the fx badge
     void propertiesRequested();           // double-click an adjustment or fill layer

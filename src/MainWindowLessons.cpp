@@ -16,6 +16,7 @@
 #include <QAbstractButton>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QDockWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QStackedWidget>
@@ -160,6 +161,8 @@ void MainWindow::startLesson(const Lesson& lesson, bool practice)
                 return onScreen(m_toolBox->slotOf(what));
             if (spot.startsWith("option:"))
                 return optionRect(m_optionsBar, what);
+            if (spot == "panel:Timeline") // at the bottom, not among the others
+                return m_timelineDock && m_timelineDock->isVisible() ? onScreen(m_timelineDock) : QRect();
             if (spot.startsWith("panel:"))
                 return m_panelArea && m_panelArea->isPanelVisible(what) ? onScreen(m_panelArea->content(what)) : QRect();
             if (spot.startsWith("menu:")) {
@@ -175,6 +178,8 @@ void MainWindow::startLesson(const Lesson& lesson, bool practice)
             const QString what = spot.section(':', 1);
             if (spot.startsWith("tool:")) {
                 m_toolBox->selectTool(what);
+            } else if (spot == "panel:Timeline") {
+                showPanel(m_timelineDock);
             } else if (spot.startsWith("panel:")) {
                 if (!m_panelArea || !m_panelArea->isPanelVisible(what))
                     showPanelByName(what);

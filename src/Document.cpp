@@ -19,6 +19,7 @@
 #include "Adjustments.h"
 #include "RawMath.h"
 #include "PhotoInfo.h"
+#include "PixelArt.h"
 #include "BoxFormats.h"
 #include "PsdFormat.h"
 
@@ -546,7 +547,7 @@ bool sameContent(const Layer& a, const Layer& b, bool placed)
         return false;
     if (a.fillOpacity != b.fillOpacity || a.blend != b.blend || a.clipped != b.clipped || a.linearBlend != b.linearBlend ||
         a.frameShape != b.frameShape || a.frameRect != b.frameRect || a.text != b.text || a.adjustment != b.adjustment ||
-        a.fill != b.fill || a.style != b.style || a.smart != b.smart || a.shape != b.shape || a.vmask != b.vmask || a.liveMask != b.liveMask ||
+        a.fill != b.fill || a.style != b.style || a.smart != b.smart || a.shape != b.shape || a.vmask != b.vmask || a.recipe != b.recipe || a.liveMask != b.liveMask ||
         a.blendThis != b.blendThis || a.blendUnder != b.blendUnder || a.artboard != b.artboard || a.artboardColor != b.artboardColor)
         return false;
     const LayerMask &m = a.mask, &n = b.mask;
@@ -578,6 +579,7 @@ void putBack(Layer& to, const Layer& from, bool placed)
     to.smart = from.smart;
     to.shape = from.shape;
     to.vmask = from.vmask;
+    to.recipe = from.recipe;
     to.blendThis = from.blendThis;
     to.blendUnder = from.blendUnder;
     to.artboard = from.artboard;
@@ -631,6 +633,9 @@ bool Document::keepLockedLayers()
 void Document::structureChanged(const QString& historyName)
 {
     keepLockedLayers();
+    if (m_wholeDocument == 0 && m_historyIndex >= 0 && PixelArt::watches(this))
+        if (const HistoryEntry* before = stateAt(m_historyIndex, m_activeSnapshot))
+            PixelArt::afterChange(this, before->root.get());
     Clones::sync(this); // clone layers follow their sources
     refresh();
     setModified(true);
@@ -656,6 +661,11 @@ void Document::commitRegion(const QString& historyName, const QRect& rect, bool 
         }
     };
     walk(m_root.get());
+    if (PixelArt::watches(this)) { // the palette and the tiles can change more than the painted part
+        m_stroke = StrokeRegion();
+        structureChanged(historyName);
+        return;
+    }
     if (keepLockedLayers() || clones || rect.isEmpty() || Compositor::liveReach(*m_root) < 0) {
         structureChanged(historyName);
         return;

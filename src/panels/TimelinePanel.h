@@ -32,6 +32,7 @@ signals:
     void importVideoRequested();
     void renderVideoRequested();
     void addAudioRequested();
+    void animateRequested();
 
 private:
     void rebuild();
@@ -47,7 +48,7 @@ private:
     QPushButton* m_create = nullptr;
     QListWidget* m_list = nullptr;
     QComboBox* m_loops = nullptr;
-    QToolButton *m_first = nullptr, *m_prev = nullptr, *m_play = nullptr, *m_next = nullptr, *m_tween = nullptr,
+    QToolButton *m_first = nullptr, *m_prev = nullptr, *m_play = nullptr, *m_next = nullptr, *m_tween = nullptr, *m_animate = nullptr,
                 *m_new = nullptr, *m_delete = nullptr, *m_menu = nullptr;
     QPushButton* m_createVideo = nullptr;
     VideoTimeline* m_video = nullptr;

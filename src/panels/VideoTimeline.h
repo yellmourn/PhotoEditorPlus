@@ -28,6 +28,7 @@ public:
 signals:
     void timeScrubbed(); // the playhead moved
     void addAudioRequested();
+    void animateRequested(); // Animate on Canvas
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -38,7 +39,7 @@ protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
 
 private:
-    enum Drag { None, Scrub, Move, TrimStart, TrimEnd };
+    enum Drag { None, Scrub, Move, TrimStart, TrimEnd, KeyMove };
     std::vector<Layer*> tracks() const;
     double pxPerSec() const;
     double xToTime(double x) const;
@@ -50,6 +51,7 @@ private:
     QRectF audioRect(int row, const Audio::Clip& c) const;
     void audioMenu(const QPoint& globalPos, int index);
     double snap(double t, double px) const;
+    int keyframeAt(const QPointF& pos, int track) const; // index of the keyframe under the pointer, or -1
 
     QPointer<Document> m_doc;
     double m_zoom = 1;
@@ -58,6 +60,7 @@ private:
     quint64 m_dragLayer = 0;
     Video::Clip m_dragClip;
     double m_dragEnd = 0;
+    int m_dragKey = -1;
     double m_pressTime = 0;
     Video::Clip m_origClip;
     double m_origEnd = 0;

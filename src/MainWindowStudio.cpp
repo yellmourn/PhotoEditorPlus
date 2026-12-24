@@ -75,6 +75,7 @@ void MainWindow::browsePhotos(const QString& folder)
             front();
             openInCameraRaw(paths);
         });
+        connect(b, &PhotoBrowser::sortRequested, this, [this](const QStringList& paths) { sortShoot(paths); });
         connect(b, &PhotoBrowser::stackRequested, this, [this, front](const QStringList& paths) {
             front();
             stackNightSky(paths);

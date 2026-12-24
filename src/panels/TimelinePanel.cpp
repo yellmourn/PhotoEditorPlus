@@ -151,6 +151,7 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     videoScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_stack->addWidget(videoScroll);
     m_player = new Audio::Player(this);
+    connect(m_video, &VideoTimeline::animateRequested, this, &TimelinePanel::animateRequested);
     connect(m_video, &VideoTimeline::addAudioRequested, this, [this] { emit addAudioRequested(); });
 
     auto mk = [this](const QString& text, const QString& tip) {
@@ -168,6 +169,8 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     m_play = mk("▶", "Play animation");
     m_next = mk("▶|", "Select next frame");
     m_tween = mk("Tween…", "Add in-between frames that move and fade layers smoothly");
+    m_animate = mk("◆ Animate", "Move, grow, turn and fade the layer over time: opens handles on the canvas and makes keyframes");
+    connect(m_animate, &QToolButton::clicked, this, &TimelinePanel::animateRequested);
     m_new = mk("+", "Duplicate selected frame");
     m_delete = mk("🗑", "Delete selected frames");
     m_menu = mk("☰", "Timeline menu");
@@ -216,6 +219,7 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     for (QToolButton* b : {m_first, m_prev, m_play, m_next})
         bottom->addWidget(b);
     bottom->addWidget(m_tween);
+    bottom->addWidget(m_animate);
     m_fps = new QComboBox(this);
     m_fps->addItems({"12 fps", "15 fps", "23.976 fps", "24 fps", "25 fps", "29.97 fps", "30 fps", "50 fps", "60 fps"});
     m_fps->setToolTip("Frame rate of the timeline");
@@ -503,7 +507,7 @@ void TimelinePanel::rebuild()
         w->setEnabled(has || video);
     for (QWidget* w : std::initializer_list<QWidget*>{m_loops, m_tween, m_new, m_delete})
         w->setVisible(!video);
-    for (QWidget* w : std::initializer_list<QWidget*>{m_fps, m_duration, m_zoom})
+    for (QWidget* w : std::initializer_list<QWidget*>{m_fps, m_duration, m_zoom, m_animate})
         w->setVisible(video);
     if (video) {
         static const double rates[] = {12, 15, 23.976, 24, 25, 29.97, 30, 50, 60};

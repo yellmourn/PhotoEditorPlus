@@ -755,14 +755,15 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
     };
 
     for (size_t i = 0; i < group.children.size(); ++i) {
-        const Layer& layer = *group.children[i];
+        const Layer& real = *group.children[i];
+        const Layer& layer = real.timeStand ? *real.timeStand : real; // (keyframes: its moved picture)
         const bool isClipped = layer.clipped && i > 0;
         if (!isClipped) {
             closeBase();
             baseVisible = layer.visible && layer.timeOpacity > 0.f;
             adjustBase.clear();
         }
-        if (&layer == t_stopAt) {
+        if (&real == t_stopAt) {
             closeBase();
             t_hit = true;
             return;
@@ -772,7 +773,7 @@ void compositeChildren(const Layer& group, const QRect& tile, Buffer& dst)
         if (isClipped && !base && adjustBase.empty())
             continue; // the layer it is clipped to has nothing in this tile
         Buffer& below = base ? mix : dst;
-        if (t_capture.layer == &layer) {
+        if (t_capture.layer == &real) {
             if (t_capture.own)
                 renderLayerSource(layer, tile, src, false);
             storeCapture(t_capture.own ? src : below, tile);
@@ -981,7 +982,7 @@ void gpuChildren(GpuSteps& g, const Layer& group)
 {
     bool baseVisible = false;
     for (size_t i = 0; i < group.children.size() && g.ok; ++i) {
-        const Layer& layer = *group.children[i];
+        const Layer& layer = group.children[i]->timeStand ? *group.children[i]->timeStand : *group.children[i];
         const bool isClipped = layer.clipped && i > 0;
         if (!isClipped) {
             baseVisible = layer.visible && layer.timeOpacity > 0.f;
@@ -1062,6 +1063,7 @@ void hashLayer(quint64& h, const Layer& l, bool pixels = true)
                    | quint64(l.clipped) << 40 | quint64(l.isGroup) << 41 | quint64(l.mask.enabled) << 42
                    | quint64(l.linearBlend) << 43);
     hashMix(h, quint64(l.timeOpacity * 65535.f));
+    hashMix(h, l.timeStand ? l.timeStandKey : 0);
     hashMix(h, quint64(l.timeFx.wipe) ^ (quint64(l.timeFx.reveal * 65535.f) << 8) ^ (quint64(l.timeFx.tintAmount * 65535.f) << 24)
                    ^ (quint64(l.timeFx.tint) << 32));
     if (pixels)
@@ -1476,6 +1478,25 @@ void renderImpl(const Layer& root, QImage& target, const QRect& rect, float expo
         for (const QRect& t : tiles)
             renderTile(root, target, t, nullptr, QPoint(), exposure);
     }
+}
+
+QImage renderArea(const Layer& root, const QRect& area)
+{
+    QImage img(area.size(), QImage::Format_ARGB32_Premultiplied);
+    if (img.isNull())
+        return img;
+    for (const auto& c : root.children)
+        prepare(*c);
+    std::vector<QRect> tiles;
+    for (int y = area.top(); y <= area.bottom(); y += 256)
+        for (int x = area.left(); x <= area.right(); x += 256)
+            tiles.push_back(QRect(x, y, 256, 256).intersected(area));
+    if (Preferences::get().multithreadedCompositing)
+        QtConcurrent::blockingMap(tiles, [&](const QRect& t) { renderTile(root, img, t, nullptr, area.topLeft()); });
+    else
+        for (const QRect& t : tiles)
+            renderTile(root, img, t, nullptr, area.topLeft());
+    return img;
 }
 
 QImage render32(const Layer& root, const QSize& size)

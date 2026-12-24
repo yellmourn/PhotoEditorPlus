@@ -74,6 +74,13 @@ void MaskCanvas::fit()
     update();
 }
 
+void MaskCanvas::pan(QPointF by)
+{
+    m_centre += by / m_zoom;
+    clampCentre();
+    update();
+}
+
 void MaskCanvas::setZoom(double z, QPointF about)
 {
     if (about.x() < 0)

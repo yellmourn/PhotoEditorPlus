@@ -31,6 +31,7 @@ public:
     double zoom() const { return m_zoom; }
     void setZoom(double z, QPointF about = QPointF(-1, -1)); // about: widget position that stays put
     void fit();
+    void pan(QPointF widgetPixels);                 // moves the view by that much
     void setPanMode(bool on);                       // Hand tool: a plain drag moves the picture
     void setZoomMode(bool on);                      // Zoom tool: a click zooms (Alt = out)
 

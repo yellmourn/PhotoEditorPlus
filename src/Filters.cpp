@@ -1,6 +1,7 @@
 #include "Filters.h"
 #include "FilterUtil.h"
 #include "Panorama360.h"
+#include "PixelArt.h"
 #include "LensBlur.h"
 #include "HighBit.h"
 #include "gpu/GpuCompute.h"
@@ -950,6 +951,64 @@ std::vector<Def> build()
         [cells](QImage& img, const QJsonObject& p, const Context& c) {
             cells(img, int(num(p, "cell", 10)), seedOf(p), c.offset, false, c.background);
         });
+    {
+        QStringList palettes{"The picture's own colors"};
+        for (const PixelArt::Palette& p : PixelArt::palettes())
+            palettes << p.name;
+        add("Pixelate", "pixelArt", "Pixel Art…", {P("cell", "Pixel Size", 2, 64, 8), C("palette", "Colors", palettes), P("colors", "Number of Colors", 2, 64, 16),
+                                                   P("dither", "Dither", 0, 100, 25, " %"), P("contrast", "Contrast", 0, 100, 20)},
+            [](QImage& img, const QJsonObject& p, const Context& c) {
+                const int cell = std::max(2, int(num(p, "cell", 8)));
+                // One color for every square; the squares keep their places when only a part is drawn.
+                const int ox = ((c.offset.x() % cell) + cell) % cell, oy = ((c.offset.y() % cell) + cell) % cell;
+                const int w = (img.width() + ox + cell - 1) / cell, h = (img.height() + oy + cell - 1) / cell;
+                QImage tiny(w, h, QImage::Format_ARGB32);
+                const double boost = 1 + num(p, "contrast", 20) / 100;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x) {
+                        const QRect r = QRect(x * cell - ox, y * cell - oy, cell, cell) & img.rect();
+                        qint64 s[4] = {0, 0, 0, 0};
+                        for (int py = r.top(); py <= r.bottom(); ++py) {
+                            const QRgb* l = reinterpret_cast<const QRgb*>(img.constScanLine(py));
+                            for (int px = r.left(); px <= r.right(); ++px) {
+                                s[0] += qRed(l[px]);
+                                s[1] += qGreen(l[px]);
+                                s[2] += qBlue(l[px]);
+                                s[3] += qAlpha(l[px]);
+                            }
+                        }
+                        const double n = double(std::max(1, r.width() * r.height()));
+                        if (s[3] / n < 128) {
+                            tiny.setPixel(x, y, 0);
+                            continue;
+                        }
+                        int v[3];
+                        for (int k = 0; k < 3; ++k)
+                            v[k] = std::clamp(int((double(s[k]) * 255 / double(s[3]) - 128) * boost + 128), 0, 255);
+                        tiny.setPixel(x, y, qRgb(v[0], v[1], v[2]));
+                    }
+                const int which = int(num(p, "palette"));
+                const auto& ready = PixelArt::palettes();
+                const std::vector<QRgb> colors = which > 0 && which <= int(ready.size()) ? ready[size_t(which - 1)].colors : PixelArt::colorsOf(tiny, int(num(p, "colors", 16)));
+                static constexpr int kOrder[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+                const double spread = num(p, "dither", 25) / 100 * 512 / std::cbrt(double(std::max<size_t>(2, colors.size()))) / 2;
+                const int gx = (c.offset.x() - ox) / cell, gy = (c.offset.y() - oy) / cell;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x) {
+                        const QRgb q = tiny.pixel(x, y);
+                        if (!qAlpha(q) || colors.empty())
+                            continue;
+                        const int add = int((kOrder[(y + gy) & 3][(x + gx) & 3] / 15.0 - 0.5) * spread);
+                        tiny.setPixel(x, y, PixelArt::nearest(qRgb(std::clamp(qRed(q) + add, 0, 255), std::clamp(qGreen(q) + add, 0, 255), std::clamp(qBlue(q) + add, 0, 255)), colors));
+                    }
+                for (int y = 0; y < img.height(); ++y) {
+                    QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
+                    const QRgb* t = reinterpret_cast<const QRgb*>(tiny.constScanLine((y + oy) / cell));
+                    for (int x = 0; x < img.width(); ++x)
+                        o[x] = t[(x + ox) / cell];
+                }
+            });
+    }
     add("Pixelate", "fragment", "Fragment", {}, [](QImage& img, const QJsonObject&, const Context&) {
         // Four offset copies averaged.
         const FImg src = toF(img);

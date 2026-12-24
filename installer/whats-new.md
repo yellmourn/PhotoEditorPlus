@@ -1,21 +1,26 @@
-**New: documents with several pages**
-- Booklets, flyers with two sides and folded brochures now fit in one file. File > New has ready sizes under Print, or choose Image > Pages > Add Page in any document
-- The Pages panel shows every page: click one to work on it, drag to change the order, right-click for the rest
-- Facing Pages shows two pages side by side, and a layer can go on across the fold
-- Master pages: what you put on one shows on every page that uses it. Page numbers count by themselves (Type > Insert Dynamic Text)
-- File > Print puts the pages in the right order for a booklet to fold and staple, also on a printer that prints one side at a time
-- Image > Pages > Export Pages makes a PDF or a picture of each page. A PDF can also be opened as one document with all its pages
-- Saved as .psd, everything stays in one file. Other programs show the first page of it
+**New: drawing and motion**
+- Hold still at the end of a rough line, circle, box or triangle and it becomes a clean one. Keep holding and drag to change its size and angle. Works with the Brush, Pencil and Eraser; you can switch it off in the small gear menu next to Smoothing
+- Speech Balloon Tool: draw a balloon, type the words, and drag its tail to the one who speaks. Seven kinds, from speech to thought to shout
+- Layer > New > Pose Figure: a 3D figure or hand to draw from. Drag its joints, choose from 22 poses and 7 bodies, turn the light and the camera. Double-click the layer's picture to change the pose later
+- Gradient Mesh Tool: a net of points with colors that flow into each other, also picked up from your photo
+- Video: layers can now move, grow, turn and fade over time. Choose Animate in the Timeline, or a ready-made movement such as a slow zoom, a slide or a bounce
 
-**New: hundreds of extra filters**
-- Filter > G'MIC brings 440 filters from the free G'MIC collection: paintings and drawings, old photo looks, patterns, frames, light effects, repairs
-- One window with search, themes, favorites and a live preview. They work as smart filters too, so you can change them later
-- They run on your own computer, and nothing is sent anywhere
+**New: help with photos**
+- File > Automate > Sort a Photo Shoot finds blurry photos, closed eyes and near-duplicates, and suggests the best ones
+- Filter > Portrait Touch-Up: whiter teeth, clearer eyes, less shine, softer dark circles, no blemishes
+- Filter > Repair Old Photo takes out scratches, tears and spots
+- Film negatives become normal pictures, fog can lie between near and far, and masks in Camera Raw can go by distance
 
-**New: Image Trace**
-- Layer > Image Trace turns a logo, a drawing or a photo into shapes that stay sharp at any size, also when the picture is small, blurry or a JPEG
-- Nine presets: logos with or without their background, ink drawings, single pen lines, illustrations, grays, and photos as posters
-- The preview shows the real shapes: zoom in to see how clean the edges are, or hold Compare to see the original
-- You get one layer for each color (or each shape), ready to recolor, reshape and resize. The original stays, only hidden
-- File > Export > Save as SVG saves shapes for other drawing programs, cutting machines and web pages
-- New lesson: Help > Lessons > Turn a logo into sharp shapes
+**New: print and share**
+- Mockups: your design on a shirt, a mug, a phone or in a frame
+- Print Layout: ID photos and several sizes on one sheet of paper
+- Collages, QR codes, and a watermark that goes onto every export
+- Pictures straight from a scanner, a webcam or the screen (File > Import)
+
+**New: for games and 3D**
+- Filter > 3D > Texture Set makes every map a 3D program needs out of one photo, without visible seams
+- Sprite sheets: put many pictures on one sheet, or cut a sheet apart
+- Pixel art: a fixed palette, clean single-pixel lines with the Pencil, and tile maps for game levels
+
+**New lessons** (Help > Lessons)
+- Make a picture move, Draw from a 3D figure, Put your design on a shirt, and a short tour for each new tool

@@ -19,6 +19,8 @@
 #include "BrushPicker.h"
 #include "CanvasView.h"
 #include "Perspective.h"
+#include "Balloon.h"
+#include "Video.h"
 #include "Comic.h"
 #include "MyPaintPicker.h"
 #include "DrawGuides.h"
@@ -700,6 +702,11 @@ QWidget* OptionsBar::buildBrushPage(ToolId id)
                                         &m_settings->dyn.buildup, m_refreshers));
         }
         lay->addSpacing(6);
+        if (id == ToolId::Pencil) {
+            auto* clean = boolControl(w, "Pixel Perfect", &m_settings->pixelPerfect, m_refreshers);
+            clean->setToolTip("Thin lines without doubled corner pixels, for pixel art");
+            lay->addWidget(clean);
+        }
         lay->addWidget(intControl(w, "Smoothing:", 0, 100, "%", &m_settings->dyn.smoothing, true, m_refreshers));
         {
             // Smoothing options, like the gear beside the familiar editor's Smoothing field.
@@ -720,6 +727,9 @@ QWidget* OptionsBar::buildBrushPage(ToolId id)
                 "The brush only moves when the pointer pulls the string tight");
             opt("Catch-up on Stroke End", &m_settings->dyn.catchUp, "Finish the stroke at the pointer");
             opt("Adjust for Zoom", &m_settings->dyn.smoothZoom, "The same string length on screen at any zoom");
+            menu->addSeparator();
+            opt("Hold for a Clean Shape", &m_settings->smartShape,
+                "Draw a rough line, circle, box or triangle and keep the pointer still at the end: it turns into a clean one");
             menu->setToolTipsVisible(true);
             gear->setMenu(menu);
             lay->addWidget(gear);
@@ -2007,6 +2017,10 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::SelectionBrush: case ToolId::AdjustmentBrush: case ToolId::RemoveTool:
     case ToolId::ToneBrush: w = buildMaskBrushPage(id); break;
     case ToolId::AutoColor: w = buildAutoColorPage(); break;
+    case ToolId::TileMap: w = buildTilePage(); break;
+    case ToolId::Balloon: w = buildBalloonPage(); break;
+    case ToolId::GradientMesh: w = buildMeshPage(); break;
+    case ToolId::Animate: w = buildAnimatePage(); break;
     case ToolId::MyPaint: w = buildMyPaintPage(); break;
     case ToolId::ComicPanel: w = buildComicPage(); break;
     case ToolId::DrawingGuide: w = buildGuidePage(); break;
@@ -2812,6 +2826,118 @@ QWidget* OptionsBar::buildArtboardPage()
     lay->addWidget(color);
     lay->addWidget(commandButton("Add Artboard", "web:artboardAdd", "A new artboard of this size, to the right of the current one", w));
     lay->addWidget(hintLabel("Drag on an empty place for a new artboard. Drag one to move it, its handles to resize it, or click a plus sign.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildTilePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->addWidget(comboControl(w, "Mode:", {"Stamp", "Fill Area", "Erase"}, &m_settings->tileMode, m_refreshers));
+    lay->addWidget(commandButton("Flip Sideways", "pixel:turn:h", "Puts the tiles down as in a mirror", w));
+    lay->addWidget(commandButton("Flip Upright", "pixel:turn:v", "Puts the tiles down upside down", w));
+    lay->addWidget(commandButton("Turn", "pixel:turn:r", "Turns the tiles to the right by 90 degrees", w));
+    auto* grid = boolControl(w, "Show Grid", &m_settings->tileGrid, m_refreshers);
+    connect(grid, &QCheckBox::toggled, this, [this] { emit annotationRequested("pixel:redraw"); });
+    lay->addWidget(grid);
+    lay->addWidget(commandButton("Pixel Art Panel", "pixel:show", "The palette and the tiles of this picture", w));
+    lay->addWidget(hintLabel("Choose tiles in the Pixel Art panel and drag. Shift fills a rectangle, Alt picks tiles up from the picture. Paint on a tile with the Pencil to change it.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildBalloonPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto look = [this] { emit annotationRequested("balloon:look"); };
+    QWidget* style = comboControl(w, "Style:", Balloon::styleNames(), &m_settings->balloonStyle, m_refreshers);
+    connect(style->findChild<QComboBox*>(), &QComboBox::activated, this, look);
+    lay->addWidget(style);
+    auto* line = static_cast<ScrubField*>(intControl(w, "Line:", 0, 100, " px", &m_settings->balloonLine, false, m_refreshers));
+    connect(line, &ScrubField::editingFinished, this, look);
+    lay->addWidget(line);
+    static const QColor black = Qt::black, white = Qt::white;
+    lay->addWidget(new QLabel("Fill:", w));
+    lay->addWidget(swatchButton(w, "Color inside the balloon", &m_settings->balloonFill, &white, m_refreshers, look));
+    lay->addWidget(new QLabel("Outline:", w));
+    lay->addWidget(swatchButton(w, "Color of the outline", &m_settings->balloonInk, &black, m_refreshers, look));
+    lay->addWidget(vline(w));
+    lay->addWidget(commandButton("Edit Text…", "balloon:text", "Change what it says (or double-click the balloon)", w));
+    lay->addWidget(commandButton("Fit to Text", "balloon:fit", "Makes the balloon as big as its words need", w));
+    lay->addWidget(commandButton("Add Tail", "balloon:tail+", "One more tail, for two who speak at once", w));
+    lay->addWidget(commandButton("Remove Tail", "balloon:tail-", "Takes away the tail you used last", w));
+    lay->addWidget(hintLabel("Drag to draw a balloon. The yellow dot is the tip of its tail, the white dot bends it. Shift moves balloon and tail together.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildMeshPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    lay->addWidget(intControl(w, "Rows:", 1, 20, "", &m_settings->meshRows, false, m_refreshers));
+    lay->addWidget(intControl(w, "Columns:", 1, 20, "", &m_settings->meshColumns, false, m_refreshers));
+    auto* picture = boolControl(w, "Colors From Picture", &m_settings->meshFromPicture, m_refreshers);
+    picture->setToolTip("A new mesh takes its colors from what is under it. Off: it starts in the foreground color.");
+    lay->addWidget(picture);
+    lay->addWidget(commandButton("New Mesh", "mesh:new", "Over the selection, or over the whole picture when nothing is selected", w));
+    lay->addWidget(vline(w));
+    static const QColor white = Qt::white;
+    lay->addWidget(new QLabel("Point:", w));
+    lay->addWidget(swatchButton(w, "Color of the chosen points", &m_settings->meshColor, &white, m_refreshers, [this] { emit annotationRequested("mesh:color"); }));
+    auto* opacity = static_cast<ScrubField*>(intControl(w, "Opacity:", 0, 100, "%", &m_settings->meshOpacity, true, m_refreshers));
+    connect(opacity, &ScrubField::editingFinished, this, [this] { emit annotationRequested("mesh:opacity"); });
+    lay->addWidget(opacity);
+    lay->addWidget(commandButton("Pick Up Colors", "mesh:sample", "Gives the chosen points (or all) the colors of the picture under them", w));
+    lay->addWidget(commandButton("Choose All", "mesh:all", "Chooses every point", w));
+    lay->addWidget(hintLabel("Click a point and give it a color. Drag points to bend the colors, double-click for more points, Delete removes a point's lines.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildAnimatePage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto number = [&](const QString& label, int min, int max, const QString& unit, int* value, const QString& tip) {
+        auto* f = static_cast<ScrubField*>(intControl(w, label, min, max, unit, value, false, m_refreshers));
+        f->setToolTip(tip);
+        connect(f, &ScrubField::valueChanged, this, [this] { emit annotationRequested("motion:change"); });
+        connect(f, &ScrubField::editingFinished, this, [this] { emit annotationRequested("motion:set"); });
+        lay->addWidget(f);
+        return f;
+    };
+    number("X:", -20000, 20000, " px", &m_settings->moveX, "How far to the right of its own place")->setScrubStep(2);
+    number("Y:", -20000, 20000, " px", &m_settings->moveY, "How far below its own place")->setScrubStep(2);
+    number("Size:", 0, 5000, "%", &m_settings->moveSize, "100% = its own size")->setScrubStep(1);
+    number("Turn:", -7200, 7200, "°", &m_settings->moveTurn, "360° = once around")->setScrubStep(1);
+    number("Opacity:", 0, 100, "%", &m_settings->moveOpacity, "0% = can't be seen");
+    lay->addWidget(vline(w));
+    lay->addWidget(commandButton("◀", "motion:prev", "To the keyframe before", w));
+    lay->addWidget(commandButton("◆", "motion:toggle", "Adds a keyframe at the playhead, or removes the one there", w));
+    lay->addWidget(commandButton("▶", "motion:next", "To the next keyframe", w));
+    QStringList eases;
+    for (int i = 0; i < int(Video::Ease::Count); ++i)
+        eases << Video::easeName(Video::Ease(i));
+    QWidget* ease = comboControl(w, "Movement:", eases, &m_settings->moveEase, m_refreshers);
+    ease->setToolTip("How it goes on from this keyframe to the next one");
+    connect(ease->findChild<QComboBox*>(), &QComboBox::activated, this, [this] { emit annotationRequested("motion:ease"); });
+    lay->addWidget(ease);
+    auto* ready = new QToolButton(w);
+    ready->setText("Ready-Made");
+    ready->setToolTip("Movements over the whole clip: zoom, slide in, pop, spin and more");
+    ready->setPopupMode(QToolButton::InstantPopup);
+    ready->setFocusPolicy(Qt::NoFocus);
+    auto* menu = new QMenu(ready);
+    const QStringList names = Video::presetNames();
+    for (int i = 0; i < names.size(); ++i)
+        menu->addAction(names[i], this, [this, i] { emit annotationRequested(QString("motion:preset:%1").arg(i)); });
+    ready->setMenu(menu);
+    lay->addWidget(ready);
+    lay->addWidget(commandButton("Clear", "motion:clear", "Removes every keyframe of this layer", w));
+    lay->addWidget(commandButton("✓ Done", "motion:done", "Back to the tool you used before", w));
     lay->addStretch();
     return w;
 }

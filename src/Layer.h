@@ -105,6 +105,7 @@ struct ChannelList;
 struct ColorSetup;
 struct PsdKeep;
 struct SliceList;
+namespace PixelArt { struct Data; }
 namespace Adjustments { class Processor; }
 class Layer;
 
@@ -180,12 +181,15 @@ public:
     std::shared_ptr<const SmartObjectData> smart;     // smart object source; null otherwise
     std::shared_ptr<const ShapeData> shape;           // shape layer (vector path + fill/stroke); null otherwise
     std::shared_ptr<const VectorMask> vmask;          // vector mask (any layer); null = none
+    // Pixels made by one of our tools that can be opened again to change them (Recipe.h): "kind" says which; null otherwise.
+    std::shared_ptr<const QJsonObject> recipe;
     std::shared_ptr<const PathList> paths;            // root layer only: the document's paths (Paths panel)
     std::shared_ptr<const ChannelList> channels;      // root layer only: alpha channels (Channels panel)
     std::shared_ptr<const ColorSetup> colorSetup;     // root layer only: colour mode / depth / profile
     std::shared_ptr<const PsdKeep> psdKeep;           // what the layer's PSD record held, for saving it back (PsdKeep.h)
     std::shared_ptr<const SliceList> slices;          // root layer only: web page slices (Slices.h)
     std::shared_ptr<const QJsonObject> anim;          // root layer only: frame animation (Timeline panel)
+    std::shared_ptr<const PixelArt::Data> pixelArt;   // root layer only: locked palette and tiles (PixelArt.h)
     // Video timeline: how much of the layer shows at the playhead (0 hidden, <1 fading). Set by
     // Video::apply, not saved and not part of the layer's own settings.
     float timeOpacity = 1.f;
@@ -205,6 +209,10 @@ public:
         bool operator!=(const TimeFx& o) const { return !(*this == o); }
     };
     TimeFx timeFx;
+    // Moved, scaled or turned by keyframes at the playhead: a picture of the layer that is drawn in its place (set by
+    // Video::apply, never saved), and what it was made from.
+    std::shared_ptr<const Layer> timeStand;
+    quint64 timeStandKey = 0;
     // 16-bit documents: the pixels at 16 bits per channel (see HighBit.h); null otherwise.
     QImage hi;
     QPoint hiOffset;

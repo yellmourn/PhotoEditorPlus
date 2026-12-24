@@ -1,5 +1,7 @@
 #include "CameraRaw.h"
 
+#include "DepthTools.h"
+
 #include "CameraRawPrep.h"
 #include "LensProfiles.h"
 #include "RawMath.h"
@@ -381,6 +383,11 @@ std::vector<LocalMask> parseMasks(const QJsonObject& p, int W, int H, double sca
             } else if (type == "brush") {
                 mc.type = MaskComp::Brush;
                 rasterBrush(mc, c.value("strokes").toArray(), W, H, scale, offset, doc);
+            } else if (type == "depth") {
+                // A depth map (near = bright): the distances asked for, 0 = near.
+                mc.type = MaskComp::Raster;
+                const double soft = c.value("smooth").toDouble(15);
+                rasterMask(mc, DepthTools::range(rasterPicture(c.value("png").toString()), c.value("lo").toDouble(), c.value("hi").toDouble(40), soft), W, H, scale, offset, doc);
             } else if (c.contains("png")) {
                 mc.type = MaskComp::Raster;
                 rasterMask(mc, rasterPicture(c.value("png").toString()), W, H, scale, offset, doc);

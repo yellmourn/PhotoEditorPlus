@@ -4,6 +4,7 @@
 #include "Channels.h"
 #include "Document.h"
 #include "Layer.h"
+#include "PixelArt.h"
 
 #include <QMessageBox>
 #include <QPainter>
@@ -68,6 +69,21 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
             l->shape.reset();
             doc->commit("Rasterize Shape");
             emit view->statusMessage("The shape layer is now a normal pixel layer.");
+        }
+        return nullptr;
+    }
+    if (l->timeStand) {
+        emit doc->notice("Keyframes move this layer at this moment. Paint on it where it is in its own place, for example at its first keyframe.");
+        return nullptr;
+    }
+    if (l->recipe && l->recipe->value("kind").toString() != "tiles") {
+        const auto answer = QMessageBox::question(view, "Turn into Pixels",
+            "This layer was made with its own window and can be changed there (double-click it in the Layers panel). "
+            "Painting on it turns it into a normal layer.\n\nTurn it into pixels?", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok);
+        if (answer == QMessageBox::Ok) {
+            l->recipe.reset();
+            doc->commit("Turn into Pixels");
+            emit view->statusMessage("The layer is now a normal pixel layer.");
         }
         return nullptr;
     }
@@ -157,6 +173,8 @@ void setGreyTarget(Document* doc, const QImage& gray)
 void ensureCoversCanvas(Layer* layer, const QSize& canvas)
 {
     const QRect docRect(QPoint(0, 0), canvas);
+    if (PixelArt::isMap(layer)) // its size is a number of tiles
+        return;
     if (layer->bounds().contains(docRect) && !layer->image.isNull())
         return;
     const QRect target = layer->image.isNull() ? docRect : layer->bounds().united(docRect);

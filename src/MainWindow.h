@@ -63,6 +63,7 @@ protected:
 private:
     friend class MainWindowChecks; // tests/PolishChecks.cpp
     friend class StudioChecks;     // tests/StudioChecks.cpp
+    friend class MakerChecks;      // tests/MakerChecks.cpp
     friend class LooksChecks;      // tests/LooksChecks.cpp
     friend class PagesUiChecks;    // tests/PagesChecks.cpp
     // setup
@@ -88,6 +89,11 @@ private:
     bool startTransform(int mode, bool selectionOnly);
     void startPuppetWarp();
     void startCageWarp();
+    void balloonCommand(const QString& what);
+    void meshCommand(const QString& what);
+    void poseFigure(Layer* old = nullptr);           // Layer > New > Pose Figure (3D)
+    void startAnimate();                     // keyframes on the canvas (MainWindowVideo.cpp)
+    void motionCommand(const QString& what); // ... its options bar
     bool startRelight();
     void colorRange();
     void modifySelection(int kind); // 0 border, 1 smooth, 2 expand, 3 contract, 4 feather
@@ -173,6 +179,7 @@ private:
     class PresetGridPanel* m_paraStylesPanel = nullptr;
     class HistogramPanel* m_histogram = nullptr;
     class PagesPanel* m_pagesPanel = nullptr;
+    class PixelArtPanel* m_pixelPanel = nullptr;
     // Documents with several pages (MainWindowPages.cpp).
     void createPagesMenu(QMenu* image);
     void connectPagesPanel();
@@ -224,6 +231,22 @@ private:
     void createGenerateMenu(QMenu* file);
     void createSliceActions(QMenu* view);
     void webCommand(const QString& what);
+    void makerCommand(const QString& what); // MainWindowMaker.cpp
+    void textureSet();                      // MainWindowGames.cpp
+    void spriteSheet();
+    void splitSpriteSheet();
+    void pixelCommand(const QString& what); // the Pixel Art panel
+    void setTileSize(const QSize& size);
+    void makeQr(Layer* old);
+    void collage();
+    void printLayout();
+    void grabPicture(const QString& from); // "screenshot", "webcam", "scanner"
+    Layer* placeRecipe(Layer* old, const QImage& img, QPoint at, const QJsonObject& recipe, const QString& name, const QString& step);
+    bool watermarkDialog();
+    void repairPhoto();
+    QImage repaired(const QImage& pic, const QImage& damage, int unfade, QString* why);
+    void sortShoot(const QStringList& files = {});
+    bool editRecipe(Layer* l);              // opens the window a layer was made with
     void drawCommand(const QString& what); // MainWindowDraw.cpp // slices and artboards: options bar buttons and menus
     void exportSlices();
     void cropAndStraighten();

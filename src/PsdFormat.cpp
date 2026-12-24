@@ -1,4 +1,6 @@
 #include "PsdFormat.h"
+
+#include "PixelArt.h"
 #include "HighBit.h"
 #include "LiveFilter.h"
 #include <QBuffer>
@@ -1234,6 +1236,8 @@ QStringList applySpecialBlocks(Layer* layer, const LayerRecord& L)
         const QJsonArray d = own.value("cloneDelta").toArray();
         layer->cloneDelta = QPoint(d.at(0).toInt(), d.at(1).toInt());
     }
+    if (own.value("recipe").isObject() && !t_savedElsewhere)
+        layer->recipe = std::make_shared<const QJsonObject>(own.value("recipe").toObject());
     if (own.contains("frame")) {
         const QJsonArray f = own.value("frame").toArray();
         layer->frameShape = f.at(0).toInt();
@@ -2255,6 +2259,8 @@ void collectLayers(const Layer& group, std::vector<OutLayer>& out)
                 own["cloneOf"] = QString::number(l.cloneOf);
                 own["cloneDelta"] = QJsonArray{l.cloneDelta.x(), l.cloneDelta.y()};
             }
+            if (l.recipe)
+                own["recipe"] = *l.recipe;
             if (l.frameShape)
                 own["frame"] = QJsonArray{l.frameShape, l.frameRect.x(), l.frameRect.y(), l.frameRect.width(), l.frameRect.height()};
             if (!own.isEmpty())
@@ -3297,6 +3303,10 @@ static Document* readData(const uchar* mapped, qint64 fileSize, const QString& f
                 doc->root()->anim = std::make_shared<const QJsonObject>(doc->meta().value("anim").toObject());
                 doc->meta().remove("anim");
             }
+            if (doc->meta().contains("pixelArt")) {
+                PixelArt::set(doc, PixelArt::Data::fromJson(doc->meta().value("pixelArt").toObject()));
+                doc->meta().remove("pixelArt");
+            }
             if (doc->meta().contains("slices")) {
                 doc->root()->slices = std::make_shared<const SliceList>(SliceList::fromJson(doc->meta().value("slices").toObject()));
                 doc->meta().remove("slices");
@@ -3706,6 +3716,8 @@ static QByteArray toBytes(const Document& doc, bool psb, bool inside, const QByt
             meta["duotone"] = Channels::duotoneToJson(cs); // saved as Grayscale; our inks come back on open
         if (doc.root()->anim)
             meta["anim"] = *doc.root()->anim;
+        if (doc.root()->pixelArt)
+            meta["pixelArt"] = doc.root()->pixelArt->toJson();
         if (doc.root()->slices) {
             SliceList sl = Slices::list(&doc);
             for (Slice& s : sl.items)
