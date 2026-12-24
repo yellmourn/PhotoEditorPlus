@@ -6927,7 +6927,11 @@ gmic& gmic::_run(const CImgList<char>& command_line, unsigned int& position,
                 g_list_c.size(),g_list_c.size()!=1?"s":"");
           cimglist_for(g_list_c,l) {
             strreplace_fw(g_list_c[l]);
+#ifdef cimg_write_guard // PhotoEditorPlus
+            err = cimg_write_guard(g_list_c[l])?std::remove(g_list_c[l]):-1;
+#else
             err = std::remove(g_list_c[l]);
+#endif
             if (err) warn(0,"Command 'delete': Could not remove file '%s' (error code: %d).",
                           g_list_c[l].data(),err);
           }

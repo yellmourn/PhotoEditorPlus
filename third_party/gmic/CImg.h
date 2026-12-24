@@ -2347,6 +2347,16 @@ extern "C" {
    \endcode
    to simplify the declaration of \CImg Library objects afterwards.
 **/
+// PhotoEditorPlus: no other programs are started from here.
+#ifdef cimg_no_system_calls
+#define cimg_popen(command,mode) ((std::FILE*)0)
+#else
+#define cimg_popen(command,mode) popen(command,mode)
+#endif
+#ifdef cimg_write_guard
+bool cimg_write_guard(const char *path);
+#endif
+
 namespace cimg_library {
 
   // Declare the four classes of the CImg Library.
@@ -60450,7 +60460,7 @@ namespace cimg_library {
                       "pnm"
 #endif
                       );
-        std::FILE *file = popen(command,"r");
+        std::FILE *file = cimg_popen(command,"r");
         if (file) {
           const unsigned int omode = cimg::exception_mode();
           cimg::exception_mode(0);
@@ -60595,7 +60605,7 @@ namespace cimg_library {
                       "pnm"
 #endif
                       );
-        std::FILE *file = popen(command,"r");
+        std::FILE *file = cimg_popen(command,"r");
         if (file) {
           const unsigned int omode = cimg::exception_mode();
           cimg::exception_mode(0);
@@ -60723,7 +60733,7 @@ namespace cimg_library {
       std::FILE *file = 0;
       cimg_snprintf(command,command._width,"gs -q -dNOPAUSE -sDEVICE=ppmraw -o - -r%u \"%s\"",
                     resolution,s_filename.data());
-      file = popen(command,"r");
+      file = cimg_popen(command,"r");
       if (file) {
         const unsigned int omode = cimg::exception_mode();
         cimg::exception_mode(0);
@@ -60777,7 +60787,7 @@ namespace cimg_library {
 #if cimg_OS==1
       cimg_snprintf(command,command._width,"%s -w -4 -c \"%s\"",
                     cimg::dcraw_path(),s_filename.data());
-      std::FILE *file = popen(command,"r");
+      std::FILE *file = cimg_popen(command,"r");
       if (file) {
         const unsigned int omode = cimg::exception_mode();
         cimg::exception_mode(0);
@@ -69998,6 +70008,9 @@ namespace cimg_library {
 
     // Open a file (similar to std::fopen(), but with wide character support on Windows).
     inline std::FILE *std_fopen(const char *const path, const char *const mode) {
+#ifdef cimg_write_guard // PhotoEditorPlus: files are written in the helper's own folder only
+      if (std::strpbrk(mode,"wa+") && !cimg_write_guard(path)) return 0;
+#endif
       std::FILE *const res = std::fopen(path,mode);
       if (res) return res;
 #if cimg_OS==2
@@ -70956,6 +70969,10 @@ namespace cimg_library {
     inline void _create_directory(const char *const dirname, const bool force_overwrite) {
       bool is_error = false;
       if (cimg::is_directory(dirname)) return;
+#ifdef cimg_write_guard // PhotoEditorPlus
+      if (!cimg_write_guard(dirname))
+        throw CImgIOException("cimg::create_directory(): Not allowed to create directory '%s'.",dirname);
+#endif
       if (cimg::is_file(dirname)) { // In case 'dirname' is already an existing filename
         if (!force_overwrite) is_error = true;
         else {

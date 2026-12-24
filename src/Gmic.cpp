@@ -18,6 +18,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QTextDocumentFragment>
 #include <QThread>
 #include <QTimer>
 
@@ -59,7 +60,11 @@ QString plain(QString s)
     s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&copy;", "\u00A9");
     for (QRegularExpressionMatch m = number.match(s); m.hasMatch(); m = number.match(s))
         s.replace(m.capturedStart(), m.capturedLength(), QChar(m.captured(1).toUShort()));
-    return s.replace("&amp;", "&").trimmed();
+    s.replace("&amp;", "&");
+    static const QRegularExpression letter("&[a-zA-Z]{2,8};"); // accents and the like
+    if (letter.match(s).hasMatch())
+        s = QTextDocumentFragment::fromHtml(s).toPlainText();
+    return s.trimmed();
 }
 
 QString unquoted(const QString& s)
@@ -119,9 +124,11 @@ QString quoted(const QString& s)
 }
 
 // The bracket that closes the one before `from`. Brackets inside quotes don't count, unless that finds none.
-qsizetype closing(const QString& s, qsizetype from, QChar open, QChar close)
+qsizetype closing(const QString& s, qsizetype from, QChar open, QChar close, bool minding = true)
 {
     for (const bool quotes : {true, false}) {
+        if (quotes && !minding)
+            continue;
         int depth = 1;
         bool in = false;
         for (qsizetype i = from; i < s.size(); ++i) {
@@ -183,10 +190,16 @@ bool nextParam(const QString& s, qsizetype& at, Param& p)
         return false;
     const QChar open = m.captured(4)[0];
     const qsizetype start = m.capturedEnd();
-    const qsizetype end = closing(s, start, open, open == '(' ? ')' : open == '[' ? ']' : '}');
+    const QChar close = open == '(' ? ')' : open == '[' ? ']' : '}';
+    qsizetype end = closing(s, start, open, close);
     if (end < 0)
         return false;
-    const QString body = s.mid(start, end - start).trimmed(), type = m.captured(3).toLower();
+    const QString type = m.captured(3).toLower();
+    QString body = s.mid(start, end - start).trimmed();
+    if (type == "note" && body.startsWith('"') && !body.endsWith('"')) { // its last quote was forgotten
+        end = closing(s, start, open, close, false);
+        body = s.mid(start, end - start).trimmed();
+    }
     p.name = plain(m.captured(1));
     p.redraws = !m.captured(2).contains('_');
     at = end + 1;
@@ -252,6 +265,8 @@ bool nextParam(const QString& s, qsizetype& at, Param& p)
             t = t.mid(k.capturedEnd());
         }
         p.def = unescaped(unquoted(t));
+        if (p.def.contains(QRegularExpression("\\\\[0-7]{3}")))
+            p.def = unescaped(p.def); // signs written as numbers: "\\251" is the copyright sign
     } else if (type == "file" || type == "filein" || type == "fileout") {
         p.type = Param::File;
         p.save = type == "fileout";
@@ -395,8 +410,12 @@ std::vector<Filter> readFilters()
         out.push_back(filter);
         open = true;
     }
-    // Some are only there to fetch things from the internet or for G'MIC's own window.
-    out.erase(std::remove_if(out.begin(), out.end(), [](const Filter& x) { return x.settings.isEmpty() && x.preview == "_none_"; }), out.end());
+    // These open windows of their own, play games or fetch something from the internet.
+    static const QStringList no = {"fx_curves_interactive", "fx_mask_color", "fx_extract_foreground", "fx_generate_random_portrait",
+                                   "fx_gmic_demos", "fx_import_image", "fx_intarsia", "fx_output_565"};
+    out.erase(std::remove_if(out.begin(), out.end(), [](const Filter& x) {
+        return no.contains(x.command) || x.name.contains("[Interactive]");
+    }), out.end());
     return out;
 }
 
@@ -619,6 +638,14 @@ std::vector<Param> params(const Filter& f)
             CrashLog::note("G'MIC: settings of " + f.command + " not understood at: " + f.settings.mid(at, 60));
             break;
         }
+        // Results land in the document; the helper isn't allowed to write files elsewhere.
+        if (p.type == Param::Folder || (p.type == Param::File && p.save)) {
+            p.type = Param::Value;
+            p.def.clear();
+        }
+        // The pictures of its built-in styles are on G'MIC's web site only: the style comes from another layer.
+        if (f.command == "fx_stylize" && p.type == Param::Choice && p.name == "Style" && p.choices.size() > 2)
+            p.choices = p.choices.mid(0, 2);
         out.push_back(p);
     }
     return out;

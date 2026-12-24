@@ -117,8 +117,9 @@ if(NOT WIN32)
         set_target_properties(pepgmic PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/gmic AUTOMOC OFF AUTORCC OFF)
         target_include_directories(pepgmic PRIVATE gmichost third_party/gmic)
         target_compile_definitions(pepgmic PRIVATE gmic_core gmic_is_parallel cimg_use_openmp cimg_use_zlib cimg_use_png cimg_use_jpeg
-                                   cimg_use_fftw3 cimg_use_abort cimg_display=0 cimg_date="" cimg_time="")
-        target_compile_options(pepgmic PRIVATE -w -O2)
+                                   cimg_use_fftw3 cimg_use_abort cimg_no_system_calls
+                                   cimg_write_guard=pep_may_write cimg_display=0 cimg_date="" cimg_time="")
+        target_compile_options(pepgmic PRIVATE -w -O3)
         target_link_libraries(pepgmic PRIVATE ZLIB::ZLIB PNG::PNG JPEG::JPEG OpenMP::OpenMP_CXX ${FFTW3_LIBRARY} ${FFTW3_THREADS_LIBRARY})
         file(GLOB GMIC_DATA third_party/gmic/data/*.gmz)
         file(COPY third_party/gmic/gmic_stdlib.gmic ${GMIC_DATA} DESTINATION ${CMAKE_BINARY_DIR}/gmic)

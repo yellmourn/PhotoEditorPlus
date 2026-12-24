@@ -166,6 +166,7 @@ void writeImage(std::string& out, const lib::gmic_image<float>& img, const lib::
 }
 
 std::string g_stdlib;
+std::string g_own; // the only folder files are written to
 
 void fail(uint32_t id, bool aborted, const char* why)
 {
@@ -310,13 +311,16 @@ void listen()
 
 int start(const std::string& data, const std::string& own)
 {
+    g_own = own;
     // G'MIC looks for its files in the first folder and may keep things in the second.
 #ifdef _WIN32
     _putenv_s("GMIC_CACHE_PATH", (data + "/").c_str());
     _putenv_s("GMIC_PATH", own.c_str());
+    _putenv_s("TMP", own.c_str());
 #else
     setenv("GMIC_CACHE_PATH", (data + "/").c_str(), 1);
     setenv("GMIC_PATH", own.c_str(), 1);
+    setenv("TMP", own.c_str(), 1);
 #endif
     cimg_library::cimg::network_mode(false); // never fetch anything from the internet
     cimg_library::cimg::exception_mode(0);
@@ -354,6 +358,17 @@ int start(const std::string& data, const std::string& own)
 }
 
 } // namespace
+
+// (CImg.h and gmic.cpp ask before they write, make or delete anything)
+bool pep_may_write(const char* path)
+{
+    std::string p = path ? path : "";
+    for (char& c : p)
+        if (c == '\\')
+            c = '/';
+    return !g_own.empty() && p.compare(0, g_own.size(), g_own) == 0 && p.size() > g_own.size() && p[g_own.size()] == '/'
+        && p.find("..") == std::string::npos;
+}
 
 #ifdef _WIN32
 int main()

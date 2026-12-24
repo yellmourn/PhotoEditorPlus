@@ -4,12 +4,18 @@
 #include "Filters.h"
 #include "Gmic.h"
 #include "HighBit.h"
+#include "dialogs/GmicDialog.h"
 
+#include <QApplication>
+#include <QComboBox>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
 #include <QPainter>
 #include <QTextStream>
 #include <QtConcurrent>
@@ -195,6 +201,19 @@ int runGmicChecks()
         CHECK(last.ok && last.pictures.size() == 1);
         if (last.ok)
             CHECK(qAbs(qRed(last.pictures[0].image.pixel(10, 10)) - (255 - qRed(img.pixel(10, 10)))) <= 1);
+        // Whatever a filter is told to do, it starts no programs and writes nothing outside its own folder.
+        QTemporaryDir out;
+        const QString target = out.filePath("x.png");
+        for (const QString& c : {"output \"" + target + "\"", "exec \"touch " + target + "\"", "eval \"run('exec touch " + target + "')\"",
+                                 "output_text \"" + target + "\"", "delete \"" + out.path() + "/keep\""}) {
+            QFile keep(out.filePath("keep"));
+            CHECK(keep.open(QIODevice::WriteOnly));
+            keep.close();
+            r.command = c;
+            h.start(r);
+            h.wait({});
+            CHECK(!QFileInfo::exists(target) && QFileInfo::exists(out.filePath("keep")));
+        }
         r.command = "no_such_command";
         h.start(r);
         h.wait({});
@@ -229,6 +248,38 @@ int runGmicChecks()
                 levels.insert(int(reinterpret_cast<const float*>(out.constScanLine(4))[x * 4] * 65535));
             CHECK(levels.size() > 30);
         }
+    }
+
+    // The window: preview, search, settings that come back the next time.
+    {
+        const auto source = [&](int) { return std::vector<Gmic::Picture>{Gmic::picture(photo(900, 600), "photo")}; };
+        GmicDialog dlg("gmic:fx_cartoon_missing", {}, source, true, false, nullptr);
+        const auto wait = [&] {
+            QElapsedTimer w;
+            w.start();
+            while (!dlg.showing() && w.elapsed() < 20000)
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+            return dlg.showing();
+        };
+        dlg.show();
+        CHECK(wait());
+        const auto shot = [&](const QString& name) {
+            const QString dir = qEnvironmentVariable("PEP_GMIC_SHOTS");
+            if (!dir.isEmpty())
+                dlg.grab().save(dir + "/window-" + name + ".png");
+        };
+        shot("first");
+        for (const QString& id : {"gmic:fx_stained_glass", "gmic:fx_lightrays", "gmic:fx_warp_perspective", "gmic:fx_simulate_film", "gmic:fx_polaroid"}) {
+            if (!Gmic::find(id))
+                continue;
+            dlg.choose(id);
+            CHECK(wait() && dlg.filterId() == id);
+            shot(id.mid(5));
+        }
+        const QJsonObject p = dlg.params();
+        CHECK(p.value("values").toArray().size() > 0);
+        dlg.setSearch("frame");
+        shot("search");
     }
 
     // As a smart filter.
