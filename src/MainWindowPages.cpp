@@ -54,7 +54,7 @@ void MainWindow::createPagesMenu(QMenu* image)
     QAction* detach = add("Unlink from Master Page", "detach");
     menu->addSeparator();
     add("Export Pages…", "export")->setProperty("pepSelfRecord", true);
-    connect(menu, &QMenu::aboutToShow, this, [=, this] {
+    connect(menu, &QMenu::aboutToShow, this, [=] {
         CanvasView* v = currentView();
         Document* d = v ? v->document() : nullptr;
         const bool many = d && d->hasPages();
@@ -72,7 +72,7 @@ void MainWindow::createPagesMenu(QMenu* image)
         detach->setEnabled(live && live->usesMaster);
     });
     // Shortcuts must work again after the menu greyed something out.
-    connect(menu, &QMenu::aboutToHide, this, [=, this] {
+    connect(menu, &QMenu::aboutToHide, this, [=] {
         for (QAction* a : {remove, back, on, go, cover, along, detach})
             a->setEnabled(currentView() != nullptr);
     });
