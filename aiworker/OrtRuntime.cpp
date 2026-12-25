@@ -3,6 +3,7 @@
 #include "onnxruntime_c_api.h"
 
 #include <QByteArrayView>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -211,6 +212,19 @@ uchar* withoutAllowZero(QFile& file)
     return found ? data : nullptr;
 }
 
+// The image model's graph with its heaviest steps split into pieces (made by tools/ai/split_attention.py), for the same
+// weights. One such step compares every token with every other: several gigabytes in one go, more than some cards finish
+// in the 2 seconds Windows gives them. Found by the original's checksum; empty for any other model.
+QByteArray splitGraph(const QString& modelPath)
+{
+    QFile file(modelPath);
+    if (file.size() > 16 * 1024 * 1024 || !file.open(QIODevice::ReadOnly))
+        return QByteArray();
+    const QByteArray name = QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex().left(12);
+    QFile graph(":/graphs/" + QString::fromLatin1(name) + ".onnx");
+    return graph.open(QIODevice::ReadOnly) ? graph.readAll() : QByteArray();
+}
+
 } // namespace
 
 Engine engineFromName(const QString& s)
@@ -405,22 +419,28 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, b
     }
     OrtSession* s = nullptr;
     OrtStatus* st = nullptr;
-    // Trying things out (--try): settings as "name=value;name=value", and another graph for the same weights.
+    // Trying things out (--try): settings as "name=value;name=value". PEP_AI_SPLIT=1 uses the split graph on any engine.
     for (const QByteArray& e : qgetenv("PEP_AI_CONFIG").split(';'))
         if (const qsizetype eq = e.indexOf('='); eq > 0)
             drop(api, api->AddSessionConfigEntry(opts, e.left(eq).constData(), e.mid(eq + 1).constData()));
-    const QString other = qEnvironmentVariable("PEP_AI_GRAPH");
-    const bool swap = !other.isEmpty() && modelPath.contains("transformer/");
-    QFile file(swap ? other : modelPath);
-    const uchar* patched = !onProcessor && m_engine == Engine::DirectML ? withoutAllowZero(file) : nullptr;
-    if (swap && !patched && (file.isOpen() || file.open(QIODevice::ReadOnly)))
-        patched = file.map(0, file.size());
+    const bool forCard = !onProcessor && m_engine == Engine::DirectML;
+    const QByteArray graph = forCard || qEnvironmentVariableIsSet("PEP_AI_SPLIT") ? splitGraph(modelPath) : QByteArray();
+    QFile file(modelPath);
+    const uchar* patched = nullptr;
+    size_t bytes = 0;
+    if (!graph.isEmpty()) {
+        patched = reinterpret_cast<const uchar*>(graph.constData());
+        bytes = size_t(graph.size());
+    } else if (forCard) {
+        patched = withoutAllowZero(file);
+        bytes = size_t(file.size());
+    }
     if (patched) {
         // Models from memory have to be told where their weights (a file of their own) are.
         st = api->AddSessionConfigEntry(opts, "session.model_external_initializers_file_folder_path",
                                         QDir::toNativeSeparators(QFileInfo(modelPath).absolutePath()).toUtf8().constData());
         if (!st)
-            st = api->CreateSessionFromArray(m_env, patched, size_t(file.size()), opts, &s);
+            st = api->CreateSessionFromArray(m_env, patched, bytes, opts, &s);
     } else {
         file.close();
 #ifdef _WIN32

@@ -105,6 +105,7 @@ private:
         job->task = j.value("task").toString();
         job->modelId = j.value("model").toString();
         job->onProcessor = j.value("cpu").toBool();
+        job->careful = j.value("careful").toBool();
         job->params = j.value("params").toObject();
         const int w = j.value("w").toInt(), h = j.value("h").toInt();
         if (!msg.blobs.isEmpty())
@@ -140,13 +141,13 @@ private:
                     });
                 if (!res.error.isEmpty() || res.image.isNull()) {
                     self->send({{"type", "result"}, {"id", id}, {"ok", false},
-                                {"error", res.error.isEmpty() ? QString("The AI gave no result.") : res.error}});
+                                {"error", res.error.isEmpty() ? QString("The AI gave no result.") : res.error}, {"cardLost", res.cardLost}});
                     return;
                 }
                 QString fmt;
                 const QByteArray blob = AiProtocol::imageBlob(res.image, &fmt);
                 QJsonObject o{{"type", "result"}, {"id", id}, {"ok", true}, {"w", res.image.width()}, {"h", res.image.height()},
-                              {"fmt", fmt}, {"info", res.info}};
+                              {"fmt", fmt}, {"info", res.info}, {"cardLost", res.cardLost}};
                 if (!res.rect.isEmpty())
                     o["rect"] = QJsonArray{res.rect.x(), res.rect.y(), res.rect.width(), res.rect.height()};
                 self->send(o, {blob});

@@ -20,6 +20,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QJsonArray>
 #include <QMessageBox>
 #include <QPainter>
@@ -619,6 +620,62 @@ static void crashRetry()
     AiClient::instance()->stop();
 }
 
+// The graphics card stops responding (Windows resets it after 2 seconds without an answer): a new helper goes on, small
+// models on the processor, the big image model in smaller steps, and the person never sees the driver's own words.
+static void cardLost()
+{
+    auto forget = [] {
+        for (const char* key : {"ai/processorModels", "ai/carefulModels"})
+            QSettings().remove(key);
+    };
+    forget();
+    QImage img(100, 70, QImage::Format_RGBA8888);
+    img.fill(Qt::white);
+    const AiCatalog::Model* small = AiCatalog::bestModel(AiCatalog::kSubject, 9);
+    const AiCatalog::Model* big = nullptr;
+    for (const AiCatalog::Model& m : AiCatalog::models())
+        if (m.task == AiCatalog::kGenerate && m.spec.value("vramMB").toInt() > 2500 && AiCatalog::modelInstalled(m))
+            big = &m;
+    CHECK(small);
+    if (small) {
+        AiClient::instance()->stop();
+        qputenv("PEP_AI_TEST_CARDLOST", small->id.toUtf8());
+        // Two at once: the second waits behind the one that loses the card.
+        int answers = 0;
+        QEventLoop loop;
+        for (int i = 0; i < 2; ++i)
+            AiClient::instance()->run(AiCatalog::kSubject, img, QImage(), {}, [&](const AiResult& r) {
+                CHECK(r.ok && r.image.size() == img.size());
+                if (++answers == 2)
+                    loop.quit();
+            });
+        QTimer::singleShot(60000, &loop, &QEventLoop::quit);
+        loop.exec();
+        CHECK(answers == 2);
+    }
+    if (big) {
+        AiClient::instance()->stop();
+        qputenv("PEP_AI_TEST_CARDLOST", big->id.toUtf8());
+        QImage mask(img.size(), QImage::Format_Grayscale8);
+        mask.fill(0);
+        for (int y = 20; y < 50; ++y)
+            memset(mask.scanLine(y) + 30, 255, 40);
+        AiResult r = AiClient::runWithProgress(nullptr, "Generative Fill", AiCatalog::kGenerate, img, mask, {{"size", 256}}, big->id);
+        CHECK(r.ok && !r.image.isNull());
+        CHECK(QSettings().value("ai/carefulModels").toStringList() == QStringList(big->id));
+        AiClient::instance()->stop();
+        qputenv("PEP_AI_TEST_CARDLOST_ALWAYS", "1");
+        r = AiClient::runWithProgress(nullptr, "Generative Fill", AiCatalog::kGenerate, img, mask, {{"size", 256}}, big->id);
+        CHECK(!r.ok && r.error.contains("stopped responding") && !r.error.contains("887A"));
+        qunsetenv("PEP_AI_TEST_CARDLOST_ALWAYS");
+    } else {
+        QTextStream(stdout) << "card lost: no big image model installed, part skipped\n";
+    }
+    qunsetenv("PEP_AI_TEST_CARDLOST");
+    forget();
+    AiClient::instance()->stop();
+}
+
 int runAiChecks()
 {
     change();
@@ -628,8 +685,10 @@ int runAiChecks()
     solid();
     cleanup();
     packs();
-    if (qEnvironmentVariableIsSet("PEP_AI_TEST"))
+    if (qEnvironmentVariableIsSet("PEP_AI_TEST")) {
         crashRetry();
+        cardLost();
+    }
     if (qEnvironmentVariableIsSet("PEP_AI_REAL"))
         real(qEnvironmentVariable("PEP_AI_REAL"));
     if (AiCatalog::runtimeInstalled())

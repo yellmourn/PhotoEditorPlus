@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/graphs">
+        <file alias="63c197f6719a.onnx">graphs/63c197f6719a.onnx</file>
+        <file alias="2782451f5d71.onnx">graphs/2782451f5d71.onnx</file>
+    </qresource>
+</RCC>

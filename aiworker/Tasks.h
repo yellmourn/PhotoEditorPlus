@@ -28,6 +28,7 @@ struct Job {
     QString modelId;
     QJsonObject params;
     bool onProcessor = false; // the graphics card can't run this model on this PC
+    bool careful = false;     // the graphics card stopped responding on this model before: smaller steps
     QImage image;          // RGBA8888 (unpremultiplied) or Grayscale8 for masks
     QImage mask;           // Grayscale8, same size, when the task uses one
     QImage extra;          // RGBA8888, any size: a second picture (style, reference)
@@ -40,7 +41,11 @@ struct Result {
     QRect rect;            // where it goes in the input image (empty = whole image)
     QJsonObject info;
     QString error;
+    bool cardLost = false; // the graphics card stopped responding: nothing runs on it again in this process
 };
+
+// The graphics card was reset, hung or taken away (Windows gives a card about 2 seconds to answer).
+bool isCardLost(const QString& error);
 
 class Worker {
 public:

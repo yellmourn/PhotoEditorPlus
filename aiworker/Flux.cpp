@@ -273,8 +273,10 @@ static QSize workSize(const QSize& s, int side)
 
 // The model compares every token with every other one, so memory grows with the fourth power of the side. DirectML
 // can't have a block over 4 GB: above that the side comes down (1024 becomes 864 with one reference picture).
-static int sideThatFits(int side, int otherTokens, Engine engine)
+static int sideThatFits(int side, int otherTokens, Engine engine, bool careful)
 {
+    if (careful) // the card stopped responding before
+        side = std::min(side, 512);
     if (engine != Engine::DirectML)
         return side;
     auto block = [&](int s) {
@@ -304,7 +306,7 @@ Result Worker::edit(Job& job)
     const int side = std::clamp(job.params.value("size").toInt(m->spec.value("size").toInt(1024)), 256, 1536);
     const QSize extra = job.extra.isNull() ? QSize() : workSize(job.extra.size(), std::min(side, 768));
     const int extraTokens = extra.isValid() ? extra.width() * extra.height() / 256 : 0;
-    for (int now = sideThatFits(side, extraTokens, m_rt->engine());; now = std::max(512, now * 3 / 4)) {
+    for (int now = sideThatFits(side, extraTokens, m_rt->engine(), job.careful);; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(job.image.size(), now);
         QList<QImage> refs{flat(job.image, Qt::white).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
         if (extra.isValid())
@@ -351,7 +353,7 @@ Result Worker::fluxFill(Job& job, const AiCatalog::Model& m)
     const QString avoid = job.params.value("negative").toString().trimmed();
     if (!avoid.isEmpty())
         prompt += " Do not include " + avoid + ".";
-    const int first = sideThatFits(std::clamp(natural, std::min(512, side), side), 0, m_rt->engine());
+    const int first = sideThatFits(std::clamp(natural, std::min(512, side), side), 0, m_rt->engine(), job.careful);
     QImage made;
     for (int now = first;; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(area.size(), now);
