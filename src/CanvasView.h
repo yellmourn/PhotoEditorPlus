@@ -55,7 +55,8 @@ public:
     // View position snapped to the middle of a screen pixel, so 1-pixel outlines (ants, guides)
     // land on the same pixels whoever draws them.
     static QPointF pixelAlign(const QPointF& v) { return QPointF(std::round(v.x()) + 0.5, std::round(v.y()) + 0.5); }
-    CanvasView(Document* doc, ToolSettings* settings, QWidget* parent = nullptr);
+    // `hidden`: never shown, only a place for tools to work on (model/ModelPaint).
+    CanvasView(Document* doc, ToolSettings* settings, QWidget* parent = nullptr, bool hidden = false);
     ~CanvasView() override;
 
     Document* document() const { return m_doc; }
@@ -250,6 +251,7 @@ private:
     bool m_gpuDirtyAll = true;
     qint64 m_gpuKnownKey = 0;          // image version the dirty area describes
     qint64 m_gpuSentKey = 0;           // image version last given to the window
+    bool m_hidden = false;
     bool m_gpuFailed = false;          // the card stopped working for this view: processor drawing
     void paintGpu(const QRect& rect);
     void paintScene(QPainter& p, const QRect& rect, bool imageOnGpu);

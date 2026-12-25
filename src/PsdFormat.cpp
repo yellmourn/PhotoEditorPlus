@@ -23,6 +23,7 @@
 
 #include "TextEngine.h"
 #include "WarpMesh.h"
+#include "model/Model3d.h"
 #include "tools/TextTool.h"
 
 #include <QJsonDocument>
@@ -756,6 +757,8 @@ constexpr int kOwnResourceId = 4097; // PhotoEditorPlus document data (JSON)
 constexpr int kOwnLayersId = 4098;
 // The other pages of a document with several (see Pages.h): a list of them (JSON), then each as a PSD of its own.
 constexpr int kOwnPagesId = 4099;
+// The 3D model a document is the paint of (Model3d::save()).
+constexpr int kOwnModelId = 4100;
 thread_local QHash<qint64, Layer*> t_pidMap; // saved layer id -> loaded layer
 thread_local std::vector<Layer*> t_canvasPatterns; // effects with patterns counted from the canvas' corner so far
 thread_local QSize t_docSize;                  // for Photoshop path coordinates (fractions of the canvas)
@@ -2763,7 +2766,7 @@ void importPsdFrames(Document* doc, const QList<QByteArray>& plugins,
 bool keepResource(int id)
 {
     static const QSet<int> ours{1005, 1006, 1007, 1024, 1025, 1026, 1032, 1033, 1036, 1039, 1045, 1046, 1047, 1053, 1057,
-                                1069, 1072, 1077, 1092, 3000, kOwnResourceId, kOwnLayersId, kOwnPagesId};
+                                1069, 1072, 1077, 1092, 3000, kOwnResourceId, kOwnLayersId, kOwnPagesId, kOwnModelId};
     return !ours.contains(id) && !(id >= 2000 && id <= 2998);
 }
 
@@ -2929,7 +2932,7 @@ static Document* readData(const uchar* mapped, qint64 fileSize, const QString& f
         QHash<std::pair<int, int>, QByteArray> ownLayers; // layer number and kind -> JSON
         t_savedElsewhere = false;
         std::vector<Guide> guides;
-        QByteArray otherPages;
+        QByteArray otherPages, ownModel;
         t_lightAngle = 120;
         t_lightAltitude = 30;
         QByteArray iccProfile;
@@ -2985,6 +2988,8 @@ static Document* readData(const uchar* mapped, qint64 fileSize, const QString& f
                 }
             } else if (id == kOwnPagesId && !s_ignoreOwn) {
                 otherPages = r.bytes(size);
+            } else if (id == kOwnModelId && !s_ignoreOwn) {
+                ownModel = r.bytes(size);
             } else if (id == 1057 && size >= 9) {
                 // The program that saved the file last.
                 r.skip(5);
@@ -3282,6 +3287,12 @@ static Document* readData(const uchar* mapped, qint64 fileSize, const QString& f
         }
         doc->refresh();
         doc->loadWarnings() << ctx.warnings;
+        if (!ownModel.isEmpty()) {
+            if (const auto model = Model3d::load(ownModel))
+                doc->setModel(model);
+            else
+                doc->loadWarnings() << "The 3D model in this file is damaged. The textures are all there.";
+        }
         if (!ownMeta.isEmpty()) {
             // Layer references in our data use the ids layers had when saved.
             QHash<QString, QString> remap;
@@ -3758,6 +3769,8 @@ static QByteArray toBytes(const Document& doc, bool psb, bool inside, const QByt
         }
         if (!pages.isEmpty())
             resource(kOwnPagesId, pages);
+        if (doc.model() && !inside)
+            resource(kOwnModelId, doc.model()->save());
         if (!doc.guides().empty()) {
             Writer g;
             g.u32(1);

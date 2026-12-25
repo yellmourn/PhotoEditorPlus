@@ -41,7 +41,8 @@ struct ModelProjection {
 // A picture together with smaller and smaller versions of it, so that far away parts look smooth.
 class MipImage {
 public:
-    void set(const QImage& image); // shares the pixels
+    // `own`: keeps a copy, so that somebody who goes on painting the picture doesn't have to make one each time.
+    void set(const QImage& image, bool own = false);
     // The picture changed inside `rect`; `image` is its new version, of the same size.
     void update(const QImage& image, const QRect& rect);
     bool isNull() const { return m_levels.isEmpty(); }
@@ -93,6 +94,8 @@ public:
     // Returns the rectangle that was drawn again.
     QRect shade(QImage& out, const QVector<Surface>& surfaces, const Look& look, const QRect& rect, int material = -1, const QRect& texture = QRect(),
                 const QSize& textureSize = QSize());
+    // One material's texture as it is seen from here, as big as asked, without light and with its see-through parts.
+    QImage flat(const MipImage& texture, int material, const QSize& size) const;
     static QRgb backdrop(int y, int height);
 
 private:

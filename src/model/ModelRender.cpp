@@ -78,13 +78,13 @@ void ModelProjection::ray(const QPointF& at, QVector3D* from, QVector3D* directi
 
 // ------------------------------------------------------------------ pictures in several sizes
 
-void MipImage::set(const QImage& image)
+void MipImage::set(const QImage& image, bool own)
 {
     m_levels.clear();
     if (image.isNull())
         return;
     m_levels << (image.format() == QImage::Format_ARGB32_Premultiplied || image.format() == QImage::Format_RGB32
-                     ? image : image.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+                     ? (own ? image.copy() : image) : image.convertToFormat(QImage::Format_ARGB32_Premultiplied));
     while (m_levels.last().width() > 1 || m_levels.last().height() > 1) {
         const QSize s(std::max(1, m_levels.last().width() / 2), std::max(1, m_levels.last().height() / 2));
         m_levels << QImage(s, QImage::Format_ARGB32_Premultiplied);
@@ -94,13 +94,13 @@ void MipImage::set(const QImage& image)
 
 void MipImage::update(const QImage& image, const QRect& rect)
 {
-    if (isNull() || image.size() != m_levels[0].size() || rect.isNull()) {
-        set(image);
+    if (isNull() || image.size() != m_levels[0].size() || rect.isNull() || image.depth() != 32) {
+        set(image, true);
         return;
     }
-    m_levels[0] = image.format() == QImage::Format_ARGB32_Premultiplied || image.format() == QImage::Format_RGB32
-                      ? image : image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     QRect r = rect & image.rect();
+    for (int y = r.top(); y <= r.bottom(); ++y)
+        std::memcpy(m_levels[0].scanLine(y) + r.left() * 4, image.constScanLine(y) + r.left() * 4, size_t(r.width()) * 4);
     for (int i = 1; i < m_levels.size() && !r.isEmpty(); ++i) {
         r = QRect(QPoint(r.left() / 2 - 1, r.top() / 2 - 1), QPoint(r.right() / 2 + 1, r.bottom() / 2 + 1)) & m_levels[i].rect();
         reduce(i, r);
@@ -580,4 +580,42 @@ QRect ModelRender::shade(QImage& out, const QVector<Surface>& surfaces, const Lo
         }
     });
     return touched.isEmpty() ? area : drawn;
+}
+
+QImage ModelRender::flat(const MipImage& texture, int material, const QSize& size) const
+{
+    QImage out(size, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    const int w = m_projection.size.width(), h = m_projection.size.height();
+    if (!m_model || texture.isNull() || m_pixels.size() != qsizetype(w) * h || size.isEmpty())
+        return out;
+    // Averaged when more was traced than is asked for.
+    const int more = std::clamp(int(std::lround(double(w) / size.width())), 1, 4);
+    uchar* bits = out.bits();
+    const auto stride = out.bytesPerLine();
+    parallelBands(0, size.height() - 1, size.width() * 8, [&](int first, int last) {
+        for (int y = first; y <= last; ++y) {
+            QRgb* o = reinterpret_cast<QRgb*>(bits + y * stride);
+            for (int x = 0; x < size.width(); ++x) {
+                float sum[4] = {0, 0, 0, 0};
+                int hits = 0;
+                for (int j = 0; j < more; ++j)
+                    for (int i = 0; i < more; ++i) {
+                        const int px = std::min(w - 1, int((x + (i + 0.5) / more) * w / size.width())), py = std::min(h - 1, int((y + (j + 0.5) / more) * h / size.height()));
+                        const Pixel& p = at(px, py);
+                        if (p.triangle < 0 || m_model->triangles[p.triangle].material != material)
+                            continue;
+                        const QVector2D* uv = &m_model->uvs[qsizetype(p.triangle) * 3];
+                        const QVector2D q = uv[0] * (1 - p.b - p.c) + uv[1] * p.b + uv[2] * p.c;
+                        const Texel t = sample(texture, q.x(), q.y(), std::sqrt(m_detail[p.triangle] * p.w * p.w * p.w) * float(texture.size().width()));
+                        for (int k = 0; k < 4; ++k)
+                            sum[k] += t.c[k];
+                        ++hits;
+                    }
+                if (hits)
+                    o[x] = qRgba(int(sum[0] / float(hits) + 0.5f), int(sum[1] / float(hits) + 0.5f), int(sum[2] / float(hits) + 0.5f), int(sum[3] / float(hits) + 0.5f));
+            }
+        }
+    });
+    return out;
 }

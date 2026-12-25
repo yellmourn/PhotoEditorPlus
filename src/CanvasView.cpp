@@ -367,9 +367,10 @@ void CanvasView::paintGridAndGuides(QPainter& p, const QRectF& target)
         drawGuide(m_newGuideVertical, m_newGuidePos);
 }
 
-CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
+CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent, bool hidden)
     : QAbstractScrollArea(parent)
     , m_doc(doc)
+    , m_hidden(hidden)
     , m_settings(settings)
 {
     setFrameShape(QFrame::NoFrame);
@@ -445,7 +446,8 @@ CanvasView::CanvasView(Document* doc, ToolSettings* settings, QWidget* parent)
         if (!m_selectionPath.isEmpty() || (t && t->animatesOverlay()))
             viewport()->update();
     });
-    m_antsTimer->start();
+    if (!m_hidden)
+        m_antsTimer->start();
     rebuildSelectionPath();
     updateCursor();
 }
@@ -1168,8 +1170,8 @@ double CanvasView::lastGpuFrameMs() const
 
 void CanvasView::applyGpuSetting(bool rebuild)
 {
-    const bool gpu = !m_gpuFailed && gpuAvailable();
-    if (gpu != m_gpu || rebuild || (!m_gpuBox && qEnvironmentVariableIsSet("PEP_TEST_NATIVE_CANVAS"))) {
+    const bool gpu = !m_gpuFailed && !m_hidden && gpuAvailable();
+    if (gpu != m_gpu || (rebuild && !m_hidden) || (!m_hidden && !m_gpuBox && qEnvironmentVariableIsSet("PEP_TEST_NATIVE_CANVAS"))) {
         if (m_gpuBox) {
             delete m_gpuBox; // deletes the window too
             m_gpuBox = nullptr;
