@@ -212,15 +212,18 @@ uchar* withoutAllowZero(QFile& file)
     return found ? data : nullptr;
 }
 
-// The image model's graph with its heaviest steps split into pieces (made by tools/ai/split_attention.py), for the same
-// weights and with stops between them: otherwise the whole model reaches the card as one job, and Windows resets a card
-// that needs more than 2 seconds for one (error 887A0006, seen on an RTX 4070 Ti at 768 pixels). Found by the original's checksum; empty for any other model.
-QByteArray splitGraph(const QString& modelPath)
+// The image model's graphs with stops in them (made by tools/ai/card_graphs.py), for the same weights: otherwise the whole
+// model reaches the card as one job, and Windows resets a card that needs more than 2 seconds for one (error 887A0006, seen
+// on an RTX 4070 Ti: the transformer at 768 pixels, the decoder at 1024). The heaviest steps are also split into pieces.
+// Found by the original's checksum; empty for any other model.
+QByteArray cardGraph(const QString& modelPath)
 {
     QFile file(modelPath);
-    if (file.size() > 16 * 1024 * 1024 || !file.open(QIODevice::ReadOnly))
+    if (!(modelPath.endsWith("transformer/model.onnx") || modelPath.endsWith("vae_decoder.onnx")) || !file.open(QIODevice::ReadOnly))
         return QByteArray();
-    const QByteArray name = QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex().left(12);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(&file);
+    const QByteArray name = hash.result().toHex().left(12);
     QFile graph(":/graphs/" + QString::fromLatin1(name) + ".onnx");
     return graph.open(QIODevice::ReadOnly) ? graph.readAll() : QByteArray();
 }
@@ -419,12 +422,12 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, b
     }
     OrtSession* s = nullptr;
     OrtStatus* st = nullptr;
-    // Trying things out (--try): settings as "name=value;name=value". PEP_AI_SPLIT=1 uses the split graph on any engine.
+    // Trying things out (--try): settings as "name=value;name=value". PEP_AI_CARD_GRAPHS=1 uses cardGraph() on any engine.
     for (const QByteArray& e : qgetenv("PEP_AI_CONFIG").split(';'))
         if (const qsizetype eq = e.indexOf('='); eq > 0)
             drop(api, api->AddSessionConfigEntry(opts, e.left(eq).constData(), e.mid(eq + 1).constData()));
     const bool forCard = !onProcessor && m_engine == Engine::DirectML;
-    const QByteArray graph = forCard || qEnvironmentVariableIsSet("PEP_AI_SPLIT") ? splitGraph(modelPath) : QByteArray();
+    const QByteArray graph = forCard || qEnvironmentVariableIsSet("PEP_AI_CARD_GRAPHS") ? cardGraph(modelPath) : QByteArray();
     QFile file(modelPath);
     const uchar* patched = nullptr;
     size_t bytes = 0;

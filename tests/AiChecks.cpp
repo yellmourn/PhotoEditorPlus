@@ -621,7 +621,7 @@ static void crashRetry()
 }
 
 // The graphics card stops responding (Windows resets it after 2 seconds without an answer): a new helper goes on, small
-// models on the processor, the big image model in smaller steps, and the person never sees the driver's own words.
+// models on the processor, the big image model at smaller sizes, and the person never sees the driver's own words.
 static void cardLost()
 {
     auto forget = [] {
@@ -662,7 +662,7 @@ static void cardLost()
             memset(mask.scanLine(y) + 30, 255, 40);
         AiResult r = AiClient::runWithProgress(nullptr, "Generative Fill", AiCatalog::kGenerate, img, mask, {{"size", 256}}, big->id);
         CHECK(r.ok && !r.image.isNull());
-        CHECK(QSettings().value("ai/carefulModels").toStringList() == QStringList(big->id));
+        CHECK(QSettings().value("ai/carefulModels").toStringList() == QStringList({big->id, big->id}));
         AiClient::instance()->stop();
         qputenv("PEP_AI_TEST_CARDLOST_ALWAYS", "1");
         r = AiClient::runWithProgress(nullptr, "Generative Fill", AiCatalog::kGenerate, img, mask, {{"size", 256}}, big->id);

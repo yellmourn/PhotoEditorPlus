@@ -44,5 +44,5 @@ jobs:
           $env:PEP_AI_ENGINES = (Resolve-Path eng).Path
           $env:PEP_AI_SOFTWARE = "1"
           $env:PEP_AI_TIMING = "1"
-          & cmd /c "kit\PhotoEditorPlus.AIWorker.exe --try generate-klein-int8 --engine dml --size 256 --out warp.png 2>&1"
+          & cmd /c "kit\PhotoEditorPlus.AIWorker.exe --try generate-klein-int8 --engine dml --size 256 --steps 1 --out warp.png 2>&1"
           if ($LASTEXITCODE -ne 0) { exit 1 }

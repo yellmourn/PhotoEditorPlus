@@ -28,7 +28,7 @@ struct Job {
     QString modelId;
     QJsonObject params;
     bool onProcessor = false; // the graphics card can't run this model on this PC
-    bool careful = false;     // the graphics card stopped responding on this model before: smaller steps
+    int careful = 0;          // how often the graphics card stopped responding on this model: smaller pictures
     QImage image;          // RGBA8888 (unpremultiplied) or Grayscale8 for masks
     QImage mask;           // Grayscale8, same size, when the task uses one
     QImage extra;          // RGBA8888, any size: a second picture (style, reference)

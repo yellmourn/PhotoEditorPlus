@@ -90,8 +90,8 @@ bool AiClient::ensureWorker(QString* why)
                 if (retryAnotherWay(lost))
                     return;
                 if (lost)
-                    failAll("Your graphics card stopped responding while the AI was working, also when tried again in smaller "
-                        "steps. Your document is safe.\n\nA newer graphics driver often helps. You can also choose another engine "
+                    failAll("Your graphics card stopped responding while the AI was working, also when tried again at a "
+                        "smaller size. Your document is safe.\n\nA newer graphics driver often helps. You can also choose another engine "
                         "in Preferences > Local Models.");
                 else
                     failAll("The AI helper stopped unexpectedly (it may have run out of graphics memory). Your document is safe; "
@@ -124,7 +124,7 @@ bool AiClient::ensureWorker(QString* why)
 }
 
 // Models that brought the helper or the graphics card down on this PC: from then on the small ones run on the processor
-// and the big ones in smaller steps (until the engine is changed in Preferences, or the app is updated).
+// and the big ones on smaller pictures (768 pixels, after a second time 512; until the engine is changed in Preferences, or the app is updated).
 static QString processorKey()
 {
     const Prefs& p = Preferences::get();
@@ -192,7 +192,7 @@ bool AiClient::retryAnotherWay(bool cardLost)
     if (!m)
         return false;
     const bool big = m->spec.value("vramMB").toInt() > 2500; // would take many minutes on the processor
-    if (big && running->second.json.value("careful").toBool())
+    if (big && running->second.json.value("careful").toInt() >= 2)
         return false;
     QStringList onProcessor = processorModels(), careful = carefulModels();
     (big ? careful : onProcessor) << running->second.model;
@@ -200,12 +200,12 @@ bool AiClient::retryAnotherWay(bool cardLost)
     s.setValue("ai/processorFor", processorKey());
     s.setValue("ai/processorModels", onProcessor);
     s.setValue("ai/carefulModels", careful);
-    CrashLog::note(QString("AI model %1 runs %2 from now on").arg(running->second.model, big ? "in smaller steps" : "on the processor"));
+    CrashLog::note(QString("AI model %1 runs %2 from now on").arg(running->second.model, big ? "at a smaller size" : "on the processor"));
     for (auto& [id, p] : m_pending) {
         if (onProcessor.contains(p.model))
             p.json["cpu"] = true;
-        if (careful.contains(p.model))
-            p.json["careful"] = true;
+        if (const int times = int(careful.count(p.model)))
+            p.json["careful"] = times;
     }
     resendAll();
     QString why;
@@ -251,8 +251,8 @@ int AiClient::run(const QString& task, const QImage& image, const QImage& mask, 
     }
     if (processorModels().contains(model))
         msg["cpu"] = true;
-    if (carefulModels().contains(model))
-        msg["careful"] = true;
+    if (const int times = int(carefulModels().count(model)))
+        msg["careful"] = times;
     Pending p;
     p.done = std::move(done);
     p.json = msg;

@@ -302,7 +302,7 @@ Result Worker::runOnce(Job& job)
     if (!job.onProcessor && qEnvironmentVariable("PEP_AI_TEST_CRASH") == job.modelId)
         std::abort(); // checks: as a graphics driver would
     if (!job.onProcessor && qEnvironmentVariable("PEP_AI_TEST_CARDLOST") == job.modelId
-        && (!job.careful || qEnvironmentVariableIsSet("PEP_AI_TEST_CARDLOST_ALWAYS"))) { // checks: a card that hangs
+        && (job.careful < 2 || qEnvironmentVariableIsSet("PEP_AI_TEST_CARDLOST_ALWAYS"))) { // checks: a card that hangs
         Result r;
         r.error = "Non-zero status code returned: 887A0006 The GPU will not respond to more commands.";
         return r;

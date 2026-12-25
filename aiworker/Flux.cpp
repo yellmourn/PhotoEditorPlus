@@ -136,6 +136,13 @@ QImage Worker::fluxRun(Job& job, const AiCatalog::Model& m, const QString& promp
             return false;
         }
         *out = std::move(o[0]);
+        // A card that is reset at the end of its work reports no error and leaves the same number (or none) everywhere.
+        const std::vector<float>& f = out->f;
+        if (m_rt->engine() == Engine::DirectML && !m_onProcessor
+            && std::all_of(f.begin(), f.end(), [&](float v) { return v == f[0] || !std::isfinite(v); })) {
+            *why = "887A0006 The graphics card gave an empty answer.";
+            return false;
+        }
         return true;
     };
 
@@ -251,7 +258,9 @@ QImage Worker::fluxRun(Job& job, const AiCatalog::Model& m, const QString& promp
     }
     pin(0);
 
-    // 4. Tokens to pixels.
+    // 4. Tokens to pixels. Large pictures need the memory the image model takes up.
+    if (m_rt->engine() == Engine::DirectML && int(n) > 768 * 768 / 256)
+        dropSession(AiCatalog::modelFile(m, "transformer"));
     Tensor px;
     if (!one("vaeDecoder", {{"", fromTokens(x, h, w)}}, &px))
         return {};
@@ -273,10 +282,10 @@ static QSize workSize(const QSize& s, int side)
 
 // The model compares every token with every other one, so memory grows with the fourth power of the side. DirectML
 // can't have a block over 4 GB: above that the side comes down. It does each comparison in 8 parts (aiworker/graphs).
-static int sideThatFits(int side, int otherTokens, Engine engine, bool careful)
+static int sideThatFits(int side, int otherTokens, Engine engine, int careful)
 {
     if (careful) // the card stopped responding before
-        side = std::min(side, 512);
+        side = std::min(side, careful == 1 ? 768 : 512);
     if (engine != Engine::DirectML)
         return side;
     auto block = [&](int s) {
