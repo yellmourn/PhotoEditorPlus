@@ -70,6 +70,7 @@ private:
     PoseFigure::Pose m_pose;
     std::vector<PoseFigure::Pose> m_steps;
     double m_yaw = 20, m_pitch = 5, m_zoom = 1, m_panX = 0, m_panY = 0;
+    double m_shiftX = 0, m_shiftY = 0, m_magnify = 1; // the layer was moved or resized after it was placed
     int m_twist = 0;
     bool m_quick = false, m_ready = false;
 };

@@ -372,8 +372,35 @@ LayerTree::LayerTree(QWidget* parent)
     setDropIndicatorShown(true);
 }
 
+void LayerTree::mousePressEvent(QMouseEvent* event)
+{
+    m_clickedAt = event->position().toPoint();
+    const QTreeWidgetItem* item = itemAt(m_clickedAt);
+    m_pressed = item ? item->data(1, kLayerRole).value<quintptr>() : 0;
+    QTreeWidget::mousePressEvent(event);
+}
+
+// The first click often fills the list anew (another layer, the mask or the pixels chosen). Qt then takes the second
+// click for one on something else and reports no double-click, so it is reported here.
+void LayerTree::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    const QPoint at = m_clickedAt = event->position().toPoint();
+    const quintptr first = m_pressed;
+    bool reported = false;
+    const auto watch = connect(this, &QTreeWidget::itemDoubleClicked, this, [&reported] { reported = true; });
+    QTreeWidget::mouseDoubleClickEvent(event);
+    disconnect(watch);
+    QTreeWidgetItem* item = itemAt(at);
+    if (reported || event->button() != Qt::LeftButton || !item || !first || item->data(1, kLayerRole).value<quintptr>() != first)
+        return;
+    const int column = columnAt(at.x());
+    if (cellRect(item, column).contains(at)) // not on the arrow of a group
+        emit itemDoubleClicked(item, column);
+}
+
 void LayerTree::mouseReleaseEvent(QMouseEvent* event)
 {
+    m_clickedAt = event->position().toPoint();
     QTreeWidget::mouseReleaseEvent(event);
     if (event->button() == Qt::LeftButton && !itemAt(event->position().toPoint()) && selectedItems().isEmpty() && onEmptyClick)
         onEmptyClick();
@@ -596,7 +623,7 @@ LayersPanel::LayersPanel(QWidget* parent)
             return;
         }
         const Qt::KeyboardModifiers mods = QGuiApplication::keyboardModifiers();
-        const int part = hitPart(item, m_tree->viewport()->mapFromGlobal(QCursor::pos()));
+        const int part = hitPart(item, m_tree->clickedAt());
         if (part == 1) {
             if (mods & Qt::ControlModifier) {
                 selectionFromMask(l, true);
@@ -641,7 +668,7 @@ LayersPanel::LayersPanel(QWidget* parent)
         Layer* l = layerFor(item);
         if (!l)
             return;
-        const int part = hitPart(item, m_tree->viewport()->mapFromGlobal(QCursor::pos()));
+        const int part = hitPart(item, m_tree->clickedAt());
         if (part == 3) {
             // Double-click the name: rename the layer.
             item->setFlags(item->flags() | Qt::ItemIsEditable);

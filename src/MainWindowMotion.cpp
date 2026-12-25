@@ -148,7 +148,8 @@ void MainWindow::poseFigure(Layer* old)
     } else {
         behind = d->composite8();
     }
-    PoseDialog dlg(PreviewDialog::smaller(behind, 1200, &scale), d->size(), old ? *old->recipe : QJsonObject(), this);
+    PoseDialog dlg(PreviewDialog::smaller(behind, 1200, &scale), d->size(),
+                   old ? PoseFigure::followed(*old->recipe, QRect(old->offset, old->image.size()), d->size()) : QJsonObject(), this);
     const quint64 id = old ? old->id() : 0;
     if (dlg.exec() != QDialog::Accepted)
         return;
@@ -160,5 +161,5 @@ void MainWindow::poseFigure(Layer* old)
         statusBar()->showMessage("The figure is outside the picture, so there is nothing to place.", 6000);
         return;
     }
-    placeRecipe(id ? d->findLayer(id) : nullptr, img.copy(r), r.topLeft(), dlg.recipe(), "Pose Figure", "Pose Figure");
+    placeRecipe(id ? d->findLayer(id) : nullptr, img.copy(r), r.topLeft(), PoseFigure::remember(dlg.recipe(), r, d->size()), "Pose Figure", "Pose Figure");
 }
