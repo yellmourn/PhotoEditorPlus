@@ -1,0 +1,487 @@
+// Painting on 3D models: opening them, the 3D view of a document, and writing the result for other programs.
+#include "MainWindow.h"
+
+#include "CanvasView.h"
+#include "CrashLog.h"
+#include "Actions.h"
+#include "DocArea.h"
+#include "Document.h"
+#include "ExportFiles.h"
+#include "Layer.h"
+#include "OptionsBar.h"
+#include "ToolBox.h"
+#include "dialogs/ModelDialogs.h"
+#include "model/ModelConvert.h"
+#include "model/ModelExport.h"
+#include "model/ModelImport.h"
+#include "model/ModelUnwrap.h"
+#include "model/ModelView.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QEventLoop>
+#include <QFileDialog>
+#include <QFutureWatcher>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QProgressDialog>
+#include <QSettings>
+#include <QStatusBar>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QtConcurrent>
+
+#include <atomic>
+
+namespace {
+
+struct Wait {
+    Wait() { QApplication::setOverrideCursor(Qt::WaitCursor); }
+    ~Wait() { QApplication::restoreOverrideCursor(); }
+};
+
+// Runs work in another thread while a window shows how far it is. False = the person pressed Cancel. The work may go on for a
+// moment then, so it must only touch what it shares ownership of.
+struct Progress {
+    std::atomic<int> value{-1};
+    std::atomic<bool> stop{false};
+};
+bool runInBackground(QWidget* parent, const QString& text, const std::function<void(const std::shared_ptr<Progress>&)>& work)
+{
+    auto progress = std::make_shared<Progress>();
+    QProgressDialog box(text, "Cancel", 0, 0, parent);
+    box.setWindowModality(Qt::WindowModal);
+    box.setMinimumDuration(400);
+    box.setAutoClose(false);
+    box.setAutoReset(false);
+    QFutureWatcher<void> watch;
+    QEventLoop loop;
+    QObject::connect(&watch, &QFutureWatcher<void>::finished, &loop, &QEventLoop::quit);
+    QTimer tick;
+    QObject::connect(&tick, &QTimer::timeout, &loop, [&] {
+        if (const int v = progress->value; v >= 0 && box.maximum() == 0)
+            box.setMaximum(100);
+        box.setValue(std::max(0, progress->value.load()));
+        if (box.wasCanceled()) {
+            progress->stop = true;
+            loop.quit();
+        }
+    });
+    tick.start(60);
+    watch.setFuture(QtConcurrent::run([work, progress] { work(progress); }));
+    if (!watch.isFinished())
+        loop.exec();
+    return !progress->stop;
+}
+
+std::shared_ptr<Model3d> readModel(QWidget* parent, const QString& path, QString* error, bool* stopped)
+{
+    struct Result {
+        std::shared_ptr<Model3d> model;
+        QString error;
+    };
+    auto r = std::make_shared<Result>();
+    *stopped = !runInBackground(parent, "Reading the model…", [r, path](const std::shared_ptr<Progress>&) { r->model = ModelImport::read(path, &r->error); });
+    if (*stopped)
+        return nullptr;
+    *error = r->error;
+    return r->model;
+}
+
+} // namespace
+
+// ------------------------------------------------------------------ opening
+
+bool MainWindow::openModel(const QString& path)
+{
+    const bool ask = m_quietOpen == 0 && m_unattended == 0 && !ActionManager::get().playing();
+    const QString fileName = QFileInfo(path).fileName();
+    m_openProblem.clear();
+    auto refuse = [&](const QString& why) {
+        m_openProblem = why;
+        if (m_unattended == 0)
+            QMessageBox::warning(this, "Open", QString("Could not open \"%1\".\n\n%2").arg(fileName, why));
+        return false;
+    };
+    QString error;
+    bool stopped = false;
+    std::shared_ptr<Model3d> model = readModel(this, path, &error, &stopped);
+    if (stopped)
+        return true;
+
+    // Blender and 3ds Max files that we can't read (completely): the program itself can, when it is here.
+    auto withProgram = [&](const QString& which) {
+        QTemporaryDir dir;
+        if (!dir.isValid())
+            return refuse("The folder for temporary files can't be written to.");
+        QProgressDialog box(ModelConvert::programName(which) + " is reading the model…", "Cancel", 0, 0, this);
+        box.setWindowModality(Qt::WindowModal);
+        box.setMinimumDuration(0);
+        box.show();
+        QString why;
+        const QString made = ModelConvert::convert(path, which, dir.path(), &why, [&] {
+            QCoreApplication::processEvents();
+            return !box.wasCanceled();
+        });
+        box.close();
+        if (made.isEmpty())
+            return why.isEmpty() ? false : refuse(why);
+        QString problem;
+        const std::shared_ptr<Model3d> better = ModelImport::read(made, &problem);
+        if (!better)
+            return refuse(problem);
+        better->name = QFileInfo(path).completeBaseName();
+        better->sourcePath = path;
+        ModelImport::findPictures(*better, QFileInfo(path).absolutePath());
+        // (what lies in the temporary folder must not be needed later)
+        for (Model3d::Material& m : better->materials)
+            for (Model3d::Picture& p : m.maps)
+                if (p.found && p.data.isEmpty() && QFileInfo(p.path).absoluteFilePath().startsWith(QFileInfo(dir.path()).absoluteFilePath())) {
+                    QFile f(p.path);
+                    if (f.open(QIODevice::ReadOnly))
+                        p.data = f.readAll();
+                }
+        model = better;
+        return true;
+    };
+    if (!model) {
+        for (const char* which : {"blender", "3dsmax"})
+            if (ask && ModelConvert::canConvert(path, which) && !ModelConvert::program(which).isEmpty()) {
+                const QString name = ModelConvert::programName(which);
+                if (QMessageBox::question(this, "Open", QString("\"%1\" could not be read directly.\n\n%2\n\n%3 is on this computer. Let it read the file?").arg(fileName, error, name)) != QMessageBox::Yes)
+                    return false;
+                if (!withProgram(which))
+                    return false;
+                break;
+            }
+        if (!model)
+            return refuse(error);
+    }
+
+    ModelOpenDialog::Choice choice = ModelOpenDialog::defaults(*model);
+    while (ask) {
+        const QString which = ModelConvert::canConvert(path, model->needsProgram) && !ModelConvert::program(model->needsProgram).isEmpty() ? model->needsProgram : QString();
+        ModelOpenDialog dlg(model, fileName, which, this);
+        if (dlg.exec() != QDialog::Accepted)
+            return true;
+        if (dlg.wantsProgram()) {
+            withProgram(which); // (when that fails, what we could read is still there)
+            continue;
+        }
+        choice = dlg.choice();
+        break;
+    }
+
+    ModelOpenDialog::turnModel(*model, choice.turn);
+    if (choice.tiles)
+        model->splitTiles();
+    QSet<int> fresh;
+    if (choice.layout == ModelOpenDialog::All)
+        for (int i = 0; i < model->materials.size(); ++i)
+            fresh << i;
+    else if (choice.layout == ModelOpenDialog::Missing)
+        fresh = ModelUnwrap::needed(*model);
+    if (!fresh.isEmpty()) {
+        auto ok = std::make_shared<bool>(false);
+        const int size = choice.options.size;
+        if (!runInBackground(this, "Making the texture layout…", [model, fresh, size, ok](const std::shared_ptr<Progress>& p) {
+                *ok = ModelUnwrap::unwrap(*model, fresh, size, [p](int v) {
+                    p->value = v;
+                    return !p->stop;
+                });
+            }))
+            return true;
+        if (!*ok)
+            return refuse("No texture layout could be made for this model.");
+        // Pictures made for the old layout don't fit the new one.
+        for (int m : std::as_const(fresh))
+            model->materials[m].maps = {};
+    }
+    Document* doc = nullptr;
+    {
+        const Wait wait;
+        doc = ModelDoc::create(model, choice.options);
+    }
+    if (!doc)
+        return refuse("There is not enough memory for the textures of this model.");
+    addDocument(doc, false);
+    addRecentFile(path);
+    if (ask && !ModelPaint::canPaint(m_toolBox->currentTool()))
+        m_toolBox->selectTool(ToolId::Brush);
+    if (ask)
+        statusBar()->showMessage("Paint on the model or on its texture. The middle or right mouse button turns the model, the wheel zooms.", 12000);
+    return true;
+}
+
+// ------------------------------------------------------------------ menu and view
+
+void MainWindow::createModelMenu(QMenu* file)
+{
+    m_modelMenu = file->addMenu("3D Mo&del");
+    m_modelMenu->setToolTipsVisible(true);
+    m_modelMenu->addAction("Open 3D Model…", this, [this] { modelCommand("open"); });
+    m_modelMenu->addSeparator();
+    QList<QAction*> needs;
+    auto add = [&](const QString& text, const QString& what, const QString& tip) {
+        QAction* a = m_modelMenu->addAction(text, this, [this, what] { modelCommand(what); });
+        a->setToolTip(tip);
+        m_docActions << a;
+        needs << a;
+        return a;
+    };
+    add("Place Picture on Model…", "place", "Puts a logo, a label or a photo on the model, as a layer of its own");
+    add("Paste on Model", "paste", "The same with the picture that was copied");
+    add("Picture of the Model", "picture", "The model as it is seen now, as a new document");
+    m_modelMenu->addSeparator();
+    add("Export Textures…", "textures", "Every painted picture as a file: color, roughness, metal, bump, glow");
+    add("Export Painted Model…", "export", "The model with its textures, for Blender, 3ds Max, games and others");
+    add("Save Textures over the Originals…", "writeBack", "Replaces the picture files the model came with");
+    connect(m_modelMenu, &QMenu::aboutToShow, this, [this, needs] {
+        const bool there = currentView() && currentView()->document()->model();
+        for (QAction* a : needs)
+            a->setEnabled(there);
+    });
+}
+
+void MainWindow::attachModel(CanvasView* view)
+{
+    auto make = [this, view] {
+        if (!view->document()->model() || ModelView::of(view))
+            return;
+        auto* side = new ModelView(view, &m_settings);
+        side->setMoreMenu(m_modelMenu);
+    };
+    make();
+    connect(view->document(), &Document::modelChanged, view, make);
+}
+
+void MainWindow::modelCommand(const QString& what)
+{
+    if (what == "open") {
+        QSettings s;
+        const QString path = QFileDialog::getOpenFileName(this, "Open 3D Model", s.value("model/dir", s.value("lastDir")).toString(), ModelImport::fileFilter());
+        if (path.isEmpty())
+            return;
+        s.setValue("model/dir", QFileInfo(path).absolutePath());
+        openFile(path);
+        return;
+    }
+    CanvasView* v = currentView();
+    ModelView* side = ModelView::of(v);
+    if (!v || !side || !v->document()->model()) {
+        statusBar()->showMessage("This is for documents with a 3D model: File > 3D Model > Open 3D Model.", 6000);
+        return;
+    }
+    v->finishTool();
+    Document* d = v->document();
+    const ModelPtr model = d->model();
+    const int materials = int(model->materials.size());
+
+    if (what == "place" || what == "paste") {
+        QImage img;
+        QString name = "Picture";
+        if (what == "paste") {
+            img = QApplication::clipboard()->image();
+            if (img.isNull()) {
+                statusBar()->showMessage("There is no copied picture.", 5000);
+                return;
+            }
+        } else {
+            QSettings s;
+            const QString path = QFileDialog::getOpenFileName(this, "Place Picture on Model", s.value("lastDir").toString(), openFilter(), nullptr, QFileDialog::HideNameFilterDetails);
+            if (path.isEmpty())
+                return;
+            QString why;
+            const std::unique_ptr<Document> pic(Document::load(path, &why));
+            if (!pic) {
+                QMessageBox::warning(this, "Place Picture on Model", QString("Could not open \"%1\".\n\n%2").arg(QFileInfo(path).fileName(), why));
+                return;
+            }
+            img = pic->composite8();
+            name = QFileInfo(path).completeBaseName();
+        }
+        if (side->mode() == ModelView::TextureOnly)
+            side->setMode(ModelView::Both);
+        side->stage()->startDecal(img, name);
+        v->setFocus();
+        statusBar()->showMessage("Drag the picture into place, its corners for the size and the round handle to turn it. Enter puts it on the model.", 12000);
+        return;
+    }
+    if (what == "picture") {
+        const Wait wait;
+        const QSize view = side->stage()->size();
+        const double k = 2000.0 / std::max(1, std::max(view.width(), view.height()));
+        auto* made = new Document(side->stage()->picture((QSizeF(view) * k).toSize()), this);
+        made->setUntitledName(ExportFiles::docBase(d) + " view");
+        addDocument(made, true);
+        return;
+    }
+
+    // Everything that was painted or came along.
+    auto collect = [&](bool onlyPages) {
+        ModelExport::Pictures out(materials);
+        for (int m = 0; m < materials; ++m)
+            for (int map = 0; map < Model3d::MapCount; ++map)
+                if (!onlyPages || ModelDoc::pageOf(d, m, map)) {
+                    out[m][size_t(map)] = ModelDoc::texture(d, m, map);
+                    // Mixed pictures of the model file: the writer expects one map in each.
+                    const Model3d::Picture& came = model->materials[m].maps[size_t(map)];
+                    QImage& img = out[m][size_t(map)];
+                    if (!img.isNull() && !ModelDoc::pageOf(d, m, map) && Model3d::isGreyMap(map) && (came.channel >= 0 || came.inverted)) {
+                        img = img.convertToFormat(QImage::Format_ARGB32);
+                        for (int y = 0; y < img.height(); ++y) {
+                            QRgb* o = reinterpret_cast<QRgb*>(img.scanLine(y));
+                            for (int x = 0; x < img.width(); ++x) {
+                                const int c[4] = {qRed(o[x]), qGreen(o[x]), qBlue(o[x]), qAlpha(o[x])};
+                                const int g = came.channel >= 0 ? c[std::min(3, came.channel)] : qGray(o[x]);
+                                o[x] = qRgb(came.inverted ? 255 - g : g, came.inverted ? 255 - g : g, came.inverted ? 255 - g : g);
+                            }
+                        }
+                    }
+                }
+        return out;
+    };
+    const QString folder = QSettings().value("model/exportDir", model->sourcePath.isEmpty() ? ExportFiles::docDir(d) : QFileInfo(model->sourcePath).absolutePath()).toString();
+
+    if (what == "textures") {
+        int pages = 0;
+        bool bump = false, packable = false;
+        for (int m = 0; m < materials; ++m)
+            for (int map = 0; map < Model3d::MapCount; ++map)
+                if (ModelDoc::pageOf(d, m, map)) {
+                    ++pages;
+                    bump |= map == Model3d::Bump;
+                    packable |= map == Model3d::Roughness || map == Model3d::Metal;
+                }
+        ModelTexturesDialog dlg(folder, pages, bump, packable, this);
+        if (dlg.exec() != QDialog::Accepted)
+            return;
+        const QDir dir(dlg.folder());
+        if (!dir.exists() && !QDir().mkpath(dir.path())) {
+            QMessageBox::warning(this, "Export Textures", "This folder can't be used:\n" + QDir::toNativeSeparators(dir.path()));
+            return;
+        }
+        QSettings().setValue("model/exportDir", dir.absolutePath());
+        QList<QPair<QString, QImage>> files;
+        {
+            const Wait wait;
+            const ModelExport::Pictures pics = collect(true);
+            for (int m = 0; m < materials; ++m) {
+                const auto& p = pics[m];
+                for (int map = 0; map < Model3d::MapCount; ++map)
+                    if (!p[size_t(map)].isNull())
+                        files.append({ModelExport::pictureName(*model, m, map, dlg.format()), p[size_t(map)]});
+                if (dlg.normals() && !p[Model3d::Bump].isNull())
+                    files.append({ModelExport::pictureName(*model, m, Model3d::Normal, dlg.format()), ModelExport::normalFromBump(p[Model3d::Bump])});
+                if (dlg.packed() && (!p[Model3d::Roughness].isNull() || !p[Model3d::Metal].isNull())) {
+                    const QImage rough = p[Model3d::Roughness], metal = p[Model3d::Metal];
+                    QImage both(rough.isNull() ? metal.size() : rough.size(), QImage::Format_RGB32);
+                    const QImage r = rough.isNull() ? QImage() : rough.convertToFormat(QImage::Format_RGB32);
+                    const QImage k = metal.isNull() ? QImage() : metal.convertToFormat(QImage::Format_RGB32).scaled(both.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+                    const int plainRough = int(std::lround(model->materials[m].roughness * 255)), plainMetal = int(std::lround(model->materials[m].metal * 255));
+                    for (int y = 0; y < both.height(); ++y) {
+                        QRgb* o = reinterpret_cast<QRgb*>(both.scanLine(y));
+                        for (int x = 0; x < both.width(); ++x)
+                            o[x] = qRgb(255, r.isNull() ? plainRough : qGray(r.pixel(x, y)), k.isNull() ? plainMetal : qGray(k.pixel(x, y)));
+                    }
+                    files.append({ModelExport::pictureName(*model, m, Model3d::Roughness, dlg.format()).replace("_Roughness", "_RoughnessMetal"), both});
+                }
+            }
+        }
+        QStringList there;
+        for (const auto& f : files)
+            if (dir.exists(f.first))
+                there << f.first;
+        if (!there.isEmpty() && QMessageBox::question(this, "Export Textures", QString("Replace %1 in this folder?\n\n%2").arg(there.size() == 1 ? "this file" : QString("these %1 files").arg(there.size()),
+                                                                                                                      QStringList(there.mid(0, 12)).join('\n') + (there.size() > 12 ? "\n…" : ""))) != QMessageBox::Yes)
+            return;
+        const Wait wait;
+        for (auto& [name, img] : files) {
+            if (dlg.shrink() > 1)
+                img = img.scaled(std::max(1, img.width() / dlg.shrink()), std::max(1, img.height() / dlg.shrink()), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            QString why;
+            if (!ExportFiles::writeImage(img, dir.filePath(name), 95, 72, &why)) {
+                QApplication::setOverrideCursor(Qt::ArrowCursor);
+                QMessageBox::warning(this, "Export Textures", QString("\"%1\" could not be written.\n\n%2").arg(name, why));
+                QApplication::restoreOverrideCursor();
+                return;
+            }
+        }
+        statusBar()->showMessage(QString("Saved %1 to %2").arg(files.size() == 1 ? files.first().first : QString("%1 textures").arg(files.size()), QDir::toNativeSeparators(dir.absolutePath())), 8000);
+        return;
+    }
+    if (what == "export") {
+        const QString glb = "One file with everything (*.glb)", obj = "Wavefront OBJ with its textures (*.obj)";
+        QString filter = QSettings().value("model/exportObj", false).toBool() ? obj : glb;
+        QString path = QFileDialog::getSaveFileName(this, "Export Painted Model", QDir(folder).filePath(ExportFiles::safeName(ExportFiles::docBase(d)) + (filter == obj ? "-painted.obj" : "-painted.glb")),
+                                                    glb + ";;" + obj, &filter);
+        if (path.isEmpty())
+            return;
+        bool asObj = QFileInfo(path).suffix().toLower() == "obj";
+        if (!asObj && QFileInfo(path).suffix().toLower() != "glb") {
+            asObj = filter == obj;
+            path += asObj ? ".obj" : ".glb";
+        }
+        if (QFileInfo(path).absoluteFilePath() == QFileInfo(model->sourcePath).absoluteFilePath() &&
+            QMessageBox::question(this, "Export Painted Model", "This replaces the model you opened. Things that can't be painted, such as animation, are lost. Replace it?") != QMessageBox::Yes)
+            return;
+        QSettings().setValue("model/exportObj", asObj);
+        QSettings().setValue("model/exportDir", QFileInfo(path).absolutePath());
+        QString why;
+        bool ok;
+        {
+            const Wait wait;
+            const ModelExport::Pictures pics = collect(false);
+            ok = asObj ? ModelExport::writeObj(*model, pics, path, &why) : ModelExport::writeGlb(*model, pics, path, &why);
+        }
+        if (!ok)
+            QMessageBox::warning(this, "Export Painted Model", why);
+        else
+            statusBar()->showMessage("Saved " + QDir::toNativeSeparators(path), 8000);
+        return;
+    }
+    if (what == "writeBack") {
+        QList<std::pair<QString, ModelDoc::Place>> files;
+        QStringList names;
+        for (int m = 0; m < materials; ++m)
+            for (int map = 0; map < Model3d::MapCount; ++map) {
+                const Model3d::Picture& p = model->materials[m].maps[size_t(map)];
+                if (!ModelDoc::pageOf(d, m, map) || !p.found || !p.data.isEmpty() || p.channel >= 0 || p.inverted)
+                    continue;
+                bool twice = false;
+                for (const auto& f : files)
+                    twice |= f.first == p.path;
+                if (twice)
+                    continue;
+                files.append({p.path, {m, map}});
+                names << QFileInfo(p.path).fileName();
+            }
+        if (files.isEmpty()) {
+            QMessageBox::information(this, "Save Textures over the Originals", "No picture file belongs to what you painted. Use Export Textures or Export Painted Model instead.");
+            return;
+        }
+        if (QMessageBox::question(this, "Save Textures over the Originals", QString("This replaces %1:\n\n%2\n\nThe model then shows your paint in every program that uses these files.")
+                                      .arg(files.size() == 1 ? "this file" : QString("these %1 files").arg(files.size()), names.mid(0, 15).join('\n') + (names.size() > 15 ? "\n…" : ""))) != QMessageBox::Yes)
+            return;
+        const Wait wait;
+        QStringList failed;
+        for (const auto& [path, place] : files) {
+            QString why;
+            // Written beside it first, so that the old file stays when something goes wrong.
+            const QFileInfo info(path);
+            const QString fresh = info.dir().filePath(info.completeBaseName() + ".pep-new." + info.suffix());
+            if (!ExportFiles::writeImage(ModelDoc::texture(d, place.material, place.map), fresh, 95, 72, &why) || !QFile::remove(path) || !QFile::rename(fresh, path)) {
+                failed << info.fileName();
+                if (QFileInfo::exists(path))
+                    QFile::remove(fresh);
+            }
+        }
+        QApplication::setOverrideCursor(Qt::ArrowCursor);
+        if (!failed.isEmpty())
+            QMessageBox::warning(this, "Save Textures over the Originals", "These files could not be written:\n\n" + failed.join('\n'));
+        else
+            statusBar()->showMessage(QString("Replaced %1.").arg(files.size() == 1 ? names.first() : QString("%1 files").arg(files.size())), 8000);
+        QApplication::restoreOverrideCursor();
+    }
+}

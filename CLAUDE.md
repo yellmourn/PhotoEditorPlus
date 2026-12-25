@@ -376,5 +376,27 @@
   Keyframes: `Video::Key`s in the clip JSON ("kf", times from the clip's start, "px"/"py" = pivot). `Video::apply` puts a moved picture on
   `Layer::timeStand`; the Compositor draws that instead of the layer, whose own pixels never move. `tools/AnimateTool` (hidden tool, started by
   `startAnimate`) + diamonds in `panels/VideoTimeline`. Tools ask the main window for things through `CanvasView::toolCommand("<area>:<command>")`.
+- Painting on 3D models (`src/model/`, commands in `MainWindowModel.cpp`, windows in `dialogs/ModelDialogs`; checks: `PEP_ONLY_MODEL=1 layerops`,
+  parts `PEP_MODEL=<read,layout,export,program,ui>`, pictures `PEP_MODEL_SHOTS=<dir>`, `PEP_LOOK=<style>`, timings `PEP_MODEL=time PEP_MODEL_FILE=<file>`;
+  CI runs them on real Windows as `lookscheck --model`):
+  `Model3d` = triangles, places in the texture, materials (Y up, texture (0, 0) top left; never changed once a document has it). `ModelImport`: ufbx (FBX, OBJ),
+  own readers `BlendFile` (.blend from 2.4x on, with mirror/subdivision) and `MaxFile` (.max: meshes, polys, primitives, common modifiers), assimp for the rest
+  (`third_party/`, static libs modelread + assimp). What a reader can't work out goes to `needsProgram`/`needsWhy`; `ModelConvert` then lets an installed
+  Blender or 3ds Max write the model out (3ds Max never tried for real). `ModelUnwrap` (xatlas) makes layouts, `ModelExport` writes .glb and .obj.
+  `ModelDoc`: `Document::model()` + one page per material and map (page meta "model" = {material, map}); saved in a PSD as resource 4100.
+  `ModelRender` draws on the processor: `trace` = which triangle every pixel shows, `shade` = light, also for just the part whose texture changed.
+  `ModelPaint`: tools paint on a hidden sheet document as big as the view (a `CanvasView` made with `hidden`), whose changes are projected onto the texture
+  (Over / Erase / Change), so a new brush tool only needs to be named in `ModelPaint::canPaint`. `ModelView` = the widget left of the canvas (`CanvasView::setSide`).
+- Minecraft addons (`src/minecraft/`, `panels/AddonPanel`, commands in `MainWindowMinecraft.cpp`; checks: `PEP_ONLY_ADDON=1 layerops`, parts
+  `PEP_ADDON=<files,java,real,program>`, pictures `PEP_ADDON_SHOTS=<dir>`; "real" needs `PEP_ADDON_MODELS=<blocks_models.json>` of the npm package
+  minecraft-assets; CI: `lookscheck --addon`. Never commit or ship Mojang's pictures or models). Bedrock (.mcaddon, .mcpack, folders, worlds) and Java
+  (resource packs, mods). `AddonFiles` = zip or folder: entries nobody touched are copied byte for byte, a pack inside an addon is `a.mcpack!textures/x.png`.
+  `Addon` = packs, texture list, reading/writing one texture; the first write keeps the original in AppLocalData/Addons/<hash> (Restore). `LooseJson` = JSON
+  as Minecraft reads it (comments, stray commas), `spans` = change one value and leave the rest of the text alone. A save raises the version in Bedrock
+  manifests (in files, not folders), or Minecraft ignores the new file. `AddonShapes` builds the block, mob, item or player that wears a texture as a
+  `Model3d` with `pixelated` = hard pixels, holes where a texel is empty, Pencil/Eraser paint whole texels. `MinecraftHome` finds the installed game, for
+  shapes and pictures an addon only refers to (env `PEP_MINECRAFT_JAVA|BEDROCK|VANILLA`). An open texture is a normal document with page meta
+  "minecraft" = {addon, entry}; Save writes into the addon, its layers are kept in the data folder. Java mobs have no shape (the game has them in its
+  code), nor have Bedrock poly_mesh models. Never tried in the real game.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

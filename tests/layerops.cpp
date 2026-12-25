@@ -111,6 +111,8 @@ int runTypeChecks();                       // TypeChecks.cpp
 int runGmicChecks();                       // GmicChecks.cpp
 int runPagesChecks();                      // PagesChecks.cpp
 int runMakerChecks();                       // MakerChecks.cpp
+int runModelChecks();                       // ModelChecks.cpp
+int runAddonChecks();                       // AddonChecks.cpp
 
 int main(int argc, char* argv[])
 {
@@ -154,6 +156,10 @@ int main(int argc, char* argv[])
         return runRawChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_STUDIO")) // just live filters, browser, updates, drawing...
         return runStudioChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_MODEL")) // just painting on 3D models
+        return runModelChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_ADDON")) // just Minecraft addons
+        return runAddonChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_MAKER")) // just photo helpers, print, textures, pixel art, figures...
         return runMakerChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_LOOKS")) // just the workspace styles
@@ -3938,6 +3944,8 @@ int main(int argc, char* argv[])
     failures += runPolishChecks();
     failures += runStudioChecks();
     failures += runMakerChecks();
+    failures += runModelChecks();
+    failures += runAddonChecks();
     failures += runAutomationChecks();
     failures += runLooksChecks();
     failures += runCloudChecks();

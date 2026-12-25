@@ -706,6 +706,45 @@
      ""
     ]
    ]
+  },
+  {
+   "id": "model",
+   "title": "Paint a 3D model",
+   "minutes": 5,
+   "about": "Paint a robot from all sides, make it shine, and put a sticker on it.",
+   "picture": "robot",
+   "steps": [
+    [
+     "This little robot is a 3D model. On the left you see the model, on the right its texture: the flat picture that is wrapped around it. Turn the robot with the right or middle mouse button, zoom with the wheel.",
+     "model",
+     ""
+    ],
+    [
+     "Take the {tool:Brush Tool}{key:Brush Tool}, choose a color and paint a face right on the robot. The paint shows up in the texture at the same moment. Everything lands on the layer that is active, so you can erase, blend and undo as always.",
+     "tool:Brush Tool",
+     "history"
+    ],
+    [
+     "The butterfly button above the robot paints both sides at once. Good for cheeks, ears and buttons.",
+     "model",
+     ""
+    ],
+    [
+     "The two lists above the robot say what you paint: which material, and which of its maps. Choose Metal there and paint with white: the robot turns to metal where you do. Bump raises (light) and presses in (dark), Glow shines.",
+     "model",
+     ""
+    ],
+    [
+     "{menu:File/3D Model/Place Picture on Model} puts a logo or a photo on the model. Drag it into place, press Enter, and it is a layer of its own.",
+     "menu:File/3D Model/Place Picture on Model",
+     ""
+    ],
+    [
+     "{menu:File/3D Model/Export Painted Model} saves the robot with its paint for Blender, 3ds Max and games. {menu:File/3D Model/Export Textures} saves only the pictures. Your own models open with {menu:File/3D Model/Open 3D Model}.",
+     "menu:File/3D Model/Export Painted Model",
+     ""
+    ]
+   ]
   }
  ],
  "tools": {

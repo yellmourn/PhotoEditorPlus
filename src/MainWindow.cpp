@@ -82,6 +82,7 @@
 #include "Document.h"
 #include "NewDocumentDialog.h"
 #include "Pages.h"
+#include "minecraft/Addon.h"
 #include "panels/PagesPanel.h"
 #include "OptionsBar.h"
 #include "ToolBox.h"
@@ -99,6 +100,8 @@
 #include "dialogs/SizeDialogs.h"
 #include "tools/CropTool.h"
 #include "Layer.h"
+#include "model/ModelImport.h"
+#include "model/ModelView.h"
 
 #include <QAction>
 #include <QApplication>
@@ -162,9 +165,18 @@ QString MainWindow::openFilter()
         for (const QString& v : VideoIO::readableSuffixes())
             video << "*." + v;
     patterns << video;
+    QStringList models;
+    for (const QString& e : ModelImport::suffixes())
+        if (!patterns.contains("*." + e) && !raw.contains("*." + e))
+            models << "*." + e;
+    patterns << models;
+    QStringList addons;
+    for (const QString& e : Addon::suffixes())
+        addons << "*." + e;
+    patterns << addons;
     return QString("All Supported Files (%1);;Photoshop (*.psd *.psb);;PNG (*.png);;JPEG (*.jpg *.jpeg);;"
-                   "Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;%2All Files (*)")
-        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '));
+                   "Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;3D Models (%4);;Minecraft (%5);;%2All Files (*)")
+        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '), models.join(' '), addons.join(' '));
 }
 
 MainWindow::MainWindow(QWidget* parent)
@@ -696,6 +708,8 @@ void MainWindow::createMenus()
     file->addAction("Version Histor&y…", this, [this] { versionHistory(); })->setProperty("pepSelfRecord", true);
     file->addSeparator();
     createExportMenu(file);
+    createModelMenu(file);
+    createAddonMenu(file);
     createTimeLapseUi(file);
     createGenerateMenu(file);
     file->addSeparator();
@@ -1507,6 +1521,10 @@ bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
     freshenCloudCopy(abs);
     if (const QString s = QFileInfo(path).suffix().toLower(); (s == "pdf" || s == "ai") && Pdf::available() && m_quietOpen == 0 && m_unattended == 0 && !ActionManager::get().playing())
         return openPdf(abs);
+    if (Addon::canOpen(abs) || QFileInfo(abs).isDir())
+        return openAddon(abs);
+    if (ModelImport::canRead(abs))
+        return openModel(abs);
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
     Document* doc = Document::load(path, &error, this);
@@ -1713,6 +1731,7 @@ CanvasView* MainWindow::createView(Document* doc)
     });
     view->setPixelGridVisible(m_pixelGridAction->isChecked());
     attachTaskBar(view);
+    attachModel(view);
     connect(doc, &Document::quickMaskChanged, this, [this, view](bool on) {
         if (view == currentView())
             m_toolBox->setQuickMaskChecked(on);
@@ -1799,6 +1818,8 @@ bool MainWindow::saveDocument(CanvasView* view)
     Document* doc = view->document();
     if (putViewBack(doc))
         return true;
+    if (doc->isUntitled() && isAddonTexture(doc))
+        return saveToAddon(view);
     if (doc->isUntitled())
         return saveDocumentAs(view, false);
     const QString suffix = QFileInfo(doc->filePath()).suffix().toLower();
@@ -2643,6 +2664,8 @@ void MainWindow::onToolChanged(ToolId id)
     for (int i = 0; i < m_tabs->count(); ++i)
         static_cast<CanvasView*>(m_tabs->widget(i))->setTool(id);
     updateBrushTargets(id);
+    if (ModelView* side = ModelView::of(currentView()))
+        side->updateBar();
     if (id == ToolId::Type)
         refreshTypeUi();
 }

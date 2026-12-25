@@ -55,13 +55,15 @@ public:
     // View position snapped to the middle of a screen pixel, so 1-pixel outlines (ants, guides)
     // land on the same pixels whoever draws them.
     static QPointF pixelAlign(const QPointF& v) { return QPointF(std::round(v.x()) + 0.5, std::round(v.y()) + 0.5); }
-    CanvasView(Document* doc, ToolSettings* settings, QWidget* parent = nullptr);
+    // `hidden`: never shown, only a place for tools to work on (model/ModelPaint).
+    CanvasView(Document* doc, ToolSettings* settings, QWidget* parent = nullptr, bool hidden = false);
     ~CanvasView() override;
 
     Document* document() const { return m_doc; }
 
     double zoom() const { return m_zoom; }
     bool usesGpu() const { return m_gpu; }
+    bool hasOwnWindow() const { return m_gpuBox; } // what lies over the canvas needs a window of its own too then
     // True when the canvas is drawn by the graphics card (Preferences > Performance > Graphics Processor).
     static bool gpuAvailable();
     // Processor time of the last GPU frame (ms), for timings.
@@ -133,6 +135,7 @@ public:
 signals:
     void zoomChanged(double zoom);
     void rotationChanged();
+    void strokeRedrawn(); // a stroke became a clean shape
     void undoRequested(bool redo); // a tap with two or three fingers
     void viewChanged();
     void cursorMoved(const QPoint& imagePos, bool insideImage);
@@ -192,6 +195,10 @@ public:
     // Draws the document image (src in image pixels) into target.
     void drawDocImage(QPainter& p, const QRectF& target, const QRectF& src);
     void applyGpuSetting(bool rebuild = false);
+    // A widget (child of this one) that takes a share of the room on the left: the 3D view. 0 = only as much as it needs
+    // at least, 1 = everything.
+    void setSide(QWidget* side, double share);
+    bool handHeld() const { return effectiveTool() == ToolId::Hand; } // the Hand tool, or the space bar is down
 
 private:
     QPointF origin() const;
@@ -250,6 +257,9 @@ private:
     bool m_gpuDirtyAll = true;
     qint64 m_gpuKnownKey = 0;          // image version the dirty area describes
     qint64 m_gpuSentKey = 0;           // image version last given to the window
+    QPointer<QWidget> m_side;
+    double m_sideShare = 0;
+    bool m_hidden = false;
     bool m_gpuFailed = false;          // the card stopped working for this view: processor drawing
     void paintGpu(const QRect& rect);
     void paintScene(QPainter& p, const QRect& rect, bool imageOnGpu);

@@ -2095,6 +2095,15 @@ void Document::takeExtras(const Document& from)
     m_meta = from.m_meta;
     m_pageExtras = from.m_pageExtras;
     setGuides(from.m_guides);
+    setModel(from.m_model);
+}
+
+void Document::setModel(const std::shared_ptr<const Model3d>& model)
+{
+    if (model == m_model)
+        return;
+    m_model = model;
+    emit modelChanged();
 }
 
 void Document::showPage(quint64 id)
@@ -2224,6 +2233,7 @@ std::unique_ptr<Document> Document::pageDocument(const PageSet& set, const DocPa
     const DocPage::Extras extras = extrasOf(p->id);
     d->m_meta = extras.meta;
     d->m_guides = extras.guides;
+    d->m_model = m_model;
     d->m_filePath = m_filePath;
     d->m_untitledName = m_untitledName;
     const int at = set.indexOf(p->id);

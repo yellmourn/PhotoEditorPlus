@@ -1,3 +1,4 @@
 The brush engine of libmypaint 1.6.1 (https://github.com/mypaint/libmypaint, ISC license, see COPYING): only the
 files that turn pen movements into dabs. The surfaces that dabs are drawn on are ours (src/MyPaint.cpp).
 Changed: config.h, and everything about JSON in mypaint-brush.c is left out (PEP_NO_JSON).
+A new brush starts with empty memory (calloc in mypaint_brush_new_with_buckets): with leftovers in it, whole strokes stayed empty.

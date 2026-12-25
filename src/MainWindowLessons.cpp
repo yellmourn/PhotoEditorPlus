@@ -1,5 +1,6 @@
 // Help > Lessons and Help > Show Me This Tool.
 #include "MainWindow.h"
+#include "model/ModelView.h"
 
 #include "CanvasView.h"
 #include "ColorSwatches.h"
@@ -155,6 +156,8 @@ void MainWindow::startLesson(const Lesson& lesson, bool practice)
             const QString what = spot.section(':', 1);
             if (spot == "tools")
                 return onScreen(m_toolBox);
+            if (spot == "model")
+                return onScreen(ModelView::of(currentView()));
             if (spot == "swatches")
                 return onScreen(m_toolBox->swatches());
             if (spot.startsWith("tool:"))

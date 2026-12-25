@@ -20,6 +20,8 @@ struct Guide {
     double pos = 0;
 };
 
+struct Model3d;
+
 class Document : public QObject
 {
     Q_OBJECT
@@ -216,6 +218,10 @@ public:
     int pageTotal() const;
     void setPageNumbers(int number, int total) { m_pageNumber = number; m_pageTotal = total; }
 
+    // ---- the 3D model this document is the paint of (model/ModelDoc.h); null for pictures. Not part of undo.
+    const std::shared_ptr<const Model3d>& model() const { return m_model; }
+    void setModel(const std::shared_ptr<const Model3d>& model);
+
     // ---- canvas size changes (crop, resize); layers are adjusted by the caller
     void setCanvasSize(const QSize& size);
 
@@ -295,6 +301,7 @@ signals:
     void sizeChanged();
     void pagesChanged();       // pages added, moved, renamed..., or another one is shown
     void historyChanged();
+    void modelChanged();       // another 3D model, or none any more
     void annotationsChanged(); // samplers, notes, counts, ruler, measurement log (Annotations)
 
 private:
@@ -328,6 +335,7 @@ private:
     bool m_modified = false;
     double m_dpi = 72.0;
     QJsonObject m_meta;
+    std::shared_ptr<const Model3d> m_model;
     QImage m_selection;
     QImage m_lastSelection;
     bool m_quickMask = false;

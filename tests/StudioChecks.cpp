@@ -84,6 +84,9 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace {
 int s_failed = 0;
@@ -906,6 +909,17 @@ static void myPaintChecks()
     CHECK(MyPaint::read("version 2\nopaque 0.8 | pressure 0.0 0.0, 1.0 0.5\nradius_logarithmic 1.5\nhardness 0.3\n", &old, &why) && old.size() == 3);
     CHECK(!MyPaint::read("hello", &old, &why) && !why.isEmpty());
 
+#ifdef __GLIBC__
+    // A brush paints the same, whatever it finds in the memory it gets.
+    for (size_t i = 0; i < all.size(); i += 20) {
+        const QImage usual = MyPaint::sample(all[i].settings, {96, 96});
+        mallopt(M_PERTURB, 1); // new memory is full of odd numbers
+        const QImage odd = MyPaint::sample(all[i].settings, {96, 96});
+        mallopt(M_PERTURB, 0);
+        CHECK(odd == usual);
+    }
+#endif
+
     Document d(QSize(600, 400));
     ToolSettings s;
     CanvasView v(&d, &s);
@@ -1003,7 +1017,7 @@ void StudioChecks::lessons()
     w.show();
     for (const QString& p : Lessons::pictures()) {
         std::unique_ptr<Document> d = Lessons::practice(p);
-        CHECK(d && d->size() == QSize(1200, 800));
+        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == QSize(1200, 800)));
         s_shot(d->composite8(), qPrintable("lesson-" + p));
     }
     w.startLesson(*Lessons::find("first"), true);

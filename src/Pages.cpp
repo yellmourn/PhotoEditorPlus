@@ -1,6 +1,7 @@
 #include "Pages.h"
 
 #include "Channels.h"
+#include "model/ModelDoc.h"
 #include "Document.h"
 #include "LayerTransform.h"
 #include "PsdFormat.h"
@@ -364,6 +365,9 @@ QString label(const Document* d, quint64 id)
         return "Page 1";
     const PageSetPtr set = d->pageList();
     const int at = set->indexOf(id);
+    if (d->model()) // the textures of a 3D model go by what they are for
+        if (const QString name = ModelDoc::label(d, id); !name.isEmpty())
+            return name;
     if (at >= 0)
         return QString("Page %1").arg(at + 1);
     const DocPagePtr p = set->find(id);
