@@ -59,6 +59,8 @@ Hand hand(int index);
 QStringList buildNames();
 Build build(int index);
 
+// Where the thumb of a hand is, seen from its middle (side 0 = left, 1 = right).
+V3 towardsThumb(const Basis& hand, int side);
 std::array<V3, JointCount> joints(const Pose& p, const Build& b);
 // Drags a joint to a place (as near as its limbs reach). `whole` moves the entire figure with the pelvis.
 void drag(Pose& p, const Build& b, int joint, const V3& to, const V3& view, bool whole = false);

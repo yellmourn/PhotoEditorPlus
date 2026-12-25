@@ -534,6 +534,43 @@ void pose()
         CHECK(Render3d::length(saved[i] - now[i]) < 0.01f);
     CHECK(std::abs(flipped[WristR].x + now[WristL].x) < 0.01f && std::abs(flipped[WristR].y - now[WristL].y) < 0.01f);
 
+    // Left and right hands are not mixed up: arms down, palms to the body, the thumbs point ahead.
+    for (int i = 0; i < 2; ++i) {
+        CHECK(towardsThumb(PoseFigure::pose(0, b).hand[i], i).z > 0.8f);
+        CHECK(towardsThumb(PoseFigure::pose(0, b).mirrored().hand[i], i).z > 0.8f);
+        CHECK(towardsThumb(PoseFigure::pose(2, b).hand[i], i).z > 0.8f); // arms out, palms down
+    }
+    // The hand alone, seen from its back: the thumb of the left one is on the right. Spread fingers are apart.
+    for (bool right : {false, true}) {
+        Scene one;
+        one.handOnly = true;
+        one.rightHand = right;
+        one.yaw = one.pitch = 0;
+        auto columns = [&](float spread) { // from the middle of the wrist to the left and right, and the width of the fingertips
+            one.pose.fingers[0] = PoseFigure::hand(1);
+            one.pose.fingers[0].spread = spread;
+            const QImage img = render(one, {300, 400}, true);
+            const int middle = int(project(one, {0, 0, 0}, img.size()).x()), tips = int(project(one, {0, 1.55f, 0}, img.size()).y());
+            std::array<int, 3> o{0, 0, 0};
+            int first = -1, last = -1;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x)
+                    if (qAlpha(img.pixel(x, y)) > 128) {
+                        o[0] = std::max(o[0], middle - x);
+                        o[1] = std::max(o[1], x - middle);
+                        if (y == tips) {
+                            first = first < 0 ? x : first;
+                            last = x;
+                        }
+                    }
+            o[2] = last - first;
+            return o;
+        };
+        const auto wide = columns(1), closed = columns(0);
+        CHECK(right ? wide[0] > wide[1] * 1.2 : wide[1] > wide[0] * 1.2);
+        CHECK(wide[2] > closed[2] * 1.15);
+    }
+
     // Pictures.
     Scene s;
     s.pose = PoseFigure::pose(1, b);
