@@ -112,10 +112,16 @@ jobs:
           if (-not $q.WaitForExit(120000)) { $q.Kill(); Write-Host "::warning::the pages check took too long" }
           Get-Content looks\pages-out.txt | Out-Host
           $env:PEP_MODEL_SHOTS = $env:PEP_LOOK_SCREEN
+          $env:PEP_MODEL = "read,layout,export,program,ui"
           $m = Start-Process .\build\lookscheck.exe -ArgumentList "--model" -NoNewWindow -PassThru -RedirectStandardError looks\model-log.txt -RedirectStandardOutput looks\model-out.txt
           if (-not $m.WaitForExit(180000)) { $m.Kill(); Write-Host "::warning::the 3D model check took too long" }
           Get-Content looks\model-out.txt | Out-Host
           if ($m.ExitCode -ne 0) { Write-Host "::warning::3D model check failed: $(Get-Content looks\model-out.txt -Raw)" }
+          $env:PEP_MODEL = "shapes,materials,wears,paint,tools,detail,change"
+          $n = Start-Process .\build\lookscheck.exe -ArgumentList "--model" -NoNewWindow -PassThru -RedirectStandardError looks\material-log.txt -RedirectStandardOutput looks\material-out.txt
+          if (-not $n.WaitForExit(360000)) { $n.Kill(); Write-Host "::warning::the 3D materials check took too long" }
+          Get-Content looks\material-out.txt | Out-Host
+          if ($n.ExitCode -ne 0) { Write-Host "::warning::3D materials check failed: $(Get-Content looks\material-out.txt -Raw)" }
           $env:PEP_ADDON_SHOTS = $env:PEP_LOOK_SCREEN
           $a = Start-Process .\build\lookscheck.exe -ArgumentList "--addon" -NoNewWindow -PassThru -RedirectStandardError looks\addon-log.txt -RedirectStandardOutput looks\addon-out.txt
           if (-not $a.WaitForExit(180000)) { $a.Kill(); Write-Host "::warning::the Minecraft addon check took too long" }

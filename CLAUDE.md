@@ -387,6 +387,18 @@
   `ModelRender` draws on the processor: `trace` = which triangle every pixel shows, `shade` = light, also for just the part whose texture changed.
   `ModelPaint`: tools paint on a hidden sheet document as big as the view (a `CanvasView` made with `hidden`), whose changes are projected onto the texture
   (Over / Erase / Change), so a new brush tool only needs to be named in `ModelPaint::canPaint`. `ModelView` = the widget left of the canvas (`CanvasView::setSide`).
+- Materials, wear and game work on 3D models (checks: `PEP_ONLY_MODEL=1 layerops` with `PEP_MODEL=<shapes,materials,wears,paint,tools,detail,change>`,
+  `tests/ModelMaterialChecks.cpp`, `PEP_MODEL_WINDOW=<WxH>`; CI runs them as a second `lookscheck --model`):
+  `ModelGeometry::of(model)` (cached for each model) = neighbors, rays, nearest place, edges/hollows/shade maps, tangents (as MikkTSpace); `TextureWalk.h` = every texel
+  of a triangle + seams. `SurfaceMaterial` draws one coat of a material in 3D space (JSON: "coats" with color, rough, metal, bump, patterns, "wear"), so it has no
+  seams and fits every model; ready ones in resources/materials3d (`MaterialLibrary`). On a model a material is a layer or group on *each* map page with the same recipe
+  uid and mask: `MaterialLayers` plans (main thread) -> runs (any thread) -> finishes as one history step, `follow` keeps the pages alike at every commit.
+  `SurfaceLines` = stitches, welds... (a material with wear kind "line", points in model units). `ModelStageTools.cpp` = decals, stencils, lines, hiding.
+  `ModelTransfer` = another model or layout under the same paint: opens as a new document, because the model of a document is not part of its history; materials are
+  worked out anew, everything else is looked up through the nearest place on the surface, normal maps are turned along. `ModelBake` = align two models, normal map +
+  color from a finer one. The normal map lies under the bumps: `ModelExport::normalOf`. `ModelExport::filesFor` = names and packing for engines.
+  `Model3d::splitTiles` makes a material of each UDIM tile ("Skin 1002"), `tileOf` tells its number; `ModelPaint::acrossMaterials` lets strokes cross over.
+  Work with a progress window: `Background::run` (dialogs/Background.h). A panel that needs room of its own: `PanelArea::setOwnColumn`.
 - Minecraft addons (`src/minecraft/`, `panels/AddonPanel`, commands in `MainWindowMinecraft.cpp`; checks: `PEP_ONLY_ADDON=1 layerops`, parts
   `PEP_ADDON=<files,java,real,program>`, pictures `PEP_ADDON_SHOTS=<dir>`; "real" needs `PEP_ADDON_MODELS=<blocks_models.json>` of the npm package
   minecraft-assets; CI: `lookscheck --addon`. Never commit or ship Mojang's pictures or models). Bedrock (.mcaddon, .mcpack, folders, worlds) and Java
