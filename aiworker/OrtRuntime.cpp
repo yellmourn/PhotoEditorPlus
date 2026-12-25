@@ -40,8 +40,9 @@ bool softwareCard()
 }
 
 #ifdef _WIN32
-// The software card's DirectML device and queue, made once and kept until the helper ends.
-bool softwareDevice(const QString& engineLib, void** dmlDevice, void** commandQueue)
+// A DirectML device and queue of our own, made once and kept until the helper ends: on the software card, or on
+// card number `card` with the kind of queue PEP_AI_QUEUE asks for.
+bool ownDevice(const QString& engineLib, int card, void** dmlDevice, void** commandQueue)
 {
     static IDMLDevice* dml = nullptr;
     static ID3D12CommandQueue* queue = nullptr;
@@ -58,10 +59,10 @@ bool softwareDevice(const QString& engineLib, void** dmlDevice, void** commandQu
         IDXGIAdapter* adapter = nullptr;
         ID3D12Device* device = nullptr;
         D3D12_COMMAND_QUEUE_DESC desc = {};
-        desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        desc.Type = qgetenv("PEP_AI_QUEUE") == "compute" ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
         desc.Flags = D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT;
         if (!makeFactory || !makeDevice || !makeDml || FAILED(makeFactory(IID_PPV_ARGS(&factory)))
-            || FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)))
+            || FAILED(softwareCard() ? factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)) : factory->EnumAdapters(UINT(card), &adapter))
             || FAILED(makeDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))
             || FAILED(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)))
             || FAILED(makeDml(device, DML_CREATE_DEVICE_FLAG_NONE, IID_PPV_ARGS(&dml))))
@@ -72,7 +73,7 @@ bool softwareDevice(const QString& engineLib, void** dmlDevice, void** commandQu
     return true;
 }
 #else
-bool softwareDevice(const QString&, void**, void**)
+bool ownDevice(const QString&, int, void**, void**)
 {
     return false;
 }
@@ -373,12 +374,12 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, b
             drop(api, api->SetSessionExecutionMode(opts, ORT_SEQUENTIAL));
             const auto* ep = static_cast<const DmlApiStart*>(dml);
             void *device = nullptr, *queue = nullptr;
-            if (!softwareCard())
+            if (!softwareCard() && !qEnvironmentVariableIsSet("PEP_AI_QUEUE"))
                 epWhy = takeStatus(api, ep->appendDml(opts, deviceId));
-            else if (softwareDevice(m_libPath, &device, &queue))
+            else if (ownDevice(m_libPath, deviceId, &device, &queue))
                 epWhy = takeStatus(api, ep->appendDmlDevice(opts, device, queue));
             else
-                epWhy = "The software graphics card couldn't be started.";
+                epWhy = "The graphics card couldn't be started for DirectML.";
         } else {
             epWhy = st ? takeStatus(api, st) : QString("DirectML isn't available.");
         }
@@ -404,8 +405,16 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, b
     }
     OrtSession* s = nullptr;
     OrtStatus* st = nullptr;
-    QFile file(modelPath);
+    // Trying things out (--try): settings as "name=value;name=value", and another graph for the same weights.
+    for (const QByteArray& e : qgetenv("PEP_AI_CONFIG").split(';'))
+        if (const qsizetype eq = e.indexOf('='); eq > 0)
+            drop(api, api->AddSessionConfigEntry(opts, e.left(eq).constData(), e.mid(eq + 1).constData()));
+    const QString other = qEnvironmentVariable("PEP_AI_GRAPH");
+    const bool swap = !other.isEmpty() && modelPath.contains("transformer/");
+    QFile file(swap ? other : modelPath);
     const uchar* patched = !onProcessor && m_engine == Engine::DirectML ? withoutAllowZero(file) : nullptr;
+    if (swap && !patched && (file.isOpen() || file.open(QIODevice::ReadOnly)))
+        patched = file.map(0, file.size());
     if (patched) {
         // Models from memory have to be told where their weights (a file of their own) are.
         st = api->AddSessionConfigEntry(opts, "session.model_external_initializers_file_folder_path",

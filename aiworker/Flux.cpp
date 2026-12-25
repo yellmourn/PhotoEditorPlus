@@ -7,6 +7,7 @@
 #include "ai/AiCatalog.h"
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QPainter>
 
 #include <algorithm>
@@ -109,7 +110,12 @@ QImage Worker::fluxRun(Job& job, const AiCatalog::Model& m, const QString& promp
             job.progress(v);
     };
     auto one = [&](const char* part, const std::map<std::string, Tensor>& in, Tensor* out) {
+        static const bool timing = qEnvironmentVariableIsSet("PEP_AI_TIMING");
+        QElapsedTimer clock;
+        clock.start();
         Session* s = session(m.id, AiCatalog::modelFile(m, part), why);
+        if (timing)
+            qInfo("%s: opened in %lld ms %s", part, clock.restart(), qPrintable(*why));
         if (!s)
             return false;
         why->clear(); // a note about the engine isn't an error
@@ -120,7 +126,10 @@ QImage Worker::fluxRun(Job& job, const AiCatalog::Model& m, const QString& promp
             named[s->inputs().front().name] = std::move(t);
         }
         std::vector<Tensor> o;
-        if (!s->run(named, o, why))
+        const bool ran = s->run(named, o, why);
+        if (timing)
+            qInfo("%s: %s in %lld ms", part, ran ? "ran" : "FAILED", clock.elapsed());
+        if (!ran)
             return false;
         if (o.empty() || o[0].f.empty()) {
             *why = "The image model's answer has an unexpected shape.";

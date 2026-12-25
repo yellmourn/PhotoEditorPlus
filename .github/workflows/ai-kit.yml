@@ -1,0 +1,30 @@
+name: AI helper only
+on:
+  push:
+    branches: ['claude/project-thread-6n30j4']
+permissions:
+  contents: read
+jobs:
+  kit:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with: {version: '6.8.3', host: windows, target: desktop, arch: win64_msvc2022_64, modules: qtimageformats, cache: true}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: {arch: x64}
+      - shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.3.296.zip" -OutFile vkh.zip
+          Expand-Archive vkh.zip -DestinationPath vkh -Force
+          $env:INCLUDE = "$((Resolve-Path 'vkh\Vulkan-Headers-1.3.296\include').Path);$env:INCLUDE"
+          choco install ninja -y --no-progress | Out-Null
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target PEPAIWorker
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit
+          retention-days: 2
+          path: build/PhotoEditorPlus.AIWorker.exe
