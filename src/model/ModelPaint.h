@@ -29,7 +29,12 @@ public:
     static int reach(const QSize& size) { return std::clamp(std::max(size.width(), size.height()) / 256, 3, 16); }
 
     // Calls spot(x, y, b, c) for every texel between `top` and `bottom` whose middle is inside the triangle. Texels are
-    // within the texture also when the triangle lies beside it (repeating textures).
+    // within the texture also when the triangle lies beside it (repeating textures). (The body is in TextureWalk.h.)
+    static int wrap(int v, int n)
+    {
+        const int m = v % n;
+        return m < 0 ? m + n : m;
+    }
     template <class F>
     static void walk(const Model3d& model, int triangle, const QSize& size, int top, int bottom, F&& spot);
 

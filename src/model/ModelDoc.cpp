@@ -197,6 +197,67 @@ QString label(const Document* d, quint64 page)
     return d->model()->materials.size() > 1 ? d->model()->materials[p.material].name + ": " + Model3d::mapName(p.map) : Model3d::mapName(p.map);
 }
 
+std::shared_ptr<PageSet> editable(const Document* d)
+{
+    if (const PageSetPtr now = d->pages())
+        return std::make_shared<PageSet>(*now);
+    auto set = std::make_shared<PageSet>();
+    auto first = std::make_shared<DocPage>();
+    const Document::HistoryEntry state = d->currentState();
+    first->id = d->livePage();
+    first->size = state.size;
+    first->dpi = state.dpi;
+    first->activePath = state.activePath;
+    first->selection = state.selection;
+    first->setTree(Document::unpacked(state).root);
+    first->setExtras(d->extrasOf(first->id));
+    set->pages.push_back(first);
+    return set;
+}
+
+Place placeOf(const Document* d, const DocPage& page)
+{
+    if (page.id == d->livePage())
+        return current(d);
+    const Place p = placeOf(d, page.id);
+    return p.valid() ? p : placeFrom(page.extras().meta);
+}
+
+quint64 ensure(const Document* d, PageSet& set, int material, int map, bool paintLayer)
+{
+    // As big as the material's color, and right after its other pages.
+    QSize size = d->size();
+    size_t at = set.pages.size();
+    for (size_t i = 0; i < set.pages.size(); ++i) {
+        const Place p = placeOf(d, *set.pages[i]);
+        if (p.material != material)
+            continue;
+        if (p.map == map)
+            return set.pages[i]->id;
+        at = i + 1;
+        if (p.map == Model3d::Color)
+            size = set.pages[i]->size;
+    }
+    QSize got;
+    const LayerPtr root = layers(*d->model(), material, map, std::max(size.width(), size.height()), true, paintLayer, &got);
+    if (d->model()->materials[material].maps[map].empty() && got != size) { // (not every texture is square)
+        got = size;
+        for (const LayerPtr& l : root->children)
+            l->image = l->image.scaled(size);
+    }
+    auto page = std::make_shared<DocPage>();
+    page->id = set.newId();
+    page->size = got;
+    page->dpi = d->dpi();
+    page->activePath = {int(root->children.size()) - 1};
+    page->setTree(root);
+    DocPage::Extras extras;
+    extras.meta["model"] = note(material, map);
+    page->setExtras(extras);
+    set.pages.insert(set.pages.begin() + qsizetype(at), page);
+    return page->id;
+}
+
 void show(Document* d, int material, int map)
 {
     if (!d || !d->model() || material < 0 || material >= d->model()->materials.size() || map < 0 || map >= Model3d::MapCount)
@@ -205,50 +266,9 @@ void show(Document* d, int material, int map)
         d->showPage(page);
         return;
     }
-    const PageSetPtr now = d->pages();
-    auto set = now ? std::make_shared<PageSet>(*now) : std::make_shared<PageSet>();
-    const quint64 live = d->livePage();
-    if (!now) {
-        auto first = std::make_shared<DocPage>();
-        const Document::HistoryEntry state = d->currentState();
-        first->id = live;
-        first->size = state.size;
-        first->dpi = state.dpi;
-        first->activePath = state.activePath;
-        first->selection = state.selection;
-        first->setTree(Document::unpacked(state).root);
-        first->setExtras(d->extrasOf(live));
-        set->pages.push_back(first);
-    }
-    // As big as the material's color, and right after its other pages.
-    QSize size = d->size();
-    size_t at = set->pages.size();
-    for (size_t i = 0; i < set->pages.size(); ++i) {
-        const Place p = placeOf(d, set->pages[i]->id);
-        if (p.material != material)
-            continue;
-        at = i + 1;
-        if (p.map == Model3d::Color)
-            size = set->pages[i]->id == live ? d->size() : set->pages[i]->size;
-    }
-    QSize got;
-    const LayerPtr root = layers(*d->model(), material, map, std::max(size.width(), size.height()), true, true, &got);
-    if (d->model()->materials[material].maps[map].empty() && got != size) { // (not every texture is square)
-        got = size;
-        for (const LayerPtr& l : root->children)
-            l->image = l->image.scaled(size);
-    }
-    auto page = std::make_shared<DocPage>();
-    page->id = set->newId();
-    page->size = got;
-    page->dpi = d->dpi();
-    page->activePath = {int(root->children.size()) - 1};
-    page->setTree(root);
-    DocPage::Extras extras;
-    extras.meta["model"] = note(material, map);
-    page->setExtras(extras);
-    set->pages.insert(set->pages.begin() + qsizetype(at), page);
-    d->setPages(set, page->id, "Paint " + Model3d::mapName(map));
+    auto set = editable(d);
+    const quint64 page = ensure(d, *set, material, map);
+    d->setPages(set, page, "Paint " + Model3d::mapName(map));
 }
 
 QImage texture(const Document* d, int material, int map)

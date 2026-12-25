@@ -308,6 +308,8 @@ private:
     std::vector<quint64> m_extraSelected;
     quint64 m_extraFor = 0;
     void structureChanged(const QString& historyName);
+    void followMaterials(const QString& historyName); // the same material on the other pages (model/MaterialLayers.h)
+    bool m_pagesFollowed = false;
     bool keepLockedLayers(); // true when something had to be put back
     int m_wholeDocument = 0;
     HistoryEntry captureState(const QString& name) const;

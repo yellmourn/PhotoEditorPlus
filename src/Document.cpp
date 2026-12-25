@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "model/MaterialLayers.h"
 #include "XcfFormat.h"
 #include "ExtraFormats.h"
 #include "Audio.h"
@@ -637,10 +638,24 @@ void Document::structureChanged(const QString& historyName)
         if (const HistoryEntry* before = stateAt(m_historyIndex, m_activeSnapshot))
             PixelArt::afterChange(this, before->root.get());
     Clones::sync(this); // clone layers follow their sources
+    followMaterials(historyName);
     refresh();
     setModified(true);
     pushHistory(historyName);
     emit layersChanged();
+    if (std::exchange(m_pagesFollowed, false))
+        emit pagesChanged();
+}
+
+void Document::followMaterials(const QString& historyName)
+{
+    if (!m_model || !m_pages)
+        return;
+    const HistoryEntry* before = m_historyIndex >= 0 ? stateAt(m_historyIndex, m_activeSnapshot) : nullptr;
+    if (const PageSetPtr set = MaterialLayers::follow(this, before ? before->root.get() : nullptr, historyName)) {
+        m_pages = set;
+        m_pagesFollowed = true;
+    }
 }
 
 void Document::commitRegion(const QString& historyName, const QRect& rect, bool strokePixels)
@@ -688,7 +703,7 @@ void Document::setActiveLayer(Layer* layer)
         m_history[size_t(m_historyIndex)].activePath = pathOf(layer);
     m_active = layer;
     // Adjustment and fill layers are edited through their masks; other layers start on pixels.
-    const bool wantMask = layer && layer->isSpecial();
+    const bool wantMask = layer && (layer->isSpecial() || (MaterialLayers::is(layer) && !layer->mask.isNull()));
     if (m_maskEditing != wantMask) {
         m_maskEditing = wantMask;
         emit maskEditingChanged(m_maskEditing);
@@ -702,7 +717,7 @@ void Document::setActiveLayer(Layer* layer)
 
 bool Document::maskEditing() const
 {
-    return m_maskEditing && m_active && !m_active->isGroup && (m_active->isSpecial() || !m_active->mask.isNull());
+    return m_maskEditing && m_active && (!m_active->isGroup || MaterialLayers::is(m_active)) && (m_active->isSpecial() || !m_active->mask.isNull());
 }
 
 void Document::setMaskEditing(bool on)

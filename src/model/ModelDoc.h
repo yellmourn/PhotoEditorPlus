@@ -7,6 +7,8 @@
 #include <functional>
 
 class Document;
+struct DocPage;
+struct PageSet;
 
 // A document that is the paint of a 3D model. Each picture of each material ("Body: Color", "Body: Roughness") is a page
 // of the document, with layers of its own; a page knows what it is for from its meta()["model"] = {material, map}.
@@ -34,6 +36,11 @@ QString label(const Document* d, quint64 page); // "Body: Color"
 
 // Goes to the page for this picture, and makes it when there is none: with what the model came with, or plain.
 void show(Document* d, int material, int map);
+// For changes to several pictures at once: the pages as they are now, ready to be changed, and one more for this picture when it
+// isn't there yet (in its place among the others). Document::setPages() then makes it one step.
+std::shared_ptr<PageSet> editable(const Document* d);
+Place placeOf(const Document* d, const DocPage& page);
+quint64 ensure(const Document* d, PageSet& set, int material, int map, bool paintLayer = true);
 // The picture that goes with a material as it is now; null when nothing was painted or came with the model.
 QImage texture(const Document* d, int material, int map);
 // Something that changes when that picture does (without working it out).

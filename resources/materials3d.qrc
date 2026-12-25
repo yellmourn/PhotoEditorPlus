@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/materials3d">
+        <file alias="materials.json">materials3d/materials.json</file>
+    </qresource>
+</RCC>

@@ -721,6 +721,8 @@ void ModelUiChecks::time()
     w.currentView()->document()->setModified(false);
 }
 
+int runModelMaterialChecks();
+
 int runModelChecks()
 {
     if (wants("time"))
@@ -735,6 +737,7 @@ int runModelChecks()
         programs();
     if (wants("ui"))
         ModelUiChecks::run();
+    s_failed += runModelMaterialChecks();
     if (!s_failed)
         QTextStream(stdout) << "3D model checks passed\n";
     return s_failed;
