@@ -3,7 +3,7 @@ on:
   push:
     branches: ['claude/project-thread-6n30j4']
 permissions:
-  contents: read
+  contents: write
 jobs:
   kit:
     runs-on: windows-latest
@@ -23,8 +23,12 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target PEPAIWorker
           if ($LASTEXITCODE -ne 0) { exit 1 }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kit
-          retention-days: 2
-          path: build/PhotoEditorPlus.AIWorker.exe
+      - shell: pwsh
+        run: |
+          mkdir kit | Out-Null
+          copy build\PhotoEditorPlus.AIWorker.exe kit
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f kit
+          git commit -q -m "Test program (temporary)"
+          git push origin HEAD:${{ github.ref_name }}
