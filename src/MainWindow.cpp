@@ -101,6 +101,8 @@
 #include "dialogs/SizeDialogs.h"
 #include "tools/CropTool.h"
 #include "Layer.h"
+#include "formats/Jpeg2000.h"
+#include "formats/LayeredFiles.h"
 #include "model/ModelImport.h"
 #include "model/ModelView.h"
 
@@ -155,6 +157,8 @@ QString MainWindow::openFilter()
     for (const QByteArray& f : QImageReader::supportedImageFormats())
         patterns << "*." + QString::fromLatin1(f);
     patterns << "*.psd" << "*.psb" << "*.xcf";
+    for (const QString& e : LayeredFiles::suffixes())
+        patterns << "*." + e;
     for (const QString& e : ExtraFormats::readableSuffixes())
         if (!patterns.contains("*." + e))
             patterns << "*." + e;
@@ -176,8 +180,9 @@ QString MainWindow::openFilter()
         addons << "*." + e;
     patterns << addons;
     return QString("All Supported Files (%1);;Photoshop (*.psd *.psb);;PNG (*.png);;JPEG (*.jpg *.jpeg);;"
-                   "Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;3D Models (%4);;Minecraft (%5);;%2All Files (*)")
-        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '), models.join(' '), addons.join(' '));
+                   "%6;;Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;JPEG 2000 (*.%7);;3D Models (%4);;Minecraft (%5);;%2All Files (*)")
+        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '), models.join(' '), addons.join(' '),
+             LayeredFiles::fileFilter(), Jpeg2000::suffixes().join(" *."));
 }
 
 MainWindow::MainWindow(QWidget* parent)
@@ -1800,7 +1805,7 @@ int MainWindow::askAboutLosses(Document* doc)
 // Formats whose quality is asked for when saving.
 static bool askQuality(const QString& suffix)
 {
-    return suffix == "jpg" || suffix == "jpeg" || suffix == "webp" || BoxFormats::handles(suffix);
+    return suffix == "jpg" || suffix == "jpeg" || suffix == "webp" || suffix == "jp2" || BoxFormats::handles(suffix);
 }
 
 bool MainWindow::saveDocument(CanvasView* view)
@@ -1921,10 +1926,10 @@ bool MainWindow::writeDocumentAs(CanvasView* view, QString path, bool asCopy)
     int quality = s.value("jpegQuality", 92).toInt();
     if (askQuality(suffix)) {
         bool ok = false;
-        const bool jpeg = suffix.startsWith("jp");
+        const bool jpeg = suffix.startsWith("jp") && suffix != "jp2";
         quality = QInputDialog::getInt(this, FileFormats::bySuffix(suffix)->name + " Options",
             jpeg && doc->hasAlpha() ? "Quality (0 to 100). Transparent areas will become white."
-            : suffix == "jxl"       ? "Quality (0 to 100; 100 keeps every pixel exactly):"
+            : suffix == "jxl" || suffix == "jp2" ? "Quality (0 to 100; 100 keeps every pixel exactly):"
                                     : "Quality (0 to 100):",
             quality, 0, 100, 1, &ok);
         if (!ok)

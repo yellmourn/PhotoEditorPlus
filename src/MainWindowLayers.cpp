@@ -50,6 +50,7 @@
 #include "panels/PropertiesPanel.h"
 #include "tools/Tool.h"
 #include "SafeFile.h"
+#include "formats/LayeredFiles.h"
 
 #include <QDockWidget>
 #include <QMenu>
@@ -634,7 +635,7 @@ void MainWindow::placeEmbedded(bool linked)
         return;
     QSettings st;
     const QString path = QFileDialog::getOpenFileName(this, title, st.value("lastDir").toString(),
-        QString("Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp%1);;All files (*)").arg(Pdf::available() ? " *.pdf *.ai" : ""));
+        QString("Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp *.jp2%1%2);;All files (*)").arg(Pdf::available() ? " *.pdf *.ai" : "", " *." + LayeredFiles::suffixes().join(" *.")));
     if (path.isEmpty())
         return;
     v->finishTool();
@@ -721,7 +722,7 @@ void MainWindow::linkedAction(int what)
         if (start.isEmpty())
             start = QSettings().value("lastDir").toString();
         const QString path = QFileDialog::getOpenFileName(this, "Relink to File", start,
-            "Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp);;All files (*)");
+            "Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp *.jp2 *." + LayeredFiles::suffixes().join(" *.") + ");;All files (*)");
         if (path.isEmpty())
             return;
         QString why;
@@ -816,7 +817,7 @@ void MainWindow::smartObjectAction(int what)
         }
         QSettings st;
         const QString path = QFileDialog::getOpenFileName(this, "Replace Contents", st.value("lastDir").toString(),
-            "Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp);;All files (*)");
+            "Images (*.psd *.psb *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp *.jp2 *." + LayeredFiles::suffixes().join(" *.") + ");;All files (*)");
         if (path.isEmpty())
             return;
         QFile f(path);

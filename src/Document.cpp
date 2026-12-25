@@ -1,6 +1,7 @@
 #include "Document.h"
 #include "model/MaterialLayers.h"
 #include "XcfFormat.h"
+#include "formats/LayeredFiles.h"
 #include "ExtraFormats.h"
 #include "Audio.h"
 #include "Video.h"
@@ -24,6 +25,7 @@
 #include "BoxFormats.h"
 #include "PsdFormat.h"
 #include "SafeFile.h"
+#include "formats/Jpeg2000.h"
 
 #include <algorithm>
 #include <numeric>
@@ -93,8 +95,18 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
         doc = Psd::read(path, errorMessage, parent);
     } else if (suffix == "xcf" || Xcf::isXcf(path)) {
         doc = Xcf::read(path, errorMessage, parent); // GIMP image with layers
+    } else if (LayeredFiles::handles(path)) {
+        doc = LayeredFiles::read(path, errorMessage, parent); // Krita, Paint.NET, Clip Studio Paint, Affinity...
     } else if (suffix == "gif" && (doc = Anim::loadAnimatedGif(path, errorMessage, parent))) {
         // animated GIF: one layer and one Timeline frame per GIF frame
+    } else if (suffix == "c4d") {
+        if (errorMessage)
+            *errorMessage = "Cinema 4D files can only be opened by Cinema 4D itself. In Cinema 4D, choose File > Export > FBX or glTF, and open that file here.";
+        return nullptr;
+    } else if (LayeredFiles::needsMissingHelper(suffix)) {
+        if (errorMessage)
+            *errorMessage = "The part of the program that reads this kind of file is missing. Please install PhotoEditorPlus again.";
+        return nullptr;
     } else if (VideoIO::readableSuffixes().contains(suffix)) {
         // video: a video layer on a video timeline
         std::vector<QImage> frames;
@@ -260,9 +272,9 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
                 quality = jpegQuality;
         }
         const ColorSetup& cs = Channels::setup(this);
-        const bool deep = cs.depth >= 16 && (boxed || suffix == "png" || suffix == "tif" || suffix == "tiff")
+        const bool deep = cs.depth >= 16 && (boxed || suffix == "png" || suffix == "jp2" || suffix == "tif" || suffix == "tiff")
                           && (cs.mode == ColorMode::RGB || cs.mode == ColorMode::Grayscale);
-        if (deep && cs.depth == 32 && suffix != "png" && !boxed && QImageWriter::supportedImageFormats().contains("tiff")) {
+        if (deep && cs.depth == 32 && suffix != "png" && suffix != "jp2" && !boxed && QImageWriter::supportedImageFormats().contains("tiff")) {
             // 32-bit TIFF: linear floats, like other editors write them.
             out = HdrFormats::toLinearStraight(Compositor::render32(*m_root, m_size));
             if (!hasAlpha())
@@ -312,6 +324,8 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         if (boxed) {
             const bool gray = ColorProfiles::spaceOf(icc) == ColorProfiles::Space::Gray;
             ok = BoxFormats::write(out, path, jpegQuality, {gray && suffix != "jxl" ? QByteArray() : icc, PhotoInfo::exif(info, m_size), PhotoInfo::xmp(info)}, errorMessage);
+        } else if (suffix == "jp2") {
+            ok = Jpeg2000::write(out, path, jpegQuality, icc, errorMessage);
         } else {
             // Everything goes into a new file first, which then takes the place of the old one.
             ok = SafeFile::replace(path, [&](const QString& file) {

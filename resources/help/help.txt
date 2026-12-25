@@ -23,8 +23,8 @@ Blue words can be clicked. A command opens its menu and shows you where it is, a
 - **The line at the bottom** shows the zoom and the size of the picture.
 Some workspace styles put these parts in other places. See {topic:workspace}.
 
-## open | Open or start a picture | new create blank template file import photo camera raw recent
-- {menu:File/Open} opens photos and pictures, Photoshop files (.psd), camera RAW files, videos and more. You can also drag files onto the window.
+## open | Open or start a picture | new create blank template file import photo camera raw recent krita affinity coreldraw indesign clip studio paint.net eps
+- {menu:File/Open} opens photos and pictures, Photoshop files (.psd), camera RAW files, videos and more, and files of other programs: Krita, Paint.NET, Clip Studio Paint, GIMP, Affinity, CorelDRAW and InDesign. You can also drag files onto the window.
 - {menu:File/New} starts a blank picture. Pick a size for paper, a screen or a phone, or type your own.
 - {menu:File/New from Template} starts from a ready-made design.
 - {menu:File/Browse Photos} looks through a folder with small previews, and gives stars and labels.
@@ -200,8 +200,8 @@ Try it: {lesson:booklet}
 - {menu:File/Export/Render Video} saves a video. Save an animation as a GIF with {menu:File/Export/Save for Web (Legacy)}.
 Try it: {lesson:motion}
 
-## models | 3D models and Minecraft | materials wear stencil unity unreal godot blender obj fbx texture addon skin bedrock java game
-- {menu:File/3D Model/Open 3D Model} opens models from Blender, 3ds Max and many other programs, so you can paint right on them.
+## models | 3D models and Minecraft | materials wear stencil unity unreal godot blender maya zbrush obj fbx usd texture addon skin bedrock java game
+- {menu:File/3D Model/Open 3D Model} opens models from Blender, 3ds Max, Maya, ZBrush and many other programs, so you can paint right on them.
 - {menu:File/3D Model/Materials} opens a panel of ready surfaces, such as metal, wood and leather. Paint with them, drag them onto the model, or click with the Paint Bucket. Those in the group Smart wear off at the edges and get dirty in the corners.
 - {menu:File/3D Model/Text on Model}, {menu:File/3D Model/Line on Model/Stitches} and {menu:File/3D Model/Paint through Stencil/Hexagons} put lettering, seams and patterns on it.
 - {menu:File/3D Model/Replace Model} takes a changed version of the model and keeps your paint.

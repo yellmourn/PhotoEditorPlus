@@ -4,6 +4,7 @@
 #include "ExtraFormats.h"
 #include "PhotoInfo.h"
 #include "PsdFormat.h"
+#include "formats/LayeredFiles.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -188,6 +189,8 @@ bool isPhoto(const QString& path)
         for (const QString& e : ExtraFormats::readableSuffixes())
             s.insert(e);
         for (const char* e : {"psd", "psb", "xcf"})
+            s.insert(e);
+        for (const QString& e : LayeredFiles::suffixes())
             s.insert(e);
         return s;
     }();

@@ -6,6 +6,7 @@
 #include "Document.h"
 #include "ExtraFormats.h"
 #include "Layer.h"
+#include "formats/LayeredFiles.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -341,7 +342,7 @@ QString BatchJob::target(const QString& file) const
 QStringList BatchJob::collect(const QStringList& paths, bool subfolders)
 {
     QStringList filters = {"*.psd", "*.psb", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.webp"};
-    for (const QString& e : ExtraFormats::readableSuffixes())
+    for (const QString& e : ExtraFormats::readableSuffixes() + LayeredFiles::suffixes())
         filters << "*." + e;
     QStringList files;
     for (const QString& p : paths) {

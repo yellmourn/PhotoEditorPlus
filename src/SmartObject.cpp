@@ -10,6 +10,8 @@
 #include "Layer.h"
 #include "PsdFormat.h"
 #include "TextEngine.h"
+#include "formats/LayeredFiles.h"
+#include "formats/Jpeg2000.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -69,16 +71,17 @@ QImage decode(const QByteArray& contents, const QString& fileName)
 {
     if (contents.isEmpty())
         return {};
-    if (isPsdData(contents)) {
-        // Psd::read works on files.
-        const QString path = QDir(tempFolder()).filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".psd");
+    const bool psd = isPsdData(contents);
+    if (psd || LayeredFiles::handles(fileName)) {
+        // These readers work on files.
+        const QString path = QDir(tempFolder()).filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + "." + (psd ? "psd" : QFileInfo(fileName).suffix()));
         QFile f(path);
         if (!f.open(QIODevice::WriteOnly))
             return {};
         f.write(contents);
         f.close();
         QString err;
-        std::unique_ptr<Document> doc(Psd::read(path, &err));
+        std::unique_ptr<Document> doc(psd ? Psd::read(path, &err) : LayeredFiles::read(path, &err));
         QFile::remove(path);
         if (!doc)
             return {};
@@ -94,6 +97,14 @@ QImage decode(const QByteArray& contents, const QString& fileName)
     QImageReader reader(&buf, QFileInfo(fileName).suffix().toLatin1());
     reader.setAutoTransform(true);
     QImage img = reader.read();
+    if (img.isNull() && Jpeg2000::handles(QFileInfo(fileName).suffix())) {
+        const QString path = QDir(tempFolder()).filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".jp2");
+        if (QFile f(path); f.open(QIODevice::WriteOnly) && f.write(contents) == contents.size()) {
+            f.close();
+            img = Jpeg2000::read(path, nullptr);
+        }
+        QFile::remove(path);
+    }
     if (img.isNull()) {
         buf.seek(0);
         QImageReader any(&buf);

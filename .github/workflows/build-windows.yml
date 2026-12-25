@@ -81,6 +81,28 @@ jobs:
           & $bash -lc "bash gmichost/build-windows.sh gmic-built"
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::the G'MIC helper could not be built"; exit 1 }
 
+      # The helper that reads InDesign, Affinity, CorelDRAW, EPS and USD files is written in Rust; kept until its sources change.
+      - name: Document reader from an earlier run
+        id: docs
+        uses: actions/cache@v4
+        with:
+          path: docs-built
+          key: docs-${{ hashFiles('docreader/**') }}
+
+      - name: Build the document reader
+        if: steps.docs.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          Push-Location docreader
+          cargo +stable build --release --locked
+          $ok = $LASTEXITCODE -eq 0
+          Pop-Location
+          if (-not $ok) { Write-Host "::error::the document reader could not be built"; exit 1 }
+          New-Item -ItemType Directory -Force -Path docs-built | Out-Null
+          Copy-Item docreader\target\release\pepdocs.exe docs-built
+
       - name: Graphics card checks (software rendering)
         shell: pwsh
         continue-on-error: true
@@ -237,6 +259,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$out\licenses" | Out-Null
           Copy-Item installer\licenses\libmypaint.txt "$out\licenses"
           Copy-Item installer\licenses\model-readers.txt "$out\licenses"
+          Copy-Item installer\licenses\document-readers.txt "$out\licenses"
+          # Files of other programs: the helper that reads them.
+          Copy-Item -Recurse docs-built "$out\docs"
+          if (-not (Test-Path "$out\docs\pepdocs.exe")) { Write-Host "::error::document reader missing"; exit 1 }
           # G'MIC: the helper with its filters.
           Copy-Item -Recurse gmic-built "$out\gmic"
           if (-not (Test-Path "$out\gmic\pepgmic.exe")) { Write-Host "::error::G'MIC helper missing"; exit 1 }
@@ -244,6 +270,25 @@ jobs:
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out
+
+      - name: File types check (files of other programs)
+        shell: pwsh
+        run: |
+          $env:QT_PLUGIN_PATH = "$env:QT_ROOT_DIR\plugins"
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_FORCE_STDERR_LOGGING = "1"
+          # From a folder with letters outside English, like a user name can have.
+          $dir = Join-Path $env:RUNNER_TEMP "Zo$([char]0xEB) $([char]0x141) docs"
+          Copy-Item -Recurse dist\PhotoEditorPlus\docs $dir
+          $env:PEP_DOCS_HOST = Join-Path $dir "pepdocs.exe"
+          $env:PEP_PDFIUM = (Resolve-Path dist\PhotoEditorPlus\pdfium\pdfium.dll).Path
+          $env:PEP_FORMATS_ALL = "1"
+          $f = Start-Process .\build\lookscheck.exe -ArgumentList "--formats" -NoNewWindow -PassThru -RedirectStandardError formats-log.txt -RedirectStandardOutput formats-out.txt
+          $h = $f.Handle  # (without this, ExitCode stays empty)
+          $done = $f.WaitForExit(240000)
+          if (-not $done) { $f.Kill() }
+          Get-Content formats-log.txt, formats-out.txt | Out-Host
+          if (-not $done -or $f.ExitCode -ne 0) { Write-Host "::error::file types check failed"; exit 1 }
 
       - name: G'MIC check (filters through the helper)
         shell: pwsh

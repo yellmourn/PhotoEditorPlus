@@ -147,7 +147,7 @@ int runSaveChecks()
     };
     std::vector<Case> all;
     int during = 0;
-    for (const char* suffix : {"png", "jpg", "tif", "webp", "bmp", "gif", "tga", "pdf", "xcf", "psd", "exr"}) {
+    for (const char* suffix : {"png", "jpg", "tif", "webp", "bmp", "gif", "tga", "pdf", "xcf", "psd", "exr", "jp2"}) {
         if (!FileFormats::canWrite(suffix)) {
             QTextStream(stdout) << "SaveChecks: " << suffix << " can't be written here, left out\n";
             continue;

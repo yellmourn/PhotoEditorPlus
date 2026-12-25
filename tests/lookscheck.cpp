@@ -11,6 +11,7 @@ int runModelChecks();   // ModelChecks.cpp
 int runAddonChecks();   // AddonChecks.cpp
 int runSaveChecks();    // SaveChecks.cpp
 int runSaveLoop(const QString& file);
+int runFormatChecks();  // FormatChecks.cpp
 
 int main(int argc, char* argv[])
 {
@@ -30,5 +31,7 @@ int main(int argc, char* argv[])
         return runSaveLoop(app.arguments().value(2));
     if (app.arguments().contains("--save")) // files stay whole when the program dies while saving
         return runSaveChecks() ? 1 : 0;
+    if (app.arguments().contains("--formats")) // files of other programs
+        return runFormatChecks() ? 1 : 0;
     return runLooksChecks() ? 1 : 0;
 }
