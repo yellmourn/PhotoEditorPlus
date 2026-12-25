@@ -12,6 +12,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <vector>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -19,6 +20,7 @@
 #endif
 #include <windows.h>
 #include <objbase.h>
+#include <psapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #endif
@@ -480,28 +482,58 @@ void UninstallJob::run()
     emit done(true, allGone ? QString() : QString("A few files were in use and stay until the next restart."));
 }
 
-bool relaunchForUninstall(const QString& installDir)
+// Files from the install folder this program is running with right now (relative paths): all the
+// copy in the temporary folder needs to start. Asked from Windows rather than kept as a list, because
+// a list goes stale: Qt6Network.dll was missing from it once and nobody could uninstall.
+static QStringList loadedFiles(const QString& here)
+{
+    QStringList out;
+#ifdef Q_OS_WIN
+    std::vector<HMODULE> mods(1024);
+    DWORD bytes = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), mods.data(), DWORD(mods.size() * sizeof(HMODULE)), &bytes))
+        return out;
+    mods.resize(std::min(mods.size(), size_t(bytes / sizeof(HMODULE))));
+    // Both sides in their full form: a short (8.3) or differently written folder is still the same one.
+    const QString base = QFileInfo(here).canonicalFilePath() + "/";
+    std::vector<wchar_t> name(32768);
+    for (HMODULE m : mods) {
+        const DWORD n = GetModuleFileNameW(m, name.data(), DWORD(name.size()));
+        const QString f = QFileInfo(QDir::fromNativeSeparators(QString::fromWCharArray(name.data(), int(n)))).canonicalFilePath();
+        if (f.startsWith(base, Qt::CaseInsensitive))
+            out << f.mid(base.size());
+    }
+#else
+    Q_UNUSED(here);
+#endif
+    return out;
+}
+
+bool relaunchForUninstall(const QString& installDir, const QStringList& extraArgs)
 {
     const QString tmp = QDir::tempPath() + "/PEPUninstall-" + QUuid::createUuid().toString(QUuid::Id128).left(8);
-    if (!QDir().mkpath(tmp + "/platforms"))
+    if (!QDir().mkpath(tmp))
         return false;
     const QString here = QCoreApplication::applicationDirPath();
-    QStringList need = {QFileInfo(QCoreApplication::applicationFilePath()).fileName()};
-    for (const QString& f : QDir(here).entryList({"Qt6Core*.dll", "Qt6Gui*.dll", "Qt6Widgets*.dll", "Qt6Svg*.dll",
-                                                   "msvcp140*.dll", "vcruntime140*.dll", "concrt140.dll"},
-                                                  QDir::Files))
+    const QString self = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
+    QStringList need = {self};
+    need << loadedFiles(here);
+    // Loaded only once a window shows, so they may not be in the list above.
+    for (const QString& f : QDir(here).entryList({"Qt6Svg.dll", "msvcp140*.dll", "vcruntime140*.dll", "concrt140.dll"}, QDir::Files))
         need << f;
-    for (const QString& f : need)
-        if (!QFile::copy(here + "/" + f, tmp + "/" + f) && !QFile::exists(tmp + "/" + f))
-            return false;
     for (const QString& f : QDir(here + "/platforms").entryList({"qwindows*.dll", "*.so"}, QDir::Files))
-        QFile::copy(here + "/platforms/" + f, tmp + "/platforms/" + f);
-    if (QDir(here + "/styles").exists()) {
-        QDir().mkpath(tmp + "/styles");
-        for (const QString& f : QDir(here + "/styles").entryList(QDir::Files))
-            QFile::copy(here + "/styles/" + f, tmp + "/styles/" + f);
+        need << "platforms/" + f;
+    for (const QString& f : QDir(here + "/styles").entryList(QDir::Files))
+        need << "styles/" + f;
+    for (const QString& f : need) {
+        const QString to = tmp + "/" + f;
+        if (QFile::exists(to))
+            continue;
+        QDir().mkpath(QFileInfo(to).absolutePath());
+        if (!QFile::copy(here + "/" + f, to))
+            return false;
     }
-    return QProcess::startDetached(tmp + "/" + need.first(), {"--uninstall-from", installDir, "--temp-copy"}, tmp);
+    return QProcess::startDetached(tmp + "/" + self, QStringList{"--uninstall-from", installDir, "--temp-copy"} + extraArgs, tmp);
 }
 
 void scheduleSelfCleanup()
@@ -512,7 +544,8 @@ void scheduleSelfCleanup()
         return;
     QProcess p;
     p.setProgram("cmd.exe");
-    p.setNativeArguments(QString("/c timeout /t 3 /nobreak > nul & rmdir /s /q \"%1\"").arg(dir));
+    p.setWorkingDirectory(QDir::tempPath()); // Windows can't delete the folder a program works in
+    p.setNativeArguments(QString("/c ping -n 4 127.0.0.1 > nul & rmdir /s /q \"%1\"").arg(dir));
     p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* a) { a->flags |= CREATE_NO_WINDOW; });
     p.startDetached();
 #endif
