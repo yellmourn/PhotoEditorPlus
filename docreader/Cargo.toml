@@ -1,0 +1,52 @@
+# pepdocs: reads InDesign, Affinity, CorelDRAW, EPS and USD files for PhotoEditorPlus.
+# A program of its own: a damaged file can only stop this helper, never the editor.
+[package]
+name = "pepdocs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+members = ["vendor/*"]
+exclude = ["vendor/craft-skrifa"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.85"
+repository = "https://github.com/storytold/craft-libs"
+
+[workspace.dependencies]
+craft-codepage = { path = "vendor/craft-codepage" }
+craft-eps = { path = "vendor/craft-eps" }
+craft-font-instructions = { path = "vendor/craft-font-instructions" }
+craft-xml = { path = "vendor/craft-xml" }
+craft-zip = { path = "vendor/craft-zip" }
+kurbo = "0.13"
+miniz_oxide = "0.8"
+pdf-writer = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+skrifa = "0.47"
+thiserror = "2"
+weezl = "0.1"
+
+[dependencies]
+craft-affinity = { path = "vendor/craft-affinity" }
+craft-cdr = { path = "vendor/craft-cdr" }
+craft-idml = { path = "vendor/craft-idml" }
+craft-ps = { path = "vendor/craft-ps", features = ["read"] }
+craft-usd = { path = "vendor/craft-usd" }
+craft-xml = { path = "vendor/craft-xml" }
+craft-zip = { path = "vendor/craft-zip" }
+indd = { path = "vendor/indd" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 2
+debug = false
+panic = "unwind"
+strip = true

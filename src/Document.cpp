@@ -1,5 +1,6 @@
 #include "Document.h"
 #include "XcfFormat.h"
+#include "formats/LayeredFiles.h"
 #include "ExtraFormats.h"
 #include "Audio.h"
 #include "Video.h"
@@ -91,6 +92,8 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
         doc = Psd::read(path, errorMessage, parent);
     } else if (suffix == "xcf" || Xcf::isXcf(path)) {
         doc = Xcf::read(path, errorMessage, parent); // GIMP image with layers
+    } else if (LayeredFiles::handles(path)) {
+        doc = LayeredFiles::read(path, errorMessage, parent); // Krita, Paint.NET, Clip Studio Paint, Affinity...
     } else if (suffix == "gif" && (doc = Anim::loadAnimatedGif(path, errorMessage, parent))) {
         // animated GIF: one layer and one Timeline frame per GIF frame
     } else if (VideoIO::readableSuffixes().contains(suffix)) {

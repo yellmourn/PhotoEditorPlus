@@ -5,6 +5,7 @@
 #include "BoxFormats.h"
 #include "HdrFormats.h"
 #include "RawDecode.h"
+#include "formats/Jpeg2000.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -1609,6 +1610,7 @@ QStringList readableSuffixes()
     s << kRaw;
     if (Pdf::available())
         s << "pdf" << "ai";
+    s << Jpeg2000::suffixes();
     s << HdrFormats::suffixes(); // OpenEXR, Radiance, PFM (32-bit documents)
     return s;
 }
@@ -1696,6 +1698,10 @@ QImage read(const QString& path, QString* why, QString* format)
     if (HdrFormats::handles(ext)) {
         if (format) *format = ext.toUpper();
         return HdrFormats::fromLinearStraight(HdrFormats::read(path, why));
+    }
+    if (Jpeg2000::handles(ext)) {
+        if (format) *format = "JPEG 2000";
+        return Jpeg2000::read(path, why);
     }
     if (ext == "svg" || ext == "svgz") {
         if (format) *format = "SVG";
