@@ -176,6 +176,16 @@ const Layer* treeOf(const Document* d, int material, int map, LayerPtr* keep)
     return keep->get();
 }
 
+void copyTo(Layer& to, const Layer& from)
+{
+    to.visible = from.visible;
+    to.opacity = from.opacity;
+    to.locks = from.locks;
+    to.name = from.name;
+    to.colorLabel = from.colorLabel;
+    to.mask = from.mask;
+}
+
 QString freshUid() { return QUuid::createUuid().toString(QUuid::WithoutBraces).left(13); }
 
 // Results are kept for a while: with a slider only one coat changes at a time.
@@ -391,6 +401,39 @@ bool run(Work& w, const std::function<bool(int)>& progress)
     return true;
 }
 
+bool rebuild(Layer* root, const ModelPtr& model, int modelMaterial, int map, const QSize& size, const QJsonObject& now)
+{
+    if (!is(root) || !root->parent)
+        return false;
+    QVector<SurfaceMaterial::Result> results;
+    const int seed = now.value("seed").toInt(1);
+    for (const QJsonValue& c : coats(now)) {
+        SurfaceMaterial::Result r;
+        if (!cached(model, modelMaterial, size, c.toObject(), seed, false, &r, {}) || !cached(model, modelMaterial, size, c.toObject(), seed, true, &r, {}))
+            return false;
+        results << r;
+    }
+    QJsonObject recipe = *root->recipe;
+    recipe["material"] = now;
+    const LayerPtr made = build(results, now, map, size, std::make_shared<const QJsonObject>(recipe));
+    if (!made)
+        return false;
+    copyTo(*made, *root);
+    made->expanded = root->expanded;
+    made->blend = root->isGroup == made->isGroup ? root->blend : BlendMode::Normal;
+    for (const LayerPtr& c : made->children)
+        for (const LayerPtr& o : root->children)
+            if (coatOf(c.get()) >= 0 && coatOf(c.get()) == coatOf(o.get())) {
+                c->visible = o->visible;
+                c->opacity = o->opacity;
+            }
+    Layer* parent = root->parent;
+    const int place = root->indexInParent();
+    const LayerPtr keep = parent->takeChild(root);
+    parent->addChild(made, place);
+    return true;
+}
+
 namespace {
 
 // Strokes on the mask of a coat stay when its wear is worked out anew.
@@ -568,15 +611,6 @@ void roots(Layer* tree, QVector<Layer*>* out)
 bool alike(const Layer& a, const Layer& b)
 {
     return a.visible == b.visible && a.opacity == b.opacity && a.locks == b.locks && a.name == b.name && a.colorLabel == b.colorLabel && sameMask(a.mask, b.mask);
-}
-void copyTo(Layer& to, const Layer& from)
-{
-    to.visible = from.visible;
-    to.opacity = from.opacity;
-    to.locks = from.locks;
-    to.name = from.name;
-    to.colorLabel = from.colorLabel;
-    to.mask = from.mask;
 }
 
 } // namespace

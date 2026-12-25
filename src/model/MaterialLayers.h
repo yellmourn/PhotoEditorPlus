@@ -64,6 +64,9 @@ bool finish(Document* d, const Work& w);
 // All three at once.
 bool put(Document* d, const QJsonObject& material, const QVector<Area>& areas, const QString& step);
 
+// Works a material layer out anew for another shape (model, layout or size): what is in it is replaced, its mask stays. Any thread.
+bool rebuild(Layer* root, const ModelPtr& model, int modelMaterial, int map, const QSize& size, const QJsonObject& material);
+
 // Takes every layer of this material (the same in everything) off all pages.
 bool removeAll(Document* d, const QJsonObject& material, const QString& step);
 // The materials of the model that have a layer of it.

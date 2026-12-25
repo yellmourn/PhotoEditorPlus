@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <unordered_map>
 #include <cstring>
 
 namespace {
@@ -570,4 +571,79 @@ ModelGeometry::Maps ModelGeometry::work(int material, const QSize& size, const s
     if (progress)
         progress(100);
     return out;
+}
+
+// ------------------------------------------------------------------ directions for normal maps
+
+const QVector<QVector3D>& ModelGeometry::smoothNormals() const
+{
+    std::call_once(m_smoothOnce, [this] {
+        const Model3d& m = *m_model;
+        QVector<QVector3D> sum(m.points.size());
+        for (int t = 0; t < m.triangles.size(); ++t) {
+            const int* v = m.triangles[t].v;
+            for (int k = 0; k < 3; ++k) {
+                const QVector3D a = (m.points[v[(k + 1) % 3]] - m.points[v[k]]).normalized(), b = (m.points[v[(k + 2) % 3]] - m.points[v[k]]).normalized();
+                sum[m_weld[v[k]]] += m_faces[t] * std::acos(std::clamp(QVector3D::dotProduct(a, b), -1.f, 1.f));
+            }
+        }
+        m_smooth.resize(m.points.size());
+        for (int p = 0; p < m.points.size(); ++p)
+            m_smooth[p] = sum[m_weld[p]].normalized();
+    });
+    return m_smooth;
+}
+
+const QVector<QVector4D>& ModelGeometry::tangents() const
+{
+    std::call_once(m_tangentsOnce, [this] {
+        const Model3d& m = *m_model;
+        m_tangents.resize(m.triangles.size() * 3);
+        // Corners that share place, direction, texture place and handedness are averaged.
+        struct Key {
+            int point, side;
+            quint64 normal, uv;
+            bool operator==(const Key& o) const { return point == o.point && side == o.side && normal == o.normal && uv == o.uv; }
+        };
+        struct Hash {
+            size_t operator()(const Key& k) const { return size_t(k.point) * 73856093u ^ size_t(k.normal * 19349663ull) ^ size_t(k.uv * 83492791ull) ^ size_t(k.side + 2); }
+        };
+        std::unordered_map<Key, QVector3D, Hash> sums;
+        auto keyOf = [&](int t, int k, int side) {
+            const QVector3D& n = m.normals[qsizetype(t) * 3 + k];
+            const QVector2D& u = m.uvs[qsizetype(t) * 3 + k];
+            auto part = [](float f, float s) { return quint64(qint64(std::lround(f * s)) & 0x1fffff); };
+            return Key{m_weld[m.triangles[t].v[k]], side, part(n.x(), 2000) | part(n.y(), 2000) << 21 | part(n.z(), 2000) << 42, part(u.x(), 100000) | part(u.y(), 100000) << 21};
+        };
+        QVector<signed char> sides(m.triangles.size());
+        for (int t = 0; t < m.triangles.size(); ++t) {
+            const int* v = m.triangles[t].v;
+            const QVector2D* u = &m.uvs[qsizetype(t) * 3];
+            const QVector3D e1 = m.points[v[1]] - m.points[v[0]], e2 = m.points[v[2]] - m.points[v[0]];
+            const QVector2D d1 = u[1] - u[0], d2 = u[2] - u[0];
+            const float det = d1.x() * d2.y() - d1.y() * d2.x();
+            // (our v runs down: "up" in the texture is the other way round)
+            const int side = det > 0 ? -1 : 1;
+            sides[t] = static_cast<signed char>(side);
+            if (std::abs(det) < 1e-20f)
+                continue;
+            const QVector3D right = (e1 * d2.y() - e2 * d1.y()) / det;
+            for (int k = 0; k < 3; ++k) {
+                const QVector3D& n = m.normals[qsizetype(t) * 3 + k];
+                const QVector3D a = (m.points[v[(k + 1) % 3]] - m.points[v[k]]).normalized(), b = (m.points[v[(k + 2) % 3]] - m.points[v[k]]).normalized();
+                sums[keyOf(t, k, side)] += (right - n * QVector3D::dotProduct(right, n)).normalized() * std::acos(std::clamp(QVector3D::dotProduct(a, b), -1.f, 1.f));
+            }
+        }
+        for (int t = 0; t < m.triangles.size(); ++t)
+            for (int k = 0; k < 3; ++k) {
+                const QVector3D& n = m.normals[qsizetype(t) * 3 + k];
+                const auto it = sums.find(keyOf(t, k, sides[t]));
+                QVector3D way = it == sums.end() ? QVector3D() : it->second;
+                way -= n * QVector3D::dotProduct(way, n);
+                if (way.lengthSquared() < 1e-20f)
+                    way = QVector3D::crossProduct(std::abs(n.x()) < 0.9f ? QVector3D(1, 0, 0) : QVector3D(0, 1, 0), n);
+                m_tangents[qsizetype(t) * 3 + k] = QVector4D(way.normalized(), float(sides[t]));
+            }
+    });
+    return m_tangents;
 }

@@ -12,12 +12,13 @@
 #include <QTemporaryDir>
 
 namespace ModelDoc {
-namespace {
 
 QJsonObject note(int material, int map)
 {
     return QJsonObject{{"material", material}, {"map", Model3d::mapId(map)}};
 }
+
+namespace {
 
 Place placeFrom(const QJsonObject& meta)
 {
@@ -124,43 +125,55 @@ QImage picture(const Model3d::Picture& p)
     return d ? d->image() : QImage();
 }
 
+std::shared_ptr<DocPage> startPage(const Model3d& model, int material, int map, quint64 id, int size, bool ownSize, bool paintLayer)
+{
+    QSize got;
+    const LayerPtr root = layers(model, material, map, size, ownSize, paintLayer, &got);
+    auto page = std::make_shared<DocPage>();
+    page->id = id;
+    page->size = got;
+    page->dpi = 72;
+    page->activePath = {int(root->children.size()) - 1};
+    page->setTree(root);
+    DocPage::Extras extras;
+    extras.meta["model"] = note(material, map);
+    page->setExtras(extras);
+    return page;
+}
+
+Document* fromPages(const ModelPtr& model, const std::shared_ptr<PageSet>& set)
+{
+    if (!set || set->pages.empty())
+        return nullptr;
+    const Document helper(QSize(1, 1));
+    const DocPagePtr first = set->pages.front();
+    std::unique_ptr<Document> doc = helper.pageDocument(*set, first);
+    if (!doc)
+        return nullptr;
+    doc->setFilePath(QString());
+    doc->meta() = first->extras().meta; // (the helper has a page 1 of its own)
+    doc->setModel(model);
+    doc->setPageNumbers(1, int(set->pages.size()));
+    doc->refresh();
+    if (set->pages.size() > 1)
+        doc->adoptPages(set, first->id);
+    doc->setUntitledName(model->name.isEmpty() ? QStringLiteral("Model") : model->name);
+    doc->resetHistory("Open");
+    return doc.release();
+}
+
 Document* create(const std::shared_ptr<Model3d>& model, const Options& options, const std::function<bool(int)>& progress)
 {
     if (!model || model->materials.isEmpty())
         return nullptr;
     auto set = std::make_shared<PageSet>();
     const int count = int(model->materials.size());
-    std::unique_ptr<Document> doc;
     for (int m = 0; m < count; ++m) {
         if (progress && !progress(m * 100 / count))
             return nullptr;
-        QSize size;
-        const LayerPtr root = layers(*model, m, Model3d::Color, options.size, options.ownSize, options.paintLayer, &size);
-        auto page = std::make_shared<DocPage>();
-        page->id = quint64(m + 1);
-        page->size = size;
-        page->dpi = 72;
-        page->activePath = {int(root->children.size()) - 1};
-        page->setTree(root);
-        DocPage::Extras extras;
-        extras.meta["model"] = note(m, Model3d::Color);
-        page->setExtras(extras);
-        set->pages.push_back(page);
+        set->pages.push_back(startPage(*model, m, Model3d::Color, quint64(m + 1), options.size, options.ownSize, options.paintLayer));
     }
-    const Document helper(QSize(1, 1));
-    doc = helper.pageDocument(*set, set->pages.front());
-    if (!doc)
-        return nullptr;
-    doc->setFilePath(QString());
-    doc->meta()["model"] = note(0, Model3d::Color); // (the helper has a page 1 of its own)
-    doc->setModel(model);
-    doc->setPageNumbers(1, 1);
-    doc->refresh();
-    if (count > 1)
-        doc->adoptPages(set, 1);
-    doc->setUntitledName(model->name.isEmpty() ? QStringLiteral("Model") : model->name);
-    doc->resetHistory("Open");
-    return doc.release();
+    return fromPages(model, set);
 }
 
 Place placeOf(const Document* d, quint64 page)

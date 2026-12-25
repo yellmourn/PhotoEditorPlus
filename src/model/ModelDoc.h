@@ -3,6 +3,7 @@
 #include "Model3d.h"
 
 #include <QImage>
+#include <QJsonObject>
 
 #include <functional>
 
@@ -19,6 +20,11 @@ struct Options {
     bool ownSize = true; // materials that come with a picture keep the size of that
     bool paintLayer = true; // an empty layer above the picture that was there
 };
+// The page a picture of a material starts with.
+std::shared_ptr<DocPage> startPage(const Model3d& model, int material, int map, quint64 id, int size, bool ownSize, bool paintLayer);
+QJsonObject note(int material, int map); // what a page's meta()["model"] says
+// A document made of these pages; the first one is shown.
+Document* fromPages(const ModelPtr& model, const std::shared_ptr<PageSet>& set);
 // `keep` = the pictures of the model are looked at once (they may be big): false stops.
 Document* create(const std::shared_ptr<Model3d>& model, const Options& options, const std::function<bool(int)>& progress = {});
 

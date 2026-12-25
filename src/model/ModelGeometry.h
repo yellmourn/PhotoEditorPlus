@@ -4,6 +4,7 @@
 
 #include <QImage>
 #include <QSize>
+#include <QVector4D>
 
 #include <functional>
 #include <memory>
@@ -24,6 +25,12 @@ public:
     // The triangle on the other side of an edge (0 = from the first to the second corner...); -1 = there is none.
     int neighbor(int triangle, int edge) const { return m_neighbors[qsizetype(triangle) * 3 + edge]; }
     const QVector3D& faceNormal(int triangle) const { return m_faces[triangle]; }
+
+    // For normal maps, three for each triangle: which way the texture runs to the right on the surface (length 1), and in w on
+    // which side its "up" lies: -1 = the texture is mirrored there. The same way as games and Blender do it (MikkTSpace).
+    const QVector<QVector4D>& tangents() const;
+    // For each point: the direction of the surface around it, also across hard edges.
+    const QVector<QVector3D>& smoothNormals() const;
 
     struct Hit {
         int triangle = -1;
@@ -64,6 +71,9 @@ private:
     struct Shapes; // samples along the edges, for the curvature
     mutable std::mutex m_lock;
     mutable QHash<QPair<int, QPair<int, int>>, Maps> m_maps;
+    mutable std::once_flag m_tangentsOnce, m_smoothOnce;
+    mutable QVector<QVector4D> m_tangents;
+    mutable QVector<QVector3D> m_smooth;
     void build();
     Maps work(int material, const QSize& size, const std::function<bool(int)>& progress) const;
 };
