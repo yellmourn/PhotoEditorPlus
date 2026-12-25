@@ -26,6 +26,8 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <QThread>
+#include <QWheelEvent>
 #include <QtTest/QTest>
 
 #include <cmath>
@@ -247,13 +249,15 @@ private:
         while (t.elapsed() < ms)
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     }
-    static void drag(QWidget* w, const QVector<QPointF>& at, Qt::KeyboardModifiers mods = {}, Qt::MouseButton button = Qt::LeftButton)
+    static void drag(QWidget* w, const QVector<QPointF>& at, Qt::KeyboardModifiers mods = {}, Qt::MouseButton button = Qt::LeftButton, int pause = 0)
     {
         QTest::mouseMove(w, at.first().toPoint());
         QTest::mousePress(w, button, mods, at.first().toPoint());
         for (int i = 1; i < at.size(); ++i) {
             QMouseEvent e(QEvent::MouseMove, at[i], w->mapToGlobal(at[i]), Qt::NoButton, button, mods);
             QCoreApplication::sendEvent(w, &e);
+            if (pause)
+                QThread::msleep(pause);
         }
         QTest::mouseRelease(w, button, mods, at.last().toPoint());
     }
@@ -291,7 +295,8 @@ void ModelUiChecks::run()
     Theme::apply(*qApp);
     MainWindow w;
     w.applyUiStyle(style, true);
-    w.resize(1600, 980);
+    const QStringList size = qEnvironmentVariable("PEP_MODEL_WINDOW", "1600x980").split('x'); // (Windows keeps windows inside a small screen)
+    w.resize(size.value(0).toInt(), size.value(1).toInt());
     w.show();
     wait(50);
     ++w.m_quietOpen; // without the windows
@@ -541,6 +546,13 @@ void ModelUiChecks::run()
     stage = side->stage();
     CHECK(d->model() && !d->hasPages());
     stage->look(0, 5);
+    // As big as in a big window, so the strokes below meet the same spots.
+    if (stage->width() < 660) {
+        const QPointF at = QRectF(stage->rect()).center();
+        QWheelEvent wheel(at, stage->mapToGlobal(at), {}, QPoint(0, qRound(120 * std::log(660.0 / stage->width()) / std::log(1.15))), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(stage, &wheel);
+    }
     stage->finish();
     w.m_toolBox->selectTool(ToolId::Brush);
     w.m_settings.foreground = QColor(200, 40, 160);
@@ -562,7 +574,10 @@ void ModelUiChecks::run()
     stage->paint().options.mirror[0] = true;
     drag(stage, line(left, left + QPointF(20, 0), 6));
     CHECK(texel(right - QPointF(5, 0)).green() < 90);
-    CHECK(std::abs(double(painted(d->activeLayer()->image)) / double(oneSide) - 2) < 0.15);
+    const double both = double(painted(d->activeLayer()->image)) / double(std::max<qint64>(1, oneSide));
+    if (std::abs(both - 2) >= 0.15)
+        QTextStream(stdout) << "mirror: " << both << " times the paint of one side (" << oneSide << "), view " << stage->width() << " x " << stage->height() << "\n";
+    CHECK(std::abs(both - 2) < 0.15);
     shot(stage->grab().toImage(), "model-9-mirror");
     d->undo();
     stage->paint().options.mirror[0] = false;
@@ -607,14 +622,20 @@ void ModelUiChecks::run()
             if (std::abs(p.y() - on.y()) > 3.6 && stage->paint().under(p + QPointF(0, p.y() > on.y() ? 2 : -2), &q) >= 0) // where only the rough line was
                 off += qAlpha(d->activeLayer()->image.pixel(int(q.x() * d->width()), int(q.y() * d->height()))) > 128;
         }
-        CHECK(off == 0 && painted(d->activeLayer()->image) > 200);
+        const qint64 straight = painted(d->activeLayer()->image);
+        if (off || straight <= 200)
+            QTextStream(stdout) << "straight line: " << off << " spots of the rough one left, " << straight << " painted, view " << stage->width() << " x " << stage->height() << "\n";
+        CHECK(off == 0 && straight > 200);
         shot(stage->grab().toImage(), "model-9b-straight");
     }
-    // Natural brushes
+    // Natural brushes (they paint by the speed of the hand, so not all at once)
     w.m_toolBox->selectTool(ToolId::MyPaint);
     d->addLayer();
-    drag(stage, line(c + QPointF(-40, 20), c + QPointF(40, 25)));
-    CHECK(painted(d->activeLayer()->image) > 100);
+    drag(stage, line(c + QPointF(-40, 20), c + QPointF(40, 25)), {}, Qt::LeftButton, 8);
+    const qint64 natural = painted(d->activeLayer()->image);
+    if (natural <= 100)
+        QTextStream(stdout) << "natural brush: " << natural << " painted\n";
+    CHECK(natural > 100);
     // 16 bits: the paint has more shades than 8 bits hold
     HighBit::convert(d, 16);
     w.m_toolBox->selectTool(ToolId::Brush);
