@@ -22,6 +22,7 @@ struct Format {
 const QList<Format>& formats();
 QStringList suffixes(); // those that can be opened here
 bool handles(const QString& path);
+bool needsMissingHelper(const QString& suffix); // it could be opened if the helper program were there
 QString fileFilter(); // "Krita (*.kra *.krz);;Paint.NET (*.pdn)..."
 
 // Null = could not be read, with the reason in `error`.

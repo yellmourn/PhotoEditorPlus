@@ -52,6 +52,10 @@ pub mod ty {
     pub const PERMISSION: u8 = 43;
     pub const VARIABILITY: u8 = 44;
     pub const TIME_SAMPLES: u8 = 46;
+    pub const VARIANT_SELECTION_MAP: u8 = 45;
+    pub const PAYLOAD: u8 = 47;
+    pub const STRING_VECTOR: u8 = 50;
+    pub const PAYLOAD_LIST_OP: u8 = 55;
     pub const DOUBLE_VECTOR: u8 = 48;
 }
 

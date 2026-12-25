@@ -110,6 +110,13 @@ pub struct PrimSpec {
     pub children: Vec<usize>,
     /// Internal references: absolute prim paths in this layer.
     pub references: Vec<String>,
+    /// PhotoEditorPlus: references and payloads into other files: the file as written, and the prim (empty = the default
+    /// one).
+    pub externals: Vec<(String, String)>,
+    /// PhotoEditorPlus: what each variant adds: its set, its name and a prim that is no child of this one.
+    pub variants: Vec<(String, String, usize)>,
+    /// PhotoEditorPlus: the variant picked in each set.
+    pub selection: Vec<(String, String)>,
 }
 
 /// A parsed USD layer: prim specs (index 0 is the pseudo-root `/`) and stage metadata.
@@ -119,12 +126,15 @@ pub struct Layer {
     pub meters_per_unit: Option<f64>,
     pub up_axis: Option<String>,
     pub warnings: Vec<String>,
+    /// PhotoEditorPlus: other layer files, the strongest first.
+    pub sublayers: Vec<String>,
+    pub default_prim: Option<String>,
 }
 
 impl Layer {
     /// Create an empty layer with a pseudo-root prim at index 0 (`"/"`).
     pub fn new() -> Self {
-        Self { prims: vec![PrimSpec { path: "/".into(), ..PrimSpec::default() }], meters_per_unit: None, up_axis: None, warnings: Vec::new() }
+        Self { prims: vec![PrimSpec { path: "/".into(), ..PrimSpec::default() }], meters_per_unit: None, up_axis: None, warnings: Vec::new(), sublayers: Vec::new(), default_prim: None }
     }
 
     /// Add a prim spec named `name` under prim `parent` and return its index.
@@ -138,6 +148,17 @@ impl Layer {
         self.prims.push(PrimSpec { name: name.into(), path, ..PrimSpec::default() });
         if let Some(p) = self.prims.get_mut(parent) {
             p.children.push(id);
+        }
+        id
+    }
+
+    /// PhotoEditorPlus: a prim that holds what variant `variant` of set `set` adds to prim `owner`.
+    pub fn add_variant(&mut self, owner: usize, set: &str, variant: &str) -> usize {
+        let path = self.prims.get(owner).map(|p| p.path.clone()).unwrap_or_default();
+        let id = self.prims.len();
+        self.prims.push(PrimSpec { path, specifier: Specifier::Over, ..PrimSpec::default() });
+        if let Some(p) = self.prims.get_mut(owner) {
+            p.variants.push((set.into(), variant.into(), id));
         }
         id
     }

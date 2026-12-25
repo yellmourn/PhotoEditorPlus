@@ -1,5 +1,7 @@
 #include "ModelImport.h"
 
+#include "formats/DocReader.h"
+
 #include <ufbx.h>
 
 #include <assimp/GltfMaterial.h>
@@ -29,6 +31,9 @@ const QList<Format>& formats()
         {"Wavefront OBJ", {"obj"}},
         {"Blender", {"blend", "blend1"}},
         {"glTF", {"glb", "gltf", "vrm"}},
+        {"Universal Scene Description", {"usd", "usda", "usdc", "usdz"}},
+        {"Maya", {"ma", "mb"}},
+        {"ZBrush", {"ztl", "zpr", "goz"}},
         {"Collada", {"dae", "zae"}},
         {"Stereolithography", {"stl"}},
         {"Stanford PLY", {"ply"}},
@@ -49,7 +54,14 @@ const QList<Format>& formats()
         {"OpenGEX", {"ogex"}},
         {"XGL", {"xgl", "zgl"}},
     };
-    return list;
+    // (USD goes through the helper program)
+    static const QList<Format> here = [] {
+        QList<Format> l = list;
+        if (!DocReader::available())
+            l.removeIf([](const Format& f) { return f.suffixes.contains("usd"); });
+        return l;
+    }();
+    return here;
 }
 
 QStringList suffixes()
@@ -69,7 +81,7 @@ bool canRead(const QString& path)
     if (!suffixes().contains(s))
         return false;
     // Endings that other kinds of files use as well.
-    static const QStringList shared = {"ase", "x", "prj", "scn", "max", "off", "ac"};
+    static const QStringList shared = {"ase", "x", "prj", "scn", "max", "off", "ac", "ma", "mb", "ztl", "zpr", "goz"};
     if (!shared.contains(s))
         return true;
     QFile f(path);
@@ -86,6 +98,12 @@ bool canRead(const QString& path)
         return head.startsWith("Caligari");
     if (s == "max")
         return head.startsWith(QByteArray::fromHex("d0cf11e0a1b11ae1"));
+    if (s == "ma")
+        return head.contains("Maya") || head.contains("createNode");
+    if (s == "mb")
+        return head.startsWith("FOR4") || head.startsWith("FOR8");
+    if (s == "ztl" || s == "zpr" || s == "goz")
+        return head.startsWith("ZBrush File.") || head.startsWith("GoZb");
     if (s == "off")
         return head.trimmed().contains("OFF");
     return head.startsWith("AC3D");
@@ -592,6 +610,12 @@ std::shared_ptr<Model3d> read(const QString& path, QString* error)
             ok = readMax(path, *model, &why);
         else if (s == "fbx" || s == "obj")
             ok = readUfbx(path, *model, &why);
+        else if (s == "usd" || s == "usda" || s == "usdc" || s == "usdz")
+            ok = readUsd(path, *model, &why);
+        else if (s == "ma" || s == "mb")
+            ok = readMaya(path, *model, &why);
+        else if (s == "ztl" || s == "zpr" || s == "goz")
+            ok = readZBrush(path, *model, &why);
         else
             ok = readAssimp(path, *model, &why);
     } catch (const std::bad_alloc&) {

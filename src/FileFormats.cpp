@@ -39,6 +39,7 @@ const QList<Format>& writable()
             l.append({"HEIC", "heic", {"heic", "heif"}, false});
             l.append({"JPEG XL", "jxl", {"jxl"}, false});
         }
+        l.append({"JPEG 2000", "jp2", {"jp2"}, false});
         l.append({"Targa", "tga", {"tga"}, false});
         l.append({"Photoshop PDF", "pdf", {"pdf"}, false});
         l.append({"OpenEXR", "exr", {"exr"}, false});

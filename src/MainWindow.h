@@ -68,6 +68,7 @@ private:
     friend class PagesUiChecks;
     friend class AddonUiChecks;    // tests/AddonChecks.cpp
     friend class ModelUiChecks;    // tests/PagesChecks.cpp
+    friend class FormatUiChecks;   // tests/FormatChecks.cpp
     // setup
     void createMenus();
     void createDocks();

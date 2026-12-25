@@ -28,8 +28,10 @@ const QList<Format>& formats()
 QStringList suffixes()
 {
     QStringList l;
+    static const bool helper = DocReader::available();
     for (const Format& f : formats())
-        l += f.suffixes;
+        if (helper || !f.needsHelper)
+            l += f.suffixes;
     return l;
 }
 
@@ -38,11 +40,20 @@ bool handles(const QString& path)
     return suffixes().contains(QFileInfo(path).suffix().toLower());
 }
 
+bool needsMissingHelper(const QString& suffix)
+{
+    if (suffixes().contains(suffix))
+        return false;
+    return std::any_of(formats().begin(), formats().end(), [&](const Format& f) { return f.suffixes.contains(suffix); });
+}
+
 QString fileFilter()
 {
     QStringList l;
+    const QStringList here = suffixes();
     for (const Format& f : formats())
-        l << f.name + " (*." + f.suffixes.join(" *.") + ")";
+        if (here.contains(f.suffixes[0]))
+            l << f.name + " (*." + f.suffixes.join(" *.") + ")";
     return l.join(";;");
 }
 

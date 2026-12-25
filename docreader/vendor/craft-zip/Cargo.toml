@@ -17,8 +17,12 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # `serde`: `Serialize` on the `lenient` listing types, for apps that report listings as JSON.
 serde = { workspace = true, optional = true }
 
+miniz_oxide = { workspace = true, optional = true }
+
 [features]
 # `zip64_entry_count_sample`, the regression input for a reader's own entry-count test.
 test-support = []
+# `craft_zip::lenient`: the raw-bytes reader for inspectors, without `zip`.
+lenient = ["dep:miniz_oxide"]
 serde = ["dep:serde"]
 

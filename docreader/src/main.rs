@@ -48,6 +48,7 @@ fn kind_of(bytes: &[u8], path: &Path) -> Option<Kind> {
     }
     match suffix.as_str() {
         "usd" | "usda" | "usdc" | "usdz" => Some(Kind::Usd),
+        _ if bytes.starts_with(b"PXR-USDC") || bytes.starts_with(b"#usda") => Some(Kind::Usd),
         "idml" | "idms" => Some(Kind::Idml),
         "eps" | "epsf" | "ps" | "epsi" => Some(Kind::Eps),
         _ if bytes.starts_with(b"%!PS") || bytes.starts_with(&[0xC5, 0xD0, 0xD3, 0xC6]) => Some(Kind::Eps),

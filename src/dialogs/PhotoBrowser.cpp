@@ -2,6 +2,7 @@
 
 #include "ExtraFormats.h"
 #include "PsdFormat.h"
+#include "formats/LayeredFiles.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -360,7 +361,7 @@ bool PhotoFilter::filterAcceptsRow(int row, const QModelIndex&) const
         return false;
     if (kind) {
         const QString s = QFileInfo(i.name).suffix().toLower();
-        const bool raw = ExtraFormats::isRaw(s), layered = s == "psd" || s == "psb" || s == "xcf";
+        const bool raw = ExtraFormats::isRaw(s), layered = s == "psd" || s == "psb" || s == "xcf" || LayeredFiles::handles(i.name);
         const bool photo = s == "jpg" || s == "jpeg" || s == "heic" || s == "heif" || s == "avif" || s == "jxl";
         if ((kind == 1 && !raw) || (kind == 2 && !photo) || (kind == 3 && !layered))
             return false;

@@ -113,6 +113,7 @@ int runPagesChecks();                      // PagesChecks.cpp
 int runMakerChecks();                       // MakerChecks.cpp
 int runModelChecks();                       // ModelChecks.cpp
 int runAddonChecks();                       // AddonChecks.cpp
+int runFormatChecks();                      // FormatChecks.cpp
 
 int main(int argc, char* argv[])
 {
@@ -160,6 +161,8 @@ int main(int argc, char* argv[])
         return runModelChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_ADDON")) // just Minecraft addons
         return runAddonChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_FORMATS")) // just files of other programs
+        return runFormatChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_MAKER")) // just photo helpers, print, textures, pixel art, figures...
         return runMakerChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_LOOKS")) // just the workspace styles
@@ -3946,6 +3949,7 @@ int main(int argc, char* argv[])
     failures += runMakerChecks();
     failures += runModelChecks();
     failures += runAddonChecks();
+    failures += runFormatChecks();
     failures += runAutomationChecks();
     failures += runLooksChecks();
     failures += runCloudChecks();

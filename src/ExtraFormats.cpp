@@ -6,6 +6,7 @@
 #include "HdrFormats.h"
 #include "RawDecode.h"
 #include "formats/Jpeg2000.h"
+#include "formats/LayeredFiles.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -1794,6 +1795,10 @@ QImage thumbnail(const QString& path, QSize box)
                 const QSizeF s = p->size(0);
                 img = p->render(0, 72 * std::min(box.width() / std::max(1.0, s.width()), box.height() / std::max(1.0, s.height())));
             }
+    } else if (LayeredFiles::handles(path)) {
+        img = LayeredFiles::preview(path);
+    } else if (Jpeg2000::handles(ext)) {
+        img = Jpeg2000::read(path, nullptr, nullptr, std::max(box.width(), box.height()));
     } else if (isRaw(ext)) {
         QFile f(path);
         if (f.open(QIODevice::ReadOnly))

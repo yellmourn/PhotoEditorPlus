@@ -41,7 +41,7 @@ craft-idml = { path = "vendor/craft-idml" }
 craft-ps = { path = "vendor/craft-ps", features = ["read"] }
 craft-usd = { path = "vendor/craft-usd" }
 craft-xml = { path = "vendor/craft-xml" }
-craft-zip = { path = "vendor/craft-zip" }
+craft-zip = { path = "vendor/craft-zip", features = ["lenient"] }
 indd = { path = "vendor/indd" }
 serde_json = "1"
 

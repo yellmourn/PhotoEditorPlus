@@ -368,7 +368,8 @@ impl<'a> Crate<'a> {
             match name {
                 "metersPerUnit" => layer.meters_per_unit = self.number(rep, budget)?,
                 "upAxis" => layer.up_axis = self.tokens_of(rep, budget)?.into_iter().next(),
-                "subLayers" => layer.warn("sublayers are not loaded"),
+                "defaultPrim" => layer.default_prim = self.tokens_of(rep, budget)?.into_iter().next(),
+                "subLayers" => layer.sublayers = self.tokens_of(rep, budget)?,
                 _ => {}
             }
         }
@@ -385,6 +386,8 @@ impl<'a> Crate<'a> {
     ) -> Result<()> {
         let Some(id) = self.prim(layer, prims, path, 0) else { return Ok(()) };
         let mut spec = std::mem::take(layer.prims.get_mut(id).ok_or_else(truncated)?);
+        // PhotoEditorPlus: files leave out what is usual, and that is "over".
+        spec.specifier = Specifier::Over;
         for &(name, rep) in fields {
             match name {
                 "typeName" => spec.type_name = self.tokens_of(rep, budget)?.into_iter().next().unwrap_or_default(),
@@ -397,13 +400,27 @@ impl<'a> Crate<'a> {
                 }
                 "active" => spec.active = self.number(rep, budget)?.map(|v| v != 0.0),
                 "references" => {
-                    let (internal, external) = self.references(rep)?;
+                    let (internal, external) = self.references(rep, ty::REFERENCE_LIST_OP)?;
                     spec.references.extend(internal);
-                    if external {
-                        layer.warn("external references and payloads are not loaded");
+                    spec.externals.extend(external);
+                }
+                "payload" => {
+                    let (internal, external) = self.references(rep, ty::PAYLOAD_LIST_OP)?;
+                    spec.references.extend(internal);
+                    spec.externals.extend(external);
+                }
+                "inheritPaths" | "specializes" => {
+                    if let Some(Val::Path(list)) = self.value(rep, budget)? {
+                        spec.references.extend(list);
                     }
                 }
-                "payload" => layer.warn("external references and payloads are not loaded"),
+                "variantSelection" if ((rep >> 48) & 0xFF) as u8 == ty::VARIANT_SELECTION_MAP && rep & codec::IS_INLINED == 0 => {
+                    let mut c = self.at(rep & codec::PAYLOAD_MASK)?;
+                    for _ in 0..c.count(8)? {
+                        let (set, pick) = (c.u32()?, c.u32()?);
+                        spec.selection.push((self.string(set)?.to_string(), self.string(pick)?.to_string()));
+                    }
+                }
                 _ => {}
             }
         }
@@ -462,7 +479,7 @@ impl<'a> Crate<'a> {
                 SPEC_PSEUDO_ROOT => self.build_pseudo_root(&mut layer, &mut prims, path, &fields, budget)?,
                 SPEC_PRIM => self.build_prim(&mut layer, &mut prims, path, &fields, budget)?,
                 SPEC_ATTRIBUTE | SPEC_RELATIONSHIP => self.build_prop(&mut layer, &mut prims, el, kind, &fields, budget)?,
-                SPEC_VARIANT | SPEC_VARIANT_SET => layer.warn("variant sets are not applied"),
+                SPEC_VARIANT => self.build_prim(&mut layer, &mut prims, path, &fields, budget)?,
                 _ => {}
             }
         }
@@ -476,8 +493,15 @@ impl<'a> Crate<'a> {
             return Some(*id);
         }
         let el = self.paths.get(path)?.as_ref()?;
-        if el.prop || el.name.starts_with('{') || depth > MAX_DEPTH {
+        if el.prop || depth > MAX_DEPTH {
             return None;
+        }
+        if let Some(pick) = el.name.strip_prefix('{') {
+            let (set, variant) = pick.strip_suffix('}')?.split_once('=')?;
+            let owner = self.prim(layer, prims, el.parent?, depth + 1)?;
+            let id = layer.add_variant(owner, set, variant);
+            prims.insert(path, id);
+            return Some(id);
         }
         let parent = match el.parent {
             Some(p) if self.paths.get(p)?.as_ref()?.parent.is_none() => 0,
@@ -558,6 +582,11 @@ impl<'a> Crate<'a> {
             }
             ty::PATH_LIST_OP => Val::Path(self.list_op(payload)?.into_iter().map(|i| Ok(self.path(i)?.text.clone())).collect::<Result<_>>()?),
             ty::TOKEN_LIST_OP => Val::Tok(self.strings_from_ids(t, self.list_op(payload)?, budget)?),
+            ty::STRING_VECTOR => {
+                let mut c = self.at(payload)?;
+                let n = c.count(4)?;
+                Val::Tok(self.strings_from_ids(ty::STRING, (0..n).map(|_| c.u32()).collect::<Result<_>>()?, budget)?)
+            }
             ty::DOUBLE_VECTOR => {
                 let mut c = self.at(payload)?;
                 let n = c.count(8)?;
@@ -664,32 +693,45 @@ impl<'a> Crate<'a> {
         Ok(())
     }
 
-    /// Internal reference targets of a reference list op, and whether any was external.
-    fn references(&self, rep: u64) -> Result<(Vec<String>, bool)> {
-        if ((rep >> 48) & 0xFF) as u8 != ty::REFERENCE_LIST_OP || rep & codec::IS_INLINED != 0 {
-            return Ok((Vec::new(), false));
+    /// The internal targets of a list of references or payloads, and the external ones with their files.
+    fn references(&self, rep: u64, list: u8) -> Result<(Vec<String>, Vec<(String, String)>)> {
+        let (mut internal, mut external) = (Vec::new(), Vec::new());
+        let kind = ((rep >> 48) & 0xFF) as u8;
+        if (kind != list && kind != ty::PAYLOAD) || rep & codec::IS_INLINED != 0 {
+            return Ok((internal, external));
         }
         let mut c = self.at(rep & codec::PAYLOAD_MASK)?;
+        let mut one = |c: &mut Cur, keep: bool| -> Result<()> {
+            // (a reference names its file as a string, a payload too)
+            let asset = self.string(c.u32()?)?.to_string();
+            let prim = self.path(c.u32()?).map(|p| p.text.clone()).unwrap_or_default();
+            if list == ty::REFERENCE_LIST_OP || self.ver >= (0, 8, 0) {
+                c.f64()?;
+                c.f64()?;
+            }
+            if list == ty::REFERENCE_LIST_OP {
+                Self::skip_custom_data(c)?;
+            }
+            let prim = if prim == "/" { String::new() } else { prim };
+            if !keep {
+            } else if !asset.is_empty() {
+                external.push((asset, prim));
+            } else if !prim.is_empty() {
+                internal.push(prim);
+            }
+            Ok(())
+        };
+        if kind == ty::PAYLOAD {
+            one(&mut c, true)?;
+            return Ok((internal, external));
+        }
         let header = c.u8()?;
-        let (mut internal, mut external) = (Vec::new(), false);
         for bit in [1, 2, 5, 6, 3, 4] {
             if header & (1 << bit) == 0 {
                 continue;
             }
-            let n = c.count(28)?;
-            for _ in 0..n {
-                let asset = self.string(c.u32()?)?.to_string();
-                let prim = self.path(c.u32()?)?.text.clone();
-                c.f64()?;
-                c.f64()?;
-                Self::skip_custom_data(&mut c)?;
-                if bit == 3 || bit == 4 {
-                    continue;
-                }
-                match (asset.is_empty(), prim.as_str()) {
-                    (true, p) if p != "/" && !p.is_empty() => internal.push(prim),
-                    _ => external = true,
-                }
+            for _ in 0..c.count(8)? {
+                one(&mut c, bit != 3 && bit != 4)?;
             }
         }
         Ok((internal, external))

@@ -193,6 +193,8 @@ struct Acc {
     nums: Vec<f64>,
     strs: Vec<String>,
     paths: Vec<String>,
+    /// PhotoEditorPlus: asset paths with the prim named after them.
+    refs: Vec<(String, String)>,
     /// The last item was an asset path (a path right after one names a prim in that asset).
     after_asset: bool,
     none: bool,
@@ -219,7 +221,7 @@ struct Parser<'a, 'b> {
 }
 
 /// Metadata keys whose values are kept.
-const KEPT_METADATA: [&str; 7] = ["metersPerUnit", "upAxis", "subLayers", "references", "active", "interpolation", "payload"];
+const KEPT_METADATA: [&str; 11] = ["inherits", "specializes", "metersPerUnit", "upAxis", "subLayers", "references", "active", "interpolation", "payload", "variants", "defaultPrim"];
 
 /// Parse a `.usda` text layer, charging decoded allocations against `budget`.
 pub fn read(bytes: &[u8], budget: &mut Budget) -> Result<Layer> {
@@ -232,7 +234,8 @@ pub fn read(bytes: &[u8], budget: &mut Budget) -> Result<Layer> {
             match (key.as_str(), acc.into_val()) {
                 ("metersPerUnit", Some(Val::Num(v))) => p.layer.meters_per_unit = v.first().copied(),
                 ("upAxis", Some(Val::Tok(v))) => p.layer.up_axis = v.into_iter().next(),
-                ("subLayers", Some(Val::Tok(v))) if !v.is_empty() => p.layer.warn("sublayers are not loaded"),
+                ("subLayers", Some(Val::Tok(v))) => p.layer.sublayers = v,
+                ("defaultPrim", Some(Val::Tok(v))) => p.layer.default_prim = v.into_iter().next(),
                 _ => {}
             }
         }
@@ -274,11 +277,18 @@ impl Parser<'_, '_> {
             },
             Tok::Str(s) => self.push_str(acc, s)?,
             Tok::Asset(s) => {
+                self.budget.take(s.len() + 24)?;
+                acc.refs.push((s.clone(), String::new()));
                 self.push_str(acc, s)?;
                 acc.after_asset = true;
             }
             // A path right after an asset path names a prim in that (external) layer.
-            Tok::Path(_) if after_asset => {}
+            Tok::Path(p) if after_asset => {
+                self.budget.take(p.len())?;
+                if let Some(r) = acc.refs.last_mut() {
+                    r.1 = p;
+                }
+            }
             Tok::Path(p) => {
                 self.budget.take(p.len() + 24)?;
                 acc.paths.push(p);
@@ -348,6 +358,20 @@ impl Parser<'_, '_> {
             }
             let scalar_external = matches!(key.as_str(), "references" | "payload") && matches!(self.lx.peek()?, Tok::Asset(_));
             let mut acc = Acc::default();
+            if key == "variants" && self.lx.eat(b'{')? {
+                // { string set = "pick" }: the names and the picks in turn.
+                loop {
+                    match self.lx.next()? {
+                        Tok::Punct(b'}') => break,
+                        Tok::Ident(w) if w == "string" => {}
+                        Tok::Ident(w) | Tok::Str(w) => self.push_str(&mut acc, w)?,
+                        Tok::Eof => return Err(self.lx.err("unterminated variants")),
+                        _ => {}
+                    }
+                }
+                out.push((key, acc));
+                continue;
+            }
             self.value(&mut acc, 0)?;
             if scalar_external {
                 // The target and layer offset belong to this external arc, not the next metadata
@@ -379,22 +403,6 @@ impl Parser<'_, '_> {
         };
         self.budget.take(name.len() * 2 + 256)?;
         let id = self.layer.add_prim(parent, &name);
-        let mut references = Vec::new();
-        let mut active = None;
-        if *self.lx.peek()? == Tok::Punct(b'(') {
-            for (key, acc) in self.metadata()? {
-                match key.as_str() {
-                    "references" | "payload" => {
-                        if !acc.strs.is_empty() {
-                            self.layer.warn("external references and payloads are not loaded");
-                        }
-                        references.extend(acc.paths);
-                    }
-                    "active" => active = acc.nums.first().map(|v| *v != 0.0),
-                    _ => {}
-                }
-            }
-        }
         if let Some(spec) = self.layer.prims.get_mut(id) {
             spec.type_name = type_name;
             spec.specifier = match specifier {
@@ -402,8 +410,26 @@ impl Parser<'_, '_> {
                 "class" => Specifier::Class,
                 _ => Specifier::Def,
             };
-            spec.active = active;
-            spec.references = references;
+        }
+        self.body(id, &name, depth)
+    }
+
+    /// The metadata and the `{ ... }` of a prim or a variant.
+    fn body(&mut self, id: usize, name: &str, depth: usize) -> Result<()> {
+        if *self.lx.peek()? == Tok::Punct(b'(') {
+            for (key, acc) in self.metadata()? {
+                let Some(spec) = self.layer.prims.get_mut(id) else { continue };
+                match key.as_str() {
+                    "references" | "payload" => {
+                        spec.references.extend(acc.paths);
+                        spec.externals.extend(acc.refs.into_iter().filter(|r| !r.0.is_empty()));
+                    }
+                    "inherits" | "specializes" => spec.references.extend(acc.paths),
+                    "active" => spec.active = acc.nums.first().map(|v| *v != 0.0),
+                    "variants" => spec.selection.extend(acc.strs.chunks_exact(2).map(|c| (c[0].clone(), c[1].clone()))),
+                    _ => {}
+                }
+            }
         }
         self.lx.expect(b'{')?;
         loop {
@@ -416,13 +442,27 @@ impl Parser<'_, '_> {
             match word.as_str() {
                 "def" | "over" | "class" => self.prim(id, &word, depth + 1)?,
                 "variantSet" => {
-                    self.layer.warn("variant sets are not applied");
-                    while !self.lx.eat(b'{')? {
-                        if self.lx.next()? == Tok::Eof {
-                            return Err(self.lx.err("unterminated variant set"));
+                    let set = match self.lx.next()? {
+                        Tok::Str(s) => s,
+                        t => return Err(self.lx.err(format!("expected a variant set, found {t:?}"))),
+                    };
+                    self.lx.expect(b'=')?;
+                    self.lx.expect(b'{')?;
+                    if depth >= MAX_NESTING {
+                        return Err(self.lx.err("prims are nested too deeply"));
+                    }
+                    loop {
+                        match self.lx.next()? {
+                            Tok::Punct(b'}') => break,
+                            Tok::Str(pick) => {
+                                self.budget.take(256)?;
+                                let variant = self.layer.add_variant(id, &set, &pick);
+                                self.body(variant, &pick, depth + 1)?;
+                            }
+                            Tok::Punct(b';') => {}
+                            t => return Err(self.lx.err(format!("unexpected {t:?} in a variant set"))),
                         }
                     }
-                    self.skip_block(b'{', b'}')?;
                 }
                 "reorder" => {
                     self.lx.next()?;

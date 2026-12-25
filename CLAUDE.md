@@ -398,5 +398,14 @@
   shapes and pictures an addon only refers to (env `PEP_MINECRAFT_JAVA|BEDROCK|VANILLA`). An open texture is a normal document with page meta
   "minecraft" = {addon, entry}; Save writes into the addon, its layers are kept in the data folder. Java mobs have no shape (the game has them in its
   code), nor have Bedrock poly_mesh models. Never tried in the real game.
+- Files of other programs (`src/formats/`, checks `tests/FormatChecks.cpp`: `PEP_ONLY_FORMATS=1 layerops`, parts
+  `PEP_FORMATS=<layered,helper,jp2,usd,maya,zbrush>`, pictures `PEP_FORMAT_SHOTS=<dir>`, own files `PEP_FORMAT_FILES=<folder>`; CI: `lookscheck --formats`).
+  `LayeredFiles` = one door for all of them: own readers `KritaFile`, `PaintNetFile`, `ClipStudioFile` (SQLite through our small `SqliteFile`), and
+  `DocReader` for InDesign, Affinity, CorelDRAW, IDML and EPS. `Jpeg2000` = OpenJPEG (`third_party/openjpeg`), reads and writes, 8/16 bit.
+  `docreader/` = helper `pepdocs` in Rust (`docs/pepdocs.exe` next to the program; `cargo build --release` there, locally put it at `<build>/docs/pepdocs` or
+  set `PEP_DOCS_HOST`): writes drawing.json (format in `out.rs`), drawing.pdf (EPS, needs PDFium) or scene.json + scene.bin (USD, format in `scene.rs`).
+  Its vendored crates and what we changed in them: `docreader/vendor/README.md`. Without the helper its file types disappear from the windows.
+  Models: `model/UsdFile`, `MayaFile` (.ma tried with real files; .mb only with self-made ones; modeling history we can't redo is named or refused),
+  `ZBrushFile` (from published notes, never tried with a real file). Cinema 4D can't be read: the message says what to export.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
