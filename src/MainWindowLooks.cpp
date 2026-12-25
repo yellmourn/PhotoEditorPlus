@@ -599,7 +599,7 @@ void MainWindow::buildPaintNetParts()
     auto* gear = commandButton(m_pdnSwitches, common("gear"), "Edit/Preferences/General", "Settings", 17);
     gear->setFixedSize(22, 22);
     sl->addWidget(gear);
-    auto* help = commandButton(m_pdnSwitches, common("help"), "Help/Keyboard Shortcuts", "Help", 17);
+    auto* help = commandButton(m_pdnSwitches, common("help"), "Help/PhotoEditorPlus Help", "Help", 17);
     help->setFixedSize(22, 22);
     sl->addWidget(help);
 }
@@ -786,12 +786,12 @@ void MainWindow::buildAffinityBar()
     };
     connect(exportButton, &QToolButton::clicked, this, trigger("File/Export/Quick Export as PNG"));
     auto* em = new QMenu(exportButton);
-    for (const auto& [text, id] : {std::pair{"Export As…", "File/Export/Export As"}, {"Save for Web…", "File/Export/Save for Web"}, {"Save As…", "File/Save As"}, {"Print…", "File/Print"}})
+    for (const auto& [text, id] : {std::pair{"Export As…", "File/Export/Export As"}, {"Save for Web…", "File/Export/Save for Web (Legacy)"}, {"Save As…", "File/Save As"}, {"Print…", "File/Print"}})
         em->addAction(text, this, trigger(id));
     exportButton->setMenu(em);
     lay->addWidget(exportButton);
     lay->addSpacing(8);
-    lay->addWidget(small(commandButton(w, common("help"), "Help/Keyboard Shortcuts", "Help", 18)));
+    lay->addWidget(small(commandButton(w, common("help"), "Help/PhotoEditorPlus Help", "Help", 18)));
     bar->addWidget(w);
 }
 

@@ -29,10 +29,17 @@
 #include "DrawGuides.h"
 #include "LineArt.h"
 #include "LessonCoach.h"
+#include "Gmic.h"
+#include "Help.h"
+#include <QMenu>
+#include <QTextBrowser>
+#include "UiStyle.h"
+#include "Preferences.h"
 #include "Lessons.h"
 #include "OptionsBar.h"
 #include "PanelArea.h"
 #include "Shortcuts.h"
+#include "dialogs/HelpWindow.h"
 #include "dialogs/LessonsDialog.h"
 #include <QStackedWidget>
 #include <QRegularExpression>
@@ -144,6 +151,7 @@ public:
     static void panels();
     static void pdf();
     static void lessons();
+    static void help();
     static void trace();
 };
 
@@ -1109,6 +1117,144 @@ void StudioChecks::lessons()
     CHECK(!dlg.chosen());
 }
 
+// F1: general help for the whole program. Every page must be complete, and every link must lead somewhere.
+void StudioChecks::help()
+{
+    Theme::apply(*qApp);
+    MainWindow w;
+    w.resize(1500, 950);
+    w.show();
+    CHECK(QTest::qWaitForWindowExposed(&w));
+    QAction* f1 = Shortcuts::findCommand("Help/PhotoEditorPlus Help");
+    QAction* tool = Shortcuts::findCommand("Help/Show Me This Tool");
+    CHECK(f1 && tool);
+    if (!f1 || !tool)
+        return;
+    for (int style = 0; style < UiStyle::kCount; ++style) {
+        Shortcuts::setStyle(style);
+        CHECK(f1->shortcut() == QKeySequence("F1") && tool->shortcut().isEmpty());
+    }
+    Shortcuts::setStyle(0);
+
+    // F1 opens the start page, also after a lesson and while typing text.
+    w.startLesson(*Lessons::forTool("Horizontal Type Tool"), true);
+    QTest::qWait(50);
+    w.m_coach->stop();
+    CanvasView* v = w.currentView();
+    w.m_toolBox->selectTool("Horizontal Type Tool");
+    QTest::mouseClick(v->viewport(), Qt::LeftButton, {}, QPoint(300, 200));
+    v->setFocus();
+    QKeyEvent f1Key(QEvent::ShortcutOverride, Qt::Key_F1, Qt::NoModifier), letter(QEvent::ShortcutOverride, Qt::Key_B, Qt::NoModifier, "b");
+    f1Key.ignore();
+    letter.ignore();
+    QApplication::sendEvent(v, &f1Key);
+    QApplication::sendEvent(v, &letter);
+    CHECK(!f1Key.isAccepted() && letter.isAccepted());
+    v->finishTool();
+    w.activateWindow();
+    (void)QTest::qWaitForWindowActive(&w);
+    QTest::keyClick(&w, Qt::Key_F1);
+    HelpWindow* h = w.m_help;
+    CHECK(h && h->isVisible() && !h->isModal() && h->page() == "start" && !w.m_coach->running());
+    if (!h)
+        return;
+    h->openPage("crop");
+    h->close();
+    f1->trigger();
+    CHECK(h->isVisible() && h->page() == "start");
+
+    // Show Me This Tool takes the tool in use, not the one of the last lesson.
+    for (const char* name : {"Crop Tool", "Brush Tool", "Zoom Tool"}) {
+        w.m_toolBox->selectTool(name);
+        tool->trigger();
+        QTest::qWait(30);
+        CHECK(w.m_coach->running() && w.m_coach->lesson().tool == name);
+        w.m_coach->stop();
+    }
+
+    int bad = 0;
+    auto complain = [&](const QString& what, const QString& where) {
+        QTextStream(stdout) << "  help: " << what << " (" << where << ")\n";
+        ++bad;
+    };
+    QStringList ids;
+    const QRegularExpression re("\\{(\\w+):([^}]*)\\}");
+    for (const Help::Topic& t : Help::topics()) {
+        if (ids.contains(t.id) || t.section.isEmpty() || t.title.isEmpty() || t.body.trimmed().isEmpty())
+            complain("incomplete page", t.id);
+        ids << t.id;
+        for (auto it = re.globalMatch(t.body); it.hasNext();) {
+            const auto m = it.next();
+            const QString kind = m.captured(1), what = m.captured(2);
+            const QAction* a = Shortcuts::findCommand(what);
+            const bool fine = kind == "menu"    ? a || (what.startsWith("Filter/G'MIC/") && !Gmic::available())
+                              : kind == "keys"  ? a && !a->shortcut().isEmpty()
+                              : kind == "tool" || kind == "key" ? w.m_toolBox->slotOf(what) && Lessons::forTool(what)
+                              : kind == "panel" ? what == "Timeline" || w.m_panelArea->panelNames().contains(what)
+                              : kind == "topic" ? Help::find(what) || what.startsWith("keys:")
+                              : kind == "lesson" ? Lessons::find(what) != nullptr
+                                                : false;
+            if (!fine)
+                complain(m.captured(0), t.id);
+        }
+        if (h->html(t.id).contains('{') || h->html(t.id).contains("**"))
+            complain("leftover marks", t.id);
+    }
+    CHECK(ids.size() >= 25);
+    for (const QString& id : h->results()) // (without a search: every page there is)
+        if (h->html(id).size() < 80 || h->html(id).contains("doesn't exist"))
+            complain("empty page", id);
+    CHECK(bad == 0);
+    CHECK(h->html("keys:Edit").contains("Free Transform") && h->html("keys:Tools").contains("Lasso Tool") && h->html("keys:Other").contains("Command Search"));
+
+    // What people type leads to the right page.
+    const QList<std::pair<const char*, const char*>> asks = {{"crop", "crop"}, {"remove background", "cutout"}, {"resize", "size"}, {"undo", "undo"},
+                                                             {"can't paint", "trouble"}, {"print", "pages"}, {"autosave", "crash"}, {"jpg", "save"}};
+    for (const auto& [words, page] : asks) {
+        h->search(words);
+        if (h->page() != page)
+            complain(QString("\"%1\" leads to %2").arg(words, h->page()), page);
+    }
+    h->search("gaussian blur");
+    CHECK(h->results().contains("cmd:Filter/Blur/Gaussian Blur"));
+    CHECK(h->html("cmd:Filter/Blur/Gaussian Blur").contains("Filter &gt; Blur &gt; Gaussian Blur"));
+    s_shot(h->grab().toImage(), "help-search");
+    h->search("qqqq");
+    CHECK(h->results().isEmpty());
+    h->openHome();
+    CHECK(h->page() == "start" && h->results().size() > 100);
+    CHECK(bad == 0);
+
+    // A link picks the tool, opens the panel.
+    w.showHome(false);
+    auto* text = h->findChild<QTextBrowser*>();
+    emit text->anchorClicked(QUrl("show%3Atool%3ABrush%20Tool"));
+    emit text->anchorClicked(QUrl("show%3Apanel%3AHistory"));
+    QTest::qWait(200);
+    CHECK(w.m_toolBox->currentEntry().name == "Brush Tool" && w.m_panelArea->isPanelVisible("History"));
+    emit text->anchorClicked(QUrl("show%3Amenu%3ALayer%2FNew%2FLayer"));
+    CHECK(QTest::qWaitFor([] { return QApplication::activePopupWidget() != nullptr; }, 2000));
+    QTest::qWait(900); // (and the menu inside it)
+    CHECK(qobject_cast<QMenu*>(QApplication::activePopupWidget()) && static_cast<QMenu*>(QApplication::activePopupWidget())->activeAction() == Shortcuts::findCommand("Layer/New/Layer"));
+    while (QWidget* open = QApplication::activePopupWidget())
+        open->close();
+    emit text->anchorClicked(QUrl("tool%3ACrop%20Tool"));
+    CHECK(h->page() == "tool:Crop Tool");
+    s_shot(h->grab().toImage(), "help-tool");
+    for (int style = 0; style < UiStyle::kCount; ++style) {
+        w.applyUiStyle(style, true);
+        Prefs p = Preferences::get();
+        p.uiStyle = style;
+        Preferences::instance()->set(p);
+        h->openHome();
+        QTest::qWait(50);
+        s_shot(h->grab().toImage(), qPrintable(QString("help-style%1").arg(style)));
+    }
+    Prefs p = Preferences::get();
+    p.uiStyle = 0;
+    Preferences::instance()->set(p);
+}
+
 static void comicChecks()
 {
     QImage paper(1000, 1400, QImage::Format_ARGB32_Premultiplied);
@@ -1514,6 +1660,7 @@ int runStudioChecks()
     part("lapse", timeLapseChecks);
     part("trace", StudioChecks::trace);
     part("lessons", StudioChecks::lessons);
+    part("help", StudioChecks::help);
     part("comic", comicChecks);
     part("guides", guideChecks);
     return s_failed;

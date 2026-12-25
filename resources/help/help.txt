@@ -1,0 +1,281 @@
+# Getting started
+## start | Welcome | home first help begin
+PhotoEditorPlus edits photos, paints pictures and makes designs from scratch. Type what you want to do in the field at the top: it searches these pages, all the tools and every menu command.
+Blue words can be clicked. A command opens its menu and shows you where it is, a panel opens, and a tool brings up its own page.
+### Good places to begin
+- {topic:screen}: what all the parts of the window are for
+- {topic:open}: photos, blank pictures and ready-made designs
+- {topic:save}: which file type to pick
+- {topic:undo}: nothing is lost by trying things
+- {topic:layers}: the idea that almost everything else builds on
+### Find help quickly
+- {topic:trouble}: when something doesn't work as you expect
+- {lesson:first}: a three minute lesson on a practice picture. There are more in {menu:Help/Lessons}.
+- {keys:Keys/Command Search} looks for a command by its name and runs it.
+- {menu:Help/Show Me This Tool} walks you through the tool you have in your hand.
+
+## screen | The parts of the window | interface layout workspace panels toolbar options bar status bar
+- **Menus** at the top hold every command.
+- **Options bar**, below the menus: the settings of the tool you have now, such as the size of a brush. They change with every tool.
+- **Tools**: click one to use it. A tool with a small triangle in its corner has others behind it: hold the mouse button down to see them. Rest the mouse on a tool to read its name and key.
+- **The picture** is in the middle. Several pictures open as tabs.
+- **Panels**: the {panel:Layers}, the {panel:Properties}, the {panel:History} and many more. The Window menu lists all of them.
+- **The line at the bottom** shows the zoom and the size of the picture.
+Some workspace styles put these parts in other places. See {topic:workspace}.
+
+## open | Open or start a picture | new create blank template file import photo camera raw recent
+- {menu:File/Open} opens photos and pictures, Photoshop files (.psd), camera RAW files, videos and more. You can also drag files onto the window.
+- {menu:File/New} starts a blank picture. Pick a size for paper, a screen or a phone, or type your own.
+- {menu:File/New from Template} starts from a ready-made design.
+- {menu:File/Browse Photos} looks through a folder with small previews, and gives stars and labels.
+- {menu:File/Place Embedded} puts another picture into the one that is open, on a layer of its own.
+- {menu:File/Open from Cloud} opens files from Google Drive, Dropbox or OneDrive, once you have connected them.
+
+## save | Save and export | file type format jpg jpeg png psd share web send
+### To go on working later
+{menu:File/Save As} with the type **Photoshop (.psd)**. This keeps layers, text and masks so you can change everything later.
+### To share or print
+{menu:File/Export/Export As} makes a copy in another type and leaves your work as it is.
+- **JPEG** for photos: small files, no see-through parts.
+- **PNG** for logos, drawings and pictures with see-through parts.
+- **WebP** for websites: smaller than both, but some older programs can't open it.
+{menu:File/Export/Quick Export as PNG} does it without asking questions.
+### Good to know
+A JPEG or PNG can't hold layers. If you worked with layers, keep a .psd as well.
+
+## undo | Undo and history | mistake back revert redo step version restore
+- {keys:Edit/Undo} takes the last step back, again and again if you like. {keys:Edit/Redo} brings it back.
+- The {panel:History} lists the steps. Click one to go back to it.
+- {menu:File/Revert} goes back to the file as you last saved it.
+- {menu:File/Version History} shows earlier saved versions of the file, so you can also go back after saving.
+- The {tool:History Brush Tool} paints back how just one place looked before.
+
+## view | Zoom and move around | scroll pan rotate full screen bigger closer fit hand
+- Hold Ctrl and turn the mouse wheel to look closer or further away.
+- Hold Space and drag to move around. Dragging with the middle mouse button does the same.
+- {keys:View/Fit on Screen} shows the whole picture, {keys:View/100%} shows it at its real size.
+- {menu:View/Full Screen} gives the picture more room. {keys:Keys/Screen Mode} switches between the screen modes.
+- {menu:View/Split View (Before / After)} compares the picture with how it was.
+Looking closer never changes the picture itself. To change its size, see {topic:size}.
+
+# Everyday photo work
+## photo | Make a photo look better | brightness contrast color light dark dull vibrance white balance fix exposure
+### The quick way
+{menu:Image/Auto Tone}, {menu:Image/Auto Contrast} and {menu:Image/Auto Color} each try to fix the photo in one go.
+### The better way
+Adjustment layers change the look and leave the photo itself alone. You can change or delete them at any time.
+1. Choose {menu:Layer/New Adjustment Layer/Levels} for light and dark, or {menu:Layer/New Adjustment Layer/Vibrance} for stronger colors.
+2. Move the sliders in the {panel:Properties}.
+3. Double-click the layer's picture in the {panel:Layers} to come back to it later.
+### Everything in one window
+{menu:Filter/Camera Raw Filter} has light, color, detail, lens and masks together. RAW files from a camera open there by themselves.
+Try it: {lesson:pop}
+
+## crop | Crop and straighten | cut trim edges rotate crooked horizon turn
+1. Pick the {tool:Crop Tool}{key:Crop Tool}.
+2. Drag the corners and sides to where the picture should end. Drag outside the box to turn it.
+3. Press Enter to cut, or Esc to leave it as it was.
+- {menu:Image/Trim} cuts off empty edges by itself.
+- {menu:Image/Image Rotation/90° Clockwise} turns a photo that lies on its side.
+- The {tool:Perspective Crop Tool} straightens something photographed at an angle, such as a sign or a page.
+Try it: {lesson:crop}
+
+## size | Resize a picture | change size pixels resolution dpi larger smaller canvas border scale megapixels
+- {menu:Image/Image Size} makes the whole picture larger or smaller. Keep width and height linked, or it gets stretched.
+- {menu:Image/Canvas Size} adds room around the picture or cuts some off. The picture itself keeps its size.
+- {menu:Image/Upscale} makes a small picture larger and draws in detail. It needs the offline AI tools, see {topic:ai}.
+- To change the size of just one layer, use {menu:Edit/Free Transform}. See {topic:move}.
+### Which size do I need?
+For print, 300 pixels for every inch looks sharp: a 6 x 4 inch photo needs 1800 x 1200 pixels. On a screen only the number of pixels counts.
+
+## remove | Remove things from a photo | delete person object spot dust wire power line heal clone background clean erase
+- **Specks and pimples**: click them with the {tool:Spot Healing Brush Tool}.
+- **People, signs and other bigger things**: paint over them with the {tool:Remove Tool}.
+- **Power lines**: {menu:Edit/Remove Wires and Power Lines}, or the {tool:Remove Wire Brush Tool}.
+- **Anything you have selected**: {menu:Edit/Content-Aware Fill} fills the place from what is around it.
+- **By hand**: the {tool:Clone Stamp Tool} copies one place over another.
+Try it: {lesson:remove}
+
+## cutout | Remove or change the background | transparent cut out isolate subject hair replace sky
+1. Choose {menu:Select/Subject}, or drag around the thing with the {tool:Object Selection Tool} or {tool:Quick Selection Tool}.
+2. For hair and fur, make the edge better with {menu:Select/Select and Mask}.
+3. Choose {menu:Layer/Layer Mask/Reveal Selection}. The background is hidden now, not deleted.
+4. To keep it see-through, export a PNG. For a new background, put a picture or a color on a layer below.
+- {menu:Edit/Sky Replacement} changes just the sky.
+A checkerboard means that this part is empty. It isn't saved or printed.
+
+## repair | Old photos and portraits | scratches restore colorize black white skin faces blemish negative scan
+- {menu:Filter/Repair Old Photo} takes out scratches, dust and faded colors.
+- {menu:Filter/Portrait Touch-Up} works on skin, eyes and teeth.
+- {menu:Image/Adjustments/Film Negative} turns a photographed or scanned negative into a normal picture.
+- The {tool:Red Eye Tool} fixes red eyes from a flash.
+
+# Layers and selections
+## layers | What layers are | stack background order opacity group hide lock merge
+Layers are like sheets of glass on top of each other. What lies higher in the {panel:Layers} covers what is below. You only change the layer that is marked there.
+- {menu:Layer/New/Layer} adds an empty one. Paint on it, and the photo below stays as it was.
+- The eye hides or shows a layer.
+- Drag a layer up or down to change what covers what.
+- **Opacity** makes a layer see-through.
+- {menu:Layer/New/Layer via Copy} makes a copy of the layer, or of the part you have selected.
+- The lock keeps a layer from being changed. The Background is locked in part: right-click it to unlock it.
+Try it: {lesson:layers}
+
+## selections | Change just one part | select marquee lasso wand deselect feather marching ants area
+Select something first. After that, everything you do only changes the inside.
+- {tool:Rectangular Marquee Tool} and {tool:Lasso Tool} select by hand.
+- {tool:Quick Selection Tool}, {tool:Magic Wand Tool} and {tool:Object Selection Tool} find the edges for you.
+- Hold Shift to add to a selection, and Alt to take something away.
+- {keys:Select/Inverse} swaps the inside and the outside.
+- {keys:Select/Deselect} lets go of the selection. Do this when a tool seems to do nothing.
+- {menu:Select/Modify/Feather} makes the edge soft.
+Try it: {lesson:select}
+
+## masks | Hide parts without deleting | mask layer mask black white reveal hide
+A mask belongs to a layer. Where it is white you see the layer, where it is black the layer is hidden.
+1. Choose {menu:Layer/Layer Mask/Reveal All}.
+2. Take the {tool:Brush Tool}{key:Brush Tool} and paint with black to hide something.
+3. Paint with white to bring it back. {keys:Keys/Swap Colors} swaps the two colors.
+Click the small picture of the layer in the {panel:Layers} to work on the layer again instead of its mask.
+Try it: {lesson:mask}
+
+## move | Move, resize and turn a layer | transform scale rotate flip stretch position bend warp align
+1. Click the layer in the {panel:Layers}.
+2. Choose {menu:Edit/Free Transform}, or press {keys:Edit/Free Transform}.
+3. Drag inside the box to move it, a corner to resize it, and outside the box to turn it.
+4. Press Enter to keep it, or Esc to leave it as it was.
+- The {tool:Move Tool}{key:Move Tool} only moves a layer.
+- {menu:Edit/Transform/Flip Horizontal} mirrors it.
+- {menu:Edit/Puppet Warp} and {menu:Edit/Transform/Warp} bend it.
+A photo that you make small and then large again gets blurry. Choose {menu:Layer/Smart Objects/Convert to Smart Object} first, and it stays sharp.
+
+# Create
+## text | Add text | type font write words letters title caption bold spelling
+1. Pick the {tool:Horizontal Type Tool}{key:Horizontal Type Tool}.
+2. Click where the text should start and type. Or drag a box first, so that long text breaks into lines by itself.
+3. Pick the font, size and color in the options bar.
+4. Press Ctrl+Enter when you are done.
+- To change the text later, click it with the same tool.
+- The {panel:Character} and the {panel:Paragraph} have everything about spacing and alignment.
+- {menu:Type/Warp Text} bends it, and {menu:Layer/Layer Style/Drop Shadow} makes it stand out from a photo.
+- {menu:Edit/Check Spelling} looks for mistakes.
+Try it: {lesson:type}
+
+## paint | Paint and draw | brush color size hardness pen tablet pressure pencil comic line art
+1. Add an empty layer with {menu:Layer/New/Layer}.
+2. Pick the {tool:Brush Tool}{key:Brush Tool}.
+3. Click the color square in the tool bar and choose a color.
+4. Paint. Press [ and ] to make the brush smaller or larger.
+- The {panel:Brushes} has many ready-made brushes. {menu:File/Import/Presets from Photoshop} brings in your own.
+- The {tool:Eraser Tool}{key:Eraser Tool} rubs out.
+- With a drawing tablet, pressing harder can make lines thicker. Set this up in the {panel:Brush Settings}.
+- The {tool:Paint Bucket Tool} and the {tool:Auto Color Tool} fill line drawings with color.
+Try it: {lesson:paint}, {lesson:color} or {lesson:comic}
+
+## shapes | Shapes, logos and paths | vector rectangle circle line arrow pen svg trace outline
+- {tool:Rectangle Tool}, {tool:Ellipse Tool}, {tool:Line Tool} and {tool:Custom Shape Tool} draw shapes that stay sharp at any size. Hold Shift for a perfect square, circle or straight line.
+- Change the color and the outline in the options bar or the {panel:Properties}.
+- The {tool:Curvature Pen Tool} is the easy way to draw your own shapes, the {tool:Pen Tool} is the exact way.
+- {menu:Layer/Image Trace} turns a picture into shapes, and {menu:File/Export/Save as SVG} saves them for other programs.
+Try it: {lesson:trace}
+
+## filters | Filters and effects | blur sharpen artistic style shadow glow stroke smart live gmic
+- The Filter menu has blur, sharpen, noise, artistic filters and many more. Most show a preview before you decide.
+- {menu:Filter/Filter Gallery} lets you try and combine the artistic ones.
+- {menu:Filter/G'MIC/All G'MIC Filters} has several hundred extra ones.
+- {menu:Filter/Convert for Smart Filters} first, and you can change or remove a filter later.
+- {menu:Layer/New Live Filter Layer/Gaussian Blur} and the others there change everything below them and can be switched off.
+- Shadows, glows and outlines around a layer are under {menu:Layer/Layer Style/Drop Shadow}.
+Try it: {lesson:live}
+
+## pages | Pages, booklets and printing | print paper booklet pdf several multi page layout photo id
+- {menu:File/Print} prints the picture. {menu:File/Print Layout} puts several photos on one sheet.
+- {menu:Image/Pages/Add Page} makes a document with several pages, and the {panel:Pages} shows them.
+- {menu:Image/Pages/Export Pages} saves them all, for example as one PDF.
+Try it: {lesson:booklet}
+
+## motion | Animation and video | gif frames timeline movie clip sound keyframe
+- The {panel:Timeline} at the bottom is the place for animations and videos.
+- {menu:File/Open} also opens video files.
+- {menu:File/Export/Render Video} saves a video. Save an animation as a GIF with {menu:File/Export/Save for Web (Legacy)}.
+Try it: {lesson:motion}
+
+## models | 3D models and Minecraft | materials wear stencil unity unreal godot blender obj fbx texture addon skin bedrock java game
+- {menu:File/3D Model/Open 3D Model} opens models from Blender, 3ds Max and many other programs, so you can paint right on them.
+- {menu:File/3D Model/Materials} opens a panel of ready surfaces, such as metal, wood and leather. Paint with them, drag them onto the model, or click with the Paint Bucket. Those in the group Smart wear off at the edges and get dirty in the corners.
+- {menu:File/3D Model/Text on Model}, {menu:File/3D Model/Line on Model/Stitches} and {menu:File/3D Model/Paint through Stencil/Hexagons} put lettering, seams and patterns on it.
+- {menu:File/3D Model/Replace Model} takes a changed version of the model and keeps your paint.
+- {menu:File/3D Model/Export Textures} saves the files for Unity, Unreal, Godot and others.
+- {menu:File/3D Model/Export Painted Model} saves the result.
+- {menu:File/Minecraft/Open Addon, Resource Pack or Mod} opens addons, resource packs and mods. The {panel:Minecraft Addon} lists their textures.
+Try it: {lesson:model} or {lesson:materials}
+
+# The program
+## ai | Offline AI tools | generative artificial intelligence local models download subject upscale
+Some tools use AI. It runs on your own computer, and your pictures are not sent anywhere.
+- {menu:Edit/Preferences/Local Models} shows which AI packs you have. You can download, add or remove them there.
+- {menu:Edit/Generative Fill} paints something new into a selected place.
+- {menu:Edit/Describe a Change} changes the picture the way you write it.
+- {menu:Filter/Neural Filters} has skin smoothing, coloring old photos and more.
+A command that needs a pack you don't have offers to get it. The bigger ones are slow without a good graphics card.
+
+## workspace | Arrange the window your way | panels layout style gimp krita affinity paint.net reset theme size text dark light
+- The Window menu opens and closes panels. Drag a panel by its tab to put it somewhere else.
+- Too messy? **Reset Essentials** under **Window > Workspace** puts everything back.
+- {menu:Edit/Preferences/Interface} has the workspace style. It can look and work like GIMP, Krita, Affinity or Paint.NET. You can also change the colors and the size of the text there, and get larger buttons for touch screens.
+- {menu:Edit/Customize Toolbar} decides which tools you see.
+- {menu:Edit/Keyboard Shortcuts} changes the keys.
+- {keys:Keys/Screen Mode} fills the whole screen, a second press also hides the menus, and a third one brings everything back.
+
+## batch | Repeat the same steps | action record batch automate many photos script droplet watermark
+1. Open the {panel:Actions} and press the record button.
+2. Do your steps once, then press stop.
+3. Press play to do the same to another picture.
+- {menu:File/Automate/Batch} plays an action on a whole folder.
+- {menu:File/Scripts/Image Processor} changes the size and type of many photos at once.
+- {menu:File/Export/Watermark} puts your name or logo on everything you export.
+
+## mouse | Mouse and hold-down keys | shortcuts space shift alt ctrl wheel drag touch pen
+- **Ctrl + mouse wheel**: look closer or further away
+- **Shift + mouse wheel**: move sideways
+- **Space + drag**, or drag with the middle button: move around
+- **Shift** while drawing: straight lines, perfect squares and circles
+- **Alt + click** with the Clone Stamp or Healing Brush: choose where to copy from
+- **[ and ]**: smaller or larger brush
+- **Shift + a tool's key**: the next tool that shares this key, in the Standard style
+- **Enter** keeps a crop or transform, **Esc** cancels it
+- **Fingers**: two move, zoom and turn the picture. Tap with two to undo, with three to redo.
+All other keys: {topic:keys:Tools}. You can change them in {menu:Edit/Keyboard Shortcuts}.
+
+# When something is wrong
+## trouble | It doesn't do what I expect | problem broken nothing happens can't paint gray error stuck not working
+### A tool or brush does nothing
+- Is something still selected? Press {keys:Select/Deselect}.
+- Is the right layer marked in the {panel:Layers}, is its eye on, and is it unlocked?
+- Is the mask marked instead of the layer? Click the layer's own small picture.
+- Is the opacity in the options bar very low, or is the color the same as what is below?
+### A command is gray
+It needs something that isn't there now: an open picture, a selection, or another kind of layer. If you are typing text or resizing something, finish that first with Ctrl+Enter or Enter.
+### I can't find a panel or tool
+- The Window menu lists all panels.
+- Are the menus gone? Press {keys:Keys/Screen Mode} until they come back.
+- **Reset Essentials** under **Window > Workspace** puts the panels back.
+- Search for it at the top of this window.
+### Everything I paint is gray
+You are painting on a mask, or the picture is in grayscale. {menu:Image/Mode/RGB Color} brings colors back.
+
+## crash | After a crash, or lost work | recover recovery autosave restore closed report bug version
+- Start the program again. It offers the pictures that were open, as they were at the last automatic save.
+- {menu:File/Version History} has earlier saved versions of a file.
+- How often it saves by itself is in {menu:Edit/Preferences/File Handling}.
+### Report a problem
+{menu:Help/Save Diagnostic Report} writes a file that tells what went wrong. It helps to find the mistake.
+
+## slow | The program is slow | performance memory graphics card gpu lag speed
+- {menu:Edit/Preferences/Performance} sets how much memory it may use and which graphics card system it draws with. If the picture flickers or stays black, try another one there.
+- Very large pictures with many layers need the most memory. Close the ones you don't need.
+- Filters on smart objects are worked out again after every change. Hide them while you work.
+
+## updates | Updates and version | new version download about
+- {menu:Help/Check for Updates} looks for a new version and installs it.
+- {menu:Help/About PhotoEditorPlus} tells you which version you have.

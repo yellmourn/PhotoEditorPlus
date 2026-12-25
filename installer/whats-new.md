@@ -21,6 +21,11 @@
 **New lesson** (Help > Lessons)
 - Materials on a 3D model
 
+**New: help for the whole program** (F1)
+- F1 opens a help window you can keep open while you work: how to do the everyday things, every tool, all keyboard shortcuts, and what to try when something doesn't work
+- Type what you want to do, and it finds the right page, tool or menu command. Click a command to see where it is
+- "Show Me This Tool" is still in the Help menu, without a key
+
 **Fixed**
 - Saving is safer: if the program or PC stops in the middle of a save, your original file stays whole, for every file type
 - Pose Figure: the hands are the right way round, and spread fingers really spread. A pose figure you moved stays where it is when you change it
