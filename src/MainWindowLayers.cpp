@@ -49,6 +49,7 @@
 #include "panels/LayersPanel.h"
 #include "panels/PropertiesPanel.h"
 #include "tools/Tool.h"
+#include "SafeFile.h"
 
 #include <QDockWidget>
 #include <QMenu>
@@ -757,12 +758,11 @@ void MainWindow::linkedAction(int what)
             QDir(QSettings().value("lastSaveDir").toString()).filePath(name));
         if (path.isEmpty())
             return;
-        QFile f(path);
-        if (!f.open(QIODevice::WriteOnly) || f.write(l->smart->contents) < 0) {
-            QMessageBox::warning(this, "Convert to Linked", "Could not write the file.\n\n" + f.errorString());
+        QString error;
+        if (!SafeFile::write(path, l->smart->contents, &error)) {
+            QMessageBox::warning(this, "Convert to Linked", "Could not write the file.\n\n" + error);
             return;
         }
-        f.close();
         QString why;
         if (!SmartObjects::relink(d, l, path, &why)) {
             QMessageBox::warning(this, "Convert to Linked", why);
@@ -852,9 +852,9 @@ void MainWindow::smartObjectAction(int what)
             QDir(QSettings().value("lastSaveDir").toString()).filePath(name));
         if (path.isEmpty())
             return;
-        QFile f(path);
-        if (!f.open(QIODevice::WriteOnly) || f.write(l->smart->contents) < 0)
-            QMessageBox::warning(this, "Export Contents", "Could not write the file.\n\n" + f.errorString());
+        QString error;
+        if (!SafeFile::write(path, l->smart->contents, &error))
+            QMessageBox::warning(this, "Export Contents", "Could not write the file.\n\n" + error);
         return;
     }
     case 4: {

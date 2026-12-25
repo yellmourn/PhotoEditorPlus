@@ -1,6 +1,7 @@
 #include "GifWriter.h"
 
 #include "Channels.h"
+#include "SafeFile.h"
 
 #include <QFile>
 #include <QHash>
@@ -302,13 +303,12 @@ bool write(const QString& path, const std::vector<QImage>& frames, const std::ve
            const Options& opt, QString* error)
 {
     const QByteArray data = encode(frames, delays, opt);
-    QFile f(path);
-    if (data.isEmpty() || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size()) {
+    if (data.isEmpty()) {
         if (error)
-            *error = data.isEmpty() ? QString("Nothing to save.") : f.errorString();
+            *error = "Nothing to save.";
         return false;
     }
-    return true;
+    return SafeFile::write(path, data, error);
 }
 
 QImage preview(const QImage& frame, const Options& opt)

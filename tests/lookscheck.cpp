@@ -9,6 +9,8 @@ int runLooksChecks();
 int runPagesUiChecks(); // PagesChecks.cpp
 int runModelChecks();   // ModelChecks.cpp
 int runAddonChecks();   // AddonChecks.cpp
+int runSaveChecks();    // SaveChecks.cpp
+int runSaveLoop(const QString& file);
 
 int main(int argc, char* argv[])
 {
@@ -24,5 +26,9 @@ int main(int argc, char* argv[])
         return runModelChecks() ? 1 : 0;
     if (app.arguments().contains("--addon")) // textures of Minecraft addons
         return runAddonChecks() ? 1 : 0;
+    if (app.arguments().value(1) == "--save-loop") // started, and killed, by the save checks
+        return runSaveLoop(app.arguments().value(2));
+    if (app.arguments().contains("--save")) // files stay whole when the program dies while saving
+        return runSaveChecks() ? 1 : 0;
     return runLooksChecks() ? 1 : 0;
 }

@@ -7,6 +7,7 @@
 #include "PsdFormat.h"
 #include "TextEngine.h"
 #include "tools/TextTool.h"
+#include "SafeFile.h"
 
 #include <QFile>
 #include <QPageSize>
@@ -859,8 +860,8 @@ void paint(const Document* d, const Sheet& s, QPainter& p, const QRectF& target)
     p.restore();
 }
 
-bool writePdf(const Document* d, const QString& path, const std::vector<int>& pages, Layout layout, QString* why,
-              const std::function<bool(int, int)>& progress)
+static bool pdfInto(const Document* d, const QString& path, const std::vector<int>& pages, Layout layout, QString* why,
+                    const std::function<bool(int, int)>& progress)
 {
     const std::vector<Sheet> all = sheets(d, pages, layout);
     if (all.empty()) {
@@ -876,7 +877,6 @@ bool writePdf(const Document* d, const QString& path, const std::vector<int>& pa
     for (size_t i = 0; i < all.size(); ++i) {
         if (progress && !progress(int(i), int(all.size()))) {
             p.end();
-            QFile::remove(path);
             if (why)
                 why->clear();
             return false;
@@ -892,6 +892,12 @@ bool writePdf(const Document* d, const QString& path, const std::vector<int>& pa
     }
     p.end();
     return true;
+}
+
+bool writePdf(const Document* d, const QString& path, const std::vector<int>& pages, Layout layout, QString* why,
+              const std::function<bool(int, int)>& progress)
+{
+    return SafeFile::replace(path, [&](const QString& file) { return pdfInto(d, file, pages, layout, why, progress); }, why);
 }
 
 } // namespace Pages

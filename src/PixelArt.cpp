@@ -3,6 +3,7 @@
 #include "Channels.h"
 #include "Document.h"
 #include "Layer.h"
+#include "SafeFile.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -631,7 +632,7 @@ QStringList exportMap(const Document* doc, const QString& path, QString* why)
     const int columns = std::min(16, std::max(1, int(d.tiles.size())));
     const QString png = info.completeBaseName() + "-tiles.png";
     const QImage tiles = sheet(d, columns);
-    if (!tiles.save(info.dir().filePath(png))) {
+    if (!SafeFile::save(tiles, info.dir().filePath(png))) {
         *why = png + " could not be written.";
         return {};
     }

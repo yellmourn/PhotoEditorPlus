@@ -5,6 +5,7 @@
 #include "Channels.h"
 #include "Layer.h"
 #include "Compositor.h"
+#include "SafeFile.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -1079,12 +1080,8 @@ bool write(const Document& doc, const QString& path, QString* errorMessage, QStr
         wr.u64(0);
         wr.patch64(hp, quint64(writeHierarchy(wr, rawGray(g, deep), size.width(), size.height(), deep ? 2 : 1)));
     }
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(wr.d) != wr.d.size()) {
-        if (errorMessage)
-            *errorMessage = f.errorString();
+    if (!SafeFile::write(path, wr.d, errorMessage))
         return false;
-    }
     if (notes)
         *notes = said;
     return true;

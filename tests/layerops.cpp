@@ -113,6 +113,8 @@ int runPagesChecks();                      // PagesChecks.cpp
 int runMakerChecks();                       // MakerChecks.cpp
 int runModelChecks();                       // ModelChecks.cpp
 int runAddonChecks();                       // AddonChecks.cpp
+int runSaveChecks();                        // SaveChecks.cpp
+int runSaveLoop(const QString& file);
 
 int main(int argc, char* argv[])
 {
@@ -120,6 +122,10 @@ int main(int argc, char* argv[])
         qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings); // as in main.cpp
     QApplication app(argc, argv);
+    if (app.arguments().value(1) == "--save-loop") // started, and killed, by the save checks
+        return runSaveLoop(app.arguments().value(2));
+    if (qEnvironmentVariableIsSet("PEP_ONLY_SAVE")) // just saving over files
+        return runSaveChecks() ? 1 : 0;
     if (qgetenv("PEP_ONLY") == "basics") // just layers, locks and the everyday commands
         return runBasicsChecks() ? 1 : 0;
     if (qgetenv("PEP_ONLY") == "properties") // just the Properties panel, while working on it
@@ -3940,6 +3946,7 @@ int main(int argc, char* argv[])
     failures += runColorChecks();
     failures += runTypeChecks();
     failures += runWebChecks();
+    failures += runSaveChecks();
     failures += runAiChecks();
     failures += runPolishChecks();
     failures += runStudioChecks();

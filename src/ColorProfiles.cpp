@@ -1,4 +1,5 @@
 #include "ColorProfiles.h"
+#include "SafeFile.h"
 
 #include "BoxFormats.h"
 #include <QMap>
@@ -1337,10 +1338,7 @@ bool embedInFile(const QString& path, const QByteArray& icc)
     } else {
         return false;
     }
-    QFile w(path);
-    if (!w.open(QIODevice::WriteOnly))
-        return false;
-    return w.write(out) == out.size();
+    return SafeFile::write(path, out);
 }
 
 } // namespace ColorProfiles

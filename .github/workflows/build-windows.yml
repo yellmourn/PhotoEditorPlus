@@ -121,6 +121,10 @@ jobs:
           if (-not $a.WaitForExit(180000)) { $a.Kill(); Write-Host "::warning::the Minecraft addon check took too long" }
           Get-Content looks\addon-out.txt | Out-Host
           if ($a.ExitCode -ne 0) { Write-Host "::warning::Minecraft addon check failed: $(Get-Content looks\addon-out.txt -Raw)" }
+          $s = Start-Process .\build\lookscheck.exe -ArgumentList "--save" -NoNewWindow -PassThru -RedirectStandardError looks\save-log.txt -RedirectStandardOutput looks\save-out.txt
+          if (-not $s.WaitForExit(240000)) { $s.Kill(); Write-Host "::warning::the save check took too long" }
+          Get-Content looks\save-out.txt | Out-Host
+          if ($s.ExitCode -ne 0) { Write-Host "::warning::save check failed: $(Get-Content looks\save-out.txt -Raw)" } else { Write-Host "::notice::save check passed" }
           if ($q.ExitCode -ne 0) { Write-Host "::warning::pages check failed: $(Get-Content looks\pages-out.txt -Raw)" }
           Get-Content looks\log.txt, looks\out.txt | Select-String "FAILED|looks:|GPU canvas" | Out-Host
           $bad = @(Get-Content looks\log.txt | Select-String "FAILED" | Select-Object -ExpandProperty Line -Unique)

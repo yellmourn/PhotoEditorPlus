@@ -201,7 +201,9 @@ private:
     class CloneSourcePanel* m_cloneSourcePanel = nullptr;   // 0 in place, 1 into selection, 2 outside selection
     // MainWindowBasics.cpp
     void revertDocument();
-    bool saveFile(Document* doc, const QString& path, int quality, QString* error); // with version history
+    // With version history. False without an error text: the person decided not to save.
+    bool saveFile(Document* doc, const QString& path, int quality, QString* error);
+    bool keepEarlierVersion(const QString& path); // before a file is saved over; asks when it can't be kept
     void versionHistory(const QString& path = QString());
     void duplicateImage();
     void fadeLastStep();
