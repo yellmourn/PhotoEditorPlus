@@ -79,6 +79,8 @@ struct Model3d {
     // Gives every tile of a UDIM layout a material of its own (file names with <UDIM> or 1001 in them are followed).
     int splitTiles();
     bool looksLikeTiles() const;
+    // The number of the tile a material stands for after splitTiles() (1001...); 0 = it is an ordinary one.
+    int tileOf(int material) const;
 
     QByteArray save() const;
     static std::shared_ptr<Model3d> load(const QByteArray& data);

@@ -16,4 +16,10 @@ bool writeObj(const Model3d& model, const Pictures& pictures, const QString& pat
 QString pictureName(const Model3d& model, int material, int map, const QString& ending = QStringLiteral("png"));
 // Light grey up, dark down, as the direction every spot faces.
 QImage normalFromBump(const QImage& bump, float strength = 1);
+// The normal map of a material: the one it has, with the bumps on top. Null when it has neither.
+QImage normalOf(const std::array<QImage, Model3d::MapCount>& maps);
+
+// What a game engine wants ("unity", "unreal", "godot"; TextureSet::programs): name and picture of every file. `shade` = how much
+// light gets to each spot (ambient occlusion); null = none.
+QVector<QPair<QString, QImage>> filesFor(const QString& program, const Model3d& model, int material, const std::array<QImage, Model3d::MapCount>& maps, const QImage& shade);
 }

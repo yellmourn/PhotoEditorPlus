@@ -22,6 +22,7 @@
 #include "VectorPath.h"
 #include "panels/PagesPanel.h"
 #include "panels/AddonPanel.h"
+#include "panels/MaterialsPanel.h"
 #include "panels/PixelArtPanel.h"
 #include "panels/ScopePanels.h"
 #include "panels/LibraryPanels.h"
@@ -392,11 +393,14 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
     connectPagesPanel();
     m_addonPanel = new AddonPanel(this);
     connect(m_addonPanel, &AddonPanel::command, this, &MainWindow::addonCommand);
+    m_materialsPanel = new MaterialsPanel(&m_settings, this);
+    connectMaterialsPanel();
     m_libraryDocks = {
         makeDock("Histogram", "HistogramDock", m_histogram),
         makeDock("Pages", "PagesDock", m_pagesPanel),
         makeDock("Pixel Art", "PixelArtDock", m_pixelPanel),
         makeDock("Minecraft Addon", "AddonDock", m_addonPanel),
+        makeDock("Materials", "MaterialsDock", m_materialsPanel),
         makeDock("Color Wheel", "ColorWheelDock", m_colorWheel),
         makeDock("Gradients", "GradientsDock", grads),
         makeDock("Patterns", "PatternsDock", pats),

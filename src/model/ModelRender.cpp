@@ -1,6 +1,7 @@
 #include "ModelRender.h"
 
 #include "../Parallel.h"
+#include "ModelGeometry.h"
 
 #include <QtMath>
 
@@ -134,6 +135,7 @@ void MipImage::reduce(int level, const QRect& rect)
 
 void ModelRender::setModel(const ModelPtr& model)
 {
+    m_hidden.clear();
     m_model = model;
     m_pixels.clear();
     m_projection = ModelProjection();
@@ -183,7 +185,8 @@ void ModelRender::trace(const ModelProjection& projection, const QVector<QImage>
             const Corner &a = place[model.triangles[t].v[0]], &b = place[model.triangles[t].v[1]], &c = place[model.triangles[t].v[2]];
             Box box{1, 1, 0, 0};
             const int in = (a.w > nearest) + (b.w > nearest) + (c.w > nearest);
-            if (in == 3) {
+            if (isHidden(t)) {
+            } else if (in == 3) {
                 const double x[3] = {a.x / a.w, b.x / b.w, c.x / c.w}, y[3] = {a.y / a.w, b.y / b.w, c.y / c.w};
                 const double l = std::min({x[0], x[1], x[2]}), r = std::max({x[0], x[1], x[2]}), u = std::min({y[0], y[1], y[2]}), d = std::max({y[0], y[1], y[2]});
                 if (r > 0 && d > 0 && l < w && u < h)
@@ -467,6 +470,12 @@ QRect ModelRender::shade(QImage& out, const QVector<Surface>& surfaces, const Lo
     const Stage lights = stage(look.light, look.turn);
     const bool lit = look.light != Unlit && look.only < 0;
     const QVector3D eye = m_projection.eye;
+    const QVector<QVector4D>* tangents = nullptr; // for normal maps
+    std::shared_ptr<const ModelGeometry> geometry;
+    if (lit && std::any_of(surfaces.begin(), surfaces.end(), [](const Surface& s) { return s.maps[Model3d::Normal] && !s.maps[Model3d::Normal]->isNull(); })) {
+        geometry = ModelGeometry::of(m_model);
+        tangents = &geometry->tangents();
+    }
     uchar* bits = out.bits();
     const auto stride = out.bytesPerLine();
     const float fold = float(m_projection.pixel) * 1.0f;
@@ -547,8 +556,8 @@ QRect ModelRender::shade(QImage& out, const QVector<Surface>& surfaces, const Lo
                     const QVector3D place = p0 * a + p1 * p.b + p2 * p.c;
                     const QVector3D view = unit(eye - place);
                     const QVector3D face = QVector3D::crossProduct(p1 - p0, p2 - p0);
-                    if (QVector3D::dotProduct(face, view) < 0)
-                        n = -n;
+                    const float turned = QVector3D::dotProduct(face, view) < 0 ? -1.f : 1.f; // seen from behind
+                    n *= turned;
                     // Dents and bumps
                     const auto &bump = s.maps[Model3d::Bump], &normal = s.maps[Model3d::Normal];
                     if ((bump && !bump->isNull()) || (normal && !normal->isNull())) {
@@ -556,6 +565,13 @@ QRect ModelRender::shade(QImage& out, const QVector<Surface>& surfaces, const Lo
                         const float det = d1.x() * d2.y() - d1.y() * d2.x();
                         if (std::abs(det) > 1e-20f) {
                             QVector3D tu = ((p1 - p0) * d2.y() - (p2 - p0) * d1.y()) / det, tv = ((p2 - p0) * d1.x() - (p1 - p0) * d2.x()) / det;
+                            if (normal && !normal->isNull()) {
+                                const Texel c = sample(*normal, u, v, density * float(normal->size().width()), model.pixelated);
+                                const float nx = c.c[0] / 127.5f - 1, ny = c.c[1] / 127.5f - 1, nz = c.c[2] / 127.5f - 1;
+                                const QVector4D* t3 = &(*tangents)[qsizetype(p.triangle) * 3];
+                                const QVector3D right = t3[0].toVector3D() * a + t3[1].toVector3D() * p.b + t3[2].toVector3D() * p.c;
+                                n = unit(right * nx + QVector3D::crossProduct(n, right) * (t3[0].w() * ny * turned) + n * std::max(0.05f, nz));
+                            }
                             if (bump && !bump->isNull()) {
                                 const float step = std::max(1.f, density * float(bump->size().width())) / float(bump->size().width());
                                 const float stepV = step * float(bump->size().width()) / float(bump->size().height());
@@ -568,10 +584,6 @@ QRect ModelRender::shade(QImage& out, const QVector<Surface>& surfaces, const Lo
                                 const float k = look.bump * 4 / 1024.f;
                                 const float hu = (height(step, 0) - height(-step, 0)) / (2 * step) * k * 2, hv = (height(0, stepV) - height(0, -stepV)) / (2 * stepV) * k * 2;
                                 n = unit(n - unit(tu) * hu - unit(tv) * hv);
-                            } else {
-                                const Texel c = sample(*normal, u, v, density * float(normal->size().width()), model.pixelated);
-                                const float nx = c.c[0] / 127.5f - 1, ny = c.c[1] / 127.5f - 1, nz = c.c[2] / 127.5f - 1;
-                                n = unit(unit(tu) * nx - unit(tv) * ny + n * std::max(0.05f, nz));
                             }
                         }
                     }

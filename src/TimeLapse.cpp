@@ -4,6 +4,7 @@
 #include "GifWriter.h"
 #include "Video.h"
 #include "VideoFFmpeg.h"
+#include "SafeFile.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -267,12 +268,11 @@ bool TimeLapse::save(const QStringList& files, const QString& path, const Option
         }
         ok = !stopped && Gif::write(path, pictures, delays, Gif::Options(), why);
     } else if (o.format == "mp4") {
-        ok = VideoIO::writeMp4(path, int(film.size()), o.fps, size, 12000, frame, why);
+        ok = SafeFile::replace(path, [&](const QString& file) { return VideoIO::writeMp4(file, int(film.size()), o.fps, size, 12000, frame, why); }, why);
     } else {
-        ok = VideoFFmpeg::write(path, o.format, int(film.size()), o.fps, size, 2, frame, why);
+        ok = SafeFile::replace(path, [&](const QString& file) { return VideoFFmpeg::write(file, o.format, int(film.size()), o.fps, size, 2, frame, why); }, why);
     }
     if (stopped) {
-        QFile::remove(path);
         why->clear();
         return false;
     }

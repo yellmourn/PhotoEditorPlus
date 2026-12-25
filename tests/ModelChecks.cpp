@@ -559,11 +559,13 @@ void ModelUiChecks::run()
     const QPointF c = QRectF(stage->rect()).center();
     QPointF left(-1, -1);
     QVector3D place;
-    for (int x = 0; x < int(c.x()) - 20; ++x)
-        if (stage->paint().under(QPointF(x, c.y() - 60), nullptr, &place) >= 0) {
-            left = QPointF(x + 40, c.y() - 60);
-            break;
-        }
+    // A row where the head is wide enough to keep the stroke and its mirror image apart, in a window of any size.
+    for (double y = c.y() - 60; y > 0 && left.x() < 0; y -= 4)
+        for (int x = 0; x < int(c.x()) - 88; ++x)
+            if (stage->paint().under(QPointF(x, y), nullptr, &place) >= 0) {
+                left = QPointF(x + 40, y);
+                break;
+            }
     CHECK(left.x() >= 0);
     const QPointF right(2 * c.x() - left.x(), left.y());
     CHECK(stage->paint().under(left) >= 0 && stage->paint().under(right) >= 0);
@@ -721,6 +723,8 @@ void ModelUiChecks::time()
     w.currentView()->document()->setModified(false);
 }
 
+int runModelMaterialChecks();
+
 int runModelChecks()
 {
     if (wants("time"))
@@ -735,6 +739,7 @@ int runModelChecks()
         programs();
     if (wants("ui"))
         ModelUiChecks::run();
+    s_failed += runModelMaterialChecks();
     if (!s_failed)
         QTextStream(stdout) << "3D model checks passed\n";
     return s_failed;

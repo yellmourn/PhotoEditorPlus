@@ -745,6 +745,55 @@
      ""
     ]
    ]
+  },
+  {
+   "id": "materials",
+   "title": "Materials on a 3D model",
+   "minutes": 6,
+   "about": "Dress a robot in worn metal, stitch a seam and paint through a stencil.",
+   "picture": "robot",
+   "steps": [
+    [
+     "{menu:File/3D Model/Materials} opens a panel full of ready surfaces: metals, wood, leather, stone, cloth and more. One material brings its color, roughness, metal and bumps along.",
+     "menu:File/3D Model/Materials",
+     ""
+    ],
+    [
+     "Click a material in the Materials panel, take the {tool:Brush Tool}{key:Brush Tool} and paint on the robot. All of its maps are painted at once.",
+     "panel:Materials",
+     "history"
+    ],
+    [
+     "Now take the {tool:Paint Bucket Tool}{key:Paint Bucket Tool} and click on the robot: the material covers the smooth area up to the next sharp edges. The list above the robot chooses more or less than that. You can also drag a material from the panel onto the model.",
+     "tool:Paint Bucket Tool",
+     "history"
+    ],
+    [
+     "Pick one of the group Smart, such as rusty or worn metal. It knows the shape of the model: edges wear off, dirt sits in the corners, dust lies on top. The sliders in the Materials panel change it at any time.",
+     "panel:Materials",
+     ""
+    ],
+    [
+     "{menu:File/3D Model/Line on Model/Stitches} sews a seam on the robot. The same menu has welds, zippers, ropes and more. Click from place to place and press Enter.",
+     "menu:File/3D Model/Line on Model/Stitches",
+     ""
+    ],
+    [
+     "{menu:File/3D Model/Paint through Stencil/Hexagons} lays a pattern in front of the robot. Move it, press Enter and paint: only the light parts let paint through.",
+     "menu:File/3D Model/Paint through Stencil/Hexagons",
+     ""
+    ],
+    [
+     "{menu:File/3D Model/Text on Model} writes on the robot. The bar under the text makes it raised or engraved.",
+     "menu:File/3D Model/Text on Model",
+     ""
+    ],
+    [
+     "Did the model itself change? {menu:File/3D Model/Replace Model} takes the new version and keeps your paint. {menu:File/3D Model/Export Textures} saves the files the way Unity, Unreal or Godot want them.",
+     "menu:File/3D Model/Export Textures",
+     ""
+    ]
+   ]
   }
  ],
  "tools": {

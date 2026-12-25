@@ -206,6 +206,8 @@ public:
     void showPage(quint64 id);               // not a history step
     // One history step: other pages, in another order... `show` = the page to work on afterwards.
     void setPages(const PageSetPtr& set, quint64 show, const QString& historyName);
+    // Changes of other pages that belong to the next commit(): only the entries of pages that aren't open count.
+    void setOtherPages(const PageSetPtr& set) { m_pages = set; m_pagesFollowed = true; }
     // After opening a file: the open picture is page `live` of `set` (its entry there may be empty).
     void adoptPages(const PageSetPtr& set, quint64 live);
     // One page as a document of its own (also the current one); refresh() it before looking at image().
@@ -308,6 +310,8 @@ private:
     std::vector<quint64> m_extraSelected;
     quint64 m_extraFor = 0;
     void structureChanged(const QString& historyName);
+    void followMaterials(const QString& historyName); // the same material on the other pages (model/MaterialLayers.h)
+    bool m_pagesFollowed = false;
     bool keepLockedLayers(); // true when something had to be put back
     int m_wholeDocument = 0;
     HistoryEntry captureState(const QString& name) const;

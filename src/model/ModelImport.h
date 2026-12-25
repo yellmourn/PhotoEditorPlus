@@ -28,5 +28,8 @@ bool readBlend(const QString& path, Model3d& model, QString* error);
 bool readMax(const QString& path, Model3d& model, QString* error);
 bool readUfbx(const QString& path, Model3d& model, QString* error);
 bool readAssimp(const QString& path, Model3d& model, QString* error);
+bool readUsd(const QString& path, Model3d& model, QString* error);
+bool readMaya(const QString& path, Model3d& model, QString* error);
+bool readZBrush(const QString& path, Model3d& model, QString* error);
 
 } // namespace ModelImport

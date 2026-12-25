@@ -251,17 +251,17 @@ public:
     }
 };
 
-// One hand: palm and fingers. b.y runs along the fingers, b.z out of the palm; `s` = 1 for the left, -1 for the right.
-void addHand(Part& part, const V3& wrist, const Basis& b, const Hand& h, float size, float s)
+// One hand: palm and fingers. b.y runs along the fingers, b.z out of the palm; which = 0 for the left, 1 for the right.
+void addHand(Part& part, const V3& wrist, const Basis& b, const Hand& h, float size, int which)
 {
     const float k = size;
-    const V3 up = b.y, out = b.z, side = b.x * s; // side = towards the thumb of a left hand seen from its back
+    const V3 up = b.y, out = b.z, side = towardsThumb(b, which);
     part.ball(wrist + up * (k * 0.34f) + side * (k * 0.24f) + out * (k * 0.08f), b, {k * 0.20f, k * 0.32f, k * 0.17f}, k * 0.14f); // the thumb's ball
     static const float lengthOf[] = {0, 0.80f, 0.90f, 0.84f, 0.66f}, place[] = {0, 0.31f, 0.105f, -0.10f, -0.30f}, start[] = {0, 0.90f, 0.95f, 0.91f, 0.82f};
     for (int f = 1; f < 5; ++f) {
         const float c = std::clamp(h.curl[size_t(f)], -0.15f, 1.f);
         const float fan = (2.35f - float(f)) * 0.17f * h.spread * (1 - 0.8f * std::max(0.f, c));
-        V3 dir = rotated(up, out, -fan * s * (dot(cross(up, side), out) > 0 ? 1.f : -1.f) * s);
+        V3 dir = up * std::cos(fan) + side * std::sin(fan);
         V3 axis = normalize(cross(dir, out));
         V3 at = wrist + up * (k * start[f]) + side * (k * place[f]);
         // The palm: a bone from the wrist to each knuckle, melted together.
@@ -298,12 +298,11 @@ Figure build(const Scene& s)
     if (s.handOnly) {
         Part hand;
         Basis b; // seen from its back when the camera is in front
-        b.x = {1, 0, 0};
+        b.x = {-1, 0, 0};
         b.y = {0, 1, 0};
         b.z = {0, 0, -1};
-        const float side = s.rightHand ? 1.f : -1.f;
         hand.add({0, -1.6f, 0}, {0, 0.05f, 0}, 0.34f, 0.255f, 0.1f);
-        addHand(hand, {0, 0, 0}, b, s.pose.fingers[0], 1, side);
+        addHand(hand, {0, 0, 0}, b, s.pose.fingers[0], 1, s.rightHand ? 1 : 0);
         hand.close();
         f.parts.push_back(hand);
         f.guides.push_back({{0, -0.05f, 0}, {0, 1, 0}, {}, 0.6f, 0});
@@ -347,7 +346,6 @@ Figure build(const Scene& s)
     f.parts.push_back(head);
 
     for (int i = 0; i < 2; ++i) {
-        const float side = i ? -1.f : 1.f;
         const float t = k;
         Part arm;
         arm.ball(o.shoulder[i], along(p.upper[i], p.chest.z), {0.235f * t, 0.32f * t, 0.245f * t}, 0.1f);
@@ -363,7 +361,7 @@ Figure build(const Scene& s)
         f.parts.push_back(arm);
 
         Part hand;
-        addHand(hand, o.wrist[i], p.hand[i], p.fingers[i], o.handSize, side);
+        addHand(hand, o.wrist[i], p.hand[i], p.fingers[i], o.handSize, i);
         hand.close();
         f.parts.push_back(hand);
 
@@ -799,6 +797,9 @@ Pose pose(int index, const Build& bd)
     return p;
 }
 
+// A left hand held up with its palm to the viewer has its thumb on the viewer's left.
+V3 towardsThumb(const Basis& hand, int side) { return hand.x * (side ? 1.f : -1.f); }
+
 void toGround(Pose& p, const Build& b)
 {
     const Body o = body(p, b);
@@ -1024,13 +1025,51 @@ Camera camera(const Scene& s)
     const V3 by = r * (-s.panX * 2 * away * c.view) + u * (s.panY * 2 * away * c.view);
     c.from += by;
     c.at += by;
+    c.view /= std::max(0.001f, s.magnify);
+    c.shiftX = s.shiftX;
+    c.shiftY = s.shiftY;
     return c;
+}
+
+QJsonObject remember(QJsonObject recipe, const QRect& r, const QSize& doc)
+{
+    recipe["placed"] = QJsonArray{r.x(), r.y(), r.width(), r.height(), doc.width(), doc.height()};
+    return recipe;
+}
+
+QJsonObject followed(QJsonObject recipe, const QRect& now, const QSize& doc)
+{
+    const QJsonArray p = recipe.value("placed").toArray();
+    if (p.size() < 6 || now.isEmpty() || doc.isEmpty())
+        return recipe; // from before places were kept
+    double v[6];
+    for (int i = 0; i < 6; ++i)
+        v[i] = p[i].toDouble();
+    if (v[2] < 1 || v[3] < 1 || v[4] < 1 || v[5] < 1)
+        return recipe;
+    // Made larger or smaller, unless it was turned or squeezed (then only the place counts).
+    const double byWidth = now.width() / v[2], byHeight = now.height() / v[3];
+    const bool even = std::abs(byWidth - byHeight) <= std::max(0.02 * byHeight, 2 / std::min(v[2], v[3]));
+    const double size = !even ? 1 : v[2] > v[3] ? byWidth : byHeight;
+    // Its middle was at one place and is at another now; everything else follows from that.
+    const double wasX = v[0] + v[2] / 2, wasY = v[1] + v[3] / 2, isX = now.x() + now.width() / 2.0, isY = now.y() + now.height() / 2.0;
+    const double grow = size * v[5] / doc.height();
+    const double byX = (isX + size * (v[4] / 2 - wasX) - doc.width() / 2.0) * 2 / doc.height();
+    const double byY = 1 - (isY + size * (v[5] / 2 - wasY)) * 2 / doc.height();
+    QJsonObject c = recipe.value("camera").toObject();
+    c["shiftX"] = c.value("shiftX").toDouble() * grow + byX;
+    c["shiftY"] = c.value("shiftY").toDouble() * grow + byY;
+    c["magnify"] = c.value("magnify").toDouble(1) * grow;
+    recipe["camera"] = c;
+    return remember(recipe, now, doc);
 }
 
 void fit(Scene& s, const QSize& size)
 {
     s.zoom = 1;
     s.panX = s.panY = 0;
+    s.shiftX = s.shiftY = 0;
+    s.magnify = 1;
     if (s.handOnly || size.isEmpty())
         return;
     const auto all = joints(s.pose, s.build);

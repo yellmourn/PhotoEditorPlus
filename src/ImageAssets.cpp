@@ -8,6 +8,7 @@
 #include "TextEngine.h"
 #include "VectorPath.h"
 #include "tools/TextTool.h"
+#include "SafeFile.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -268,12 +269,11 @@ bool write(Document* doc, const Layer* layer, const Asset& a, const QString& pat
     }
     if (a.format == "svg") {
         const QByteArray data = svg(doc, layer, false);
-        QFile f(path);
-        if (data.isEmpty() || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size()) {
-            *why = data.isEmpty() ? QString("the layer is empty") : f.errorString();
+        if (data.isEmpty()) {
+            *why = "the layer is empty";
             return false;
         }
-        return true;
+        return SafeFile::write(path, data, why);
     }
     QImage img = ExportFiles::renderAlone(doc, layer, true);
     img = layer->isArtboard() ? img.copy(layer->artboard) : ExportFiles::trimmed(img);
@@ -304,7 +304,7 @@ bool write(Document* doc, const Layer* layer, const Asset& a, const QString& pat
         } else {
             img = img.convertToFormat(QImage::Format_ARGB32).convertToFormat(QImage::Format_Indexed8, Qt::DiffuseDither);
         }
-        if (img.save(path, "PNG"))
+        if (SafeFile::save(img, path, "PNG"))
             return true;
         *why = "the file can't be written";
         return false;

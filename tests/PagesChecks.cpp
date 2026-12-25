@@ -177,7 +177,9 @@ void PagesUiChecks::run()
     CHECK(w.m_pagesPanel->window() == &w);
     wait(100);
     v->fitOnScreen();
-    wait(1200);
+    // The small pictures are drawn one after the other, which takes longer on a busy machine.
+    for (int i = 0; i < 100 && (i < 12 || !w.m_pagesPanel->sizesReady()); ++i)
+        wait(100);
     CHECK(w.m_pagesPanel->sizesReady());
     CHECK(w.m_statusSize->text().contains("page 3 of 6"));
     shot("window", w.grab().toImage());

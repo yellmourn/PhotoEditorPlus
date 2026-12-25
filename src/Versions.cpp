@@ -127,11 +127,11 @@ QString Versions::folder()
     return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Versions";
 }
 
-void Versions::beforeSave(const QString& path)
+bool Versions::beforeSave(const QString& path)
 {
     const QFileInfo info(path);
     if (!Preferences::get().keepVersions || !info.exists() || info.size() == 0)
-        return;
+        return true;
     waitForCopies();
     const QString dir = storeOf(path);
     {
@@ -142,7 +142,7 @@ void Versions::beforeSave(const QString& path)
             const Version& last = ix.versions.back();
             if (last.bytes == info.size()
                 && (last.source == info.lastModified().toMSecsSinceEpoch() || fingerprint(last.file) == fingerprint(path)))
-                return;
+                return true;
         }
     }
     QImageReader reader(path);
@@ -156,7 +156,7 @@ void Versions::beforeSave(const QString& path)
     if (!size.isValid())
         size = preview.size();
     // This copy has to be finished before the save starts writing.
-    add(path, preview, size, 0, true);
+    return add(path, preview, size, 0, true);
 }
 
 void Versions::afterSave(const Document* doc, const QString& path)
@@ -173,7 +173,7 @@ void Versions::afterSave(const Document* doc, const QString& path)
     m_pool->start([this, path, preview, size, layers] { add(path, preview, size, layers, false); });
 }
 
-void Versions::add(const QString& path, const QImage& preview, const QSize& size, int layers, bool found)
+bool Versions::add(const QString& path, const QImage& preview, const QSize& size, int layers, bool found)
 {
     const QFileInfo info(path);
     const QString dir = storeOf(path);
@@ -191,12 +191,12 @@ void Versions::add(const QString& path, const QImage& preview, const QSize& size
         QMutexLocker lock(&s_lock);
         const Index ix = load(dir);
         if (!ix.versions.empty() && ix.versions.back().bytes == v.bytes && fingerprint(ix.versions.back().file) == fingerprint(path))
-            return; // saved again without a change
+            return true; // saved again without a change
     }
     if (!QFile::copy(path, v.file)) {
         CrashLog::note("Version history: the copy could not be written");
         QFile::remove(v.file);
-        return;
+        return false;
     }
     QFile::setPermissions(v.file, QFile::permissions(v.file) | QFile::ReadOwner | QFile::WriteOwner);
     if (!preview.isNull())
@@ -210,6 +210,7 @@ void Versions::add(const QString& path, const QImage& preview, const QSize& size
     }
     tidy(path);
     QMetaObject::invokeMethod(this, [this, path] { emit changed(path); }, Qt::QueuedConnection);
+    return true;
 }
 
 QStringList Versions::thinned(const std::vector<Version>& v, const QDateTime& now, int most)

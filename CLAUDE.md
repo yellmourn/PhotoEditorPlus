@@ -157,11 +157,12 @@
   PEP_SETUP_SOURCE, install-files.txt list = the only files uninstall deletes, HKCU Uninstall\PhotoEditorPlus key,
   shortcuts via IShellLink, Open-with entries, first settings prefs/gpuApi + prefs/memoryPercent + setup/aiTier +
   setup/uiStyle; replaces the classic Inno entry {6C1E...}_is1), `SetupWindow` (frameless pages; install/update/uninstall).
-  `--uninstall` copies PEPSetup + Qt DLLs to %TEMP% and reruns with `--uninstall-from <dir>`. Shipped as one file by
+  `--uninstall` copies PEPSetup + every DLL it has loaded from its folder to %TEMP% (never a hand-kept list) and reruns with `--uninstall-from <dir>`. Shipped as one file by
   `installer/SetupBootstrap.iss` (Inno unpacks dist to {tmp}\pep, hides itself, runs PEPSetup); the classic
   `PhotoEditorPlus.iss` still builds as PhotoEditorPlus-Setup-Classic. CI writes dist\version.txt. On Linux the setup
   runs against ~/.local/share/PhotoEditorPlus-test-install for screenshots. Every page must fit the fixed 980x640 window (a page that
-  needs more height gets squashed and can make the window grow on Windows): `SetupWindow::layoutProblem()`, checked by `PEPSetup --selftest`.
+  needs more height gets squashed and can make the window grow on Windows): `SetupWindow::layoutProblem()`, checked by `PEPSetup --selftest`,
+  which also runs the installed uninstaller for real (`--uninstall --check <report>`, no Qt on the PATH).
 - Batch L (high bit depth): `Layer::hi` is RGBA64 in 16-bit docs and Format_RGBA32FPx4_Premultiplied (gamma-encoded floats,
   may exceed 1.0) in 32-bit docs (`HighBit::setHi/mergedHi/mergedFloat/pixelF`, `HighBit::fromLinear/toLinear` = gamma 2.2;
   HDR files store linear light). `Compositor::render32`, `renderView` (32-bit preview exposure, status bar slider,
@@ -263,6 +264,12 @@
   Half-precision models are ~100x slower on the processor: tier 0 models must be fp32 or int8. FLUX needs ~11 GB of memory when tried on the processor.
   DirectML can't do Reshape with allowzero=1 and a -1: `withoutAllowZero` (OrtRuntime.cpp) switches the mark off in memory. Its memory blocks stop at
   4 GB (`sideThatFits` in Flux.cpp). Models up to 3500 vramMB move to the processor when the card fails (`Worker::run`, info "ranOnProcessor"; LaMa always does).
+  Windows resets a card that works on one job for over 2 s (887A0006), and DirectML sends all steps up to the next one it leaves to the processor
+  as one job (from the second run on: the first is slower but cut up by compiling). `aiworker/graphs/` = the FLUX graphs with such stops (`Compress`),
+  made by `tools/ai/card_graphs.py`, found by the checksum of the original: a changed model file needs new ones. A reset at the very end gives
+  no error but an answer of one single value. After a lost card (`Result::cardLost`) AiClient starts a new helper and tries again: small models on
+  the processor, big ones at 768 then 512 (QSettings ai/processorModels, ai/carefulModels). Measured on an RTX 4070 Ti (12 GB): 768 = 47 s with
+  opening the models. To try a model on a PC: `PhotoEditorPlus.AIWorker --try <model id> --size N` with PEP_AI_TIMING=1.
   A DirectML check without a graphics card silently runs on the processor: set `PEP_AI_SOFTWARE=1` (WARP; real models take minutes there).
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
@@ -326,6 +333,9 @@
   `Lessons` (resources/lessons/lessons.json, format in Lessons.h; practice pictures drawn in Lessons.cpp) + `LessonCoach` (card + ring, windows of their
   own because of the GPU canvas) + `MainWindowLessons.cpp`. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
   text names a menu, panel or option that doesn't exist.
+- Help (F1): `Help` (pages in resources/help/help.txt, format in Help.h) + `dialogs/HelpWindow` (pages for tools, keys and single commands are made from
+  `Lessons`, `Shortcuts` and the menus, so they follow the workspace style), opened by `MainWindow::showHelp`. New features: add them to a page there.
+  Checks: `PEP_ONLY_STUDIO=1 PEP_STUDIO=help layerops` (fails when a page names a menu, panel or tool that doesn't exist).
 - Workspace looks (each non-Standard style looks like the program it is named after; Standard must stay pixel for pixel as it is):
   `src/looks/`: `Look` (write every widget in Standard's greys: `Look::ui(QColor)` and Theme's event filter translate colors and style sheets
   per style, `/*color*/` in a sheet keeps it as written, `extraSheet()` = a style's own rules, `Look::light()` = Paint.NET, `notifier()->changed`
@@ -387,6 +397,18 @@
   `ModelRender` draws on the processor: `trace` = which triangle every pixel shows, `shade` = light, also for just the part whose texture changed.
   `ModelPaint`: tools paint on a hidden sheet document as big as the view (a `CanvasView` made with `hidden`), whose changes are projected onto the texture
   (Over / Erase / Change), so a new brush tool only needs to be named in `ModelPaint::canPaint`. `ModelView` = the widget left of the canvas (`CanvasView::setSide`).
+- Materials, wear and game work on 3D models (checks: `PEP_ONLY_MODEL=1 layerops` with `PEP_MODEL=<shapes,materials,wears,paint,tools,detail,change>`,
+  `tests/ModelMaterialChecks.cpp`, `PEP_MODEL_WINDOW=<WxH>`; CI runs them as a second `lookscheck --model`):
+  `ModelGeometry::of(model)` (cached for each model) = neighbors, rays, nearest place, edges/hollows/shade maps, tangents (as MikkTSpace); `TextureWalk.h` = every texel
+  of a triangle + seams. `SurfaceMaterial` draws one coat of a material in 3D space (JSON: "coats" with color, rough, metal, bump, patterns, "wear"), so it has no
+  seams and fits every model; ready ones in resources/materials3d (`MaterialLibrary`). On a model a material is a layer or group on *each* map page with the same recipe
+  uid and mask: `MaterialLayers` plans (main thread) -> runs (any thread) -> finishes as one history step, `follow` keeps the pages alike at every commit.
+  `SurfaceLines` = stitches, welds... (a material with wear kind "line", points in model units). `ModelStageTools.cpp` = decals, stencils, lines, hiding.
+  `ModelTransfer` = another model or layout under the same paint: opens as a new document, because the model of a document is not part of its history; materials are
+  worked out anew, everything else is looked up through the nearest place on the surface, normal maps are turned along. `ModelBake` = align two models, normal map +
+  color from a finer one. The normal map lies under the bumps: `ModelExport::normalOf`. `ModelExport::filesFor` = names and packing for engines.
+  `Model3d::splitTiles` makes a material of each UDIM tile ("Skin 1002"), `tileOf` tells its number; `ModelPaint::acrossMaterials` lets strokes cross over.
+  Work with a progress window: `Background::run` (dialogs/Background.h). A panel that needs room of its own: `PanelArea::setOwnColumn`.
 - Minecraft addons (`src/minecraft/`, `panels/AddonPanel`, commands in `MainWindowMinecraft.cpp`; checks: `PEP_ONLY_ADDON=1 layerops`, parts
   `PEP_ADDON=<files,java,real,program>`, pictures `PEP_ADDON_SHOTS=<dir>`; "real" needs `PEP_ADDON_MODELS=<blocks_models.json>` of the npm package
   minecraft-assets; CI: `lookscheck --addon`. Never commit or ship Mojang's pictures or models). Bedrock (.mcaddon, .mcpack, folders, worlds) and Java
@@ -398,5 +420,18 @@
   shapes and pictures an addon only refers to (env `PEP_MINECRAFT_JAVA|BEDROCK|VANILLA`). An open texture is a normal document with page meta
   "minecraft" = {addon, entry}; Save writes into the addon, its layers are kept in the data folder. Java mobs have no shape (the game has them in its
   code), nor have Bedrock poly_mesh models. Never tried in the real game.
+- Writing files: anything that can land on a person's file goes through `SafeFile` (`write` = bytes, `save` = an image, `replace` = a writer that needs a
+  file name) or `QSaveFile`: a complete new file, then a swap, so a crash can't damage the old one. Never `QFile` + `WriteOnly` or `img.save(path)` there.
+  `MainWindow::keepEarlierVersion(path)` before saving over an original (version history copy; asks when there's no room). Checks: `tests/SaveChecks.cpp`
+  (`PEP_ONLY_SAVE=1 layerops`, `PEP_SAVE_KILLS=<n>`; CI: `lookscheck --save`) kill a second copy of the program in the middle of saves.
+- Files of other programs (`src/formats/`, checks `tests/FormatChecks.cpp`: `PEP_ONLY_FORMATS=1 layerops`, parts
+  `PEP_FORMATS=<layered,helper,jp2,usd,maya,zbrush>`, pictures `PEP_FORMAT_SHOTS=<dir>`, own files `PEP_FORMAT_FILES=<folder>`; CI: `lookscheck --formats`).
+  `LayeredFiles` = one door for all of them: own readers `KritaFile`, `PaintNetFile`, `ClipStudioFile` (SQLite through our small `SqliteFile`), and
+  `DocReader` for InDesign, Affinity, CorelDRAW, IDML and EPS. `Jpeg2000` = OpenJPEG (`third_party/openjpeg`), reads and writes, 8/16 bit.
+  `docreader/` = helper `pepdocs` in Rust (`docs/pepdocs.exe` next to the program; `cargo build --release` there, locally put it at `<build>/docs/pepdocs` or
+  set `PEP_DOCS_HOST`): writes drawing.json (format in `out.rs`), drawing.pdf (EPS, needs PDFium) or scene.json + scene.bin (USD, format in `scene.rs`).
+  Its vendored crates and what we changed in them: `docreader/vendor/README.md`. Without the helper its file types disappear from the windows.
+  Models: `model/UsdFile`, `MayaFile` (.ma tried with real files; .mb only with self-made ones; modeling history we can't redo is named or refused),
+  `ZBrushFile` (from published notes, never tried with a real file). Cinema 4D can't be read: the message says what to export.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

@@ -1,6 +1,7 @@
 #include "ModelExport.h"
 
 #include "../Parallel.h"
+#include "../TextureSet.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -46,14 +47,112 @@ size_t qHash(const Corner& c, size_t seed = 0) { return qHashBits(&c, sizeof(Cor
 
 } // namespace
 
-QString pictureName(const Model3d& model, int material, int map, const QString& ending)
+namespace {
+// "robot_Body" and, for the tiles of a layout (UDIM), their number
+QString baseName(const Model3d& model, int material, QString* tile)
 {
     QString base = plain(QFileInfo(model.name).completeBaseName().isEmpty() ? model.name : QFileInfo(model.name).completeBaseName());
     if (base.isEmpty())
         base = QStringLiteral("model");
-    if (model.materials.size() > 1)
-        base += '_' + plain(model.materials.value(material).name);
-    return base + '_' + Model3d::mapName(map) + '.' + ending;
+    const QString name = model.materials.value(material).name;
+    const int number = model.tileOf(material);
+    tile->clear();
+    if (number) {
+        *tile = '.' + QString::number(number);
+        const QString rest = name.left(name.size() - 5);
+        for (const Model3d::Material& m : model.materials)
+            if (!m.name.startsWith(rest + ' '))
+                return base + '_' + plain(rest);
+        return base; // (all tiles belong to the only material)
+    }
+    return model.materials.size() > 1 ? base + '_' + plain(name) : base;
+}
+} // namespace
+
+QString pictureName(const Model3d& model, int material, int map, const QString& ending)
+{
+    QString tile;
+    const QString base = baseName(model, material, &tile);
+    return base + '_' + Model3d::mapName(map) + tile + '.' + ending;
+}
+
+QImage normalOf(const std::array<QImage, Model3d::MapCount>& maps)
+{
+    const QImage &own = maps[Model3d::Normal], &bump = maps[Model3d::Bump];
+    if (bump.isNull())
+        return own.isNull() ? QImage() : own.convertToFormat(QImage::Format_RGB32);
+    const QImage fine = normalFromBump(bump);
+    if (own.isNull())
+        return fine;
+    // The bumps lean on the direction that is there already.
+    QImage out = own.convertToFormat(QImage::Format_RGB32);
+    if (out.width() < fine.width())
+        out = out.scaled(fine.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+    const QImage over = fine.size() == out.size() ? fine : fine.scaled(out.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+    uchar* bits = out.bits();
+    const auto stride = out.bytesPerLine();
+    parallelBands(0, out.height() - 1, out.width() * 4, [&](int first, int last) {
+        for (int y = first; y <= last; ++y) {
+            QRgb* o = reinterpret_cast<QRgb*>(bits + y * stride);
+            const QRgb* f = reinterpret_cast<const QRgb*>(over.constScanLine(y));
+            for (int x = 0; x < over.width(); ++x) {
+                auto v = [](int c) { return float(c) / 127.5f - 1; };
+                const float ax = v(qRed(o[x])), ay = v(qGreen(o[x])), az = v(qBlue(o[x])) + 1;
+                const float bx = -v(qRed(f[x])), by = -v(qGreen(f[x])), bz = v(qBlue(f[x]));
+                const float k = (ax * bx + ay * by + az * bz) / std::max(1e-3f, az);
+                const float nx = ax * k - bx, ny = ay * k - by, nz = az * k - bz, l = 127.5f / std::max(1e-6f, std::sqrt(nx * nx + ny * ny + nz * nz));
+                auto byte = [](float c) { return std::clamp(int(std::lround(c)), 0, 255); };
+                o[x] = qRgb(byte(nx * l + 127.5f), byte(ny * l + 127.5f), byte(nz * l + 127.5f));
+            }
+        }
+    });
+    return out;
+}
+
+QVector<QPair<QString, QImage>> filesFor(const QString& program, const Model3d& model, int material, const std::array<QImage, Model3d::MapCount>& maps, const QImage& shade)
+{
+    const Model3d::Material& m = model.materials[material];
+    QSize size;
+    for (const QImage& i : maps)
+        if (i.width() > size.width())
+            size = i.size();
+    if (size.isEmpty())
+        size = QSize(64, 64); // (only plain values)
+    auto fit = [&](const QImage& i, QImage::Format format, const QColor& other) {
+        if (i.isNull()) {
+            QImage p(size, format);
+            p.fill(other);
+            return p;
+        }
+        return (i.size() == size ? i : i.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)).convertToFormat(format);
+    };
+    auto grey = [](float v) { return QColor::fromRgbF(v, v, v); };
+    TextureSet::Maps set;
+    set.color = fit(maps[Model3d::Color], QImage::Format_ARGB32, m.color);
+    set.rough = fit(maps[Model3d::Roughness], QImage::Format_Grayscale8, grey(m.roughness));
+    set.metal = fit(maps[Model3d::Metal], QImage::Format_Grayscale8, grey(m.metal));
+    set.shade = fit(shade, QImage::Format_Grayscale8, Qt::white);
+    set.height = fit(maps[Model3d::Bump], QImage::Format_Grayscale16, QColor(128, 128, 128));
+    set.normal = fit(normalOf(maps), QImage::Format_RGB32, QColor(128, 128, 255));
+    for (const TextureSet::Program& p : TextureSet::programs())
+        if (program == p.id && p.directx) // green points down there
+            for (int y = 0; y < set.normal.height(); ++y) {
+                QRgb* o = reinterpret_cast<QRgb*>(set.normal.scanLine(y));
+                for (int x = 0; x < set.normal.width(); ++x)
+                    o[x] = qRgb(qRed(o[x]), 255 - qGreen(o[x]), qBlue(o[x]));
+            }
+    QString tile;
+    const QString base = (program == "unreal" ? "T_" : "") + baseName(model, material, &tile);
+    QVector<QPair<QString, QImage>> out;
+    for (const TextureSet::File& f : TextureSet::files(set, program)) {
+        const QString what = f.suffix.toLower();
+        if ((what == "_height" && maps[Model3d::Bump].isNull()) || (what == "_occlusion" && shade.isNull()))
+            continue;
+        out.append({base + f.suffix + tile, f.image});
+    }
+    if (!maps[Model3d::Glow].isNull())
+        out.append({base + (program == "unity" ? "_Emission" : program == "unreal" ? "_Emissive" : "_emission") + tile, fit(maps[Model3d::Glow], QImage::Format_RGB32, Qt::black)});
+    return out;
 }
 
 QImage normalFromBump(const QImage& bump, float strength)
@@ -144,10 +243,8 @@ bool writeGlb(const Model3d& model, const Pictures& pictures, const QString& pat
         } else if (mat.glow != QColor(Qt::black)) {
             o["emissiveFactor"] = QJsonArray{linear(mat.glow.redF()), linear(mat.glow.greenF()), linear(mat.glow.blueF())};
         }
-        if (!maps[Model3d::Bump].isNull())
-            o["normalTexture"] = texture(normalFromBump(maps[Model3d::Bump]));
-        else if (!maps[Model3d::Normal].isNull())
-            o["normalTexture"] = texture(maps[Model3d::Normal].convertToFormat(QImage::Format_RGB32));
+        if (const QImage normal = normalOf(maps); !normal.isNull())
+            o["normalTexture"] = texture(normal);
         materials.append(o);
     }
     // One node for each part, with a piece for each of its materials.

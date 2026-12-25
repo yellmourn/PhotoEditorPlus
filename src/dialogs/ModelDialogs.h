@@ -4,7 +4,11 @@
 #include "../model/ModelDoc.h"
 #include "../model/ModelRender.h"
 
+#include <QColor>
 #include <QDialog>
+#include <QFont>
+#include <QImage>
+#include <QSet>
 
 class QCheckBox;
 class QComboBox;
@@ -52,9 +56,65 @@ public:
     int shrink() const; // 1, 2, 4
     bool normals() const; // a normal map from the bump map
     bool packed() const; // roughness and metal together in one picture
+    QString program() const; // put together for a game engine: "unity", "unreal", "godot"; empty = one file for each texture
+    bool shade() const; // ... with ambient occlusion
 
 private:
     QLineEdit* m_folder;
-    QComboBox *m_format, *m_size;
-    QCheckBox *m_normals, *m_packed;
+    QComboBox *m_program, *m_format, *m_size;
+    QCheckBox *m_normals, *m_packed, *m_shade;
+    QLabel* m_note;
+};
+
+// Which materials get a new texture layout.
+class ModelLayoutDialog : public QDialog {
+    Q_OBJECT
+public:
+    ModelLayoutDialog(const Model3d& model, int current, QWidget* parent = nullptr);
+    QSet<int> materials() const;
+
+private:
+    QSet<int> m_needed;
+    int m_count, m_current;
+    QComboBox* m_which;
+};
+
+// Taking detail over from a finer model.
+class ModelDetailDialog : public QDialog {
+    Q_OBJECT
+public:
+    // `apart` = how far the models are from each other, in half diagonals
+    ModelDetailDialog(const Model3d& simple, const Model3d& fine, float apart, int current, QWidget* parent = nullptr);
+    float reach() const; // in half diagonals
+    bool color() const;
+    bool smooth() const;
+    QSet<int> materials() const;
+
+private:
+    int m_count, m_current;
+    class QDoubleSpinBox* m_reach;
+    QComboBox* m_which;
+    QCheckBox *m_color, *m_smooth;
+};
+
+// Lettering for the model: gives a see-through picture of it.
+class ModelTextDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit ModelTextDialog(const QColor& color, QWidget* parent = nullptr);
+    QImage picture() const;
+    QString text() const;
+    static QImage draw(const QString& text, QFont font, const QColor& color, int pixels = 220); // `pixels` = height of a line
+
+protected:
+    void resizeEvent(QResizeEvent* e) override;
+
+private:
+    class QPlainTextEdit* m_text;
+    class QFontComboBox* m_font;
+    QCheckBox *m_bold, *m_italic;
+    class QPushButton* m_ink;
+    QLabel* m_preview;
+    QColor m_color;
+    void update();
 };

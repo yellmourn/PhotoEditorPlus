@@ -14,6 +14,7 @@
 #include "dialogs/GameDialogs.h"
 #include "panels/PixelArtPanel.h"
 #include "tools/TileTool.h"
+#include "SafeFile.h"
 
 #include <QApplication>
 #include <QDialogButtonBox>
@@ -58,7 +59,7 @@ void MainWindow::textureSet()
         int n = 0;
         for (const TextureSet::File& f : TextureSet::files(dlg.result(), dlg.program())) {
             const QString file = info.dir().filePath(info.completeBaseName() + f.suffix + ".png");
-            if (!f.image.save(file)) {
+            if (!SafeFile::save(f.image, file)) {
                 QMessageBox::warning(this, "Texture Set", QFileInfo(file).fileName() + " could not be written.");
                 return;
             }
@@ -126,7 +127,7 @@ void MainWindow::spriteSheet()
         return;
     if (!path.endsWith(".png", Qt::CaseInsensitive))
         path += ".png";
-    bool ok = sheet.image.save(path);
+    bool ok = SafeFile::save(sheet.image, path);
     const QFileInfo info(path);
     QString more;
     if (ok && !dlg.listFormat().isEmpty()) {
@@ -160,7 +161,7 @@ void MainWindow::splitSpriteSheet()
         const QFileInfo info(path);
         int n = 0;
         for (const QImage& img : pictures)
-            if (!img.save(info.dir().filePath(QString("%1_%2.png").arg(info.completeBaseName()).arg(++n, 2, 10, QChar('0'))))) {
+            if (!SafeFile::save(img, info.dir().filePath(QString("%1_%2.png").arg(info.completeBaseName()).arg(++n, 2, 10, QChar('0'))))) {
                 QMessageBox::warning(this, "Split Sprite Sheet", "The files could not be saved in this folder.");
                 return;
             }

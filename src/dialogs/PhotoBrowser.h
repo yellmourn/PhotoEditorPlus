@@ -83,7 +83,7 @@ public:
     int stars = 0;          // at least
     int label = -1;         // -1 any
     int flag = 2;           // 2 any but rejected are shown too, 1 picks, 0 without a flag, -1 rejected
-    int kind = 0;           // 0 all, 1 camera RAW, 2 JPEG/HEIC, 3 layered (PSD, XCF)
+    int kind = 0;           // 0 all, 1 camera RAW, 2 JPEG/HEIC, 3 layered (PSD, XCF, Krita...)
     Sort sort = Name;
     void refresh(bool down);
 

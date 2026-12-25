@@ -11,7 +11,9 @@
 #include "../tools/FillTools.h"
 #include "../tools/PaintTool.h"
 
+#include "MaterialLayers.h"
 #include "ModelDoc.h"
+#include "TextureWalk.h"
 
 #include <QHash>
 #include <QJsonArray>
@@ -31,56 +33,9 @@ struct NoTiles {
     ~NoTiles() { CanvasView::viewOptions().patternPreview = was; }
 };
 
-inline int inside(int v, int n)
-{
-    const int m = v % n;
-    return m < 0 ? m + n : m;
-}
-
 } // namespace
 
 // ------------------------------------------------------------------ texture
-
-template <class F>
-void TextureSpots::walk(const Model3d& model, int triangle, const QSize& size, int top, int bottom, F&& spot)
-{
-    const QVector2D* uv = &model.uvs[qsizetype(triangle) * 3];
-    const int w = size.width(), h = size.height();
-    double x[3], y[3];
-    for (int k = 0; k < 3; ++k) {
-        x[k] = double(uv[k].x()) * w;
-        y[k] = double(uv[k].y()) * h;
-    }
-    const double area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
-    if (std::abs(area) < 1e-9)
-        return;
-    const double lowX = std::min({x[0], x[1], x[2]}), highX = std::max({x[0], x[1], x[2]});
-    const double lowY = std::min({y[0], y[1], y[2]}), highY = std::max({y[0], y[1], y[2]});
-    if (highX - lowX > w * 64.0 || highY - lowY > h * 64.0)
-        return;
-    const int x0 = int(std::ceil(lowX - 0.501)), x1 = int(std::floor(highX - 0.499));
-    int y0 = int(std::ceil(lowY - 0.501)), y1 = int(std::floor(highY - 0.499));
-    const bool tiled = x0 < 0 || y0 < 0 || x1 >= w || y1 >= h;
-    if (!tiled) {
-        y0 = std::max(y0, top);
-        y1 = std::min(y1, bottom);
-    }
-    const double bx = (y[2] - y[0]) / area, by = -(x[2] - x[0]) / area, cx = -(y[1] - y[0]) / area, cy = (x[1] - x[0]) / area;
-    const double slack = 0.02 * (std::abs(bx) + std::abs(by) + std::abs(cx) + std::abs(cy)) + 1e-9;
-    for (int py = y0; py <= y1; ++py) {
-        const int ty = tiled ? inside(py, h) : py;
-        if (ty < top || ty > bottom)
-            continue;
-        const double dy = py + 0.5 - y[0];
-        for (int px = x0; px <= x1; ++px) {
-            const double dx = px + 0.5 - x[0];
-            const double b = dx * bx + dy * by, c = dx * cx + dy * cy;
-            if (b < -slack || c < -slack || b + c > 1 + slack)
-                continue;
-            spot(tiled ? inside(px, w) : px, ty, float(b), float(c));
-        }
-    }
-}
 
 void TextureSpots::set(const ModelPtr& model, int material, const QSize& size)
 {
@@ -159,8 +114,31 @@ struct ModelPaint::Target {
     QPoint offset;
     bool hasSelection = false;
 };
+struct ModelPaint::Companion {
+    int map = 0;
+    qint64 key = 0;
+    QString uid;
+    std::unique_ptr<Document> doc;
+    Layer* layer = nullptr;
+};
+struct ModelPaint::Goal {
+    Document* doc = nullptr;
+    std::unique_ptr<Document> own; // another material than the one that is open: its page
+    int material = -1;
+    std::unique_ptr<Target> target;
+    std::shared_ptr<TextureSpots> spots = std::make_shared<TextureSpots>();
+    QVector<quint16> paint; // for each texel what the stroke puts there (premultiplied; Change: signed differences)
+    QRect used; // of paint
+    QRect touched; // of the texture, the whole stroke
+    QVector<Face> faces;
+    QVector<Box> boxes; // on the view: for each face one for each mirror
+    std::vector<std::unique_ptr<Companion>> companions;
+};
 
-ModelPaint::ModelPaint(CanvasView* canvas, ToolSettings* settings, QObject* parent) : QObject(parent), m_canvas(canvas), m_settings(settings) {}
+ModelPaint::ModelPaint(CanvasView* canvas, ToolSettings* settings, QObject* parent)
+    : QObject(parent), m_canvas(canvas), m_settings(settings), m_main(std::make_unique<Goal>())
+{
+}
 ModelPaint::~ModelPaint() = default;
 
 bool ModelPaint::canPaint(ToolId tool)
@@ -293,6 +271,7 @@ void ModelPaint::prepareSheet(ToolId tool)
 
 bool ModelPaint::startSheet(ToolId tool)
 {
+    Goal& g = *m_main;
     Layer* l = m_sheet->activeLayer();
     if (!l)
         return false;
@@ -308,15 +287,15 @@ bool ModelPaint::startSheet(ToolId tool)
         // What the painted layer looks like from here, without light.
         Document* d = m_canvas->document();
         QImage texture;
-        if (m_target->mask)
-            texture = m_target->base;
+        if (g.target->mask)
+            texture = g.target->base;
         else if (m_settings->sampleAllLayers || ((tool == ToolId::CloneStamp || tool == ToolId::Heal) && m_settings->cloneSampleAll))
             texture = d->image();
         else
-            texture = m_target->base.copy(QRect(-m_target->offset, d->size()));
+            texture = g.target->base.copy(QRect(-g.target->offset, d->size()));
         MipImage mips;
         mips.set(texture.convertToFormat(QImage::Format_ARGB32_Premultiplied));
-        l->image = m_render->flat(mips, m_material, m_sheet->size());
+        l->image = m_render->flat(mips, g.material, m_sheet->size());
     }
     l->offset = QPoint();
     l->hi = QImage();
@@ -330,8 +309,241 @@ bool ModelPaint::startSheet(ToolId tool)
 
 // ------------------------------------------------------------------ strokes
 
+// The pixels of a layer as they are when a stroke begins
+void ModelPaint::aimAt(Target& target, Layer* l, Document* d)
+{
+    ToolUtil::ensureCoversCanvas(l, d->size());
+    target.layer = l;
+    target.offset = l->offset;
+    target.keepAlpha = l->isBackground || l->isLocked(Layer::LockTransparency);
+    target.base = d->beginStrokePixels(l);
+    if (target.base.constBits() == l->image.constBits())
+        l->image = target.base.copy();
+    if (HighBit::isDeep(d)) {
+        target.baseDeep = HighBit::isFloat(d) ? HighBit::mergedFloat(*l, target.base) : HighBit::merged16(*l, target.base);
+        target.deep = target.baseDeep.copy();
+    }
+}
+
+bool ModelPaint::paintsMaterial(ToolId tool) const
+{
+    return !m_settings->paintMaterial.isEmpty() && !wholeTexels(tool) && (tool == ToolId::Brush || tool == ToolId::Pencil || tool == ToolId::Eraser || tool == ToolId::MyPaint);
+}
+
+bool ModelPaint::work(const std::shared_ptr<MaterialLayers::Work>& w)
+{
+    if (!MaterialLayers::quick(*w) && !(runWork ? runWork(w) : MaterialLayers::run(*w)))
+        return false;
+    return MaterialLayers::finish(m_canvas->document(), *w);
+}
+
+// Chooses the layer of the material in hand, and makes one when there is none. False = there is nothing to paint on.
+bool ModelPaint::startMaterial(bool erase)
+{
+    Goal& g = *m_main;
+    Document* d = g.doc;
+    const QJsonObject& material = m_settings->paintMaterial;
+    Layer* chosen = MaterialLayers::active(d);
+    QString uid = chosen && MaterialLayers::material(chosen) == material ? MaterialLayers::uid(chosen) : QString();
+    if (uid.isEmpty()) {
+        const auto w = MaterialLayers::planPaint(d, material, g.material);
+        uid = w->pieces.first().uid;
+        if (uid.isEmpty() && erase) {
+            if (!chosen) {
+                emit m_canvas->statusMessage("There is nothing of this material here yet. Choose a material's layer in the Layers panel to erase from it.");
+                return false;
+            }
+            uid = MaterialLayers::uid(chosen);
+        } else if (uid.isEmpty()) {
+            // The other tiles that can be seen get their layer right away: a stroke can't stop for that.
+            if (acrossMaterials)
+                for (int other : visibleMaterials())
+                    if (other != g.material && goesWith(other))
+                        if (const auto more = MaterialLayers::planPaint(d, material, other); more->pieces.first().uid.isEmpty())
+                            w->pieces << more->pieces.first();
+            const int step = d->historyIndex();
+            uid = w->pieces.first().fresh;
+            if (!work(w))
+                return false;
+            m_joinFrom = step;
+        }
+    }
+    if (!MaterialLayers::find(d->root(), uid)) // (this map has nothing of it)
+        ModelDoc::show(d, g.material, Model3d::Color);
+    m_map = std::max(0, ModelDoc::current(d).map);
+    Layer* root = MaterialLayers::find(d->root(), uid);
+    if (!root)
+        return false;
+    if (d->refusesEdit(root))
+        return false;
+    root->mask.ensureCovers(QRect(QPoint(), d->size()));
+    d->setActiveLayer(root);
+    d->setMaskEditing(true);
+    m_uids[g.material] = uid;
+    return true;
+}
+
+// The other maps of the material whose mask is painted: they are drawn along with it.
+void ModelPaint::prepareCompanions(Goal& g)
+{
+    Document* d = m_canvas->document();
+    Layer* l = g.own ? MaterialLayers::find(g.doc->root(), m_uids.value(g.material)) : d->activeLayer();
+    const QString uid = MaterialLayers::uid(l);
+    if (uid.isEmpty() || !d->hasPages()) {
+        g.companions.clear();
+        return;
+    }
+    std::vector<std::unique_ptr<Companion>> next;
+    const PageSetPtr set = d->pages();
+    for (int map = 0; map < Model3d::Normal; ++map) {
+        const quint64 id = map == m_map ? 0 : ModelDoc::pageOf(d, g.material, map);
+        if (!id || id == d->livePage())
+            continue;
+        const qint64 key = ModelDoc::textureKey(d, g.material, map);
+        std::unique_ptr<Companion> c;
+        for (auto& had : g.companions)
+            if (had && had->map == map && had->key == key && had->uid == uid)
+                c = std::move(had);
+        if (!c) {
+            const DocPagePtr page = set->find(id);
+            if (!page || page->size != g.doc->size())
+                continue;
+            c = std::make_unique<Companion>();
+            c->map = map;
+            c->key = key;
+            c->uid = uid;
+            c->doc = d->pageDocument(*set, page);
+            c->layer = c->doc ? MaterialLayers::find(c->doc->root(), uid) : nullptr;
+            if (!c->layer)
+                continue;
+            c->doc->refresh();
+        }
+        next.push_back(std::move(c));
+    }
+    g.companions = std::move(next);
+}
+
+// ------------------------------------------------------------------ strokes over several materials
+
+QVector<int> ModelPaint::visibleMaterials() const
+{
+    QVector<int> out;
+    if (!m_render || !m_render->model())
+        return out;
+    QVector<uchar> seen(m_render->model()->materials.size(), 0);
+    for (qsizetype i = 0; i < m_render->pixels().size(); i += 7)
+        if (const int t = m_render->pixels()[i].triangle; t >= 0)
+            seen[m_render->model()->triangles[t].material] = 1;
+    for (int i = 0; i < seen.size(); ++i)
+        if (seen[i])
+            out << i;
+    return out;
+}
+
+bool ModelPaint::goesWith(int material) const
+{
+    return acrossMaterials && material != m_main->material && ModelDoc::pageOf(m_canvas->document(), material, Model3d::Color);
+}
+
+bool ModelPaint::canReachOthers(ToolId tool) const
+{
+    const Target& t = *m_main->target;
+    return acrossMaterials && m_kind != Kind::Change && tool != ToolId::Gradient && (!t.mask || !m_uids.isEmpty()) && m_render->model()->materials.size() > 1;
+}
+
+void ModelPaint::reachOthers(const QRect& changed)
+{
+    const QSize s = m_render->size();
+    const double kx = double(s.width()) / m_sheet->width(), ky = double(s.height()) / m_sheet->height();
+    const QRect r = QRectF(changed.x() * kx - 1, changed.y() * ky - 1, changed.width() * kx + 2, changed.height() * ky + 2).toAlignedRect() & QRect(QPoint(), s);
+    Document* d = m_canvas->document();
+    const ModelPtr model = m_render->model();
+    QVector<int> fresh;
+    for (int y = r.top(); y <= r.bottom(); y += 2)
+        for (int x = r.left(); x <= r.right(); x += 2) {
+            const int t = m_render->at(x, y).triangle;
+            if (t < 0)
+                continue;
+            const int m = model->triangles[t].material;
+            if (fresh.contains(m) || !goesWith(m) || std::any_of(m_others.begin(), m_others.end(), [m](const auto& g) { return g->material == m; }))
+                continue;
+            fresh << m;
+        }
+    for (int m : fresh) {
+        const std::shared_ptr<PageSet> set = ModelDoc::editable(d);
+        const quint64 page = ModelDoc::ensure(d, *set, m, m_map);
+        auto g = std::make_unique<Goal>();
+        g->own = d->pageDocument(*set, set->find(page));
+        if (!g->own)
+            continue;
+        g->doc = g->own.get();
+        g->material = m;
+        g->target = std::make_unique<Target>();
+        if (m_main->target->mask) {
+            const auto w = MaterialLayers::planPaint(d, m_settings->paintMaterial, m);
+            Layer* l = MaterialLayers::find(g->doc->root(), w->pieces.first().uid);
+            if (!l)
+                continue; // (it came into view only now)
+            m_uids[m] = w->pieces.first().uid;
+            l->mask.ensureCovers(QRect(QPoint(), g->doc->size()));
+            g->target->layer = l;
+            g->target->mask = true;
+            g->target->base = ToolUtil::maskToGray(l, g->doc->size());
+            g->target->grey = g->target->base.copy();
+            prepareCompanions(*g);
+        } else {
+            Layer* top = g->doc->root()->children.empty() ? nullptr : g->doc->root()->children.back().get();
+            if (!top || top->isGroup || top->isSpecial() || top->recipe || top->text || top->shape || top->smart || top->cloneOf || top->isBackground || !top->visible || top->locks || top->clipped) {
+                QImage empty(g->doc->size(), QImage::Format_ARGB32_Premultiplied);
+                empty.fill(Qt::transparent);
+                const LayerPtr made = Layer::createPixelLayer("Paint", empty);
+                g->doc->root()->addChild(made);
+                top = made.get();
+            }
+            aimAt(*g->target, top, g->doc);
+        }
+        g->doc->refresh();
+        auto& spots = m_spotCache[m];
+        if (!spots)
+            spots = std::make_shared<TextureSpots>();
+        if (!spots->fits(model, m, g->doc->size()))
+            spots->set(model, m, g->doc->size());
+        g->spots = spots;
+        g->paint.fill(0, qsizetype(g->doc->width()) * g->doc->height() * 4);
+        findFaces(*g);
+        m_others.push_back(std::move(g));
+    }
+}
+
+// The pages of the other materials that were painted, ready for the document.
+std::shared_ptr<PageSet> ModelPaint::othersDone()
+{
+    std::shared_ptr<PageSet> set;
+    Document* d = m_canvas->document();
+    for (const auto& g : m_others) {
+        if (g->touched.isEmpty())
+            continue;
+        if (!set)
+            set = ModelDoc::editable(d);
+        if (!g->target->deep.isNull())
+            HighBit::setHi(g->target->layer, g->target->deep, HighBit::depth(g->doc));
+        const quint64 id = ModelDoc::ensure(d, *set, g->material, m_map);
+        for (DocPagePtr& p : set->pages)
+            if (p->id == id) {
+                auto now = std::make_shared<DocPage>(*p);
+                now->setTree(g->doc->root()->shallowClone());
+                now->activePath = Pages::layerPath(g->target->layer);
+                p = now;
+            }
+        if (g->target->mask)
+            MaterialLayers::spread(*set, d, g->material, m_uids.value(g->material), g->target->layer->mask, g->doc->size());
+    }
+    return set;
+}
+
 bool ModelPaint::press(const ToolEvent& e, ToolId tool)
 {
+    Goal& g = *m_main;
     if (m_busy || e.button != Qt::LeftButton || !canPaint(tool))
         return false;
     Document* d = m_canvas->document();
@@ -347,7 +559,14 @@ bool ModelPaint::press(const ToolEvent& e, ToolId tool)
         emit m_canvas->statusMessage("Hold Alt and click on the model to choose where to copy from first.");
         return true;
     }
-    m_material = model->triangles[hit].material;
+    g.doc = d;
+    g.material = model->triangles[hit].material;
+    m_map = std::max(0, ModelDoc::current(d).map);
+    m_joinFrom = -1;
+    m_uids.clear();
+    const bool withMaterial = paintsMaterial(tool);
+    if (withMaterial && !startMaterial(tool == ToolId::Eraser))
+        return true;
     auto target = std::make_unique<Target>();
     if (Layer* m = ToolUtil::maskTarget(d)) {
         if (d->refusesEdit(m))
@@ -356,52 +575,43 @@ bool ModelPaint::press(const ToolEvent& e, ToolId tool)
         target->mask = true;
         target->base = ToolUtil::maskToGray(m, d->size());
         target->grey = target->base.copy();
+        prepareCompanions(g);
     } else {
         Layer* l = ToolUtil::paintableLayer(m_canvas, d);
         if (!l)
             return true;
-        ToolUtil::ensureCoversCanvas(l, d->size());
-        target->layer = l;
-        target->offset = l->offset;
-        target->keepAlpha = l->isBackground || l->isLocked(Layer::LockTransparency);
-        target->base = d->beginStrokePixels(l);
-        if (target->base.constBits() == l->image.constBits())
-            l->image = target->base.copy();
-        if (HighBit::isDeep(d)) {
-            target->baseDeep = HighBit::isFloat(d) ? HighBit::mergedFloat(*l, target->base) : HighBit::merged16(*l, target->base);
-            target->deep = target->baseDeep.copy();
-        }
+        aimAt(*target, l, d);
     }
     target->hasSelection = d->hasSelection();
-    m_target = std::move(target);
+    g.target = std::move(target);
 
     if (wholeTexels(tool)) {
-        m_kind = tool == ToolId::Eraser && !m_target->keepAlpha && !m_target->mask ? Kind::Erase : Kind::Over;
+        m_kind = tool == ToolId::Eraser && !g.target->keepAlpha && !g.target->mask ? Kind::Erase : Kind::Over;
         const qsizetype need = qsizetype(d->width()) * d->height() * 4;
-        if (m_paint.size() != need) {
-            m_paint.fill(0, need);
-            m_used = QRect();
+        if (g.paint.size() != need) {
+            g.paint.fill(0, need);
+            g.used = QRect();
         }
-        m_touched = QRect();
+        g.touched = QRect();
         m_busy = m_texels = true;
         m_sheetTool = tool;
         m_lastTexel = e.pos;
         paintTexels(e.pos);
         return true;
     }
-    const bool plainMode = m_settings->paintMode == int(BlendMode::Normal);
+    const bool plainMode = withMaterial || m_settings->paintMode == int(BlendMode::Normal);
     m_kind = Kind::Change;
     if (tool == ToolId::Eraser)
-        m_kind = m_target->keepAlpha || m_target->mask ? Kind::Over : Kind::Erase;
+        m_kind = g.target->keepAlpha || g.target->mask ? Kind::Over : Kind::Erase;
     else if (((tool == ToolId::Brush || tool == ToolId::Pencil) && plainMode) || tool == ToolId::PatternStamp || tool == ToolId::Gradient)
         m_kind = Kind::Over;
     else if (tool == ToolId::MyPaint) {
         const QJsonObject smudge = MyPaint::preset(m_settings->myPaintBrush).settings.value("settings").toObject().value("smudge").toObject();
         const bool mixes = smudge.value("base_value").toDouble() > 0 || !smudge.value("inputs").toObject().isEmpty();
-        m_kind = m_settings->myPaintErase || (e.modifiers & Qt::AltModifier) ? Kind::Erase : mixes ? Kind::Change : Kind::Over;
+        m_kind = withMaterial ? Kind::Over : m_settings->myPaintErase || (e.modifiers & Qt::AltModifier) ? Kind::Erase : mixes ? Kind::Change : Kind::Over;
     }
-    if (!m_spots.fits(model, m_material, d->size()))
-        m_spots.set(model, m_material, d->size());
+    if (!g.spots->fits(model, g.material, d->size()))
+        g.spots->set(model, g.material, d->size());
 
     const NoTiles guard;
     // The eraser on a layer that stays full paints with the background color: here that is a brush.
@@ -413,24 +623,32 @@ bool ModelPaint::press(const ToolEvent& e, ToolId tool)
         m_own->paintMode = int(BlendMode::Normal);
         m_own->dyn.media = 0;
     }
-    if (m_kind == Kind::Change && !m_warnedEmpty && !m_target->mask && !m_settings->sampleAllLayers && tool != ToolId::Brush && tool != ToolId::Pencil && tool != ToolId::MyPaint) {
+    if (withMaterial) { // white on the mask, black for the eraser
+        m_own->foreground = m_own->background = tool == ToolId::Eraser ? Qt::black : Qt::white;
+        m_own->paintMode = int(BlendMode::Normal);
+        m_own->dyn.colorOn = false;
+        m_own->dyn.media = 0;
+        m_own->myPaintErase = false;
+    }
+    if (m_kind == Kind::Change && !m_warnedEmpty && !g.target->mask && !m_settings->sampleAllLayers && tool != ToolId::Brush && tool != ToolId::Pencil && tool != ToolId::MyPaint) {
         QPointF uv;
         under(e.pos, &uv);
-        const QPoint at(int(uv.x() * d->width()) - m_target->offset.x(), int(uv.y() * d->height()) - m_target->offset.y());
-        if (m_target->base.rect().contains(at) && qAlpha(m_target->base.pixel(at)) == 0)
+        const QPoint at(int(uv.x() * d->width()) - g.target->offset.x(), int(uv.y() * d->height()) - g.target->offset.y());
+        if (g.target->base.rect().contains(at) && qAlpha(g.target->base.pixel(at)) == 0)
             emit m_canvas->statusMessage("This layer is empty here, so there is nothing for this tool to change. Choose the layer below it in the Layers panel.");
     }
     if (!startSheet(tool)) {
-        m_target.reset();
+        g.target.reset();
         return true;
     }
     const qsizetype need = qsizetype(d->width()) * d->height() * 4;
-    if (m_paint.size() != need) {
-        m_paint.fill(0, need);
-        m_used = QRect();
+    if (g.paint.size() != need) {
+        g.paint.fill(0, need);
+        g.used = QRect();
     }
-    m_touched = QRect();
-    findFaces();
+    g.touched = QRect();
+    findFaces(g);
+    m_across = canReachOthers(tool);
     m_busy = true;
     m_sheetView->currentTool()->press(scaled(e));
     projectChanges();
@@ -453,6 +671,7 @@ void ModelPaint::move(const ToolEvent& e)
 
 void ModelPaint::release(const ToolEvent& e)
 {
+    Goal& g = *m_main;
     if (!m_busy)
         return;
     const NoTiles guard;
@@ -468,26 +687,38 @@ void ModelPaint::release(const ToolEvent& e)
     Document* d = m_canvas->document();
     // Leave the buffer empty for the next stroke.
     const int w = d->width();
-    for (int y = m_used.top(); y <= m_used.bottom(); ++y)
-        std::fill_n(m_paint.begin() + (qsizetype(y) * w + m_used.left()) * 4, qsizetype(m_used.width()) * 4, quint16(0));
-    m_used = QRect();
-    m_busy = false;
+    for (int y = g.used.top(); y <= g.used.bottom(); ++y)
+        std::fill_n(g.paint.begin() + (qsizetype(y) * w + g.used.left()) * 4, qsizetype(g.used.width()) * 4, quint16(0));
+    g.used = QRect();
+    m_busy = m_across = false;
     if (dynamic_cast<GradientTool*>(tool))
         tool->deactivate();
-    const auto target = std::move(m_target);
-    m_faces.clear();
-    m_boxes.clear();
-    if (m_touched.isEmpty())
+    const auto target = std::move(g.target);
+    g.faces.clear();
+    g.boxes.clear();
+    const std::shared_ptr<PageSet> pages = othersDone();
+    QVector<int> also;
+    for (const auto& o : m_others)
+        if (!o->touched.isEmpty())
+            also << o->material;
+    m_others.clear();
+    if (g.touched.isEmpty() && !pages)
         return;
     const QString name = m_sheetTool == ToolId::Gradient ? QStringLiteral("Gradient")
                          : m_sheetTool == ToolId::MyPaint ? QStringLiteral("MyPaint Brush") : PaintTool::historyName(m_sheetTool);
-    if (target->mask) {
-        d->commit(name);
-        return;
-    }
     if (!target->deep.isNull())
         HighBit::setHi(target->layer, target->deep, HighBit::depth(d));
-    d->commitRegion(name, m_touched.adjusted(-2, -2, 2, 2), true);
+    if (pages)
+        d->setOtherPages(pages);
+    const QRect part = g.touched.isEmpty() ? QRect(0, 0, 1, 1) : g.touched.adjusted(-2, -2, 2, 2);
+    d->commitRegion(name, part, !target->mask);
+    for (const auto& c : g.companions)
+        c->key = ModelDoc::textureKey(d, g.material, c->map);
+    if (!g.companions.empty())
+        emit mapsCommitted(g.material);
+    if (m_joinFrom >= 0)
+        d->joinHistorySince(m_joinFrom, name);
+    m_joinFrom = -1;
 }
 
 void ModelPaint::cancel()
@@ -584,6 +815,7 @@ int ModelPaint::nearest(const QVector3D& place, int material, QPointF* uv) const
 
 QVector<QPair<int, QRect>> ModelPaint::texelsUnder(const QPointF& at, ToolId tool) const
 {
+    Goal& g = *m_main;
     QVector<QPair<int, QRect>> out;
     QPointF uv;
     QVector3D place;
@@ -592,7 +824,7 @@ QVector<QPair<int, QRect>> ModelPaint::texelsUnder(const QPointF& at, ToolId too
         return out;
     const Model3d& model = *m_render->model();
     const int material = model.triangles[hit].material;
-    if (m_busy ? material != m_material : material != ModelDoc::current(m_canvas->document()).material)
+    if (m_busy ? material != g.material : material != ModelDoc::current(m_canvas->document()).material)
         return out;
     out.append({hit, texelsAt(hit, uv, tool)});
     for (int m = 1; m < 8; ++m) {
@@ -613,6 +845,7 @@ QVector<QPair<int, QRect>> ModelPaint::texelsUnder(const QPointF& at, ToolId too
 
 void ModelPaint::paintTexels(const QPointF& to)
 {
+    Goal& g = *m_main;
     Document* d = m_canvas->document();
     const int w = d->width(), h = d->height();
     const bool erase = m_sheetTool == ToolId::Eraser;
@@ -627,8 +860,8 @@ void ModelPaint::paintTexels(const QPointF& to)
         for (const auto& [triangle, r] : texelsUnder(from + (to - from) * (double(i) / steps), m_sheetTool))
             for (int y = r.top(); y <= r.bottom(); ++y)
                 for (int x = r.left(); x <= r.right(); ++x) {
-                    const int px = inside(x, w), py = inside(y, h);
-                    quint16* o = m_paint.data() + (qsizetype(py) * w + px) * 4;
+                    const int px = TextureSpots::wrap(x, w), py = TextureSpots::wrap(y, h);
+                    quint16* o = g.paint.data() + (qsizetype(py) * w + px) * 4;
                     if (!paint[3] || o[3] == paint[3])
                         continue;
                     std::memcpy(o, paint, sizeof(paint));
@@ -637,9 +870,9 @@ void ModelPaint::paintTexels(const QPointF& to)
     m_lastTexel = to;
     if (changed.isEmpty())
         return;
-    m_used |= changed;
-    m_touched |= changed;
-    apply(changed);
+    g.used |= changed;
+    g.touched |= changed;
+    apply(g, changed);
 }
 
 void ModelPaint::outlineTexels(QPainter& p, ToolId tool) const
@@ -694,7 +927,7 @@ void ModelPaint::paintOverlay(QPainter& p, ToolId tool)
 
 // ------------------------------------------------------------------ from the sheet to the texture
 
-void ModelPaint::findFaces()
+void ModelPaint::findFaces(Goal& g)
 {
     const Model3d& model = *m_render->model();
     m_mirrors = {QMatrix4x4()};
@@ -732,7 +965,7 @@ void ModelPaint::findFaces()
         Part mine{first, {}, {}};
         Box box[8];
         for (int t = first; t <= last; ++t) {
-            if (model.triangles[t].material != m_material)
+            if (model.triangles[t].material != g.material || m_render->isHidden(t))
                 continue;
             const QVector3D p[3] = {model.points[model.triangles[t].v[0]], model.points[model.triangles[t].v[1]], model.points[model.triangles[t].v[2]]};
             const QVector3D normal = QVector3D::crossProduct(p[1] - p[0], p[2] - p[0]);
@@ -776,11 +1009,11 @@ void ModelPaint::findFaces()
     });
     // (the same order every time, whichever thread was first)
     std::sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.first < b.first; });
-    m_faces.clear();
-    m_boxes.clear();
+    g.faces.clear();
+    g.boxes.clear();
     for (const Part& p : std::as_const(parts)) {
-        m_faces += p.faces;
-        m_boxes += p.boxes;
+        g.faces += p.faces;
+        g.boxes += p.boxes;
     }
 }
 
@@ -792,7 +1025,20 @@ void ModelPaint::projectChanges()
     m_changed &= QRect(QPoint(0, 0), m_sheet->size());
     if (m_changed.isEmpty())
         return;
-    Document* d = m_canvas->document();
+    const QRect changed = m_changed;
+    const bool all = m_changedAll;
+    m_changed = QRect();
+    m_changedAll = false;
+    if (m_across)
+        reachOthers(changed);
+    projectOn(*m_main, changed, all);
+    for (const auto& g : m_others)
+        projectOn(*g, changed, all);
+}
+
+void ModelPaint::projectOn(Goal& g, const QRect& changed, bool all)
+{
+    Document* d = g.doc;
     const Model3d& model = *m_render->model();
     const Layer* sheet = m_sheet->activeLayer();
     const QImage& now = sheet->image;
@@ -800,23 +1046,20 @@ void ModelPaint::projectChanges()
     const QPoint sheetOffset = sheet->offset;
     const int w = d->width(), h = d->height();
     // (one more pixel around it: samples reach over the edge)
-    const QRectF part(QPointF(m_changed.topLeft() - QPoint(2, 2)) / m_scale, QPointF(m_changed.bottomRight() + QPoint(3, 3)) / m_scale);
+    const QRectF part(QPointF(changed.topLeft() - QPoint(2, 2)) / m_scale, QPointF(changed.bottomRight() + QPoint(3, 3)) / m_scale);
 
     QRect again; // painted before, but the stroke was drawn anew
-    if (m_changedAll && m_kind != Kind::Change && !m_used.isEmpty()) {
-        again = m_used;
-        for (int y = m_used.top(); y <= m_used.bottom(); ++y)
-            std::fill_n(m_paint.begin() + (qsizetype(y) * w + m_used.left()) * 4, qsizetype(m_used.width()) * 4, quint16(0));
-        m_used = QRect();
+    if (all && m_kind != Kind::Change && !g.used.isEmpty()) {
+        again = g.used;
+        for (int y = g.used.top(); y <= g.used.bottom(); ++y)
+            std::fill_n(g.paint.begin() + (qsizetype(y) * w + g.used.left()) * 4, qsizetype(g.used.width()) * 4, quint16(0));
+        g.used = QRect();
     }
-    m_changed = QRect();
-    m_changedAll = false;
-
     const Box near{float(part.left()), float(part.top()), float(part.right()), float(part.bottom())};
     QVector<int> hit;
-    for (int i = 0; i < m_faces.size(); ++i)
+    for (int i = 0; i < g.faces.size(); ++i)
         for (int m = 0; m < m_mirrors.size(); ++m)
-            if (m_boxes[i * m_mirrors.size() + m].meets(near)) {
+            if (g.boxes[i * m_mirrors.size() + m].meets(near)) {
                 hit << i;
                 break;
             }
@@ -824,10 +1067,11 @@ void ModelPaint::projectChanges()
     const QSize traced = m_render->size();
     const double toTraceX = double(traced.width()) / m_view.width(), toTraceY = double(traced.height()) / m_view.height();
     const float traceStep = float(m_projection.pixel / toTraceY);
-    quint16* paint = m_paint.data();
+    quint16* paint = g.paint.data();
     const int tile = 64, across = (w + tile - 1) / tile, down = (h + tile - 1) / tile;
     QVector<uchar> touched(across * down, 0);
     uchar* marks = touched.data();
+    const bool stencilled = !m_stencil.isNull();
     const bool change = m_kind == Kind::Change, erase = m_kind == Kind::Erase;
 
     // A spot of the sheet: 0..1 for paint, -1..1 for changes.
@@ -858,12 +1102,12 @@ void ModelPaint::projectChanges()
     if (!hit.isEmpty())
         parallelBands(0, h - 1, w * 2, [&](int top, int bottom) {
             for (int index : hit) {
-                const Face& f = m_faces[index];
+                const Face& f = g.faces[index];
                 const Model3d::Triangle& t = model.triangles[f.triangle];
                 const bool twoSided = model.materials[t.material].twoSided;
                 const QVector3D p[3] = {model.points[t.v[0]], model.points[t.v[1]], model.points[t.v[2]]};
                 for (int m = 0; m < m_mirrors.size(); ++m) {
-                    if (!m_boxes[index * m_mirrors.size() + m].meets(near))
+                    if (!g.boxes[index * m_mirrors.size() + m].meets(near))
                         continue;
                     QVector3D q[3];
                     double v[3][3];
@@ -932,6 +1176,11 @@ void ModelPaint::projectChanges()
                             if (!seen)
                                 return;
                         }
+                        if (stencilled) {
+                            weight *= stencilAt(QPointF(sx, sy));
+                            if (weight <= 0)
+                                return;
+                        }
                         float s[4] = {0, 0, 0, 0};
                         if (samples == 1) {
                             sample(sx * m_scale, sy * m_scale, s);
@@ -984,11 +1233,11 @@ void ModelPaint::projectChanges()
                 lastRow = std::max(lastRow, i / across);
             }
         const QVector<uchar> was = touched;
-        const QVector<TextureSpots::Seam>& seams = m_spots.seams();
+        const QVector<TextureSpots::Seam>& seams = g.spots->seams();
         const int from = std::max(0, firstRow * tile - reach), to = std::min(h - 1, (lastRow + 1) * tile + reach);
         std::vector<std::atomic<uchar>> more(size_t(across * down));
         parallelBands(from, to, 256, [&](int top, int bottom) {
-            for (int i = m_spots.firstSeam(top); i < m_spots.firstSeam(bottom + 1); ++i) {
+            for (int i = g.spots->firstSeam(top); i < g.spots->firstSeam(bottom + 1); ++i) {
                 const TextureSpots::Seam s = seams[i];
                 if (!was[(s.from / w / tile) * across + s.from % w / tile])
                     continue;
@@ -1030,24 +1279,37 @@ void ModelPaint::projectChanges()
             if (touched[i])
                 parts[0] |= QRect(i % across * tile, i / across * tile, tile, tile) & QRect(0, 0, w, h);
     if (parts.size() > 6) {
-        QRect all;
+        QRect whole;
         for (const QRect& r : parts)
-            all |= r;
-        parts = {all};
+            whole |= r;
+        parts = {whole};
     }
     for (const QRect& r : parts) {
-        m_used |= r;
-        m_touched |= r;
-        apply(r);
+        g.used |= r;
+        g.touched |= r;
+        apply(g, r);
     }
 }
 
-void ModelPaint::apply(const QRect& r)
+float ModelPaint::stencilAt(const QPointF& at) const
 {
-    Document* d = m_canvas->document();
-    Target& t = *m_target;
+    const double x = at.x() * m_stencil.width() / m_view.width() - 0.5, y = at.y() * m_stencil.height() / m_view.height() - 0.5;
+    const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
+    const float fx = float(x - x0), fy = float(y - y0);
+    float sum = 0;
+    for (int i = 0; i < 4; ++i) {
+        const int px = std::clamp(x0 + (i & 1), 0, m_stencil.width() - 1), py = std::clamp(y0 + (i >> 1), 0, m_stencil.height() - 1);
+        sum += float(m_stencil.constScanLine(py)[px]) * (i & 1 ? fx : 1 - fx) * (i & 2 ? fy : 1 - fy);
+    }
+    return sum / 255;
+}
+
+void ModelPaint::apply(Goal& g, const QRect& r)
+{
+    Document* d = g.doc;
+    Target& t = *g.target;
     const int w = d->width();
-    const quint16* paint = m_paint.constData();
+    const quint16* paint = g.paint.constData();
     const bool deep = !t.deep.isNull(), floats = deep && HighBit::isFloatImage(t.deep);
     QImage& out = t.mask ? t.grey : t.layer->image;
     uchar* bits = out.bits();
@@ -1132,7 +1394,15 @@ void ModelPaint::apply(const QRect& r)
     });
     if (t.mask)
         ToolUtil::grayToMask(t.layer, t.grey, r);
+    // A material changes its other maps along with this one.
+    for (const auto& c : g.companions) {
+        ToolUtil::grayToMask(c->layer, t.grey, r);
+        c->doc->refresh(r);
+        emit mapPainted(g.material, c->map, c->doc->image(), r);
+    }
     d->refresh(r);
+    if (g.own)
+        emit mapPainted(g.material, m_map, d->image(), r);
 }
 
 // ------------------------------------------------------------------ filling
@@ -1146,7 +1416,7 @@ void ModelPaint::fill(const QPointF& at, Fill how)
     if (!d || !model || hit < 0 || m_busy)
         return;
     const int material = model->triangles[hit].material;
-    if (how == Fill::Similar) { // the ordinary paint bucket, at this place of the texture
+    if (how == Fill::Similar && (m_settings->paintMaterial.isEmpty() || model->pixelated)) { // the ordinary paint bucket, at this place of the texture
         ToolEvent e;
         e.pos = QPointF(uv.x() * d->width(), uv.y() * d->height());
         e.button = Qt::LeftButton;
@@ -1159,6 +1429,32 @@ void ModelPaint::fill(const QPointF& at, Fill how)
         m_canvas->setTool(was);
         return;
     }
+    if (!m_settings->paintMaterial.isEmpty() && !model->pixelated) {
+        fillMaterial(at, how == Fill::Similar ? Fill::Smooth : how);
+        return;
+    }
+    if (how == Fill::Model) { // every material, one after the other
+        const ModelDoc::Place here = ModelDoc::current(d);
+        const int step = d->historyIndex();
+        for (int m = 0; m < model->materials.size(); ++m) {
+            ModelDoc::show(d, m, std::max(0, here.map));
+            QVector<int> all;
+            for (int t = 0; t < model->triangles.size(); ++t)
+                if (model->triangles[t].material == m)
+                    all << t;
+            fillTriangles(m, all);
+        }
+        ModelDoc::show(d, here.material, std::max(0, here.map));
+        d->joinHistorySince(step, "Paint Bucket");
+        return;
+    }
+    fillTriangles(material, trianglesFor(hit, how));
+}
+
+QVector<int> ModelPaint::trianglesFor(int hit, Fill how) const
+{
+    const ModelPtr model = m_render->model();
+    const int material = model->triangles[hit].material;
     QVector<int> chosen;
     if (how == Fill::Triangle) {
         chosen << hit;
@@ -1178,6 +1474,10 @@ void ModelPaint::fill(const QPointF& at, Fill how)
                 }
             }
         }
+    } else if (how == Fill::Smooth || how == Fill::Side) {
+        for (int t : ModelGeometry::of(model)->smoothArea(hit, how == Fill::Side ? 2.f : 32.f, how == Fill::Side))
+            if (model->triangles[t].material == material)
+                chosen << t;
     } else if (how == Fill::Island) {
         // Triangles whose corners meet in the texture belong to one piece of the layout.
         QHash<QPair<int, int>, int> places;
@@ -1209,6 +1509,74 @@ void ModelPaint::fill(const QPointF& at, Fill how)
             if (model->triangles[t].material == material && (how == Fill::Material || model->triangles[t].part == model->triangles[hit].part))
                 chosen << t;
     }
+    return chosen;
+}
+
+// Which texels these triangles have, 0 or 255 (with a soft border where the selection has one).
+QImage ModelPaint::cover(int material, const QVector<int>& triangles, const QSize& size)
+{
+    const ModelPtr model = m_render->model();
+    Goal& g = *m_main;
+    if (!g.spots->fits(model, material, size))
+        g.spots->set(model, material, size);
+    QImage out(size, QImage::Format_Grayscale8);
+    out.fill(0);
+    uchar* c = out.bits();
+    const qsizetype stride = out.bytesPerLine();
+    parallelBands(0, size.height() - 1, size.width() * 2, [&](int top, int bottom) {
+        for (int t : triangles)
+            TextureSpots::walk(*model, t, size, top, bottom, [&](int x, int y, float, float) { c[y * stride + x] = 255; });
+    });
+    const int w = size.width();
+    for (const TextureSpots::Seam& s : g.spots->seams())
+        if (c[(s.from / w) * stride + s.from % w])
+            c[(s.to / w) * stride + s.to % w] = 255;
+    const Document* d = m_canvas->document();
+    if (d->hasSelection() && d->size() == size && ModelDoc::current(d).material == material)
+        for (int y = 0; y < size.height(); ++y)
+            for (int x = 0; x < w; ++x)
+                c[y * stride + x] = std::min(c[y * stride + x], d->selectionAt(x, y));
+    return out;
+}
+
+bool ModelPaint::fillMaterial(const QPointF& at, Fill how)
+{
+    Document* d = m_canvas->document();
+    const int hit = under(at);
+    if (hit < 0 || m_busy || m_settings->paintMaterial.isEmpty())
+        return false;
+    const ModelPtr model = m_render->model();
+    QVector<MaterialLayers::Area> areas;
+    if (how == Fill::Model) {
+        for (int m = 0; m < model->materials.size(); ++m)
+            areas.append(MaterialLayers::Area{m, {}});
+    } else if (how == Fill::Material) {
+        areas.append(MaterialLayers::Area{model->triangles[hit].material, {}});
+    } else {
+        // An area may go on over several materials (or tiles).
+        QVector<int> chosen = how == Fill::Smooth || how == Fill::Side ? ModelGeometry::of(model)->smoothArea(hit, how == Fill::Side ? 2.f : 32.f, how == Fill::Side) : trianglesFor(hit, how);
+        QMap<int, QVector<int>> each;
+        for (int t : std::as_const(chosen))
+            each[model->triangles[t].material] << t;
+        const int first = model->triangles[hit].material;
+        for (auto it = each.constBegin(); it != each.constEnd(); ++it) {
+            if (it.key() != first && !acrossMaterials)
+                continue;
+            const quint64 page = ModelDoc::pageOf(d, it.key(), Model3d::Color);
+            const QSize size = !page || page == d->livePage() ? d->size() : d->pageList()->find(page)->size;
+            areas.append({it.key(), cover(it.key(), *it, size)});
+        }
+    }
+    if (areas.isEmpty())
+        return false;
+    return work(MaterialLayers::planPut(d, m_settings->paintMaterial, areas, "Put On " + m_settings->paintMaterial.value("name").toString("Material")));
+}
+
+void ModelPaint::fillTriangles(int material, const QVector<int>& chosen)
+{
+    Document* d = m_canvas->document();
+    const ModelPtr model = m_render->model();
+    Goal& g = *m_main;
     Layer* layer = ToolUtil::maskTarget(d);
     const bool mask = layer;
     if (mask ? d->refusesEdit(layer) : !(layer = ToolUtil::paintableLayer(m_canvas, d)))
@@ -1222,15 +1590,15 @@ void ModelPaint::fill(const QPointF& at, Fill how)
     }
     const QPoint offset = mask ? QPoint() : layer->offset;
     const int w = d->width(), h = d->height();
-    if (!m_spots.fits(model, material, d->size()))
-        m_spots.set(model, material, d->size());
+    if (!g.spots->fits(model, material, d->size()))
+        g.spots->set(model, material, d->size());
     QVector<uchar> cover(qsizetype(w) * h, 0);
     uchar* c = cover.data();
     parallelBands(0, h - 1, w * 2, [&](int top, int bottom) {
         for (int t : chosen)
             TextureSpots::walk(*model, t, QSize(w, h), top, bottom, [&](int x, int y, float, float) { c[qsizetype(y) * w + x] = 1; });
     });
-    for (const TextureSpots::Seam& s : m_spots.seams())
+    for (const TextureSpots::Seam& s : g.spots->seams())
         if (c[s.from])
             c[s.to] = 1;
     QColor color = m_settings->foreground;
@@ -1262,6 +1630,7 @@ void ModelPaint::fill(const QPointF& at, Fill how)
 
 void ModelPaint::project(const QImage& sheet, const QString& layerName)
 {
+    Goal& g = *m_main;
     Document* d = m_canvas->document();
     const ModelPtr model = m_render ? m_render->model() : nullptr;
     if (!d || !model || m_busy || sheet.isNull())
@@ -1269,30 +1638,246 @@ void ModelPaint::project(const QImage& sheet, const QString& layerName)
     const ModelDoc::Place here = ModelDoc::current(d);
     if (!here.valid())
         return;
-    m_material = here.material;
+    g.doc = d;
+    g.material = here.material;
     QImage empty(d->size(), QImage::Format_ARGB32_Premultiplied);
     empty.fill(Qt::transparent);
     const LayerPtr made = Layer::createPixelLayer(layerName, empty);
     Layer* l = d->insertLayer(made);
-    m_target = std::make_unique<Target>();
-    m_target->layer = l;
-    m_target->base = empty;
-    m_target->hasSelection = d->hasSelection();
+    g.target = std::make_unique<Target>();
+    g.target->layer = l;
+    g.target->base = empty;
+    g.target->hasSelection = d->hasSelection();
     l->image = empty.copy();
     m_kind = Kind::Over;
-    if (!m_spots.fits(model, m_material, d->size()))
-        m_spots.set(model, m_material, d->size());
+    if (!g.spots->fits(model, g.material, d->size()))
+        g.spots->set(model, g.material, d->size());
     prepareSheet(ToolId::Brush);
     startSheet(ToolId::Brush);
     m_sheet->activeLayer()->image = sheet.scaled(m_sheet->size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    m_paint.fill(0, qsizetype(d->width()) * d->height() * 4);
-    m_used = m_touched = QRect();
-    findFaces();
+    g.paint.fill(0, qsizetype(d->width()) * d->height() * 4);
+    g.used = g.touched = QRect();
+    findFaces(g);
     m_changedAll = true;
     projectChanges();
-    m_paint.fill(0);
-    m_used = QRect();
-    m_target.reset();
-    m_faces.clear();
+    g.paint.fill(0);
+    g.used = QRect();
+    g.target.reset();
+    g.faces.clear();
     d->commit("Place Picture on Model");
+}
+
+// ------------------------------------------------------------------ pictures that bend around the model
+
+bool ModelPaint::bendAt(const QPointF& at, double scale, double angle, Bend* out) const
+{
+    QVector3D place;
+    const int hit = under(at, nullptr, &place);
+    if (hit < 0)
+        return false;
+    const Model3d& model = *m_render->model();
+    const Model3d::Triangle& t = model.triangles[hit];
+    // The direction of the surface, evened out by the corners' own ones
+    const auto g = ModelGeometry::of(m_render->model());
+    const auto h = g->nearest(place, 1e30f, [hit](int k) { return k == hit; });
+    const QVector3D* n3 = &model.normals[qsizetype(hit) * 3];
+    QVector3D n = (n3[0] * (1 - h.b - h.c) + n3[1] * h.b + n3[2] * h.c).normalized();
+    if (QVector3D::dotProduct(n, m_projection.eye - place) < 0)
+        n = -n;
+    Q_UNUSED(t)
+    // Where the view's right lies on the surface
+    QVector3D from, way, from2, way2;
+    m_projection.ray(at, &from, &way);
+    m_projection.ray(at + QPointF(1, 0), &from2, &way2);
+    double v[3];
+    m_projection.map(place, v);
+    const float d1 = float(v[2]); // (the rays have length 1 straight ahead)
+    QVector3D across = (from2 + way2 * d1) - (from + way * d1);
+    across -= n * QVector3D::dotProduct(across, n);
+    if (across.lengthSquared() < 1e-24f)
+        return false;
+    across.normalize();
+    const QVector3D down = QVector3D::crossProduct(across, n); // (right x towards the eye = down)
+    const float a = qDegreesToRadians(float(angle));
+    out->hit = hit;
+    out->place = place;
+    out->normal = n;
+    out->across = across * std::cos(a) + down * std::sin(a);
+    out->down = down * std::cos(a) - across * std::sin(a);
+    out->pixel = float(v[2] * m_projection.pixel * scale);
+    return out->pixel > 0;
+}
+
+bool ModelPaint::Bend::spot(const QVector3D& p, const QVector3D& n, QPointF* at) const
+{
+    const QVector3D o = p - place;
+    const float cosine = QVector3D::dotProduct(n, normal);
+    if (cosine < -0.25f)
+        return false;
+    QVector3D flat = o - normal * QVector3D::dotProduct(o, normal), turn = n - normal * cosine;
+    const float sine = turn.length();
+    if (sine > 1e-4f) {
+        // Along the way the surface bends, the picture follows its curve: exact for balls and pipes.
+        turn /= sine;
+        const float along = QVector3D::dotProduct(flat, turn), angle = std::atan2(sine, cosine);
+        flat += turn * (along * (angle / sine - 1));
+    }
+    *at = QPointF(double(QVector3D::dotProduct(flat, across) / pixel), double(QVector3D::dotProduct(flat, down) / pixel));
+    return true;
+}
+
+QVector<uchar> ModelPaint::bendArea(const Bend& bend) const
+{
+    // What hangs together with the middle without a sharp fold, so that nothing lands on an arm behind it
+    const ModelPtr model = m_render->model();
+    QVector<uchar> in(model->triangles.size(), 0);
+    for (int t : ModelGeometry::of(model)->smoothArea(bend.hit, 50))
+        in[t] = !m_render->isHidden(t);
+    return in;
+}
+
+namespace {
+// Between the pixels of a picture, see-through around it
+void between(const QImage& img, double x, double y, float* out)
+{
+    x -= 0.5;
+    y -= 0.5;
+    const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
+    const float fx = float(x - x0), fy = float(y - y0);
+    for (int i = 0; i < 4; ++i) {
+        const int px = x0 + (i & 1), py = y0 + (i >> 1);
+        if (px < 0 || py < 0 || px >= img.width() || py >= img.height())
+            continue;
+        const float k = (i & 1 ? fx : 1 - fx) * (i & 2 ? fy : 1 - fy);
+        const QRgb c = reinterpret_cast<const QRgb*>(img.constScanLine(py))[px];
+        out[0] += float(qRed(c)) * k;
+        out[1] += float(qGreen(c)) * k;
+        out[2] += float(qBlue(c)) * k;
+        out[3] += float(qAlpha(c)) * k;
+    }
+}
+} // namespace
+
+QImage ModelPaint::bentPreview(const QImage& picture, const Bend& bend, const QSize& size) const
+{
+    QImage out(size, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    const Model3d& model = *m_render->model();
+    const QVector<uchar> in = bendArea(bend);
+    const QSize traced = m_render->size();
+    uchar* bits = out.bits();
+    const qsizetype stride = out.bytesPerLine();
+    parallelBands(0, size.height() - 1, size.width() * 8, [&](int top, int bottom) {
+        for (int y = top; y <= bottom; ++y)
+            for (int x = 0; x < size.width(); ++x) {
+                const ModelRender::Pixel& p = m_render->at(std::min(traced.width() - 1, x * traced.width() / size.width()), std::min(traced.height() - 1, y * traced.height() / size.height()));
+                if (p.triangle < 0 || !in[p.triangle])
+                    continue;
+                const int* v = model.triangles[p.triangle].v;
+                const QVector3D* n = &model.normals[qsizetype(p.triangle) * 3];
+                const float a = 1 - p.b - p.c;
+                QPointF at;
+                if (!bend.spot(model.points[v[0]] * a + model.points[v[1]] * p.b + model.points[v[2]] * p.c, (n[0] * a + n[1] * p.b + n[2] * p.c).normalized(), &at))
+                    continue;
+                float s[4] = {0, 0, 0, 0};
+                between(picture, at.x() + picture.width() / 2.0, at.y() + picture.height() / 2.0, s);
+                reinterpret_cast<QRgb*>(bits + y * stride)[x] = qRgba(int(s[0]), int(s[1]), int(s[2]), int(s[3]));
+            }
+    });
+    return out;
+}
+
+void ModelPaint::projectBent(const QImage& picture, const Bend& bend, const QString& layerName)
+{
+    Document* d = m_canvas->document();
+    const ModelPtr model = m_render ? m_render->model() : nullptr;
+    if (!d || !model || m_busy || picture.isNull())
+        return;
+    const int material = model->triangles[bend.hit].material, w = d->width(), h = d->height();
+    // Made smaller first when a texel covers more than a pixel of it
+    const int* v = model->triangles[bend.hit].v;
+    const QVector2D* uv = &model->uvs[qsizetype(bend.hit) * 3];
+    const double area = double(QVector3D::crossProduct(model->points[v[1]] - model->points[v[0]], model->points[v[2]] - model->points[v[0]]).length());
+    const double texels = std::abs(double(uv[1].x() - uv[0].x()) * double(uv[2].y() - uv[0].y()) - double(uv[1].y() - uv[0].y()) * double(uv[2].x() - uv[0].x())) * w * h;
+    const double k = texels > 0 ? std::min(1.0, double(bend.pixel) / std::sqrt(area / texels)) : 1;
+    const QImage small = (k < 0.95 ? picture.scaled((QSizeF(picture.size()) * k).toSize().expandedTo(QSize(1, 1)), Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : picture).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const double sx = double(small.width()) / picture.width(), sy = double(small.height()) / picture.height();
+    QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    uchar* bits = out.bits();
+    const qsizetype stride = out.bytesPerLine();
+    const QVector<uchar> in = bendArea(bend);
+    parallelBands(0, h - 1, w * 8, [&](int top, int bottom) {
+        for (int t = 0; t < model->triangles.size(); ++t) {
+            if (!in[t] || model->triangles[t].material != material)
+                continue;
+            const int* q = model->triangles[t].v;
+            const QVector3D* n = &model->normals[qsizetype(t) * 3];
+            TextureSpots::walk(*model, t, QSize(w, h), top, bottom, [&](int x, int y, float b, float c) {
+                const float a = 1 - b - c;
+                QPointF at;
+                if (!bend.spot(model->points[q[0]] * a + model->points[q[1]] * b + model->points[q[2]] * c, (n[0] * a + n[1] * b + n[2] * c).normalized(), &at))
+                    return;
+                float s[4] = {0, 0, 0, 0};
+                between(small, at.x() * sx + small.width() / 2.0, at.y() * sy + small.height() / 2.0, s);
+                if (d->hasSelection())
+                    for (float& i : s)
+                        i *= float(d->selectionAt(x, y)) / 255;
+                const int alpha = int(s[3] + 0.5f);
+                reinterpret_cast<QRgb*>(bits + y * stride)[x] = qRgba(std::min(alpha, int(s[0] + 0.5f)), std::min(alpha, int(s[1] + 0.5f)), std::min(alpha, int(s[2] + 0.5f)), alpha);
+            });
+        }
+    });
+    Goal& g = *m_main;
+    if (!g.spots->fits(model, material, d->size()))
+        g.spots->set(model, material, d->size());
+    for (const TextureSpots::Seam& s : g.spots->seams())
+        reinterpret_cast<QRgb*>(bits + (s.to / w) * stride)[s.to % w] = reinterpret_cast<const QRgb*>(bits + (s.from / w) * stride)[s.from % w];
+    d->insertLayer(Layer::createPixelLayer(layerName, out));
+    d->commit("Place Picture on Model");
+}
+
+void ModelPaint::turnInto(As as)
+{
+    Document* d = m_canvas->document();
+    Layer* l = d->activeLayer();
+    const ModelDoc::Place here = ModelDoc::current(d);
+    if (as == As::Color || !l || l->isGroup || !here.valid())
+        return;
+    // The shape of the picture
+    QImage shape(d->size(), QImage::Format_Grayscale8);
+    shape.fill(0);
+    for (int y = 0; y < l->image.height(); ++y) {
+        const int dy = y + l->offset.y();
+        if (dy < 0 || dy >= shape.height())
+            continue;
+        uchar* o = shape.scanLine(dy);
+        const QRgb* s = reinterpret_cast<const QRgb*>(l->image.constScanLine(y));
+        for (int x = std::max(0, -l->offset.x()); x < l->image.width() && x + l->offset.x() < shape.width(); ++x)
+            o[x + l->offset.x()] = uchar(qAlpha(s[x]));
+    }
+    const int step = d->historyIndex() - 1;
+    QJsonObject material = m_settings->paintMaterial;
+    if (as == As::Material) {
+        if (material.isEmpty())
+            return;
+        d->deleteLayer(l);
+    } else {
+        const QString name = QString(as == As::Raised ? "%1, raised" : "%1, engraved").arg(l->name);
+        const QJsonObject coat{{"name", name}, {"color", "#808080"}, {"rough", 0.5}, {"bump", as == As::Raised ? 0.7 : -0.7}, {"affect", QJsonObject{{"color", 0}, {"rough", 0}, {"metal", 0}}}};
+        material = QJsonObject{{"name", name}, {"coats", QJsonArray{coat}}};
+        // (soft shoulders: the light needs a slope to show the height)
+        const int soft = std::max(1, std::max(shape.width(), shape.height()) / 1024);
+        for (int i = 0; i < soft; ++i) {
+            const QImage was = shape.copy();
+            for (int y = 1; y + 1 < shape.height(); ++y) {
+                uchar* o = shape.scanLine(y);
+                const uchar *a = was.constScanLine(y - 1), *b = was.constScanLine(y), *c = was.constScanLine(y + 1);
+                for (int x = 1; x + 1 < shape.width(); ++x)
+                    o[x] = uchar((a[x - 1] + 2 * a[x] + a[x + 1] + 2 * b[x - 1] + 4 * b[x] + 2 * b[x + 1] + c[x - 1] + 2 * c[x] + c[x + 1] + 8) / 16);
+            }
+        }
+    }
+    if (work(MaterialLayers::planPut(d, material, {MaterialLayers::Area{here.material, shape}}, "Place Picture on Model")))
+        d->joinHistorySince(std::max(0, step), "Place Picture on Model");
 }

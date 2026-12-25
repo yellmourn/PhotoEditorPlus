@@ -5,6 +5,7 @@
 #include "Document.h"
 #include "Layer.h"
 #include "PixelArt.h"
+#include "model/MaterialLayers.h"
 
 #include <QMessageBox>
 #include <QPainter>
@@ -27,6 +28,10 @@ Layer* paintableLayer(CanvasView* view, Document* doc)
     }
     if (doc->refusesEdit(l))
         return nullptr;
+    if (MaterialLayers::rootOf(l)) { // materials are painted by their mask; colors go on a layer above
+        l = MaterialLayers::paintLayer(doc);
+        return l;
+    }
     if (l->isGroup) {
         emit view->statusMessage("This tool can't be used on a group. Select a pixel layer inside it.");
         return nullptr;

@@ -81,6 +81,28 @@ jobs:
           & $bash -lc "bash gmichost/build-windows.sh gmic-built"
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::the G'MIC helper could not be built"; exit 1 }
 
+      # The helper that reads InDesign, Affinity, CorelDRAW, EPS and USD files is written in Rust; kept until its sources change.
+      - name: Document reader from an earlier run
+        id: docs
+        uses: actions/cache@v4
+        with:
+          path: docs-built
+          key: docs-${{ hashFiles('docreader/**') }}
+
+      - name: Build the document reader
+        if: steps.docs.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          Push-Location docreader
+          cargo +stable build --release --locked
+          $ok = $LASTEXITCODE -eq 0
+          Pop-Location
+          if (-not $ok) { Write-Host "::error::the document reader could not be built"; exit 1 }
+          New-Item -ItemType Directory -Force -Path docs-built | Out-Null
+          Copy-Item docreader\target\release\pepdocs.exe docs-built
+
       - name: Graphics card checks (software rendering)
         shell: pwsh
         continue-on-error: true
@@ -112,15 +134,25 @@ jobs:
           if (-not $q.WaitForExit(120000)) { $q.Kill(); Write-Host "::warning::the pages check took too long" }
           Get-Content looks\pages-out.txt | Out-Host
           $env:PEP_MODEL_SHOTS = $env:PEP_LOOK_SCREEN
+          $env:PEP_MODEL = "read,layout,export,program,ui"
           $m = Start-Process .\build\lookscheck.exe -ArgumentList "--model" -NoNewWindow -PassThru -RedirectStandardError looks\model-log.txt -RedirectStandardOutput looks\model-out.txt
           if (-not $m.WaitForExit(180000)) { $m.Kill(); Write-Host "::warning::the 3D model check took too long" }
           Get-Content looks\model-out.txt | Out-Host
           if ($m.ExitCode -ne 0) { Write-Host "::warning::3D model check failed: $(Get-Content looks\model-out.txt -Raw)" }
+          $env:PEP_MODEL = "shapes,materials,wears,paint,tools,detail,change"
+          $n = Start-Process .\build\lookscheck.exe -ArgumentList "--model" -NoNewWindow -PassThru -RedirectStandardError looks\material-log.txt -RedirectStandardOutput looks\material-out.txt
+          if (-not $n.WaitForExit(360000)) { $n.Kill(); Write-Host "::warning::the 3D materials check took too long" }
+          Get-Content looks\material-out.txt | Out-Host
+          if ($n.ExitCode -ne 0) { Write-Host "::warning::3D materials check failed: $(Get-Content looks\material-out.txt -Raw)" }
           $env:PEP_ADDON_SHOTS = $env:PEP_LOOK_SCREEN
           $a = Start-Process .\build\lookscheck.exe -ArgumentList "--addon" -NoNewWindow -PassThru -RedirectStandardError looks\addon-log.txt -RedirectStandardOutput looks\addon-out.txt
           if (-not $a.WaitForExit(180000)) { $a.Kill(); Write-Host "::warning::the Minecraft addon check took too long" }
           Get-Content looks\addon-out.txt | Out-Host
           if ($a.ExitCode -ne 0) { Write-Host "::warning::Minecraft addon check failed: $(Get-Content looks\addon-out.txt -Raw)" }
+          $s = Start-Process .\build\lookscheck.exe -ArgumentList "--save" -NoNewWindow -PassThru -RedirectStandardError looks\save-log.txt -RedirectStandardOutput looks\save-out.txt
+          if (-not $s.WaitForExit(240000)) { $s.Kill(); Write-Host "::warning::the save check took too long" }
+          Get-Content looks\save-out.txt | Out-Host
+          if ($s.ExitCode -ne 0) { Write-Host "::warning::save check failed: $(Get-Content looks\save-out.txt -Raw)" } else { Write-Host "::notice::save check passed" }
           if ($q.ExitCode -ne 0) { Write-Host "::warning::pages check failed: $(Get-Content looks\pages-out.txt -Raw)" }
           Get-Content looks\log.txt, looks\out.txt | Select-String "FAILED|looks:|GPU canvas" | Out-Host
           $bad = @(Get-Content looks\log.txt | Select-String "FAILED" | Select-Object -ExpandProperty Line -Unique)
@@ -227,6 +259,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$out\licenses" | Out-Null
           Copy-Item installer\licenses\libmypaint.txt "$out\licenses"
           Copy-Item installer\licenses\model-readers.txt "$out\licenses"
+          Copy-Item installer\licenses\document-readers.txt "$out\licenses"
+          # Files of other programs: the helper that reads them.
+          Copy-Item -Recurse docs-built "$out\docs"
+          if (-not (Test-Path "$out\docs\pepdocs.exe")) { Write-Host "::error::document reader missing"; exit 1 }
           # G'MIC: the helper with its filters.
           Copy-Item -Recurse gmic-built "$out\gmic"
           if (-not (Test-Path "$out\gmic\pepgmic.exe")) { Write-Host "::error::G'MIC helper missing"; exit 1 }
@@ -234,6 +270,25 @@ jobs:
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out
+
+      - name: File types check (files of other programs)
+        shell: pwsh
+        run: |
+          $env:QT_PLUGIN_PATH = "$env:QT_ROOT_DIR\plugins"
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_FORCE_STDERR_LOGGING = "1"
+          # From a folder with letters outside English, like a user name can have.
+          $dir = Join-Path $env:RUNNER_TEMP "Zo$([char]0xEB) $([char]0x141) docs"
+          Copy-Item -Recurse dist\PhotoEditorPlus\docs $dir
+          $env:PEP_DOCS_HOST = Join-Path $dir "pepdocs.exe"
+          $env:PEP_PDFIUM = (Resolve-Path dist\PhotoEditorPlus\pdfium\pdfium.dll).Path
+          $env:PEP_FORMATS_ALL = "1"
+          $f = Start-Process .\build\lookscheck.exe -ArgumentList "--formats" -NoNewWindow -PassThru -RedirectStandardError formats-log.txt -RedirectStandardOutput formats-out.txt
+          $h = $f.Handle  # (without this, ExitCode stays empty)
+          $done = $f.WaitForExit(240000)
+          if (-not $done) { $f.Kill() }
+          Get-Content formats-log.txt, formats-out.txt | Out-Host
+          if (-not $done -or $f.ExitCode -ne 0) { Write-Host "::error::file types check failed"; exit 1 }
 
       - name: G'MIC check (filters through the helper)
         shell: pwsh

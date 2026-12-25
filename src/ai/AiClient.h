@@ -62,7 +62,9 @@ private:
     void onData();
     void failAll(const QString& why);
     void send(int id);
-    bool retryOnProcessor(); // after a crash on the graphics card
+    bool retryAnotherWay(bool cardLost); // after the helper crashed or the graphics card stopped responding
+    void resendAll();        // to a new helper
+    void endWorker();        // stops the helper without giving up its jobs
 
     struct Pending {
         Callback done;
@@ -78,6 +80,7 @@ private:
     std::map<int, Pending> m_pending;
     QList<int> m_queue;   // waiting for the connection
     bool m_ready = false;
+    bool m_cardLost = false; // the graphics card stopped responding in this helper
     QString m_engine;
     int m_nextId = 1;
 };

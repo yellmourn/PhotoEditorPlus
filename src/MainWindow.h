@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LessonCoach.h"
 #include "Panorama360.h"
 #include "ToolSettings.h"
 #include "Tools.h"
@@ -11,6 +12,7 @@
 #include <functional>
 
 namespace ImageTrace { struct Result; }
+struct Model3d;
 class TextSearch;
 namespace Pages { enum class Layout; }
 class QAction;
@@ -68,6 +70,8 @@ private:
     friend class PagesUiChecks;
     friend class AddonUiChecks;    // tests/AddonChecks.cpp
     friend class ModelUiChecks;    // tests/PagesChecks.cpp
+    friend class ModelMaterialUiChecks; // tests/ModelMaterialChecks.cpp
+    friend class FormatUiChecks;   // tests/FormatChecks.cpp
     // setup
     void createMenus();
     void createDocks();
@@ -182,6 +186,10 @@ private:
     class HistogramPanel* m_histogram = nullptr;
     class PagesPanel* m_pagesPanel = nullptr;
     class PixelArtPanel* m_pixelPanel = nullptr;
+    class MaterialsPanel* m_materialsPanel = nullptr;
+    void connectMaterialsPanel();
+    bool editMaterialLayer(Layer* l);
+    QMenu* m_modelAddMenu = nullptr;
     // Documents with several pages (MainWindowPages.cpp).
     void createPagesMenu(QMenu* image);
     void connectPagesPanel();
@@ -196,7 +204,9 @@ private:
     class CloneSourcePanel* m_cloneSourcePanel = nullptr;   // 0 in place, 1 into selection, 2 outside selection
     // MainWindowBasics.cpp
     void revertDocument();
-    bool saveFile(Document* doc, const QString& path, int quality, QString* error); // with version history
+    // With version history. False without an error text: the person decided not to save.
+    bool saveFile(Document* doc, const QString& path, int quality, QString* error);
+    bool keepEarlierVersion(const QString& path); // before a file is saved over; asks when it can't be kept
     void versionHistory(const QString& path = QString());
     void duplicateImage();
     void fadeLastStep();
@@ -367,6 +377,9 @@ private:
     void createTimeLapseUi(QMenu* file); // MainWindowDraw.cpp
     void createLessonUi(QMenu* help);    // MainWindowLessons.cpp
     void showLessons();
+    void showHelp(const QString& page = {}); // empty = the start page
+    LessonCoach::Host lessonHost();
+    class HelpWindow* m_help = nullptr;
     void startLesson(const struct Lesson& lesson, bool practice);
     class LessonCoach* m_coach = nullptr;
     void saveTimeLapse();
@@ -376,6 +389,11 @@ private:
     void createModelMenu(QMenu* file);
     void attachModel(CanvasView* view);
     void modelCommand(const QString& what);
+    // Another version of the model with the same paint, in a tab of its own (MainWindowModelWork.cpp). False = nothing came of it.
+    bool replaceModel(const QString& path);
+    bool newModelLayout(const QSet<int>& materials);
+    bool carryPaint(const std::shared_ptr<Model3d>& to, const QString& step);
+    bool addModelDetail(const QString& path);
     QMenu* m_modelMenu = nullptr;
     // Minecraft addons (MainWindowMinecraft.cpp)
     void createAddonMenu(QMenu* file);

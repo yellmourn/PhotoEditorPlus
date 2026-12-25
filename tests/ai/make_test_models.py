@@ -75,7 +75,7 @@ cat={"version":1,"packs":[{"id":"test","tier":0,"name":"Test pack","files":files
   {"id":"t-restoreface","pack":"test","task":"restoreface","files":{"model":"restoreface.onnx"}},
   {"id":"t-style","pack":"test","task":"style","tile":256,"files":{"model":"style.onnx"}},
   {"id":"t-names","pack":"test","task":"names","files":{"model":"names.onnx"},"input":{"size":32}}]
-  +[{"id":"t-"+k,"pack":"test","task":k,"engine":"flux2","size":256,"steps":2,"files":{"tokenizer":"tokenizer.json","text":"text.onnx",
+  +[{"id":"t-"+k,"pack":"test","task":k,"engine":"flux2","vramMB":10000,"size":256,"steps":2,"files":{"tokenizer":"tokenizer.json","text":"text.onnx",
      "transformer":"transformer.onnx","vaeEncoder":"vae_encoder.onnx","vaeDecoder":"vae_decoder.onnx"}} for k in ("generate","edit")]
   +[m for m in real["models"] if m["pack"]=="builtin"]}
 json.dump(cat,open(os.path.join(root,'models.json'),'w'),indent=1)

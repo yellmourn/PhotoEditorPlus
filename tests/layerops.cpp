@@ -113,6 +113,9 @@ int runPagesChecks();                      // PagesChecks.cpp
 int runMakerChecks();                       // MakerChecks.cpp
 int runModelChecks();                       // ModelChecks.cpp
 int runAddonChecks();                       // AddonChecks.cpp
+int runSaveChecks();                        // SaveChecks.cpp
+int runSaveLoop(const QString& file);
+int runFormatChecks();                      // FormatChecks.cpp
 
 int main(int argc, char* argv[])
 {
@@ -120,6 +123,10 @@ int main(int argc, char* argv[])
         qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings); // as in main.cpp
     QApplication app(argc, argv);
+    if (app.arguments().value(1) == "--save-loop") // started, and killed, by the save checks
+        return runSaveLoop(app.arguments().value(2));
+    if (qEnvironmentVariableIsSet("PEP_ONLY_SAVE")) // just saving over files
+        return runSaveChecks() ? 1 : 0;
     if (qgetenv("PEP_ONLY") == "basics") // just layers, locks and the everyday commands
         return runBasicsChecks() ? 1 : 0;
     if (qgetenv("PEP_ONLY") == "properties") // just the Properties panel, while working on it
@@ -160,6 +167,8 @@ int main(int argc, char* argv[])
         return runModelChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_ADDON")) // just Minecraft addons
         return runAddonChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_FORMATS")) // just files of other programs
+        return runFormatChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_MAKER")) // just photo helpers, print, textures, pixel art, figures...
         return runMakerChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_LOOKS")) // just the workspace styles
@@ -3940,12 +3949,14 @@ int main(int argc, char* argv[])
     failures += runColorChecks();
     failures += runTypeChecks();
     failures += runWebChecks();
+    failures += runSaveChecks();
     failures += runAiChecks();
     failures += runPolishChecks();
     failures += runStudioChecks();
     failures += runMakerChecks();
     failures += runModelChecks();
     failures += runAddonChecks();
+    failures += runFormatChecks();
     failures += runAutomationChecks();
     failures += runLooksChecks();
     failures += runCloudChecks();

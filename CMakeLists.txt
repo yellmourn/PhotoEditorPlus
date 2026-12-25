@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Concurrent PrintSupport Qml OpenGL OpenGLWidgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Xml Concurrent PrintSupport Qml OpenGL OpenGLWidgets Network)
 
 # Little CMS 2 (MIT): colour profiles (ICC) and conversions.
 # LibRaw (LGPL 2.1 / CDDL), vendored in third_party/libraw: decodes camera RAW files.
@@ -33,6 +33,18 @@ if(MSVC)
     target_compile_options(lcms2 PRIVATE /W0)
 else()
     target_compile_options(lcms2 PRIVATE -w)
+endif()
+
+# OpenJPEG (BSD), vendored in third_party/openjpeg: JPEG 2000 pictures.
+file(GLOB OPENJPEG_SOURCES third_party/openjpeg/*.c)
+add_library(openjpeg STATIC ${OPENJPEG_SOURCES})
+target_include_directories(openjpeg PUBLIC third_party/openjpeg)
+target_compile_definitions(openjpeg PUBLIC OPJ_STATIC PRIVATE $<$<BOOL:${WIN32}>:MUTEX_win32> $<$<NOT:$<BOOL:${WIN32}>>:MUTEX_pthread>)
+set_target_properties(openjpeg PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF AUTORCC OFF)
+if(MSVC)
+    target_compile_options(openjpeg PRIVATE /W0)
+else()
+    target_compile_options(openjpeg PRIVATE -w)
 endif()
 
 # libmypaint (ISC), its brush engine only, vendored in third_party/libmypaint: the MyPaint Brush tool.
@@ -85,10 +97,10 @@ endforeach()
 # Everything except main.cpp goes into one object library shared by the app and the dev tools.
 file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/profiles.qrc resources/ai.qrc resources/aistyles.qrc resources/spell.qrc resources/script.qrc resources/templates.qrc resources/mypaint.qrc resources/lessons.qrc resources/looks.qrc)
+add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/profiles.qrc resources/ai.qrc resources/aistyles.qrc resources/spell.qrc resources/script.qrc resources/templates.qrc resources/mypaint.qrc resources/lessons.qrc resources/help.qrc resources/looks.qrc resources/materials3d.qrc)
 target_include_directories(pepcore PUBLIC src setup)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(pepcore PUBLIC lcms2 libraw hunspell mypaint modelread assimp Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::PrintSupport Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
+target_link_libraries(pepcore PUBLIC lcms2 libraw hunspell mypaint modelread assimp openjpeg Qt6::Widgets Qt6::Svg Qt6::Xml Qt6::Concurrent Qt6::PrintSupport Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
 
 # GPU drawing (Direct3D 11/12, Vulkan, OpenGL) goes through Qt's RHI, public from Qt 6.6 on.
 # Older Qt (local Linux checks use 6.4) builds without it: the canvas then always draws with the processor.
@@ -155,7 +167,7 @@ endif()
 # Offline AI worker: runs ONNX Runtime models in their own process. ONNX Runtime itself is loaded at run
 # time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it.
 add_executable(PEPAIWorker aiworker/main.cpp aiworker/OrtRuntime.cpp aiworker/Tasks.cpp aiworker/Diffusion.cpp
-               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp src/ai/AiCatalog.cpp resources/ai.qrc)
+               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp src/ai/AiCatalog.cpp resources/ai.qrc aiworker/graphs.qrc)
 set_target_properties(PEPAIWorker PROPERTIES OUTPUT_NAME "PhotoEditorPlus.AIWorker")
 target_include_directories(PEPAIWorker PRIVATE third_party/onnxruntime/include src)
 target_link_libraries(PEPAIWorker PRIVATE Qt6::Gui Qt6::Network)
@@ -182,7 +194,7 @@ if(Qt6_VERSION VERSION_GREATER_EQUAL 6.6 AND TARGET Qt6::GuiPrivate)
     target_compile_definitions(PEPSetup PRIVATE PEP_HAVE_RHI=1)
 endif()
 if(WIN32)
-    target_link_libraries(PEPSetup PRIVATE dxgi ole32 shell32 uuid)
+    target_link_libraries(PEPSetup PRIVATE dxgi ole32 psapi shell32 uuid)
 endif()
 if(MSVC)
     target_compile_options(PEPSetup PRIVATE /W4 /permissive- /utf-8)
@@ -199,7 +211,7 @@ endif()
 option(PEP_BUILD_LOOKSCHECK "Build the lookscheck tool" OFF)
 if(PEP_BUILD_TOOLS OR PEP_BUILD_LOOKSCHECK)
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/ModelChecks.cpp tests/AddonChecks.cpp)
+    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp)
     target_link_libraries(lookscheck PRIVATE pepcore Qt6::Test)
     target_compile_definitions(lookscheck PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 endif()
@@ -209,7 +221,7 @@ option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
     add_executable(psdtool tests/psdtool.cpp)
     target_link_libraries(psdtool PRIVATE pepcore)
-    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/GmicChecks.cpp tests/MakerChecks.cpp tests/MotionChecks.cpp tests/ModelChecks.cpp tests/AddonChecks.cpp)
+    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/GmicChecks.cpp tests/MakerChecks.cpp tests/MotionChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp)
     find_package(Qt6 REQUIRED COMPONENTS Test) # simulated fingers
     target_link_libraries(layerops PRIVATE pepcore Qt6::Test)
     target_compile_definitions(layerops PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

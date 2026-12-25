@@ -20,6 +20,7 @@
 #include "Layer.h"
 #include "LayerComps.h"
 #include "dialogs/SaveForWebDialog.h"
+#include "SafeFile.h"
 
 #include <QBuffer>
 #include <QHeaderView>
@@ -109,19 +110,20 @@ bool writeImage(QImage img, const QString& path, int quality, double dpi, QStrin
     out.setDotsPerMeterY(dpm);
     if (suffix == "gif")
         return Gif::write(path, {out}, {0}, Gif::Options(), why);
-    QImageWriter w(path);
-    w.setQuality(quality);
-    if (!w.write(out)) {
-        if (why)
-            *why = w.errorString();
-        return false;
-    }
-    if (!info.empty() && PhotoInfo::canHold(suffix)) {
-        if (QFile* f = qobject_cast<QFile*>(w.device()))
-            f->close();
-        PhotoInfo::embed(path, info, img.size());
-    }
-    return true;
+    return SafeFile::replace(path, [&](const QString& file) {
+        {
+            QImageWriter w(file);
+            w.setQuality(quality);
+            if (!w.write(out)) {
+                if (why)
+                    *why = w.errorString();
+                return false;
+            }
+        }
+        if (!info.empty() && PhotoInfo::canHold(suffix))
+            PhotoInfo::embed(file, info, img.size());
+        return true;
+    }, why);
 }
 
 } // namespace ExportFiles

@@ -311,6 +311,19 @@ int Model3d::splitTiles()
     return added;
 }
 
+int Model3d::tileOf(int material) const
+{
+    static const QRegularExpression re(QStringLiteral("^(.*) (1[0-9]{3})$"));
+    const QRegularExpressionMatch mine = re.match(materials.value(material).name);
+    if (!mine.hasMatch())
+        return 0;
+    for (int m = 0; m < materials.size(); ++m)
+        if (m != material)
+            if (const QRegularExpressionMatch other = re.match(materials[m].name); other.hasMatch() && other.captured(1) == mine.captured(1))
+                return mine.captured(2).toInt();
+    return 0;
+}
+
 QByteArray Model3d::save() const
 {
     QByteArray raw;

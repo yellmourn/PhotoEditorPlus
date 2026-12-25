@@ -1,5 +1,7 @@
 #include "Document.h"
+#include "model/MaterialLayers.h"
 #include "XcfFormat.h"
+#include "formats/LayeredFiles.h"
 #include "ExtraFormats.h"
 #include "Audio.h"
 #include "Video.h"
@@ -22,6 +24,8 @@
 #include "PixelArt.h"
 #include "BoxFormats.h"
 #include "PsdFormat.h"
+#include "SafeFile.h"
+#include "formats/Jpeg2000.h"
 
 #include <algorithm>
 #include <numeric>
@@ -91,8 +95,18 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
         doc = Psd::read(path, errorMessage, parent);
     } else if (suffix == "xcf" || Xcf::isXcf(path)) {
         doc = Xcf::read(path, errorMessage, parent); // GIMP image with layers
+    } else if (LayeredFiles::handles(path)) {
+        doc = LayeredFiles::read(path, errorMessage, parent); // Krita, Paint.NET, Clip Studio Paint, Affinity...
     } else if (suffix == "gif" && (doc = Anim::loadAnimatedGif(path, errorMessage, parent))) {
         // animated GIF: one layer and one Timeline frame per GIF frame
+    } else if (suffix == "c4d") {
+        if (errorMessage)
+            *errorMessage = "Cinema 4D files can only be opened by Cinema 4D itself. In Cinema 4D, choose File > Export > FBX or glTF, and open that file here.";
+        return nullptr;
+    } else if (LayeredFiles::needsMissingHelper(suffix)) {
+        if (errorMessage)
+            *errorMessage = "The part of the program that reads this kind of file is missing. Please install PhotoEditorPlus again.";
+        return nullptr;
     } else if (VideoIO::readableSuffixes().contains(suffix)) {
         // video: a video layer on a video timeline
         std::vector<QImage> frames;
@@ -242,8 +256,8 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         }
     } else {
         const bool boxed = BoxFormats::handles(suffix); // HEIC, AVIF, JPEG XL
-        QImageWriter writer(path);
         QImage out;
+        int quality = -1;
         if (suffix == "jpg" || suffix == "jpeg") {
             // JPEG has no transparency: flatten onto white like other editors do.
             out = QImage(m_size, QImage::Format_RGB32);
@@ -251,20 +265,16 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
             QPainter p(&out);
             p.drawImage(0, 0, composite8());
             p.end();
-            writer.setQuality(jpegQuality);
-            writer.setOptimizedWrite(true);
-            writer.setProgressiveScanWrite(true);
+            quality = jpegQuality;
         } else {
             out = composite8().convertToFormat(hasAlpha() ? QImage::Format_ARGB32 : QImage::Format_RGB32);
-            if (suffix == "png")
-                writer.setCompression(6);
-            else if (suffix == "webp")
-                writer.setQuality(jpegQuality);
+            if (suffix == "webp")
+                quality = jpegQuality;
         }
         const ColorSetup& cs = Channels::setup(this);
-        const bool deep = cs.depth >= 16 && (boxed || suffix == "png" || suffix == "tif" || suffix == "tiff")
+        const bool deep = cs.depth >= 16 && (boxed || suffix == "png" || suffix == "jp2" || suffix == "tif" || suffix == "tiff")
                           && (cs.mode == ColorMode::RGB || cs.mode == ColorMode::Grayscale);
-        if (deep && cs.depth == 32 && suffix != "png" && !boxed && QImageWriter::supportedImageFormats().contains("tiff")) {
+        if (deep && cs.depth == 32 && suffix != "png" && suffix != "jp2" && !boxed && QImageWriter::supportedImageFormats().contains("tiff")) {
             // 32-bit TIFF: linear floats, like other editors write them.
             out = HdrFormats::toLinearStraight(Compositor::render32(*m_root, m_size));
             if (!hasAlpha())
@@ -314,24 +324,37 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         if (boxed) {
             const bool gray = ColorProfiles::spaceOf(icc) == ColorProfiles::Space::Gray;
             ok = BoxFormats::write(out, path, jpegQuality, {gray && suffix != "jxl" ? QByteArray() : icc, PhotoInfo::exif(info, m_size), PhotoInfo::xmp(info)}, errorMessage);
+        } else if (suffix == "jp2") {
+            ok = Jpeg2000::write(out, path, jpegQuality, icc, errorMessage);
         } else {
-            ok = writer.write(out);
-        }
-        if (!ok && !boxed && errorMessage)
-            *errorMessage = writer.errorString();
-        if (ok && ownIcc) {
-            if (QFile* f = qobject_cast<QFile*>(writer.device()))
-                f->close();
-            ColorProfiles::embedInFile(writer.fileName().isEmpty() ? path : writer.fileName(), icc);
-        }
-        if (ok && !boxed && !info.empty()) {
-            // Author, copyright and camera details of the original file.
-            if (QFile* f = qobject_cast<QFile*>(writer.device()))
-                f->close();
-            PhotoInfo::embed(path, info, m_size);
+            // Everything goes into a new file first, which then takes the place of the old one.
+            ok = SafeFile::replace(path, [&](const QString& file) {
+                {
+                    QImageWriter writer(file);
+                    writer.setQuality(quality);
+                    if (suffix == "jpg" || suffix == "jpeg") {
+                        writer.setOptimizedWrite(true);
+                        writer.setProgressiveScanWrite(true);
+                    } else if (suffix == "png") {
+                        writer.setCompression(6);
+                    }
+                    if (!writer.write(out)) {
+                        if (errorMessage)
+                            *errorMessage = writer.errorString();
+                        return false;
+                    }
+                }
+                if (ownIcc)
+                    ColorProfiles::embedInFile(file, icc);
+                if (!info.empty()) // author, copyright and camera details of the original file
+                    PhotoInfo::embed(file, info, m_size);
+                return true;
+            }, errorMessage);
         }
     }
 
+    if (!ok && errorMessage && errorMessage->isEmpty())
+        *errorMessage = "The file could not be written.";
     if (ok && !asCopy) {
         m_filePath = QFileInfo(path).absoluteFilePath();
         setModified(false);
@@ -637,10 +660,24 @@ void Document::structureChanged(const QString& historyName)
         if (const HistoryEntry* before = stateAt(m_historyIndex, m_activeSnapshot))
             PixelArt::afterChange(this, before->root.get());
     Clones::sync(this); // clone layers follow their sources
+    followMaterials(historyName);
     refresh();
     setModified(true);
     pushHistory(historyName);
     emit layersChanged();
+    if (std::exchange(m_pagesFollowed, false))
+        emit pagesChanged();
+}
+
+void Document::followMaterials(const QString& historyName)
+{
+    if (!m_model || !m_pages)
+        return;
+    const HistoryEntry* before = m_historyIndex >= 0 ? stateAt(m_historyIndex, m_activeSnapshot) : nullptr;
+    if (const PageSetPtr set = MaterialLayers::follow(this, before ? before->root.get() : nullptr, historyName)) {
+        m_pages = set;
+        m_pagesFollowed = true;
+    }
 }
 
 void Document::commitRegion(const QString& historyName, const QRect& rect, bool strokePixels)
@@ -674,9 +711,12 @@ void Document::commitRegion(const QString& historyName, const QRect& rect, bool 
     // way around it too (as far as that blur reaches).
     const int reach = clarity ? int(RawMath::clarityRadius(width(), height()) * 3) + 12 : 0;
     refresh(rect.adjusted(-reach, -reach, reach, reach)); // cheap: the painted part only
+    followMaterials(historyName);
     setModified(true);
     pushHistory(historyName);
     emit layersChanged();
+    if (std::exchange(m_pagesFollowed, false))
+        emit pagesChanged();
 }
 
 void Document::setActiveLayer(Layer* layer)
@@ -688,7 +728,7 @@ void Document::setActiveLayer(Layer* layer)
         m_history[size_t(m_historyIndex)].activePath = pathOf(layer);
     m_active = layer;
     // Adjustment and fill layers are edited through their masks; other layers start on pixels.
-    const bool wantMask = layer && layer->isSpecial();
+    const bool wantMask = layer && (layer->isSpecial() || (MaterialLayers::is(layer) && !layer->mask.isNull()));
     if (m_maskEditing != wantMask) {
         m_maskEditing = wantMask;
         emit maskEditingChanged(m_maskEditing);
@@ -702,7 +742,7 @@ void Document::setActiveLayer(Layer* layer)
 
 bool Document::maskEditing() const
 {
-    return m_maskEditing && m_active && !m_active->isGroup && (m_active->isSpecial() || !m_active->mask.isNull());
+    return m_maskEditing && m_active && (!m_active->isGroup || MaterialLayers::is(m_active)) && (m_active->isSpecial() || !m_active->mask.isNull());
 }
 
 void Document::setMaskEditing(bool on)

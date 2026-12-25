@@ -13,6 +13,7 @@
 #include "CrashLog.h"
 #include "ExtraFormats.h"
 #include "panels/ScopePanels.h"
+#include "panels/MaterialsPanel.h"
 #include "panels/PixelArtPanel.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
@@ -100,6 +101,8 @@
 #include "dialogs/SizeDialogs.h"
 #include "tools/CropTool.h"
 #include "Layer.h"
+#include "formats/Jpeg2000.h"
+#include "formats/LayeredFiles.h"
 #include "model/ModelImport.h"
 #include "model/ModelView.h"
 
@@ -154,6 +157,8 @@ QString MainWindow::openFilter()
     for (const QByteArray& f : QImageReader::supportedImageFormats())
         patterns << "*." + QString::fromLatin1(f);
     patterns << "*.psd" << "*.psb" << "*.xcf";
+    for (const QString& e : LayeredFiles::suffixes())
+        patterns << "*." + e;
     for (const QString& e : ExtraFormats::readableSuffixes())
         if (!patterns.contains("*." + e))
             patterns << "*." + e;
@@ -175,8 +180,9 @@ QString MainWindow::openFilter()
         addons << "*." + e;
     patterns << addons;
     return QString("All Supported Files (%1);;Photoshop (*.psd *.psb);;PNG (*.png);;JPEG (*.jpg *.jpeg);;"
-                   "Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;3D Models (%4);;Minecraft (%5);;%2All Files (*)")
-        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '), models.join(' '), addons.join(' '));
+                   "%6;;Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;JPEG 2000 (*.%7);;3D Models (%4);;Minecraft (%5);;%2All Files (*)")
+        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '), models.join(' '), addons.join(' '),
+             LayeredFiles::fileFilter(), Jpeg2000::suffixes().join(" *."));
 }
 
 MainWindow::MainWindow(QWidget* parent)
@@ -365,6 +371,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_colorWheel, &ColorWheelPanel::colorEdited, sw, &ColorSwatches::setForeground);
     connect(m_pixelPanel, &PixelArtPanel::colorPicked, sw, &ColorSwatches::setForeground);
     connect(sw, &ColorSwatches::foregroundChanged, m_pixelPanel, &PixelArtPanel::refresh);
+    connect(sw, &ColorSwatches::foregroundChanged, this, [this] { // choosing a color puts the material down
+        if (!m_settings.paintMaterial.isEmpty())
+            m_materialsPanel->take({});
+    });
     connect(m_colorWheel, &ColorWheelPanel::backgroundPicked, sw, &ColorSwatches::setBackground);
     connect(m_colorPanel, &ColorPanel::colorEdited, sw, &ColorSwatches::setForeground);
     connect(sw, &ColorSwatches::foregroundChanged, m_swatches, &SwatchesPanel::setForeground);
@@ -1363,20 +1373,7 @@ void MainWindow::createMenus()
     // Help
     QMenu* help = mb->addMenu("&Help");
     createLessonUi(help);
-    help->addAction("Keyboard Shortcuts", this, [this] {
-        QMessageBox::information(this, "Keyboard Shortcuts",
-            "<b>Tools</b><br>V Move · M Marquee · L Lasso · W Quick Selection/Magic Wand · C Crop · I Eyedropper<br>"
-            "J Healing · B Brush · S Clone Stamp · Y History Brush · E Eraser · G Gradient/Bucket · O Dodge/Burn<br>"
-            "T Type · H Hand · Z Zoom · Shift + the letter switches between tools that share it<br>"
-            "Change any of these in Edit › Keyboard Shortcuts (Alt+Shift+Ctrl+K)<br><br>"
-            "<b>Type</b><br>Ctrl+Enter or Esc commits · Ctrl+drag moves the text · Shift+Ctrl+&lt; / &gt; size<br>"
-            "Alt+←/→ tracking · Alt+↑/↓ leading · Shift+Ctrl+B/I/U bold/italic/underline<br><br>"
-            "<b>Colors</b><br>X swap foreground/background · D reset to black/white<br><br>"
-            "<b>View</b><br>Ctrl + / Ctrl - zoom · Ctrl+0 fit on screen · Ctrl+1 100%<br>"
-            "Ctrl+scroll or Alt+scroll zooms at the cursor · Shift+scroll scrolls sideways<br>"
-            "Hold Space and drag, or drag with the middle mouse button, to pan<br>"
-            "F11 full screen");
-    });
+    help->addAction("Keyboard Shortcuts", this, [this] { showHelp("keys:Tools"); });
     help->addSeparator();
     help->addAction("Open Crash Reports Folder", this, [] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(CrashLog::folder()));
@@ -1808,7 +1805,7 @@ int MainWindow::askAboutLosses(Document* doc)
 // Formats whose quality is asked for when saving.
 static bool askQuality(const QString& suffix)
 {
-    return suffix == "jpg" || suffix == "jpeg" || suffix == "webp" || BoxFormats::handles(suffix);
+    return suffix == "jpg" || suffix == "jpeg" || suffix == "webp" || suffix == "jp2" || BoxFormats::handles(suffix);
 }
 
 bool MainWindow::saveDocument(CanvasView* view)
@@ -1843,7 +1840,8 @@ bool MainWindow::saveDocument(CanvasView* view)
     const bool ok = saveFile(doc, doc->filePath(), quality, &error);
     QApplication::restoreOverrideCursor();
     if (!ok) {
-        QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
+        if (!error.isEmpty())
+            QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
         return false;
     }
     statusBar()->showMessage(QString("Saved %1").arg(doc->displayName()), 3000);
@@ -1928,10 +1926,10 @@ bool MainWindow::writeDocumentAs(CanvasView* view, QString path, bool asCopy)
     int quality = s.value("jpegQuality", 92).toInt();
     if (askQuality(suffix)) {
         bool ok = false;
-        const bool jpeg = suffix.startsWith("jp");
+        const bool jpeg = suffix.startsWith("jp") && suffix != "jp2";
         quality = QInputDialog::getInt(this, FileFormats::bySuffix(suffix)->name + " Options",
             jpeg && doc->hasAlpha() ? "Quality (0 to 100). Transparent areas will become white."
-            : suffix == "jxl"       ? "Quality (0 to 100; 100 keeps every pixel exactly):"
+            : suffix == "jxl" || suffix == "jp2" ? "Quality (0 to 100; 100 keeps every pixel exactly):"
                                     : "Quality (0 to 100):",
             quality, 0, 100, 1, &ok);
         if (!ok)
@@ -1944,7 +1942,8 @@ bool MainWindow::writeDocumentAs(CanvasView* view, QString path, bool asCopy)
     const bool ok = asCopy ? doc->save(path, quality, &error, true) : saveFile(doc, path, quality, &error);
     QApplication::restoreOverrideCursor();
     if (!ok) {
-        QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
+        if (!error.isEmpty())
+            QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
         return false;
     }
     if (!asCopy) {
@@ -2307,6 +2306,7 @@ void MainWindow::currentTabChanged()
     m_histogram->setDocument(view ? view->document() : nullptr);
     m_pagesPanel->setDocument(view ? view->document() : nullptr);
     m_pixelPanel->setDocument(view ? view->document() : nullptr);
+    m_materialsPanel->setView(view);
     setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {
         m_history->setDocument(view->document());

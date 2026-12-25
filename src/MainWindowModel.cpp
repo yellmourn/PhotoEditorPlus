@@ -10,18 +10,22 @@
 #include "Layer.h"
 #include "OptionsBar.h"
 #include "ToolBox.h"
+#include "dialogs/Background.h"
 #include "dialogs/ModelDialogs.h"
 #include "model/ModelConvert.h"
 #include "model/ModelExport.h"
+#include "model/ModelGeometry.h"
 #include "model/ModelImport.h"
 #include "model/ModelUnwrap.h"
+#include "model/MaterialLayers.h"
 #include "model/ModelView.h"
+#include "model/Stencils.h"
+#include "model/SurfaceLines.h"
+#include "panels/MaterialsPanel.h"
 
 #include <QApplication>
 #include <QClipboard>
-#include <QEventLoop>
 #include <QFileDialog>
-#include <QFutureWatcher>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -29,10 +33,6 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <QTemporaryDir>
-#include <QTimer>
-#include <QtConcurrent>
-
-#include <atomic>
 
 namespace {
 
@@ -40,54 +40,6 @@ struct Wait {
     Wait() { QApplication::setOverrideCursor(Qt::WaitCursor); }
     ~Wait() { QApplication::restoreOverrideCursor(); }
 };
-
-// Runs work in another thread while a window shows how far it is. False = the person pressed Cancel. The work may go on for a
-// moment then, so it must only touch what it shares ownership of.
-struct Progress {
-    std::atomic<int> value{-1};
-    std::atomic<bool> stop{false};
-};
-bool runInBackground(QWidget* parent, const QString& text, const std::function<void(const std::shared_ptr<Progress>&)>& work)
-{
-    auto progress = std::make_shared<Progress>();
-    QProgressDialog box(text, "Cancel", 0, 0, parent);
-    box.setWindowModality(Qt::WindowModal);
-    box.setMinimumDuration(400);
-    box.setAutoClose(false);
-    box.setAutoReset(false);
-    QFutureWatcher<void> watch;
-    QEventLoop loop;
-    QObject::connect(&watch, &QFutureWatcher<void>::finished, &loop, &QEventLoop::quit);
-    QTimer tick;
-    QObject::connect(&tick, &QTimer::timeout, &loop, [&] {
-        if (const int v = progress->value; v >= 0 && box.maximum() == 0)
-            box.setMaximum(100);
-        box.setValue(std::max(0, progress->value.load()));
-        if (box.wasCanceled()) {
-            progress->stop = true;
-            loop.quit();
-        }
-    });
-    tick.start(60);
-    watch.setFuture(QtConcurrent::run([work, progress] { work(progress); }));
-    if (!watch.isFinished())
-        loop.exec();
-    return !progress->stop;
-}
-
-std::shared_ptr<Model3d> readModel(QWidget* parent, const QString& path, QString* error, bool* stopped)
-{
-    struct Result {
-        std::shared_ptr<Model3d> model;
-        QString error;
-    };
-    auto r = std::make_shared<Result>();
-    *stopped = !runInBackground(parent, "Reading the model…", [r, path](const std::shared_ptr<Progress>&) { r->model = ModelImport::read(path, &r->error); });
-    if (*stopped)
-        return nullptr;
-    *error = r->error;
-    return r->model;
-}
 
 } // namespace
 
@@ -106,7 +58,7 @@ bool MainWindow::openModel(const QString& path)
     };
     QString error;
     bool stopped = false;
-    std::shared_ptr<Model3d> model = readModel(this, path, &error, &stopped);
+    std::shared_ptr<Model3d> model = Background::readModel(this, path, &error, &stopped);
     if (stopped)
         return true;
 
@@ -185,7 +137,7 @@ bool MainWindow::openModel(const QString& path)
     if (!fresh.isEmpty()) {
         auto ok = std::make_shared<bool>(false);
         const int size = choice.options.size;
-        if (!runInBackground(this, "Making the texture layout…", [model, fresh, size, ok](const std::shared_ptr<Progress>& p) {
+        if (!Background::run(this, "Making the texture layout…", [model, fresh, size, ok](const std::shared_ptr<Background::Progress>& p) {
                 *ok = ModelUnwrap::unwrap(*model, fresh, size, [p](int v) {
                     p->value = v;
                     return !p->stop;
@@ -209,6 +161,10 @@ bool MainWindow::openModel(const QString& path)
     addRecentFile(path);
     if (ask && !ModelPaint::canPaint(m_toolBox->currentTool()))
         m_toolBox->selectTool(ToolId::Brush);
+    if (ask && !model->pixelated && !QSettings().value("model/materialsShown").toBool()) { // (the first time)
+        QSettings().setValue("model/materialsShown", true);
+        showPanel(libraryDock("Materials"));
+    }
     if (ask)
         statusBar()->showMessage("Paint on the model or on its texture. The middle or right mouse button turns the model, the wheel zooms.", 12000);
     return true;
@@ -232,16 +188,90 @@ void MainWindow::createModelMenu(QMenu* file)
     };
     add("Place Picture on Model…", "place", "Puts a logo, a label or a photo on the model, as a layer of its own");
     add("Paste on Model", "paste", "The same with the picture that was copied");
+    add("Text on Model…", "text", "Lettering that bends around the model");
+    QMenu* lines = m_modelMenu->addMenu("Line on Model");
+    lines->setToolTipsVisible(true);
+    for (const SurfaceLines::Style& s : SurfaceLines::styles()) {
+        QAction* a = lines->addAction(s.name, this, [this, id = s.id] { modelCommand("line:" + id); });
+        m_docActions << a;
+        needs << a;
+    }
+    QMenu* stencils = m_modelMenu->addMenu("Paint through Stencil");
+    for (const auto& [id, name] : Stencils::all()) {
+        QAction* a = stencils->addAction(QIcon(QPixmap::fromImage(Stencils::make(id, 64))), name, this, [this, id = id] { modelCommand("stencil:" + id); });
+        m_docActions << a;
+        needs << a;
+    }
+    stencils->addSeparator();
+    needs << stencils->addAction("From Picture…", this, [this] { modelCommand("stencilPicture"); });
+    m_docActions << needs.last();
+    add("Materials", "materials", "The panel with materials: color, roughness, metal and bumps in one");
     add("Picture of the Model", "picture", "The model as it is seen now, as a new document");
+    m_modelMenu->addSeparator();
+    add("Detail from a Finer Model…", "detail", "Moves wrinkles, screws and other fine shapes of a detailed model onto this one, as a normal map");
+    add("Replace Model…", "replace", "Takes another version of the model and carries the paint over");
+    add("New Texture Layout…", "layout", "Lays the model out anew, without places that share their paint, and carries the paint over");
     m_modelMenu->addSeparator();
     add("Export Textures…", "textures", "Every painted picture as a file: color, roughness, metal, bump, glow");
     add("Export Painted Model…", "export", "The model with its textures, for Blender, 3ds Max, games and others");
     add("Save Textures over the Originals…", "writeBack", "Replaces the picture files the model came with");
+    // The same behind the button of the 3D view
+    m_modelAddMenu = new QMenu(this);
+    for (QAction* a : m_modelMenu->actions())
+        if (a->menu() || a->text().startsWith("Place Picture") || a->text().startsWith("Paste") || a->text().startsWith("Text on"))
+            m_modelAddMenu->addAction(a);
+    connect(m_modelAddMenu, &QMenu::aboutToShow, this, [needs] {
+        for (QAction* a : needs)
+            a->setEnabled(true);
+    });
     connect(m_modelMenu, &QMenu::aboutToShow, this, [this, needs] {
         const bool there = currentView() && currentView()->document()->model();
         for (QAction* a : needs)
             a->setEnabled(there);
     });
+}
+
+void MainWindow::connectMaterialsPanel()
+{
+    connect(m_materialsPanel, &MaterialsPanel::taken, this, [this](const QJsonObject& material) {
+        ModelView* side = ModelView::of(currentView());
+        if (!side)
+            return;
+        // The bucket covers areas with a material, and similar colors with a color.
+        ModelStage* stage = side->stage();
+        if (!material.isEmpty() && stage->fill() == ModelPaint::Fill::Similar)
+            side->setFill(ModelPaint::Fill::Smooth);
+        else if (material.isEmpty() && stage->fill() == ModelPaint::Fill::Smooth)
+            side->setFill(ModelPaint::Fill::Similar);
+        const ToolId tool = m_toolBox->currentTool();
+        if (!material.isEmpty() && tool != ToolId::Brush && tool != ToolId::Pencil && tool != ToolId::Eraser && tool != ToolId::MyPaint && tool != ToolId::PaintBucket)
+            m_toolBox->selectTool(ToolId::Brush);
+    });
+    connect(m_materialsPanel, &MaterialsPanel::editLine, this, [this] {
+        if (CanvasView* v = currentView())
+            editMaterialLayer(MaterialLayers::active(v->document()));
+    });
+}
+
+// Double-click on the picture of a material layer
+bool MainWindow::editMaterialLayer(Layer* l)
+{
+    CanvasView* v = currentView();
+    ModelView* side = ModelView::of(v);
+    const Layer* root = MaterialLayers::rootOf(l);
+    if (!side || !root)
+        return false;
+    const QJsonObject material = MaterialLayers::material(root);
+    if (SurfaceLines::isLine(material)) {
+        if (side->mode() == ModelView::TextureOnly)
+            side->setMode(ModelView::Both);
+        side->stage()->startLine(SurfaceLines::lineOf(v->document()->model(), material), root);
+        v->setFocus();
+        return true;
+    }
+    showPanel(libraryDock("Materials"));
+    m_materialsPanel->showSettings();
+    return true;
 }
 
 void MainWindow::attachModel(CanvasView* view)
@@ -251,6 +281,21 @@ void MainWindow::attachModel(CanvasView* view)
             return;
         auto* side = new ModelView(view, &m_settings);
         side->setMoreMenu(m_modelMenu);
+        side->setAddMenu(m_modelAddMenu);
+        side->stage()->paint().runWork = [this](const MaterialLayers::WorkPtr& w) {
+            auto ok = std::make_shared<bool>(false);
+            return Background::run(this, "Working out the material…", [w, ok](const std::shared_ptr<Background::Progress>& p) {
+                *ok = MaterialLayers::run(*w, [p](int v) {
+                    p->value = v;
+                    return !p->stop;
+                });
+            }) && *ok;
+        };
+        connect(side->stage(), &ModelStage::decalChanged, this, [this, stage = side->stage()] {
+            if (!stage->line() && !stage->decal() && !stage->adjustingStencil())
+                statusBar()->clearMessage(); // (what to do was said there)
+        });
+        connect(side->stage(), &ModelStage::materialTaken, m_materialsPanel, &MaterialsPanel::take);
     };
     make();
     connect(view->document(), &Document::modelChanged, view, make);
@@ -308,6 +353,60 @@ void MainWindow::modelCommand(const QString& what)
         statusBar()->showMessage("Drag the picture into place, its corners for the size and the round handle to turn it. Enter puts it on the model.", 12000);
         return;
     }
+    if (model->pixelated && (what == "text" || what == "materials" || what.startsWith("line:") || what.startsWith("stencil"))) {
+        statusBar()->showMessage("This is not for Minecraft models.", 6000);
+        return;
+    }
+    if (what == "materials") {
+        showPanel(libraryDock("Materials"));
+        return;
+    }
+    if (what == "text" || what.startsWith("line:") || what.startsWith("stencil")) {
+        QImage img;
+        QString name;
+        if (what == "text") {
+            ModelTextDialog dlg(m_settings.foreground, this);
+            if (dlg.exec() != QDialog::Accepted)
+                return;
+            img = dlg.picture();
+            name = dlg.text().simplified().left(40);
+        } else if (what == "stencilPicture") {
+            QSettings s;
+            const QString path = QFileDialog::getOpenFileName(this, "Paint through Stencil", s.value("lastDir").toString(), openFilter(), nullptr, QFileDialog::HideNameFilterDetails);
+            if (path.isEmpty())
+                return;
+            QString why;
+            const std::unique_ptr<Document> pic(Document::load(path, &why));
+            if (!pic) {
+                QMessageBox::warning(this, "Paint through Stencil", QString("Could not open \"%1\".\n\n%2").arg(QFileInfo(path).fileName(), why));
+                return;
+            }
+            img = Stencils::fromPicture(pic->composite8());
+        }
+        if (side->mode() == ModelView::TextureOnly)
+            side->setMode(ModelView::Both);
+        ModelStage* stage = side->stage();
+        if (what == "text") {
+            stage->startDecal(img, name);
+            statusBar()->showMessage("Drag the text into place, its corners for the size and the round handle to turn it. Enter puts it on the model.", 12000);
+        } else if (what.startsWith("line:")) {
+            SurfaceLines::Line line;
+            line.style = what.mid(5);
+            for (const SurfaceLines::Style& s : SurfaceLines::styles())
+                if (s.id == line.style) {
+                    line.width = s.width;
+                    if (s.colored)
+                        line.color = m_settings.foreground;
+                }
+            stage->startLine(line);
+            statusBar()->showMessage("Click on the model from place to place, or draw the line in one go. Click the first point to close it. Enter finishes, Backspace takes the last point back.", 15000);
+        } else {
+            stage->startStencil(what == "stencilPicture" ? img : Stencils::make(what.mid(8), 768), what != "stencilPicture");
+            statusBar()->showMessage("Move and size the stencil, press Enter, then paint: only the light parts let the paint through.", 12000);
+        }
+        v->setFocus();
+        return;
+    }
     if (what == "picture") {
         const Wait wait;
         const QSize view = side->stage()->size();
@@ -315,6 +414,27 @@ void MainWindow::modelCommand(const QString& what)
         auto* made = new Document(side->stage()->picture((QSizeF(view) * k).toSize()), this);
         made->setUntitledName(ExportFiles::docBase(d) + " view");
         addDocument(made, true);
+        return;
+    }
+
+    if (what == "replace" || what == "layout" || what == "detail") {
+        if (model->pixelated) {
+            statusBar()->showMessage("This is not for Minecraft models.", 6000);
+            return;
+        }
+        if (what == "layout") {
+            ModelLayoutDialog dlg(*model, ModelDoc::current(d).material, this);
+            if (dlg.exec() == QDialog::Accepted)
+                newModelLayout(dlg.materials());
+            return;
+        }
+        const QString path = QFileDialog::getOpenFileName(this, what == "replace" ? "Replace Model" : "Detail from a Finer Model", QSettings().value("model/dir").toString(), ModelImport::fileFilter());
+        if (path.isEmpty())
+            return;
+        if (what == "replace")
+            replaceModel(path);
+        else
+            addModelDetail(path);
         return;
     }
 
@@ -364,16 +484,48 @@ void MainWindow::modelCommand(const QString& what)
         }
         QSettings().setValue("model/exportDir", dir.absolutePath());
         QList<QPair<QString, QImage>> files;
-        {
+        if (!dlg.program().isEmpty()) { // all a game engine wants, put together its way
+            struct Work {
+                ModelExport::Pictures pictures;
+                QVector<QPair<QString, QImage>> files;
+            };
+            auto work = std::make_shared<Work>();
+            {
+                const Wait wait;
+                work->pictures = collect(false);
+            }
+            const QString program = dlg.program();
+            const bool shade = dlg.shade();
+            if (!Background::run(this, "Putting the textures together…", [work, model, program, shade](const std::shared_ptr<Background::Progress>& p) {
+                    const int count = int(model->materials.size());
+                    for (int m = 0; m < count && !p->stop; ++m) {
+                        QSize size(1024, 1024);
+                        for (const QImage& i : work->pictures[m])
+                            if (i.width() > size.width())
+                                size = i.size();
+                        QImage dark;
+                        if (shade && model->materials[m].hasUv)
+                            dark = ModelGeometry::of(model)->maps(m, size, [&](int v) {
+                                p->value = (m * 100 + v) / count;
+                                return !p->stop;
+                            }).shade;
+                        if (!p->stop)
+                            work->files += ModelExport::filesFor(program, *model, m, work->pictures[m], dark);
+                    }
+                }))
+                return;
+            for (const auto& f : std::as_const(work->files))
+                files.append({f.first + '.' + dlg.format(), f.second});
+        } else {
             const Wait wait;
             const ModelExport::Pictures pics = collect(true);
             for (int m = 0; m < materials; ++m) {
                 const auto& p = pics[m];
                 for (int map = 0; map < Model3d::MapCount; ++map)
-                    if (!p[size_t(map)].isNull())
+                    if (!p[size_t(map)].isNull() && !(map == Model3d::Normal && dlg.normals() && !p[Model3d::Bump].isNull()))
                         files.append({ModelExport::pictureName(*model, m, map, dlg.format()), p[size_t(map)]});
                 if (dlg.normals() && !p[Model3d::Bump].isNull())
-                    files.append({ModelExport::pictureName(*model, m, Model3d::Normal, dlg.format()), ModelExport::normalFromBump(p[Model3d::Bump])});
+                    files.append({ModelExport::pictureName(*model, m, Model3d::Normal, dlg.format()), ModelExport::normalOf(p)});
                 if (dlg.packed() && (!p[Model3d::Roughness].isNull() || !p[Model3d::Metal].isNull())) {
                     const QImage rough = p[Model3d::Roughness], metal = p[Model3d::Metal];
                     QImage both(rough.isNull() ? metal.size() : rough.size(), QImage::Format_RGB32);
@@ -466,22 +618,21 @@ void MainWindow::modelCommand(const QString& what)
             return;
         const Wait wait;
         QStringList failed;
+        int done = 0;
         for (const auto& [path, place] : files) {
             QString why;
-            // Written beside it first, so that the old file stays when something goes wrong.
-            const QFileInfo info(path);
-            const QString fresh = info.dir().filePath(info.completeBaseName() + ".pep-new." + info.suffix());
-            if (!ExportFiles::writeImage(ModelDoc::texture(d, place.material, place.map), fresh, 95, 72, &why) || !QFile::remove(path) || !QFile::rename(fresh, path)) {
-                failed << info.fileName();
-                if (QFileInfo::exists(path))
-                    QFile::remove(fresh);
-            }
+            if (!keepEarlierVersion(path)) // the picture as it was stays in File > Version History
+                break;
+            if (!ExportFiles::writeImage(ModelDoc::texture(d, place.material, place.map), path, 95, 72, &why))
+                failed << QFileInfo(path).fileName();
+            else
+                ++done;
         }
         QApplication::setOverrideCursor(Qt::ArrowCursor);
         if (!failed.isEmpty())
             QMessageBox::warning(this, "Save Textures over the Originals", "These files could not be written:\n\n" + failed.join('\n'));
-        else
-            statusBar()->showMessage(QString("Replaced %1.").arg(files.size() == 1 ? names.first() : QString("%1 files").arg(files.size())), 8000);
+        else if (done > 0)
+            statusBar()->showMessage(QString("Replaced %1.").arg(files.size() == 1 ? names.first() : QString("%1 files").arg(done)), 8000);
         QApplication::restoreOverrideCursor();
     }
 }

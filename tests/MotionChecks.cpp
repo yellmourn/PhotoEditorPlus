@@ -534,6 +534,43 @@ void pose()
         CHECK(Render3d::length(saved[i] - now[i]) < 0.01f);
     CHECK(std::abs(flipped[WristR].x + now[WristL].x) < 0.01f && std::abs(flipped[WristR].y - now[WristL].y) < 0.01f);
 
+    // Left and right hands are not mixed up: arms down, palms to the body, the thumbs point ahead.
+    for (int i = 0; i < 2; ++i) {
+        CHECK(towardsThumb(PoseFigure::pose(0, b).hand[i], i).z > 0.8f);
+        CHECK(towardsThumb(PoseFigure::pose(0, b).mirrored().hand[i], i).z > 0.8f);
+        CHECK(towardsThumb(PoseFigure::pose(2, b).hand[i], i).z > 0.8f); // arms out, palms down
+    }
+    // The hand alone, seen from its back: the thumb of the left one is on the right. Spread fingers are apart.
+    for (bool right : {false, true}) {
+        Scene one;
+        one.handOnly = true;
+        one.rightHand = right;
+        one.yaw = one.pitch = 0;
+        auto columns = [&](float spread) { // from the middle of the wrist to the left and right, and the width of the fingertips
+            one.pose.fingers[0] = PoseFigure::hand(1);
+            one.pose.fingers[0].spread = spread;
+            const QImage img = render(one, {300, 400}, true);
+            const int middle = int(project(one, {0, 0, 0}, img.size()).x()), tips = int(project(one, {0, 1.55f, 0}, img.size()).y());
+            std::array<int, 3> o{0, 0, 0};
+            int first = -1, last = -1;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x)
+                    if (qAlpha(img.pixel(x, y)) > 128) {
+                        o[0] = std::max(o[0], middle - x);
+                        o[1] = std::max(o[1], x - middle);
+                        if (y == tips) {
+                            first = first < 0 ? x : first;
+                            last = x;
+                        }
+                    }
+            o[2] = last - first;
+            return o;
+        };
+        const auto wide = columns(1), closed = columns(0);
+        CHECK(right ? wide[0] > wide[1] * 1.2 : wide[1] > wide[0] * 1.2);
+        CHECK(wide[2] > closed[2] * 1.15);
+    }
+
     // Pictures.
     Scene s;
     s.pose = PoseFigure::pose(1, b);
@@ -607,6 +644,27 @@ void pose()
     CHECK(placed.size() == paper.size() && r.value("kind") == "pose");
     PoseDialog again(paper, paper.size(), r);
     CHECK(off(QPointF(joints(again.scene().pose, again.scene().build)[WristL].x, 0), QPointF(joints(dlg.scene().pose, dlg.scene().build)[WristL].x, 0)) < 0.02);
+    // Moved, or made half as big, or the picture got a wider edge: opened again it is just the same, where it is now.
+    const QRect was = ExportFiles::visibleRect(placed);
+    const QJsonObject kept = PoseFigure::remember(r, was, paper.size());
+    const QImage figure = placed.copy(was);
+    struct Way { QRect now; QSize doc; };
+    for (const Way& w : {Way{was, paper.size()}, Way{was.translated(-130, 45), paper.size()}, Way{was.translated(150, 60), QSize(1300, 1250)},
+                         Way{QRect(QPoint(400, 500), was.size() / 2), paper.size()}}) {
+        PoseDialog there(paper, w.doc, PoseFigure::followed(kept, w.now, w.doc));
+        const QImage img = there.result();
+        const QRect is = ExportFiles::visibleRect(img);
+        const QRect wanted = w.now & QRect(QPoint(), w.doc);
+        // (Not the right edge: the shadow was cut off there by the edge of the picture.)
+        CHECK(std::abs(is.left() - wanted.left()) <= 2 && std::abs(is.top() - wanted.top()) <= 2 && std::abs(is.bottom() - wanted.bottom()) <= 2);
+        if (w.now.size() != was.size())
+            continue;
+        int differ = 0; // the outline: light and shadow edges may fall a hair differently
+        for (int y = wanted.top(); y <= wanted.bottom(); ++y)
+            for (int x = wanted.left(); x <= wanted.right(); ++x)
+                differ += std::abs(qAlpha(img.pixel(x, y)) - qAlpha(figure.pixel(QPoint(x, y) - w.now.topLeft()))) > 60;
+        CHECK(differ < wanted.width() * wanted.height() / 200);
+    }
     dlg.undo();
     dlg.waitForTest();
     CHECK(off(dlg.view()->dot(WristL), hand) < 6);

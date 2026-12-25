@@ -90,7 +90,7 @@ qint64 aiDataSize();
 // Uninstall from a program inside the install folder: copies this setup program and the
 // files it needs to a temporary folder and starts it from there (a running program can't
 // delete its own folder). Returns false when that failed.
-bool relaunchForUninstall(const QString& installDir);
+bool relaunchForUninstall(const QString& installDir, const QStringList& extraArgs = {});
 // After an uninstall run from the temporary folder: deletes that folder once this program exits.
 void scheduleSelfCleanup();
 

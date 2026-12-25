@@ -13,6 +13,7 @@
 #include "model/ModelDoc.h"
 #include "model/ModelView.h"
 #include "panels/AddonPanel.h"
+#include "SafeFile.h"
 
 #include <QApplication>
 #include <QCryptographicHash>
@@ -484,7 +485,7 @@ void MainWindow::addonCommand(const QString& what, const QStringList& entries)
     }
     if (what == "export" && !entries.isEmpty()) {
         const QString path = QFileDialog::getSaveFileName(this, "Save Picture As", QDir(s.value("lastSaveDir").toString()).filePath(entries.first().section('/', -1).section('.', 0, -2) + ".png"), "PNG (*.png)");
-        if (!path.isEmpty() && !addon->picture(entries.first()).save(path, "PNG"))
+        if (!path.isEmpty() && !SafeFile::save(addon->picture(entries.first()), path, "PNG"))
             QMessageBox::warning(this, "Save Picture As", "The picture could not be written.");
         return;
     }

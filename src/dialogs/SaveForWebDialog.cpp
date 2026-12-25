@@ -4,6 +4,7 @@
 
 #include "Channels.h"
 #include "GifWriter.h"
+#include "SafeFile.h"
 
 #include <QApplication>
 #include <QBuffer>
@@ -214,12 +215,11 @@ SaveForWebDialog::SaveForWebDialog(const std::vector<QImage>& frames, const std:
         if (QFileInfo(path).suffix().isEmpty())
             path += "." + extension();
         const QByteArray data = encode();
-        QFile f(path);
-        if (data.isEmpty() || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size()) {
-            QMessageBox::warning(this, "Save for Web", "Couldn't save the file. " + f.errorString());
+        QString error;
+        if (data.isEmpty() || !SafeFile::write(path, data, &error)) {
+            QMessageBox::warning(this, "Save for Web", "Couldn't save the file. " + error);
             return;
         }
-        f.close();
         if (!m_photoInfo.empty())
             PhotoInfo::embed(path, m_photoInfo, QSize(m_width->value(), m_height->value()));
         st.setValue("sfw/dir", QFileInfo(path).path());

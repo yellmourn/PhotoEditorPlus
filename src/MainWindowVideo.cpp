@@ -10,6 +10,7 @@
 #include "Video.h"
 #include "VideoFFmpeg.h"
 #include "panels/TimelinePanel.h"
+#include "SafeFile.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -253,10 +254,14 @@ void MainWindow::renderVideo()
             if (!Audio::writeWav(wav, mixed, &why))
                 wav.clear();
         }
-        ok = VideoFFmpeg::write(path, kind.mid(3), count, Video::fps(d), outSize, quality->currentIndex(), frameAt, &why, wav);
+        ok = SafeFile::replace(path, [&](const QString& file) {
+            return VideoFFmpeg::write(file, kind.mid(3), count, Video::fps(d), outSize, quality->currentIndex(), frameAt, &why, wav);
+        }, &why);
     } else if (kind == "mp4") {
         const int kbps[] = {2000, 6000, 12000, 25000};
-        ok = VideoIO::writeMp4(path, count, Video::fps(d), outSize, kbps[quality->currentIndex()], frameAt, &why);
+        ok = SafeFile::replace(path, [&](const QString& file) {
+            return VideoIO::writeMp4(file, count, Video::fps(d), outSize, kbps[quality->currentIndex()], frameAt, &why);
+        }, &why);
     } else if (kind == "gif") {
         std::vector<QImage> frames;
         std::vector<double> delays;
@@ -279,7 +284,7 @@ void MainWindow::renderVideo()
             if (img.isNull()) {
                 ok = false;
                 why = "Cancelled.";
-            } else if (!img.save(file)) {
+            } else if (!SafeFile::save(img, file)) {
                 ok = false;
                 why = "Couldn't write " + file;
             }

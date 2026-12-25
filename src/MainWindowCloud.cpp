@@ -11,6 +11,7 @@
 #include "Video.h"
 #include "cloud/CloudSync.h"
 #include "dialogs/CloudDialog.h"
+#include "formats/LayeredFiles.h"
 
 #include <QApplication>
 #include <QDir>
@@ -34,7 +35,7 @@ QStringList openableSuffixes()
     QStringList l{"psd", "psb", "xcf"};
     for (const QByteArray& f : QImageReader::supportedImageFormats())
         l << QString::fromLatin1(f);
-    l << ExtraFormats::readableSuffixes() << ExtraFormats::rawSuffixes();
+    l << LayeredFiles::suffixes() << ExtraFormats::readableSuffixes() << ExtraFormats::rawSuffixes();
     if (VideoIO::supported())
         l << VideoIO::readableSuffixes();
     return l;

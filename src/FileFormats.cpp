@@ -1,6 +1,7 @@
 #include "FileFormats.h"
 
 #include "BoxFormats.h"
+#include "SafeFile.h"
 
 #include <QFile>
 #include <QImageWriter>
@@ -39,6 +40,7 @@ const QList<Format>& writable()
             l.append({"HEIC", "heic", {"heic", "heif"}, false});
             l.append({"JPEG XL", "jxl", {"jxl"}, false});
         }
+        l.append({"JPEG 2000", "jp2", {"jp2"}, false});
         l.append({"Targa", "tga", {"tga"}, false});
         l.append({"Photoshop PDF", "pdf", {"pdf"}, false});
         l.append({"OpenEXR", "exr", {"exr"}, false});
@@ -101,16 +103,10 @@ bool writeTga(const QImage& src, const QString& path, QString* error)
     }
     o.append(QByteArray(8, '\0'));
     o.append("TRUEVISION-XFILE.", 18);
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(o) != o.size()) {
-        if (error)
-            *error = f.errorString();
-        return false;
-    }
-    return true;
+    return SafeFile::write(path, o, error);
 }
 
-bool writePdf(const QImage& img, double dpi, const QString& path, QString* error)
+static bool pdfInto(const QImage& img, double dpi, const QString& path, QString* error)
 {
     QPdfWriter pdf(path);
     if (dpi <= 0)
@@ -128,6 +124,11 @@ bool writePdf(const QImage& img, double dpi, const QString& path, QString* error
     p.drawImage(QRect(0, 0, img.width(), img.height()), img);
     p.end();
     return true;
+}
+
+bool writePdf(const QImage& img, double dpi, const QString& path, QString* error)
+{
+    return SafeFile::replace(path, [&](const QString& file) { return pdfInto(img, dpi, file, error); }, error);
 }
 
 QImage forIcon(const QImage& img)

@@ -1,6 +1,7 @@
 // Developer check tool: loads an image or .psd, prints its layers, and writes
 // the composite as PNG (and optionally re-saves as .psd).
 //   psdtool <input> <composite.png> [resaved.psd]
+// A 3D model is described and drawn instead (PEP_VIEW=<yaw>,<pitch>).
 #include "Filters.h"
 #include "Adjustments.h"
 #include "LayerStyle.h"
@@ -11,12 +12,61 @@
 #include "Layer.h"
 #include "PsdFormat.h"
 #include "SmartObject.h"
+#include "model/ModelImport.h"
+#include "model/ModelRender.h"
 
 #include <QGuiApplication>
 #include <QElapsedTimer>
 #include <QTextStream>
 
 #include <functional>
+
+static int drawModel(const QString& path, const QString& png, QTextStream& out)
+{
+    QElapsedTimer timer;
+    timer.start();
+    QString error;
+    const auto m = ModelImport::read(path, &error);
+    if (!m) {
+        out << "ERROR: " << error << "\n";
+        return 1;
+    }
+    out << m->parts.size() << " parts, " << m->points.size() << " points, " << m->triangles.size() << " triangles, " << timer.elapsed() << " ms, size "
+        << m->high.x() - m->low.x() << " x " << m->high.y() - m->low.y() << " x " << m->high.z() - m->low.z() << "\n";
+    QVector<ModelRender::Surface> surfaces;
+    for (const Model3d::Material& k : m->materials) {
+        out << "  material " << k.name << " " << k.color.name() << " rough " << k.roughness << " metal " << k.metal << ", " << k.triangles << " triangles"
+            << (k.hasUv ? "" : ", no layout") << "\n";
+        ModelRender::Surface s;
+        for (int i = 0; i < Model3d::MapCount; ++i) {
+            const Model3d::Picture& p = k.maps[size_t(i)];
+            if (p.empty())
+                continue;
+            out << "    " << Model3d::mapName(i) << ": " << p.path << (p.found ? "" : " (missing)") << " channel " << p.channel << "\n";
+            const QImage img = p.data.isEmpty() ? QImage(p.path) : QImage::fromData(p.data);
+            if (!img.isNull()) {
+                s.maps[size_t(i)] = std::make_shared<MipImage>();
+                s.maps[size_t(i)]->set(img.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+                s.channel[size_t(i)] = p.channel;
+                s.inverted[size_t(i)] = p.inverted;
+            }
+        }
+        surfaces << s;
+    }
+    for (const QString& n : m->notes)
+        out << "  note: " << n << "\n";
+    ModelRender r;
+    r.setModel(m);
+    ModelCamera camera;
+    const QStringList view = qEnvironmentVariable("PEP_VIEW", "30,15").split(',');
+    camera.yaw = view.value(0).toDouble();
+    camera.pitch = view.value(1).toDouble();
+    camera.frame(*m);
+    QImage img(700, 700, QImage::Format_RGB32);
+    r.trace(ModelProjection(camera, img.size()));
+    r.shade(img, surfaces, {}, img.rect());
+    return img.save(png) ? 0 : 1;
+}
 
 int main(int argc, char* argv[])
 {
@@ -27,6 +77,8 @@ int main(int argc, char* argv[])
         out << "usage: psdtool <input> <composite.png> [resaved.psd]\n";
         return 2;
     }
+    if (const QString in = QString::fromLocal8Bit(argv[1]); ModelImport::canRead(in))
+        return drawModel(in, QString::fromLocal8Bit(argv[2]), out);
     // PEP_FOREIGN=1: read the file without our own data blocks, as another program would.
     Psd::setIgnoreOwnData(qEnvironmentVariableIsSet("PEP_FOREIGN"));
     QString error;
