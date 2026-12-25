@@ -213,8 +213,8 @@ uchar* withoutAllowZero(QFile& file)
 }
 
 // The image model's graph with its heaviest steps split into pieces (made by tools/ai/split_attention.py), for the same
-// weights. One such step compares every token with every other: several gigabytes in one go, more than some cards finish
-// in the 2 seconds Windows gives them. Found by the original's checksum; empty for any other model.
+// weights and with stops between them: otherwise the whole model reaches the card as one job, and Windows resets a card
+// that needs more than 2 seconds for one (error 887A0006, seen on an RTX 4070 Ti at 768 pixels). Found by the original's checksum; empty for any other model.
 QByteArray splitGraph(const QString& modelPath)
 {
     QFile file(modelPath);

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Makes the image model's graph easier on a graphics card: every "compare all with all" step (attention) is done in
-PARTS pieces instead of one block of several gigabytes. The numbers that come out are the same.
+PARTS pieces instead of one block of several gigabytes, and after each one the result visits the processor. DirectML
+sends everything up to such a visit to the card as one job, and Windows resets a card that works on one job for more than
+2 seconds; without the visits the whole model is one job from its second run on. The numbers that come out are the same.
 
     split_attention.py <transformer/model.onnx> <folder for the result> [PARTS]
 
@@ -48,7 +50,10 @@ def split(model, parts):
                 helper.make_node("Cast", [f"{p}c{i}"], [f"{p}d{i}"], name=f"{p}down{i}", to=TensorProto.FLOAT16),
                 helper.make_node("MatMul", [f"{p}d{i}", values.input[1]], [f"{p}e{i}"], name=f"{p}values{i}"),
             ]
-        nodes.append(helper.make_node("Concat", [f"{p}e{i}" for i in range(parts)], [values.output[0]], name=p + "join", axis=2))
+        nodes.append(helper.make_node("Concat", [f"{p}e{i}" for i in range(parts)], [p + "joined"], name=p + "join", axis=2))
+        # Compress keeps the entries of axis 0 that are marked True (there is one): a copy, and a step DirectML leaves to
+        # the processor.
+        nodes.append(helper.make_node("Compress", [p + "joined", "keep_all"], [values.output[0]], name=p + "visit", axis=0))
         replaced[id(values)] = nodes
         dropped |= {id(n) for n in chain}
     nodes = []
@@ -61,6 +66,7 @@ def split(model, parts):
     for node in graph.node:  # notes for people, most of the file's size
         del node.metadata_props[:]
     del graph.value_info[:]
+    graph.initializer.append(helper.make_tensor("keep_all", TensorProto.BOOL, [1], [True]))
     return len(replaced)
 
 

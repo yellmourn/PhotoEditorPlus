@@ -272,7 +272,7 @@ static QSize workSize(const QSize& s, int side)
 }
 
 // The model compares every token with every other one, so memory grows with the fourth power of the side. DirectML
-// can't have a block over 4 GB: above that the side comes down (1024 becomes 864 with one reference picture).
+// can't have a block over 4 GB: above that the side comes down. It does each comparison in 8 parts (aiworker/graphs).
 static int sideThatFits(int side, int otherTokens, Engine engine, bool careful)
 {
     if (careful) // the card stopped responding before
@@ -281,7 +281,7 @@ static int sideThatFits(int side, int otherTokens, Engine engine, bool careful)
         return side;
     auto block = [&](int s) {
         const double tokens = 2.0 * s * s / 256.0 + kText + otherTokens; // the new picture, the old one, the sentence
-        return tokens * tokens * 24 * 4;                                  // 24 heads, 4 bytes
+        return tokens * tokens * 24 * 4 / 8;                              // 24 heads, 4 bytes, 8 parts
     };
     while (side > 512 && block(side) > 4.0e9)
         side -= 16;
