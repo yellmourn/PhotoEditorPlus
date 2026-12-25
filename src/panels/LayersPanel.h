@@ -25,10 +25,17 @@ public:
     std::function<void(Layer* layer, Layer* newParent, int index)> onMove;
     std::function<void()> onEmptyClick; // a click below the last layer
     QRect cellRect(QTreeWidgetItem* item, int column) const { return visualRect(indexFromItem(item, column)); }
+    QPoint clickedAt() const { return m_clickedAt; } // where the mouse button was last used
 
 protected:
     void dropEvent(QDropEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+
+private:
+    QPoint m_clickedAt;
+    quintptr m_pressed = 0; // the layer that was clicked (only to compare)
 };
 
 class LayersPanel : public QWidget

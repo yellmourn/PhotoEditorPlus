@@ -21,8 +21,10 @@
 #include "tools/TextTool.h"
 #include "tools/TransformTool.h"
 
+#include <QApplication>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QTextStream>
 
@@ -617,6 +619,45 @@ void panels()
     CHECK(!panel.isolating() && !tree->topLevelItem(0)->isHidden());
 }
 
+// Double-clicks in the Layers panel, with real clicks: the first one fills the list anew.
+void doubleClicks()
+{
+    auto d = sample();
+    Layer* made = d->insertLayer(Layer::createPixelLayer("Made", QImage(20, 20, QImage::Format_ARGB32_Premultiplied), {}));
+    made->recipe = std::make_shared<const QJsonObject>(QJsonObject{{"kind", "pose"}});
+    d->insertLayer(Layer::createPixelLayer("Plain", QImage(20, 20, QImage::Format_ARGB32_Premultiplied), {}));
+    d->commit("Test");
+    LayersPanel panel;
+    panel.resize(320, 500);
+    panel.setDocument(d.get());
+    panel.show();
+    auto* tree = panel.findChild<LayerTree*>();
+    int recipes = 0, styles = 0;
+    Layer* opened = nullptr;
+    QObject::connect(&panel, &LayersPanel::editRecipeRequested, &panel, [&](Layer* l) { ++recipes, opened = l; });
+    QObject::connect(&panel, &LayersPanel::layerStyleRequested, &panel, [&] { ++styles; });
+    auto twice = [&](const QString& name) {
+        const auto found = tree->findItems(name, Qt::MatchExactly | Qt::MatchRecursive, 1);
+        CHECK(found.size() == 1);
+        if (found.isEmpty())
+            return;
+        const QRect cell = tree->cellRect(found.first(), 1);
+        const QPoint at(cell.left() + 14, cell.center().y()); // on the small picture
+        QWidget* w = tree->viewport();
+        // As Windows sends them: down, up, the double-click instead of the second down, up.
+        for (QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease}) {
+            QMouseEvent e(type, at, w->mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(w, &e);
+        }
+    };
+    twice("Made"); // not the active layer yet
+    CHECK(recipes == 1 && styles == 0 && opened && opened->name == "Made" && d->activeLayer() == opened);
+    twice("Made"); // now it is
+    CHECK(recipes == 2 && styles == 0);
+    twice("Plain");
+    CHECK(recipes == 2 && styles == 1);
+}
+
 } // namespace
 
 int runBasicsChecks()
@@ -628,6 +669,7 @@ int runBasicsChecks()
     imageSize();
     smallCommands();
     panels();
+    doubleClicks();
     QTextStream(stdout) << (failures ? "BasicsChecks: " + QString::number(failures) + " failed\n" : QString("BasicsChecks OK\n"));
     return failures;
 }
