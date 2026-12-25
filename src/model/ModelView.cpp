@@ -211,6 +211,9 @@ void ModelStage::imageChanged()
     const QRect part = d->changedRect();
     if (now.cacheKey() == m_liveKey && part.isNull())
         return;
+    // Texels that became empty or full change what can be seen. (A stroke goes on with what was there when it began.)
+    if (m_model->pixelated && live.map == Model3d::Color && !m_paint.busy())
+        m_traceStale = true;
     const int at = live.material * Model3d::MapCount + live.map;
     if (part.isNull() || !live.valid() || live.material >= m_surfaces.size() || !m_surfaces[live.material].maps[size_t(live.map)] ||
         m_keys.value(at) != m_liveKey || m_traceStale || m_shadeStale || m_image.isNull() || !isVisible() ||
@@ -230,6 +233,25 @@ void ModelStage::imageChanged()
     }
 }
 
+// Where a pixelated model can be seen through.
+QVector<QImage> ModelStage::holes() const
+{
+    QVector<QImage> out;
+    if (m_model && m_model->pixelated && !m_showEmpty)
+        for (int i = 0; i < m_surfaces.size(); ++i) {
+            const auto& map = m_surfaces[i].maps[Model3d::Color];
+            out << (map && !map->isNull() && !m_model->materials[i].solid ? map->level(0) : QImage());
+        }
+    return out;
+}
+
+void ModelStage::setShowEmpty(bool on)
+{
+    m_showEmpty = on;
+    m_traceStale = true;
+    update();
+}
+
 void ModelStage::draw(bool fine)
 {
     if (!m_model || width() < 2 || height() < 2)
@@ -246,7 +268,9 @@ void ModelStage::draw(bool fine)
         scale = std::min({scale, dpr, std::sqrt(5e5 / area)});
     const QSize size(std::max(1, int(std::lround(width() * scale))), std::max(1, int(std::lround(height() * scale))));
     if (m_traceStale || m_image.size() != size) {
-        m_render.trace(ModelProjection(m_camera, size));
+        if (m_model->pixelated)
+            loadSurfaces();
+        m_render.trace(ModelProjection(m_camera, size), holes());
         m_traceStale = false;
         m_shadeStale = true;
         if (m_image.size() != size)
@@ -270,7 +294,7 @@ QImage ModelStage::picture(const QSize& size)
     ModelRender render;
     render.setModel(m_model);
     const QSize big = size * 2;
-    render.trace(ModelProjection(m_camera, big));
+    render.trace(ModelProjection(m_camera, big), holes());
     QImage out(big, QImage::Format_RGB32);
     render.shade(out, m_surfaces, m_look, out.rect());
     return out.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
@@ -635,6 +659,8 @@ void ModelStage::release(const ToolEvent& e)
 {
     if (m_drag == Drag::Paint) {
         m_paint.release(e);
+        if (m_model && m_model->pixelated)
+            m_traceStale = true;
         update();
     }
     if (m_drag == Drag::Turn || m_drag == Drag::Pan || m_drag == Drag::Zoom || m_drag == Drag::Light)
@@ -1007,6 +1033,14 @@ ModelView::ModelView(CanvasView* canvas, ToolSettings* settings) : QWidget(canva
         m_stage->looks().wire = on;
         m_stage->refresh();
     });
+    m_empty = look->addAction("Show Empty Pixels");
+    m_empty->setToolTip("See-through parts of the texture become grey, so that you can paint on them");
+    m_empty->setCheckable(true);
+    connect(m_empty, &QAction::toggled, m_stage, &ModelStage::setShowEmpty);
+    connect(look, &QMenu::aboutToShow, this, [this] {
+        const Document* d = m_canvas->document();
+        m_empty->setVisible(d && d->model() && d->model()->pixelated);
+    });
     look->addSeparator();
     QMenu* middle = look->addMenu("Middle Mouse Button");
     auto* group = new QActionGroup(middle);
@@ -1094,6 +1128,8 @@ void ModelView::updateBar()
             m_material->addItem(m.name);
         m_material->view()->setMinimumWidth(160);
     }
+    m_map->setVisible(!d->model()->pixelated); // (those games know only the color)
+    m_fill->setItemText(4, d->model()->pixelated ? "Side" : "Triangle");
     m_material->setVisible(materials.size() > 1);
     m_material->setCurrentIndex(here.material);
     if (!m_map->count())

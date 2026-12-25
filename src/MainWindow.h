@@ -66,6 +66,7 @@ private:
     friend class MakerChecks;      // tests/MakerChecks.cpp
     friend class LooksChecks;      // tests/LooksChecks.cpp
     friend class PagesUiChecks;
+    friend class AddonUiChecks;    // tests/AddonChecks.cpp
     friend class ModelUiChecks;    // tests/PagesChecks.cpp
     // setup
     void createMenus();
@@ -376,6 +377,16 @@ private:
     void attachModel(CanvasView* view);
     void modelCommand(const QString& what);
     QMenu* m_modelMenu = nullptr;
+    // Minecraft addons (MainWindowMinecraft.cpp)
+    void createAddonMenu(QMenu* file);
+    bool openAddon(const QString& path);
+    bool openSkin(const QString& path);
+    bool openAddonTexture(const std::shared_ptr<class Addon>& addon, const QString& entry, int shape);
+    bool isAddonTexture(const Document* d) const;
+    bool saveToAddon(CanvasView* view);
+    void addonCommand(const QString& what, const QStringList& entries = {});
+    std::shared_ptr<class Addon> m_addon; // the one in the panel
+    class AddonPanel* m_addonPanel = nullptr;
     void checkForUpdates();
     bool putViewBack(Document* flat); // false = not a view of a 360-degree photo
     struct PanoLink {

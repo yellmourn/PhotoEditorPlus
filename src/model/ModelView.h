@@ -32,6 +32,8 @@ public:
     void modelChanged();
     // The model as it is seen now (for pictures of it), without the brush; drawn anew at that size.
     QImage picture(const QSize& size);
+    // Pixelated models: see-through texels are shown (and painted) as well.
+    void setShowEmpty(bool on);
     void finish(); // draws what is still waiting right away
     // A picture that lies over the view until it is put on the model: moved, sized and turned with the mouse.
     void startDecal(const QImage& picture, const QString& name);
@@ -78,6 +80,8 @@ private:
     QHash<int, qint64> m_keys; // of the textures in m_surfaces, by material * MapCount + map
     qint64 m_liveKey = 0;
     void loadSurfaces();
+    QVector<QImage> holes() const;
+    bool m_showEmpty = false;
     void imageChanged();
 
     QImage m_decal;
@@ -135,6 +139,7 @@ private:
     QComboBox *m_material, *m_map, *m_fill;
     QToolButton *m_mirror, *m_light, *m_look, *m_layout, *m_open, *m_more;
     QWidget* m_decalBar;
+    QAction* m_empty;
     Mode m_mode = Both;
     double m_share = 0.55;
     bool m_filling = false;

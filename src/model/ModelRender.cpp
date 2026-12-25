@@ -139,7 +139,16 @@ void ModelRender::setModel(const ModelPtr& model)
     m_projection = ModelProjection();
 }
 
-void ModelRender::trace(const ModelProjection& projection)
+namespace {
+// The texel a place (0..1, repeating) falls into.
+inline int texelAt(float at, int size)
+{
+    const float in = at - std::floor(at);
+    return std::clamp(int(in * float(size)), 0, size - 1);
+}
+} // namespace
+
+void ModelRender::trace(const ModelProjection& projection, const QVector<QImage>& holes)
 {
     m_projection = projection;
     const int w = projection.size.width(), h = projection.size.height();
@@ -237,6 +246,8 @@ void ModelRender::trace(const ModelProjection& projection)
                         v /= det;
                 // Back sides lose against a front in the same place.
                 const float bias = det < 0 ? 1.f : 1.0003f;
+                const int mat = model.triangles[t].material;
+                const QImage* hole = mat < holes.size() && !holes[mat].isNull() ? &holes[mat] : nullptr;
                 const double dx[3] = {e[0][0], e[1][0], e[2][0]}, sum = dx[0] + dx[1] + dx[2];
                 for (int y = std::max(top, box.top); y <= std::min(bottom, box.bottom); ++y) {
                     Pixel* row = pixels + qsizetype(y) * w;
@@ -266,7 +277,14 @@ void ModelRender::trace(const ModelProjection& projection)
                         Pixel& p = row[x];
                         if (p.triangle >= 0 && p.w <= z * bias)
                             continue;
-                        p = {t, float((v[1] + dx[1] * x) / inverse), float((v[2] + dx[2] * x) / inverse), z * bias};
+                        const Pixel now{t, float((v[1] + dx[1] * x) / inverse), float((v[2] + dx[2] * x) / inverse), z * bias};
+                        if (hole) {
+                            const QVector2D* uv = &model.uvs[qsizetype(t) * 3];
+                            const QVector2D q = uv[0] * (1 - now.b - now.c) + uv[1] * now.b + uv[2] * now.c;
+                            if (qAlpha(reinterpret_cast<const QRgb*>(hole->constScanLine(texelAt(q.y(), hole->height())))[texelAt(q.x(), hole->width())]) < 26)
+                                continue;
+                        }
+                        p = now;
                     }
                 }
             }
@@ -373,8 +391,13 @@ struct Texel {
     float c[4];
 };
 // The picture at (u, v), repeated beyond its borders; 0..255.
-Texel sample(const MipImage& image, float u, float v, float texels)
+Texel sample(const MipImage& image, float u, float v, float texels, bool sharp)
 {
+    if (sharp && texels <= 1) { // texels as squares
+        const QImage& img = image.level(0);
+        const QRgb p = reinterpret_cast<const QRgb*>(img.constScanLine(texelAt(v, img.height())))[texelAt(u, img.width())];
+        return {{float(qRed(p)), float(qGreen(p)), float(qBlue(p)), float(qAlpha(p))}};
+    }
     // `texels`: how many pixels of the picture one pixel on the screen covers.
     int level = 0;
     for (float t = texels * 0.7071f; t >= 1 && level + 1 < image.levels(); t *= 0.5f)
@@ -481,7 +504,7 @@ QRect ModelRender::shade(QImage& out, const QVector<Surface>& surfaces, const Lo
                     const auto& m = s.maps[map];
                     if (!m || m->isNull())
                         return other;
-                    const Texel c = sample(*m, u, v, density * float(m->size().width()));
+                    const Texel c = sample(*m, u, v, density * float(m->size().width()), model.pixelated);
                     float g = s.channel[map] >= 0 ? c.c[std::min(3, s.channel[map])] : c.c[0] * 0.299f + c.c[1] * 0.587f + c.c[2] * 0.114f;
                     g /= 255;
                     if (s.inverted[map])
@@ -495,7 +518,7 @@ QRect ModelRender::shade(QImage& out, const QVector<Surface>& surfaces, const Lo
                     const Rgb under{lin(qRed(c)), lin(qGreen(c)), lin(qBlue(c))};
                     if (!m || m->isNull())
                         return under;
-                    const Texel q = sample(*m, u, v, density * float(m->size().width()));
+                    const Texel q = sample(*m, u, v, density * float(m->size().width()), model.pixelated);
                     const float al = q.c[3] / 255;
                     if (al < 0.004f)
                         return under;
@@ -538,7 +561,7 @@ QRect ModelRender::shade(QImage& out, const QVector<Surface>& surfaces, const Lo
                                 const float stepV = step * float(bump->size().width()) / float(bump->size().height());
                                 const float here = density * float(bump->size().width());
                                 auto height = [&](float du, float dv) {
-                                    const Texel c = sample(*bump, u + du, v + dv, here);
+                                    const Texel c = sample(*bump, u + du, v + dv, here, model.pixelated);
                                     return (c.c[0] * 0.299f + c.c[1] * 0.587f + c.c[2] * 0.114f) / 255 + 0.5f * (1 - c.c[3] / 255);
                                 };
                                 // (the same steepness as in the normal map made from it)
@@ -546,7 +569,7 @@ QRect ModelRender::shade(QImage& out, const QVector<Surface>& surfaces, const Lo
                                 const float hu = (height(step, 0) - height(-step, 0)) / (2 * step) * k * 2, hv = (height(0, stepV) - height(0, -stepV)) / (2 * stepV) * k * 2;
                                 n = unit(n - unit(tu) * hu - unit(tv) * hv);
                             } else {
-                                const Texel c = sample(*normal, u, v, density * float(normal->size().width()));
+                                const Texel c = sample(*normal, u, v, density * float(normal->size().width()), model.pixelated);
                                 const float nx = c.c[0] / 127.5f - 1, ny = c.c[1] / 127.5f - 1, nz = c.c[2] / 127.5f - 1;
                                 n = unit(unit(tu) * nx - unit(tv) * ny + n * std::max(0.05f, nz));
                             }
@@ -631,7 +654,7 @@ QImage ModelRender::flat(const MipImage& texture, int material, const QSize& siz
                             continue;
                         const QVector2D* uv = &m_model->uvs[qsizetype(p.triangle) * 3];
                         const QVector2D q = uv[0] * (1 - p.b - p.c) + uv[1] * p.b + uv[2] * p.c;
-                        const Texel t = sample(texture, q.x(), q.y(), std::sqrt(m_detail[p.triangle] * p.w * p.w * p.w) * float(texture.size().width()));
+                        const Texel t = sample(texture, q.x(), q.y(), std::sqrt(m_detail[p.triangle] * p.w * p.w * p.w) * float(texture.size().width()), m_model->pixelated);
                         for (int k = 0; k < 4; ++k)
                             sum[k] += t.c[k];
                         ++hits;

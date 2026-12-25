@@ -80,7 +80,18 @@ public:
     // Projects a picture that lies over the view (a decal) onto a new layer.
     void project(const QImage& sheet, const QString& layerName);
 
+    // Pixelated models: the Pencil and the Eraser paint whole texels, straight onto the texture.
+    bool wholeTexels(ToolId tool) const;
+
 private:
+    QRect texelsAt(int triangle, const QPointF& uv, ToolId tool) const;
+    int nearest(const QVector3D& place, int material, QPointF* uv) const; // the triangle at this place of the model
+    QVector<QPair<int, QRect>> texelsUnder(const QPointF& at, ToolId tool) const; // with the mirrors
+    void paintTexels(const QPointF& to);
+    void outlineTexels(QPainter& p, ToolId tool) const;
+    bool m_texels = false; // the stroke is one of these
+    QPointF m_lastTexel, m_hover{-1, -1};
+
     enum class Kind { Over, Erase, Change };
     struct Target; // the layer or mask that is painted
     CanvasView* m_canvas;

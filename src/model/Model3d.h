@@ -40,6 +40,7 @@ struct Model3d {
         float roughness = 0.6f, metal = 0;
         std::array<Picture, MapCount> maps;
         bool twoSided = false;
+        bool solid = false; // pixelated models: see-through texels don't make holes
         // Worked out by finish():
         int triangles = 0;
         bool hasUv = false; // the triangles have places in the texture
@@ -53,6 +54,8 @@ struct Model3d {
 
     QString name;
     QString sourcePath;
+    // Made of few, big texels (Minecraft): they are shown with sharp edges, empty ones are holes, and tools paint whole ones.
+    bool pixelated = false;
     QVector<QVector3D> points;
     QVector<Triangle> triangles;
     QVector<QVector3D> normals; // three for each triangle

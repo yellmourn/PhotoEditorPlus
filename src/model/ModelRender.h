@@ -84,7 +84,8 @@ public:
     void setModel(const ModelPtr& model);
     const ModelPtr& model() const { return m_model; }
     // Works out what every pixel shows; needed after each change of the camera or the size.
-    void trace(const ModelProjection& projection);
+    // `holes`: for each material its color texture (ARGB32), whose empty texels let through what is behind; null = none.
+    void trace(const ModelProjection& projection, const QVector<QImage>& holes = {});
     const ModelProjection& projection() const { return m_projection; }
     const QVector<Pixel>& pixels() const { return m_pixels; }
     QSize size() const { return m_projection.size; }

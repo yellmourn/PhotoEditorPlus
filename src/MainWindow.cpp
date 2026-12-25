@@ -82,6 +82,7 @@
 #include "Document.h"
 #include "NewDocumentDialog.h"
 #include "Pages.h"
+#include "minecraft/Addon.h"
 #include "panels/PagesPanel.h"
 #include "OptionsBar.h"
 #include "ToolBox.h"
@@ -169,9 +170,13 @@ QString MainWindow::openFilter()
         if (!patterns.contains("*." + e) && !raw.contains("*." + e))
             models << "*." + e;
     patterns << models;
+    QStringList addons;
+    for (const QString& e : Addon::suffixes())
+        addons << "*." + e;
+    patterns << addons;
     return QString("All Supported Files (%1);;Photoshop (*.psd *.psb);;PNG (*.png);;JPEG (*.jpg *.jpeg);;"
-                   "Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;3D Models (%4);;%2All Files (*)")
-        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '), models.join(' '));
+                   "Camera Raw (%3);;Textures (*.dds *.tga *.blp);;HEIC/AVIF (*.heic *.heif *.avif);;3D Models (%4);;Minecraft (%5);;%2All Files (*)")
+        .arg(patterns.join(' '), video.isEmpty() ? QString() : "Video (" + video.join(' ') + ");;", raw.join(' '), models.join(' '), addons.join(' '));
 }
 
 MainWindow::MainWindow(QWidget* parent)
@@ -704,6 +709,7 @@ void MainWindow::createMenus()
     file->addSeparator();
     createExportMenu(file);
     createModelMenu(file);
+    createAddonMenu(file);
     createTimeLapseUi(file);
     createGenerateMenu(file);
     file->addSeparator();
@@ -1515,6 +1521,8 @@ bool MainWindow::openFile(const QString& path, const QJsonObject* develop)
     freshenCloudCopy(abs);
     if (const QString s = QFileInfo(path).suffix().toLower(); (s == "pdf" || s == "ai") && Pdf::available() && m_quietOpen == 0 && m_unattended == 0 && !ActionManager::get().playing())
         return openPdf(abs);
+    if (Addon::canOpen(abs) || QFileInfo(abs).isDir())
+        return openAddon(abs);
     if (ModelImport::canRead(abs))
         return openModel(abs);
     QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -1810,6 +1818,8 @@ bool MainWindow::saveDocument(CanvasView* view)
     Document* doc = view->document();
     if (putViewBack(doc))
         return true;
+    if (doc->isUntitled() && isAddonTexture(doc))
+        return saveToAddon(view);
     if (doc->isUntitled())
         return saveDocumentAs(view, false);
     const QString suffix = QFileInfo(doc->filePath()).suffix().toLower();

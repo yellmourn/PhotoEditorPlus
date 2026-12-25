@@ -98,7 +98,7 @@ void TextureSpots::set(const ModelPtr& model, int material, const QSize& size)
                 walk(*model, t, size, top, bottom, [&](int x, int y, float, float) { f[y * w + x] = y * w + x; });
     });
     // Ring after ring around everything that is used.
-    const int rings = reach(size);
+    const int rings = model->pixelated ? 0 : reach(size); // (there every texel around it may belong to something else)
     QVector<Seam> ring;
     std::mutex lock;
     for (int r = 0; r < rings; ++r) {
@@ -375,6 +375,20 @@ bool ModelPaint::press(const ToolEvent& e, ToolId tool)
     target->hasSelection = d->hasSelection();
     m_target = std::move(target);
 
+    if (wholeTexels(tool)) {
+        m_kind = tool == ToolId::Eraser && !m_target->keepAlpha && !m_target->mask ? Kind::Erase : Kind::Over;
+        const qsizetype need = qsizetype(d->width()) * d->height() * 4;
+        if (m_paint.size() != need) {
+            m_paint.fill(0, need);
+            m_used = QRect();
+        }
+        m_touched = QRect();
+        m_busy = m_texels = true;
+        m_sheetTool = tool;
+        m_lastTexel = e.pos;
+        paintTexels(e.pos);
+        return true;
+    }
     const bool plainMode = m_settings->paintMode == int(BlendMode::Normal);
     m_kind = Kind::Change;
     if (tool == ToolId::Eraser)
@@ -425,8 +439,13 @@ bool ModelPaint::press(const ToolEvent& e, ToolId tool)
 
 void ModelPaint::move(const ToolEvent& e)
 {
+    m_hover = e.pos;
     if (!m_busy)
         return;
+    if (m_texels) {
+        paintTexels(e.pos);
+        return;
+    }
     const NoTiles guard;
     m_sheetView->currentTool()->move(scaled(e));
     projectChanges();
@@ -437,9 +456,15 @@ void ModelPaint::release(const ToolEvent& e)
     if (!m_busy)
         return;
     const NoTiles guard;
-    Tool* tool = m_sheetView->currentTool();
-    tool->release(scaled(e));
-    projectChanges();
+    Tool* tool = nullptr;
+    if (m_texels) {
+        paintTexels(e.pos);
+    } else {
+        tool = m_sheetView->currentTool();
+        tool->release(scaled(e));
+        projectChanges();
+    }
+    m_texels = false;
     Document* d = m_canvas->document();
     // Leave the buffer empty for the next stroke.
     const int w = d->width();
@@ -489,7 +514,8 @@ void ModelPaint::setSource(const QPointF& at)
 
 void ModelPaint::hover(const ToolEvent& e, ToolId tool)
 {
-    if (m_busy || !canPaint(tool) || m_view.isEmpty())
+    m_hover = e.pos;
+    if (m_busy || !canPaint(tool) || m_view.isEmpty() || wholeTexels(tool))
         return;
     const NoTiles guard;
     prepareSheet(tool);
@@ -499,13 +525,159 @@ void ModelPaint::hover(const ToolEvent& e, ToolId tool)
 
 void ModelPaint::leave()
 {
+    m_hover = QPointF(-1, -1);
     if (m_sheetView && !m_busy)
         if (Tool* t = m_sheetView->currentTool())
             t->leave();
 }
 
+// ------------------------------------------------------------------ whole texels
+
+bool ModelPaint::wholeTexels(ToolId tool) const
+{
+    return m_render && m_render->model() && m_render->model()->pixelated && (tool == ToolId::Pencil || tool == ToolId::Eraser);
+}
+
+// The square of texels the tool covers at a place of the texture: as big as its size says, but it stays on this side of the box.
+QRect ModelPaint::texelsAt(int triangle, const QPointF& uv, ToolId tool) const
+{
+    const Document* d = m_canvas->document();
+    const Model3d& model = *m_render->model();
+    const int w = d->width(), h = d->height();
+    const QVector2D* c = &model.uvs[qsizetype(triangle) * 3];
+    // Two triangles make a side, and either one reaches to all its edges.
+    const double l = std::min({c[0].x(), c[1].x(), c[2].x()}), r = std::max({c[0].x(), c[1].x(), c[2].x()});
+    const double t = std::min({c[0].y(), c[1].y(), c[2].y()}), b = std::max({c[0].y(), c[1].y(), c[2].y()});
+    const double u = uv.x() + std::floor(l), v = uv.y() + std::floor(t); // (a repeated texture: the copy that is here)
+    const double x = (u < l - 1e-4 ? u + 1 : u) * w, y = (v < t - 1e-4 ? v + 1 : v) * h;
+    const int n = std::clamp(PaintTool::paramsFor(m_settings, tool).size, 1, 512);
+    const QRect whole(QPoint(int(std::floor(l * w + 0.01)), int(std::floor(t * h + 0.01))), QPoint(int(std::ceil(r * w - 0.01)) - 1, int(std::ceil(b * h - 0.01)) - 1));
+    return QRect(int(std::floor(x - (n - 1) / 2.0)), int(std::floor(y - (n - 1) / 2.0)), n, n) & whole;
+}
+
+int ModelPaint::nearest(const QVector3D& place, int material, QPointF* uv) const
+{
+    const Model3d& model = *m_render->model();
+    int best = -1;
+    float distance = model.radius() * 0.002f;
+    for (int i = 0; i < model.triangles.size(); ++i) {
+        const Model3d::Triangle& t = model.triangles[i];
+        if (t.material != material)
+            continue;
+        const QVector3D a = model.points[t.v[0]], e1 = model.points[t.v[1]] - a, e2 = model.points[t.v[2]] - a, q = place - a;
+        const QVector3D n = QVector3D::crossProduct(e1, e2);
+        const float nn = n.lengthSquared();
+        if (nn <= 0)
+            continue;
+        const float off = std::abs(QVector3D::dotProduct(q, n)) / std::sqrt(nn);
+        const float b = QVector3D::dotProduct(QVector3D::crossProduct(q, e2), n) / nn, c = QVector3D::dotProduct(QVector3D::crossProduct(e1, q), n) / nn;
+        if (off >= distance || b < -1e-3f || c < -1e-3f || b + c > 1.001f)
+            continue;
+        distance = off;
+        best = i;
+        const QVector2D* v = &model.uvs[qsizetype(i) * 3];
+        const QVector2D at = v[0] * (1 - b - c) + v[1] * b + v[2] * c;
+        *uv = QPointF(double(at.x()) - std::floor(double(at.x())), double(at.y()) - std::floor(double(at.y())));
+    }
+    return best;
+}
+
+QVector<QPair<int, QRect>> ModelPaint::texelsUnder(const QPointF& at, ToolId tool) const
+{
+    QVector<QPair<int, QRect>> out;
+    QPointF uv;
+    QVector3D place;
+    const int hit = under(at, &uv, &place);
+    if (hit < 0)
+        return out;
+    const Model3d& model = *m_render->model();
+    const int material = model.triangles[hit].material;
+    if (m_busy ? material != m_material : material != ModelDoc::current(m_canvas->document()).material)
+        return out;
+    out.append({hit, texelsAt(hit, uv, tool)});
+    for (int m = 1; m < 8; ++m) {
+        QVector3D q = place;
+        bool used = true;
+        for (int axis = 0; axis < 3; ++axis)
+            if (m & (1 << axis)) {
+                used &= options.mirror[axis];
+                q[axis] = 2 * options.middle[axis] - q[axis];
+            }
+        if (!used)
+            continue;
+        if (const int other = nearest(q, material, &uv); other >= 0)
+            out.append({other, texelsAt(other, uv, tool)});
+    }
+    return out;
+}
+
+void ModelPaint::paintTexels(const QPointF& to)
+{
+    Document* d = m_canvas->document();
+    const int w = d->width(), h = d->height();
+    const bool erase = m_sheetTool == ToolId::Eraser;
+    const float alpha = std::clamp(float(PaintTool::paramsFor(m_settings, m_sheetTool).opacity) / 100, 0.f, 1.f);
+    const QColor color = erase ? m_settings->background : m_settings->foreground;
+    const quint16 paint[4] = {quint16(std::lround(color.redF() * alpha * 65535)), quint16(std::lround(color.greenF() * alpha * 65535)),
+                              quint16(std::lround(color.blueF() * alpha * 65535)), quint16(std::lround(alpha * 65535))};
+    const QPointF from = m_lastTexel;
+    const int steps = std::clamp(int(std::ceil(QLineF(from, to).length() / 1.5)), 1, 4000);
+    QRect changed;
+    for (int i = 0; i <= steps; ++i)
+        for (const auto& [triangle, r] : texelsUnder(from + (to - from) * (double(i) / steps), m_sheetTool))
+            for (int y = r.top(); y <= r.bottom(); ++y)
+                for (int x = r.left(); x <= r.right(); ++x) {
+                    const int px = inside(x, w), py = inside(y, h);
+                    quint16* o = m_paint.data() + (qsizetype(py) * w + px) * 4;
+                    if (!paint[3] || o[3] == paint[3])
+                        continue;
+                    std::memcpy(o, paint, sizeof(paint));
+                    changed |= QRect(px, py, 1, 1);
+                }
+    m_lastTexel = to;
+    if (changed.isEmpty())
+        return;
+    m_used |= changed;
+    m_touched |= changed;
+    apply(changed);
+}
+
+void ModelPaint::outlineTexels(QPainter& p, ToolId tool) const
+{
+    if (m_hover.x() < 0)
+        return;
+    const Model3d& model = *m_render->model();
+    const Document* d = m_canvas->document();
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setBrush(Qt::NoBrush);
+    for (const auto& [triangle, r] : texelsUnder(m_hover, tool)) {
+        const QVector2D* c = &model.uvs[qsizetype(triangle) * 3];
+        const QVector2D e1 = c[1] - c[0], e2 = c[2] - c[0];
+        const float area = e1.x() * e2.y() - e1.y() * e2.x();
+        if (std::abs(area) < 1e-12f || r.isEmpty())
+            continue;
+        const int* v = model.triangles[triangle].v;
+        QPolygonF shape;
+        for (const QPoint& k : {r.topLeft(), QPoint(r.right() + 1, r.top()), QPoint(r.right() + 1, r.bottom() + 1), QPoint(r.left(), r.bottom() + 1)}) {
+            const QVector2D q = QVector2D(float(k.x()) / float(d->width()), float(k.y()) / float(d->height())) - c[0];
+            const float b = (q.x() * e2.y() - q.y() * e2.x()) / area, s = (e1.x() * q.y() - e1.y() * q.x()) / area;
+            shape << m_projection.point(model.points[v[0]] * (1 - b - s) + model.points[v[1]] * b + model.points[v[2]] * s);
+        }
+        for (const QPen& pen : {QPen(QColor(0, 0, 0, 170), 3), QPen(Qt::white, 1.2)}) {
+            p.setPen(pen);
+            p.drawPolygon(shape);
+        }
+    }
+    p.restore();
+}
+
 void ModelPaint::paintOverlay(QPainter& p, ToolId tool)
 {
+    if (wholeTexels(tool)) {
+        outlineTexels(p, tool);
+        return;
+    }
     if (!m_sheetView || !canPaint(tool) || m_sheetView->tool() == ToolId::Move)
         return;
     if (!m_busy)
@@ -990,6 +1162,22 @@ void ModelPaint::fill(const QPointF& at, Fill how)
     QVector<int> chosen;
     if (how == Fill::Triangle) {
         chosen << hit;
+        if (model->pixelated) { // two triangles make one side of a box
+            const QVector2D* a = &model->uvs[qsizetype(hit) * 3];
+            for (int t : {hit - 1, hit + 1}) {
+                if (t < 0 || t >= model->triangles.size() || model->triangles[t].material != material || model->normals[qsizetype(t) * 3] != model->normals[qsizetype(hit) * 3])
+                    continue;
+                const QVector2D* b = &model->uvs[qsizetype(t) * 3];
+                int shared = 0;
+                for (int i = 0; i < 3; ++i)
+                    for (int k = 0; k < 3; ++k)
+                        shared += a[i] == b[k] && model->triangles[hit].v[i] == model->triangles[t].v[k];
+                if (shared == 2) {
+                    chosen << t;
+                    break;
+                }
+            }
+        }
     } else if (how == Fill::Island) {
         // Triangles whose corners meet in the texture belong to one piece of the layout.
         QHash<QPair<int, int>, int> places;

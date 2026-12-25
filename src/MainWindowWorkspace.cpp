@@ -105,7 +105,7 @@ void MainWindow::registerPanels()
         {"Glyphs", "glyphs"}, {"Character Styles", "char-styles"}, {"Paragraph Styles", "para-styles"},
         {"Tool Presets", "tool-presets"}, {"Clone Source", "clone-source"}, {"Notes", "notes"},
         {"Measurement Log", "measure"}, {"Histogram", "histogram"}, {"Color Wheel", "wheel"}, {"Pages", "pages"},
-        {"Pixel Art", "pixel-art"}};
+        {"Pixel Art", "pixel-art"}, {"Minecraft Addon", "addon"}};
     auto add = [this](QDockWidget* d, const QString& icon) {
         QWidget* w = d->widget();
         if (!w)
@@ -131,6 +131,7 @@ void MainWindow::registerPanels()
     }
     m_panelArea->setHome("Pages", {"Color", "Brushes", "Properties"});
     m_panelArea->setHome("Pixel Art", {"Color", "Brushes", "Properties"});
+    m_panelArea->setHome("Minecraft Addon", {"Properties", "Adjustments", "Color"});
 }
 
 void MainWindow::showPanel(QDockWidget* d)

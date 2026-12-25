@@ -387,5 +387,16 @@
   `ModelRender` draws on the processor: `trace` = which triangle every pixel shows, `shade` = light, also for just the part whose texture changed.
   `ModelPaint`: tools paint on a hidden sheet document as big as the view (a `CanvasView` made with `hidden`), whose changes are projected onto the texture
   (Over / Erase / Change), so a new brush tool only needs to be named in `ModelPaint::canPaint`. `ModelView` = the widget left of the canvas (`CanvasView::setSide`).
+- Minecraft addons (`src/minecraft/`, `panels/AddonPanel`, commands in `MainWindowMinecraft.cpp`; checks: `PEP_ONLY_ADDON=1 layerops`, parts
+  `PEP_ADDON=<files,java,real,program>`, pictures `PEP_ADDON_SHOTS=<dir>`; "real" needs `PEP_ADDON_MODELS=<blocks_models.json>` of the npm package
+  minecraft-assets; CI: `lookscheck --addon`. Never commit or ship Mojang's pictures or models). Bedrock (.mcaddon, .mcpack, folders, worlds) and Java
+  (resource packs, mods). `AddonFiles` = zip or folder: entries nobody touched are copied byte for byte, a pack inside an addon is `a.mcpack!textures/x.png`.
+  `Addon` = packs, texture list, reading/writing one texture; the first write keeps the original in AppLocalData/Addons/<hash> (Restore). `LooseJson` = JSON
+  as Minecraft reads it (comments, stray commas), `spans` = change one value and leave the rest of the text alone. A save raises the version in Bedrock
+  manifests (in files, not folders), or Minecraft ignores the new file. `AddonShapes` builds the block, mob, item or player that wears a texture as a
+  `Model3d` with `pixelated` = hard pixels, holes where a texel is empty, Pencil/Eraser paint whole texels. `MinecraftHome` finds the installed game, for
+  shapes and pictures an addon only refers to (env `PEP_MINECRAFT_JAVA|BEDROCK|VANILLA`). An open texture is a normal document with page meta
+  "minecraft" = {addon, entry}; Save writes into the addon, its layers are kept in the data folder. Java mobs have no shape (the game has them in its
+  code), nor have Bedrock poly_mesh models. Never tried in the real game.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

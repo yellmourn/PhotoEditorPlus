@@ -318,12 +318,14 @@ QByteArray Model3d::save() const
     s.setVersion(QDataStream::Qt_6_0);
     s.setByteOrder(QDataStream::LittleEndian);
     s.setFloatingPointPrecision(QDataStream::SinglePrecision);
-    s << quint32(1) << name << sourcePath << parts << notes;
+    s << quint32(pixelated ? 2 : 1) << name << sourcePath << parts << notes;
     s << quint32(materials.size());
     for (const Material& m : materials) {
         s << m.name << m.color << m.glow << m.roughness << m.metal << m.twoSided;
         for (const Picture& p : m.maps)
             s << p.path << p.data << p.found << qint32(p.channel) << p.inverted;
+        if (pixelated)
+            s << m.solid;
     }
     auto block = [&s](const void* d, qsizetype bytes) { s.writeRawData(static_cast<const char*>(d), int(bytes)); };
     s << quint32(points.size()) << quint32(triangles.size());
@@ -353,8 +355,9 @@ std::shared_ptr<Model3d> Model3d::load(const QByteArray& data)
     auto m = std::make_shared<Model3d>();
     quint32 version = 0, count = 0;
     s >> version >> m->name >> m->sourcePath >> m->parts >> m->notes >> count;
-    if (version != 1 || s.status() != QDataStream::Ok || count > 100000)
+    if (version < 1 || version > 2 || s.status() != QDataStream::Ok || count > 100000)
         return nullptr;
+    m->pixelated = version == 2;
     for (quint32 i = 0; i < count; ++i) {
         Material mat;
         s >> mat.name >> mat.color >> mat.glow >> mat.roughness >> mat.metal >> mat.twoSided;
@@ -363,6 +366,8 @@ std::shared_ptr<Model3d> Model3d::load(const QByteArray& data)
             s >> p.path >> p.data >> p.found >> channel >> p.inverted;
             p.channel = channel;
         }
+        if (m->pixelated)
+            s >> mat.solid;
         if (s.status() != QDataStream::Ok)
             return nullptr;
         m->materials.append(mat);
