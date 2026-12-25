@@ -16,6 +16,8 @@
 #include <QSettings>
 #include <QTimer>
 
+#include <utility>
+
 AiClient* AiClient::instance()
 {
     static AiClient* c = new AiClient;
@@ -79,17 +81,27 @@ bool AiClient::ensureWorker(QString* why)
     m_proc->setProcessChannelMode(QProcess::ForwardedChannels);
     connect(m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus st) {
         const bool unexpected = st == QProcess::CrashExit || !m_pending.empty();
-        if (unexpected) {
+        if (m_cardLost && m_pending.empty()) {
+            m_cardLost = false; // stopped on purpose, nothing was waiting
+        } else if (unexpected) {
             CrashLog::note(QString("AI helper stopped (exit %1, %2)").arg(code).arg(st == QProcess::CrashExit ? "crash" : "normal"));
             QTimer::singleShot(0, this, [this] {
-                if (retryOnProcessor())
+                const bool lost = std::exchange(m_cardLost, false);
+                if (retryAnotherWay(lost))
                     return;
-                failAll("The AI helper stopped unexpectedly (it may have run out of graphics memory). Your document is safe; "
+                if (lost)
+                    failAll("Your graphics card stopped responding while the AI was working, also when tried again at a "
+                        "smaller size. Your document is safe.\n\nA newer graphics driver often helps. You can also choose another engine "
+                        "in Preferences > Local Models.");
+                else
+                    failAll("The AI helper stopped unexpectedly (it may have run out of graphics memory). Your document is safe; "
                     "try again, or pick a smaller tier or the Processor engine in Preferences > Local Models.");
             });
         }
         m_ready = false;
         m_engine.clear();
+        delete m_reader; // half a message may be left in it
+        m_reader = new AiProtocol::Reader;
         if (m_sock) {
             m_sock->deleteLater();
             m_sock = nullptr;
@@ -111,18 +123,28 @@ bool AiClient::ensureWorker(QString* why)
     return true;
 }
 
-// Models that brought the helper down on this PC's graphics card: they run on the processor from then on (until the
-// engine is changed in Preferences, or the app is updated).
+// Models that brought the helper or the graphics card down on this PC: from then on the small ones run on the processor
+// and the big ones on smaller pictures (768 pixels, after a second time 512; until the engine is changed in Preferences, or the app is updated).
 static QString processorKey()
 {
     const Prefs& p = Preferences::get();
     return QString("%1/%2/%3").arg(QCoreApplication::applicationVersion()).arg(p.aiEngine).arg(p.aiDevice);
 }
 
-static QStringList processorModels()
+static QStringList modelList(const char* key)
 {
     QSettings s;
-    return s.value("ai/processorFor").toString() == processorKey() ? s.value("ai/processorModels").toStringList() : QStringList();
+    return s.value("ai/processorFor").toString() == processorKey() ? s.value(key).toStringList() : QStringList();
+}
+
+static QStringList processorModels()
+{
+    return modelList("ai/processorModels");
+}
+
+static QStringList carefulModels()
+{
+    return modelList("ai/carefulModels");
 }
 
 void AiClient::send(int id)
@@ -134,7 +156,23 @@ void AiClient::send(int id)
     it->second.sent = true;
 }
 
-bool AiClient::retryOnProcessor()
+void AiClient::resendAll()
+{
+    m_queue.clear();
+    for (auto& [id, p] : m_pending) {
+        p.sent = false;
+        m_queue << id;
+    }
+}
+
+void AiClient::endWorker()
+{
+    m_ready = false; // new jobs wait for the next helper
+    if (m_proc)
+        m_proc->kill();
+}
+
+bool AiClient::retryAnotherWay(bool cardLost)
 {
     // The oldest job sent was the one running.
     auto running = m_pending.end();
@@ -143,24 +181,33 @@ bool AiClient::retryOnProcessor()
             running = it;
             break;
         }
+    if (running == m_pending.end() && cardLost) { // that job is done already, these only waited behind it
+        resendAll();
+        QString why;
+        return ensureWorker(&why);
+    }
     if (running == m_pending.end() || running->second.json.value("cpu").toBool())
         return false;
     const AiCatalog::Model* m = AiCatalog::findModel(running->second.model);
-    if (!m || m->spec.value("vramMB").toInt() > 2500) // the big ones would take many minutes there
+    if (!m)
         return false;
-    QStringList list = processorModels();
-    list << running->second.model;
+    const bool big = m->spec.value("vramMB").toInt() > 2500; // would take many minutes on the processor
+    if (big && running->second.json.value("careful").toInt() >= 2)
+        return false;
+    QStringList onProcessor = processorModels(), careful = carefulModels();
+    (big ? careful : onProcessor) << running->second.model;
     QSettings s;
     s.setValue("ai/processorFor", processorKey());
-    s.setValue("ai/processorModels", list);
-    CrashLog::note(QString("AI model %1 runs on the processor from now on").arg(running->second.model));
-    m_queue.clear();
+    s.setValue("ai/processorModels", onProcessor);
+    s.setValue("ai/carefulModels", careful);
+    CrashLog::note(QString("AI model %1 runs %2 from now on").arg(running->second.model, big ? "at a smaller size" : "on the processor"));
     for (auto& [id, p] : m_pending) {
-        if (list.contains(p.model))
+        if (onProcessor.contains(p.model))
             p.json["cpu"] = true;
-        p.sent = false;
-        m_queue << id;
+        if (const int times = int(careful.count(p.model)))
+            p.json["careful"] = times;
     }
+    resendAll();
     QString why;
     return ensureWorker(&why);
 }
@@ -204,6 +251,8 @@ int AiClient::run(const QString& task, const QImage& image, const QImage& mask, 
     }
     if (processorModels().contains(model))
         msg["cpu"] = true;
+    if (const int times = int(carefulModels().count(model)))
+        msg["careful"] = times;
     Pending p;
     p.done = std::move(done);
     p.json = msg;
@@ -220,7 +269,22 @@ int AiClient::run(const QString& task, const QImage& image, const QImage& mask, 
 
 void AiClient::cancel(int id)
 {
-    if (m_sock && m_pending.count(id))
+    const auto it = m_pending.find(id);
+    if (it == m_pending.end())
+        return;
+    if (!m_ready || !it->second.sent) { // no helper has it (it may be starting again)
+        const Callback done = std::move(it->second.done);
+        m_pending.erase(it);
+        m_queue.removeAll(id);
+        QTimer::singleShot(0, this, [done] {
+            AiResult r;
+            r.error = "Cancelled.";
+            if (done)
+                done(r);
+        });
+        return;
+    }
+    if (m_sock)
         m_sock->write(AiProtocol::encode({{"cmd", "cancel"}, {"id", id}}));
 }
 
@@ -282,6 +346,13 @@ void AiClient::onData()
             auto it = m_pending.find(id);
             if (it == m_pending.end())
                 continue;
+            if (msg.json.value("cardLost").toBool()) { // nothing works on the card in this helper any more
+                CrashLog::note(QString("The graphics card stopped responding (%1): %2").arg(it->second.model, msg.json.value("error").toString().left(300)));
+                m_cardLost = true;
+                endWorker();
+                if (!msg.json.value("ok").toBool())
+                    return; // the job is still waiting: retryAnotherWay() goes on with it
+            }
             Callback done = std::move(it->second.done);
             m_pending.erase(it);
             AiResult r;
@@ -298,8 +369,14 @@ void AiClient::onData()
                 r.ok = false;
                 r.error = "The AI result couldn't be read.";
             }
+            const bool ended = msg.json.value("cardLost").toBool();
+            if (ended) // the processor finished this one; jobs waiting behind it go to a new helper
+                for (auto& [other, p] : m_pending)
+                    p.sent = false;
             if (done)
                 done(r);
+            if (ended)
+                return;
         }
     }
 }

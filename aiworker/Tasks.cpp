@@ -259,6 +259,14 @@ void Worker::unloadAll()
 
 // One failure on the graphics card isn't the end for the smaller models: the processor does the job, and all
 // further ones with that model until the helper restarts. (DirectML can't run every model, and memory can be short.)
+bool isCardLost(const QString& error)
+{
+    for (const char* code : {"887A0005", "887A0006", "887A0007", "887A0020"}) // removed, hung, reset, driver error
+        if (error.contains(QLatin1String(code), Qt::CaseInsensitive))
+            return true;
+    return false;
+}
+
 Result Worker::run(Job& job)
 {
     const AiCatalog::Model* m = AiCatalog::findModel(job.modelId);
@@ -266,6 +274,7 @@ Result Worker::run(Job& job)
     job.onProcessor = job.onProcessor || m_cardFailed.count(job.modelId.toStdString()) > 0;
     Result r = runOnce(job);
     const bool stopped = job.cancelled && job.cancelled->load();
+    const bool lost = isCardLost(r.error);
     if (!r.error.isEmpty() && !stopped && !job.onProcessor && m_rt->engine() != Engine::Cpu && m
         && m->spec.value("vramMB").toInt() <= 3500) { // the big ones would take many minutes there
         const QString cardError = r.error;
@@ -278,6 +287,7 @@ Result Worker::run(Job& job)
     }
     if (r.error.isEmpty() && job.onProcessor && !wasOnProcessor)
         r.info.insert("ranOnProcessor", true);
+    r.cardLost = lost;
     return r;
 }
 
@@ -291,6 +301,12 @@ Result Worker::runOnce(Job& job)
     m_onProcessor = job.onProcessor;
     if (!job.onProcessor && qEnvironmentVariable("PEP_AI_TEST_CRASH") == job.modelId)
         std::abort(); // checks: as a graphics driver would
+    if (!job.onProcessor && qEnvironmentVariable("PEP_AI_TEST_CARDLOST") == job.modelId
+        && (job.careful < 2 || qEnvironmentVariableIsSet("PEP_AI_TEST_CARDLOST_ALWAYS"))) { // checks: a card that hangs
+        Result r;
+        r.error = "Non-zero status code returned: 887A0006 The GPU will not respond to more commands.";
+        return r;
+    }
     if (job.task == AiCatalog::kSubject || job.task == AiCatalog::kMatting)
         return subject(job);
     if (job.task == AiCatalog::kObject)

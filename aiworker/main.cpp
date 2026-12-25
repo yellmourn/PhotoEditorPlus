@@ -9,6 +9,8 @@
 #include "../src/ai/AiProtocol.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QImage>
 #include <QJsonArray>
 #include <QLocalSocket>
 #include <QPointer>
@@ -103,6 +105,7 @@ private:
         job->task = j.value("task").toString();
         job->modelId = j.value("model").toString();
         job->onProcessor = j.value("cpu").toBool();
+        job->careful = j.value("careful").toInt();
         job->params = j.value("params").toObject();
         const int w = j.value("w").toInt(), h = j.value("h").toInt();
         if (!msg.blobs.isEmpty())
@@ -138,13 +141,13 @@ private:
                     });
                 if (!res.error.isEmpty() || res.image.isNull()) {
                     self->send({{"type", "result"}, {"id", id}, {"ok", false},
-                                {"error", res.error.isEmpty() ? QString("The AI gave no result.") : res.error}});
+                                {"error", res.error.isEmpty() ? QString("The AI gave no result.") : res.error}, {"cardLost", res.cardLost}});
                     return;
                 }
                 QString fmt;
                 const QByteArray blob = AiProtocol::imageBlob(res.image, &fmt);
                 QJsonObject o{{"type", "result"}, {"id", id}, {"ok", true}, {"w", res.image.width()}, {"h", res.image.height()},
-                              {"fmt", fmt}, {"info", res.info}};
+                              {"fmt", fmt}, {"info", res.info}, {"cardLost", res.cardLost}};
                 if (!res.rect.isEmpty())
                     o["rect"] = QJsonArray{res.rect.x(), res.rect.y(), res.rect.width(), res.rect.height()};
                 self->send(o, {blob});
@@ -162,6 +165,43 @@ private:
     QList<AiProtocol::Message> m_waiting;
     std::atomic<bool> m_cancel{false};
 };
+
+// Runs one image model on a picture and says how it went, for finding out what a graphics card can do.
+int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, const QString& outFile, int size, int steps, bool processor, QTextStream& out)
+{
+    const AiCatalog::Model* m = AiCatalog::findModel(model);
+    if (!m) {
+        out << "No model called " << model << "\n";
+        return 2;
+    }
+    Ai::Job job;
+    job.task = m->task;
+    job.modelId = model;
+    job.onProcessor = processor;
+    QImage img(picture);
+    if (img.isNull()) { // a sky over a field
+        img = QImage(1024, 768, QImage::Format_RGBA8888);
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                img.setPixelColor(x, y, y < 400 ? QColor(90 + y / 5, 140 + y / 5, 230) : QColor(60 + (x * 7 + y * 13) % 30, 130 + (x * 5 + y * 3) % 40, 50));
+    }
+    job.image = img.convertToFormat(QImage::Format_RGBA8888);
+    job.mask = QImage(img.size(), QImage::Format_Grayscale8); // the right quarter is new, as in Generative Expand
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x)
+            job.mask.scanLine(y)[x] = x > img.width() * 3 / 4 ? 255 : 0;
+    job.params = {{"size", size}, {"steps", steps}, {"seed", 7}, {"prompt", m->task == "edit" ? "Make it sunset." : ""}};
+    QElapsedTimer t;
+    t.start();
+    Ai::Worker worker(&rt);
+    const Ai::Result r = worker.run(job);
+    out << (r.error.isEmpty() ? "OK" : "FAILED") << " " << model << " size " << size << " engine " << Ai::engineName(rt.engine())
+        << (processor ? " (processor)" : "") << " in " << t.elapsed() / 1000.0 << " s " << r.error << "\n";
+    out.flush();
+    if (!r.image.isNull() && !outFile.isEmpty())
+        r.image.save(outFile);
+    return r.error.isEmpty() ? 0 : 1;
+}
 
 } // namespace
 
@@ -196,6 +236,9 @@ int main(int argc, char* argv[])
     bool loaded = rt.load(wanted, engineSearchDirs(), &why);
     if (!loaded && wanted != Ai::Engine::Auto)
         loaded = rt.load(Ai::Engine::Auto, engineSearchDirs(), &why); // the chosen engine is missing: use what's there
+    if (const QString model = arg("--try", QString()); !model.isEmpty())
+        return loaded ? tryModel(rt, model, arg("--picture", QString()), arg("--out", QString()), arg("--size", "768").toInt(), arg("--steps", "4").toInt(), args.contains("--processor"), out)
+                      : (out << why << "\n", 2);
     Server server(&rt, std::max(30, arg("--idle", "180").toInt()));
     const QString name = arg("--connect", QString());
     if (name.isEmpty()) {

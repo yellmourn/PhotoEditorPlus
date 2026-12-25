@@ -7,6 +7,7 @@
 #include "ai/AiCatalog.h"
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QPainter>
 
 #include <algorithm>
@@ -109,7 +110,12 @@ QImage Worker::fluxRun(Job& job, const AiCatalog::Model& m, const QString& promp
             job.progress(v);
     };
     auto one = [&](const char* part, const std::map<std::string, Tensor>& in, Tensor* out) {
+        static const bool timing = qEnvironmentVariableIsSet("PEP_AI_TIMING");
+        QElapsedTimer clock;
+        clock.start();
         Session* s = session(m.id, AiCatalog::modelFile(m, part), why);
+        if (timing)
+            qInfo("%s: opened in %lld ms %s", part, clock.restart(), qPrintable(*why));
         if (!s)
             return false;
         why->clear(); // a note about the engine isn't an error
@@ -120,13 +126,23 @@ QImage Worker::fluxRun(Job& job, const AiCatalog::Model& m, const QString& promp
             named[s->inputs().front().name] = std::move(t);
         }
         std::vector<Tensor> o;
-        if (!s->run(named, o, why))
+        const bool ran = s->run(named, o, why);
+        if (timing)
+            qInfo("%s: %s in %lld ms", part, ran ? "ran" : "FAILED", clock.elapsed());
+        if (!ran)
             return false;
         if (o.empty() || o[0].f.empty()) {
             *why = "The image model's answer has an unexpected shape.";
             return false;
         }
         *out = std::move(o[0]);
+        // A card that is reset at the end of its work reports no error and leaves the same number (or none) everywhere.
+        const std::vector<float>& f = out->f;
+        if (m_rt->engine() == Engine::DirectML && !m_onProcessor
+            && std::all_of(f.begin(), f.end(), [&](float v) { return v == f[0] || !std::isfinite(v); })) {
+            *why = "887A0006 The graphics card gave an empty answer.";
+            return false;
+        }
         return true;
     };
 
@@ -242,7 +258,9 @@ QImage Worker::fluxRun(Job& job, const AiCatalog::Model& m, const QString& promp
     }
     pin(0);
 
-    // 4. Tokens to pixels.
+    // 4. Tokens to pixels. Large pictures need the memory the image model takes up.
+    if (m_rt->engine() == Engine::DirectML && int(n) > 768 * 768 / 256)
+        dropSession(AiCatalog::modelFile(m, "transformer"));
     Tensor px;
     if (!one("vaeDecoder", {{"", fromTokens(x, h, w)}}, &px))
         return {};
@@ -263,14 +281,16 @@ static QSize workSize(const QSize& s, int side)
 }
 
 // The model compares every token with every other one, so memory grows with the fourth power of the side. DirectML
-// can't have a block over 4 GB: above that the side comes down (1024 becomes 864 with one reference picture).
-static int sideThatFits(int side, int otherTokens, Engine engine)
+// can't have a block over 4 GB: above that the side comes down. It does each comparison in 8 parts (aiworker/graphs).
+static int sideThatFits(int side, int otherTokens, Engine engine, int careful)
 {
+    if (careful) // the card stopped responding before
+        side = std::min(side, careful == 1 ? 768 : 512);
     if (engine != Engine::DirectML)
         return side;
     auto block = [&](int s) {
         const double tokens = 2.0 * s * s / 256.0 + kText + otherTokens; // the new picture, the old one, the sentence
-        return tokens * tokens * 24 * 4;                                  // 24 heads, 4 bytes
+        return tokens * tokens * 24 * 4 / 8;                              // 24 heads, 4 bytes, 8 parts
     };
     while (side > 512 && block(side) > 4.0e9)
         side -= 16;
@@ -295,7 +315,7 @@ Result Worker::edit(Job& job)
     const int side = std::clamp(job.params.value("size").toInt(m->spec.value("size").toInt(1024)), 256, 1536);
     const QSize extra = job.extra.isNull() ? QSize() : workSize(job.extra.size(), std::min(side, 768));
     const int extraTokens = extra.isValid() ? extra.width() * extra.height() / 256 : 0;
-    for (int now = sideThatFits(side, extraTokens, m_rt->engine());; now = std::max(512, now * 3 / 4)) {
+    for (int now = sideThatFits(side, extraTokens, m_rt->engine(), job.careful);; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(job.image.size(), now);
         QList<QImage> refs{flat(job.image, Qt::white).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
         if (extra.isValid())
@@ -342,7 +362,7 @@ Result Worker::fluxFill(Job& job, const AiCatalog::Model& m)
     const QString avoid = job.params.value("negative").toString().trimmed();
     if (!avoid.isEmpty())
         prompt += " Do not include " + avoid + ".";
-    const int first = sideThatFits(std::clamp(natural, std::min(512, side), side), 0, m_rt->engine());
+    const int first = sideThatFits(std::clamp(natural, std::min(512, side), side), 0, m_rt->engine(), job.careful);
     QImage made;
     for (int now = first;; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(area.size(), now);

@@ -264,6 +264,12 @@
   Half-precision models are ~100x slower on the processor: tier 0 models must be fp32 or int8. FLUX needs ~11 GB of memory when tried on the processor.
   DirectML can't do Reshape with allowzero=1 and a -1: `withoutAllowZero` (OrtRuntime.cpp) switches the mark off in memory. Its memory blocks stop at
   4 GB (`sideThatFits` in Flux.cpp). Models up to 3500 vramMB move to the processor when the card fails (`Worker::run`, info "ranOnProcessor"; LaMa always does).
+  Windows resets a card that works on one job for over 2 s (887A0006), and DirectML sends all steps up to the next one it leaves to the processor
+  as one job (from the second run on: the first is slower but cut up by compiling). `aiworker/graphs/` = the FLUX graphs with such stops (`Compress`),
+  made by `tools/ai/card_graphs.py`, found by the checksum of the original: a changed model file needs new ones. A reset at the very end gives
+  no error but an answer of one single value. After a lost card (`Result::cardLost`) AiClient starts a new helper and tries again: small models on
+  the processor, big ones at 768 then 512 (QSettings ai/processorModels, ai/carefulModels). Measured on an RTX 4070 Ti (12 GB): 768 = 47 s with
+  opening the models. To try a model on a PC: `PhotoEditorPlus.AIWorker --try <model id> --size N` with PEP_AI_TIMING=1.
   A DirectML check without a graphics card silently runs on the processor: set `PEP_AI_SOFTWARE=1` (WARP; real models take minutes there).
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB

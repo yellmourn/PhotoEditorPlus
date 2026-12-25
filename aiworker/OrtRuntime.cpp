@@ -3,6 +3,7 @@
 #include "onnxruntime_c_api.h"
 
 #include <QByteArrayView>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -40,7 +41,7 @@ bool softwareCard()
 }
 
 #ifdef _WIN32
-// The software card's DirectML device and queue, made once and kept until the helper ends.
+// A DirectML device and queue on the software card, made once and kept until the helper ends.
 bool softwareDevice(const QString& engineLib, void** dmlDevice, void** commandQueue)
 {
     static IDMLDevice* dml = nullptr;
@@ -208,6 +209,22 @@ uchar* withoutAllowZero(QFile& file)
     for (qsizetype at = all.indexOf(mark); at >= 0; at = all.indexOf(mark, at + mark.size()), ++found)
         data[at + mark.size() - 1] = 0;
     return found ? data : nullptr;
+}
+
+// The image model's graphs with stops in them (made by tools/ai/card_graphs.py), for the same weights: otherwise the whole
+// model reaches the card as one job, and Windows resets a card that needs more than 2 seconds for one (error 887A0006, seen
+// on an RTX 4070 Ti: the transformer at 768 pixels, the decoder at 1024). The heaviest steps are also split into pieces.
+// Found by the original's checksum; empty for any other model.
+QByteArray cardGraph(const QString& modelPath)
+{
+    QFile file(modelPath);
+    if (!(modelPath.endsWith("transformer/model.onnx") || modelPath.endsWith("vae_decoder.onnx")) || !file.open(QIODevice::ReadOnly))
+        return QByteArray();
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(&file);
+    const QByteArray name = hash.result().toHex().left(12);
+    QFile graph(":/graphs/" + QString::fromLatin1(name) + ".onnx");
+    return graph.open(QIODevice::ReadOnly) ? graph.readAll() : QByteArray();
 }
 
 } // namespace
@@ -404,14 +421,25 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, b
     }
     OrtSession* s = nullptr;
     OrtStatus* st = nullptr;
+    // PEP_AI_CARD_GRAPHS=1 tries the graphics card's graphs on any engine.
+    const bool forCard = !onProcessor && m_engine == Engine::DirectML;
+    const QByteArray graph = forCard || qEnvironmentVariableIsSet("PEP_AI_CARD_GRAPHS") ? cardGraph(modelPath) : QByteArray();
     QFile file(modelPath);
-    const uchar* patched = !onProcessor && m_engine == Engine::DirectML ? withoutAllowZero(file) : nullptr;
+    const uchar* patched = nullptr;
+    size_t bytes = 0;
+    if (!graph.isEmpty()) {
+        patched = reinterpret_cast<const uchar*>(graph.constData());
+        bytes = size_t(graph.size());
+    } else if (forCard) {
+        patched = withoutAllowZero(file);
+        bytes = size_t(file.size());
+    }
     if (patched) {
         // Models from memory have to be told where their weights (a file of their own) are.
         st = api->AddSessionConfigEntry(opts, "session.model_external_initializers_file_folder_path",
                                         QDir::toNativeSeparators(QFileInfo(modelPath).absolutePath()).toUtf8().constData());
         if (!st)
-            st = api->CreateSessionFromArray(m_env, patched, size_t(file.size()), opts, &s);
+            st = api->CreateSessionFromArray(m_env, patched, bytes, opts, &s);
     } else {
         file.close();
 #ifdef _WIN32
