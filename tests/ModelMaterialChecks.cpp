@@ -8,9 +8,12 @@
 #include "Theme.h"
 #include "ColorSwatches.h"
 #include "ToolBox.h"
+#include "DocArea.h"
 #include "dialogs/ModelDialogs.h"
 #include "model/MaterialLayers.h"
 #include "model/MaterialLibrary.h"
+#include "model/ModelBake.h"
+#include "model/ModelExport.h"
 #include "model/ModelGeometry.h"
 #include "model/ModelImport.h"
 #include "model/ModelRender.h"
@@ -25,6 +28,7 @@
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QApplication>
+#include <QComboBox>
 #include <QListWidget>
 #include <QScreen>
 #include <QSettings>
@@ -254,10 +258,153 @@ void wears()
     QTextStream(stdout) << all.size() << " smart materials at 1024: " << t.elapsed() << " ms\n";
     shot(sheet, "mat-2-smart");
 }
+
+// Detail of a fine model as a normal map on a simple one, and the names of the files for games
+void detail()
+{
+    const auto wave = [](float x, float y) { return 0.04f * std::sin(6 * x) * std::cos(5 * y); };
+    auto fine = std::make_shared<Model3d>();
+    {
+        PolyMesh mesh;
+        const int n = 160;
+        for (int y = 0; y <= n; ++y)
+            for (int x = 0; x <= n; ++x) {
+                const float px = float(x) / n * 2 - 1, py = float(y) / n * 2 - 1;
+                mesh.points << QVector3D(px, py, wave(px, py));
+            }
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const int a = y * (n + 1) + x;
+                mesh.addFace({a, a + 1, a + n + 2, a + n + 1});
+            }
+        fine->materials.append(Model3d::Material());
+        fine->parts << "Waves";
+        mesh.addTo(*fine, QMatrix4x4(), 0);
+        CHECK(fine->finish());
+    }
+    for (const bool mirrored : {false, true}) {
+        auto simple = std::make_shared<Model3d>();
+        PolyMesh mesh;
+        mesh.points << QVector3D(-1, -1, 0) << QVector3D(1, -1, 0) << QVector3D(1, 1, 0) << QVector3D(-1, 1, 0);
+        mesh.addFace({0, 1, 2, 3});
+        const float l = mirrored ? 1 : 0, r = 1 - l;
+        mesh.uvs << QVector2D(l, 1) << QVector2D(r, 1) << QVector2D(r, 0) << QVector2D(l, 0);
+        simple->materials.append(Model3d::Material());
+        simple->parts << "Plate";
+        mesh.addTo(*simple, QMatrix4x4(), 0);
+        CHECK(simple->finish());
+        ModelBake::Options o;
+        o.reach = 0.06f;
+        const QSize size(256, 256);
+        const ModelBake::Result made = ModelBake::bake(simple, 0, size, fine, {}, o);
+        CHECK(made.normal.size() == size && made.missed == 0 && made.found > 60000);
+        if (made.normal.isNull())
+            return;
+        shot(made.normal, mirrored ? "mat-20-waves-mirrored" : "mat-20-waves");
+        int worst = 0;
+        for (int y = 8; y < 250; y += 11)
+            for (int x = 8; x < 250; x += 11) {
+                const float u = (float(x) + 0.5f) / 256, px = (mirrored ? 1 - u : u) * 2 - 1, py = 1 - (float(y) + 0.5f) / 128;
+                const QVector3D n = QVector3D(-0.24f * std::cos(6 * px) * std::cos(5 * py), 0.2f * std::sin(6 * px) * std::sin(5 * py), 1).normalized();
+                const QRgb c = made.normal.pixel(x, y);
+                worst = std::max({worst, std::abs(qRed(c) - int((n.x() * (mirrored ? -1 : 1) + 1) * 127.5f)), std::abs(qGreen(c) - int((n.y() + 1) * 127.5f))});
+            }
+        CHECK(worst <= 6);
+        // The plate with it looks like the waves themselves
+        auto view = [](const ModelPtr& m, const QImage& normal) {
+            ModelRender render;
+            render.setModel(m);
+            ModelCamera camera;
+            camera.target = QVector3D();
+            camera.distance = 5;
+            camera.yaw = 20;
+            render.trace(ModelProjection(camera, QSize(300, 300)));
+            QVector<ModelRender::Surface> s(1);
+            if (!normal.isNull()) {
+                s[0].maps[Model3d::Normal] = std::make_shared<MipImage>();
+                s[0].maps[Model3d::Normal]->set(normal);
+            }
+            QImage out(300, 300, QImage::Format_RGB32);
+            render.shade(out, s, {}, out.rect());
+            return out;
+        };
+        const QImage real = view(fine, {}), with = view(simple, made.normal), without = view(simple, {});
+        auto apart = [](const QImage& a, const QImage& b) {
+            double sum = 0;
+            for (int y = 90; y < 210; ++y)
+                for (int x = 90; x < 210; ++x)
+                    sum += std::abs(qGray(a.pixel(x, y)) - qGray(b.pixel(x, y)));
+            return sum / (120 * 120);
+        };
+        shot(real, "mat-21-real");
+        shot(with, "mat-21-with");
+        if (qEnvironmentVariableIsSet("PEP_BENCH"))
+            QTextStream(stdout) << "waves: worst " << worst << ", with " << apart(real, with) << ", without " << apart(real, without) << "\n";
+        CHECK(apart(real, with) < 3 && apart(real, with) * 3 < apart(real, without));
+    }
+    // A model has no detail on top of itself; and one from another program is turned and sized to fit
+    if (const ModelPtr model = robot()) {
+        ModelBake::Options o;
+        o.reach = 0.01f;
+        const ModelBake::Result same = ModelBake::bake(model, 0, QSize(256, 256), model, {}, o);
+        int off = 0;
+        for (int y = 0; y < same.normal.height(); ++y)
+            for (int x = 0; x < same.normal.width(); ++x)
+                off += std::abs(qRed(same.normal.pixel(x, y)) - 128) > 6 || std::abs(qGreen(same.normal.pixel(x, y)) - 128) > 6;
+        if (qEnvironmentVariableIsSet("PEP_BENCH"))
+            QTextStream(stdout) << "robot on itself: " << off << " texels differ, " << same.missed << " missed\n";
+        CHECK(off < 256 * 256 / 20); // (parts that stick into each other)
+        CHECK(ModelBake::align(*model, *model).isIdentity());
+        QMatrix4x4 lying;
+        lying.scale(100);
+        lying.rotate(90, 1, 0, 0);
+        const ModelPtr other = ModelBake::moved(*model, lying);
+        CHECK(ModelBake::distance(model, other) > 0.1f);
+        CHECK(ModelBake::distance(model, ModelBake::moved(*other, ModelBake::align(*model, *other))) < 0.005f);
+    }
+
+    // Names: the tiles of a layout get their numbers
+    Model3d tiles;
+    tiles.name = "hero";
+    for (const char* name : {"Skin 1001", "Skin 1002", "Eyes"}) {
+        tiles.materials.append(Model3d::Material());
+        tiles.materials.last().name = name;
+    }
+    CHECK(tiles.tileOf(0) == 1001 && tiles.tileOf(1) == 1002 && tiles.tileOf(2) == 0);
+    CHECK(ModelExport::pictureName(tiles, 1, Model3d::Color, "png") == "hero_Skin_Color.1002.png");
+    CHECK(ModelExport::pictureName(tiles, 2, Model3d::Roughness, "png") == "hero_Eyes_Roughness.png");
+    std::array<QImage, Model3d::MapCount> maps;
+    maps[Model3d::Color] = QImage(32, 32, QImage::Format_ARGB32);
+    maps[Model3d::Color].fill(QColor(200, 100, 50));
+    maps[Model3d::Roughness] = QImage(16, 16, QImage::Format_ARGB32);
+    maps[Model3d::Roughness].fill(QColor(60, 60, 60));
+    maps[Model3d::Normal] = QImage(32, 32, QImage::Format_RGB32);
+    maps[Model3d::Normal].fill(QColor(128, 200, 230));
+    auto names = [](const QVector<QPair<QString, QImage>>& files) {
+        QStringList l;
+        for (const auto& f : files)
+            l << f.first;
+        return l.join(' ');
+    };
+    const auto unreal = ModelExport::filesFor("unreal", tiles, 1, maps, {});
+    CHECK(names(unreal) == "T_hero_Skin_BaseColor.1002 T_hero_Skin_Normal.1002 T_hero_Skin_ORM.1002");
+    CHECK(unreal.size() == 3 && qGreen(unreal[1].second.pixel(5, 5)) == 55 && unreal[2].second.size() == QSize(32, 32) && std::abs(qGreen(unreal[2].second.pixel(5, 5)) - 60) < 3 &&
+          qRed(unreal[2].second.pixel(5, 5)) == 255);
+    const auto unity = ModelExport::filesFor("unity", tiles, 2, maps, maps[Model3d::Roughness]);
+    CHECK(names(unity) == "hero_Eyes_Albedo hero_Eyes_Normal hero_Eyes_MetallicSmoothness hero_Eyes_Occlusion hero_Eyes_MaskMap");
+    CHECK(unity.size() == 5 && qGreen(unity[1].second.pixel(5, 5)) == 200 && std::abs(qAlpha(unity[2].second.pixel(5, 5)) - 195) < 3);
+    // Bumps lie on top of a normal map: a flat one changes nothing
+    maps[Model3d::Bump] = QImage(32, 32, QImage::Format_RGB32);
+    maps[Model3d::Bump].fill(QColor(128, 128, 128));
+    const QRgb kept = ModelExport::normalOf(maps).pixel(9, 9), was = maps[Model3d::Normal].pixel(9, 9);
+    const QVector3D n = QVector3D(qRed(was) - 127.5f, qGreen(was) - 127.5f, qBlue(was) - 127.5f).normalized() * 127.5f;
+    CHECK(std::abs(qRed(kept) - 127.5f - n.x()) < 3 && std::abs(qGreen(kept) - 127.5f - n.y()) < 3 && std::abs(qBlue(kept) - 127.5f - n.z()) < 3);
+}
 } // namespace
 
 class ModelMaterialUiChecks {
 public:
+    static void change();
     static void paint();
     static void tools();
 
@@ -618,8 +765,152 @@ void ModelMaterialUiChecks::tools()
     CHECK(!s.stage->anythingHidden() && s.stage->paint().under(s.belly) == hit);
 }
 
+// The model gets another layout, another file, detail from a finer one: the paint stays where it was.
+void ModelMaterialUiChecks::change()
+{
+    Stage s;
+    if (!s.stage)
+        return;
+    MainWindow& w = s.w;
+    Document* d = s.d;
+    w.m_settings.brush.size = 40;
+    w.m_settings.brush.hardness = 100;
+    const QPointF side(60, 0);
+    // A material, plain paint over it, and a weld
+    w.m_materialsPanel->take(QJsonObject{{"name", "Red Metal"}, {"coats", QJsonArray{QJsonObject{{"name", "Red"}, {"color", "#d01010"}, {"rough", 0.1}, {"metal", 1.0}}}}});
+    drag(s.stage, s.belly - side, s.belly + side);
+    w.m_materialsPanel->take({});
+    w.m_settings.foreground = QColor(20, 40, 220);
+    const QPointF up(0, -45);
+    ModelDoc::show(d, s.body, Model3d::Color);
+    d->addLayer();
+    drag(s.stage, s.belly + up - side, s.belly + up + side);
+    w.modelCommand("line:weld");
+    QTest::mouseClick(s.stage, Qt::LeftButton, {}, (s.belly + QPointF(-50, 32)).toPoint());
+    QTest::mouseClick(s.stage, Qt::LeftButton, {}, (s.belly + QPointF(50, 32)).toPoint());
+    s.stage->endLine(true);
+    CHECK(until([&] { return !s.stage->line(); }));
+    s.stage->look(0, 5);
+    s.stage->finish();
+    auto view = [&](ModelStage* stage) { return stage->picture(QSize(500, 600)); };
+    const QImage before = view(s.stage);
+    shot(before, "mat-30-before");
+    auto apart = [](const QImage& a, const QImage& b) { // share of pixels that look different
+        if (a.size() != b.size())
+            return 100.0;
+        int off = 0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x) {
+                const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+                off += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) + std::abs(qBlue(p) - qBlue(q)) > 60;
+            }
+        return off * 100.0 / (a.width() * a.height());
+    };
+    const auto bench = [](const char* what, double v) {
+        if (qEnvironmentVariableIsSet("PEP_BENCH"))
+            QTextStream(stdout) << what << ": " << v << "\n";
+        return v;
+    };
+    CanvasView* first = w.currentView();
+    const int steps = d->historyIndex(), pages = Pages::count(d);
+    auto look = [&](const QString& name) {
+        ModelView* side = ModelView::of(w.currentView());
+        if (!side || w.currentView() == first)
+            return QImage();
+        side->stage()->finish();
+        const QImage img = view(side->stage());
+        shot(img, name);
+        shot(ModelDoc::texture(w.currentView()->document(), s.body, Model3d::Color), name + "-texture");
+        return img;
+    };
+    QSet<int> all;
+    for (int i = 0; i < d->model()->materials.size(); ++i)
+        all << i;
+    QElapsedTimer t;
+    t.start();
+    CHECK(w.newModelLayout(all));
+    bench("new layout, ms", double(t.restart()));
+    CHECK(bench("new layout, % different", apart(before, look("mat-31-layout"))) < 1.5);
+    Document* made = w.currentView()->document();
+    CHECK(made != d && made->isModified() && Pages::count(made) >= pages && ModelUnwrap::needed(*made->model()).isEmpty());
+    CHECK(d->historyIndex() == steps && Pages::count(d) == pages);
+    // The layers are still there, and the material can still be changed
+    ModelDoc::show(made, s.body, Model3d::Color);
+    int materials = 0;
+    for (const LayerPtr& l : made->root()->children)
+        materials += MaterialLayers::is(l.get());
+    CHECK(materials == 2 && ModelDoc::pageOf(made, s.body, Model3d::Metal));
+
+    // The same model from another program: nothing moves in the texture
+    for (const char* file : {"robot.obj", "robot.fbx"}) {
+        w.m_tabs->setCurrentWidget(first);
+        CHECK(w.replaceModel(fixture(file)));
+        CHECK(bench(file, apart(before, look(QString("mat-32-") + file))) < 1.5);
+        CHECK(ModelDoc::pageOf(w.currentView()->document(), s.body, Model3d::Metal));
+    }
+    // One without materials or a layout
+    w.m_tabs->setCurrentWidget(first);
+    CHECK(w.replaceModel(fixture("robot.stl")));
+    CHECK(!look("mat-33-stl").isNull() && w.currentView()->document()->model()->materials.size() == 1);
+
+    // Detail from a finer model: a normal map for each material, in one step
+    w.m_tabs->setCurrentWidget(first);
+    t.restart();
+    CHECK(w.addModelDetail(fixture("robot.obj")));
+    bench("detail, ms", double(t.elapsed()));
+    CHECK(d->historyIndex() == steps + 1 && ModelDoc::current(d).map == Model3d::Color);
+    ModelDoc::show(d, s.body, Model3d::Normal);
+    CHECK(d->activeLayer() && d->activeLayer()->name.startsWith("Detail from"));
+    s.stage->finish();
+    wait(30);
+    shot(seen(w), "mat-34-detail");
+    d->undo();
+    CHECK(Pages::count(d) == pages && !ModelDoc::pageOf(d, s.body, Model3d::Normal));
+
+    // A stroke over the border of two materials
+    s.stage->look(0, 5);
+    s.stage->finish();
+    ModelDoc::show(d, s.body, Model3d::Color);
+    d->addLayer();
+    s.stage->paint().acrossMaterials = true;
+    const auto& triangles = d->model()->triangles;
+    QPointF other;
+    for (double y = s.belly.y(); y > 0 && other.isNull(); y -= 3)
+        if (const int hit = s.stage->paint().under(QPointF(s.belly.x(), y)); hit >= 0 && triangles[hit].material != s.body)
+            other = QPointF(s.belly.x(), y - 8);
+    CHECK(!other.isNull());
+    w.m_settings.foreground = QColor(240, 0, 240);
+    const int at = d->historyIndex();
+    drag(s.stage, s.belly, other);
+    CHECK(d->historyIndex() == at + 1);
+    const QColor here = s.texel(s.belly, Model3d::Color), there = s.texel(other, Model3d::Color);
+    CHECK(here.green() < 20 && here.blue() > 200 && there.green() < 20 && there.blue() > 200);
+    d->undo();
+    CHECK(s.texel(other, Model3d::Color).green() > 20);
+
+    for (int i = w.m_tabs->count() - 1; i >= 0; --i)
+        static_cast<CanvasView*>(w.m_tabs->widget(i))->document()->setModified(false);
+    // The windows
+    ModelLayoutDialog layout(*d->model(), s.body);
+    ModelDetailDialog finer(*d->model(), *d->model(), 0.1f, s.body);
+    ModelTexturesDialog files(QDir::tempPath(), 5, true, true);
+    if (auto* box = files.findChild<QComboBox*>("ModelTexturesFor"))
+        box->setCurrentIndex(2);
+    int n = 0;
+    for (QDialog* dlg : QList<QDialog*>{&layout, &finer, &files}) {
+        dlg->show();
+        wait(30);
+        shot(dlg->grab().toImage(), QString("mat-35-window-%1").arg(++n));
+    }
+    CHECK(files.program() == "unreal" && layout.materials().size() > 0);
+}
+
 int runModelMaterialChecks()
 {
+    if (wants("detail"))
+        detail();
+    if (wants("change"))
+        ModelMaterialUiChecks::change();
     if (wants("paint"))
         ModelMaterialUiChecks::paint();
     if (wants("tools"))

@@ -1,5 +1,6 @@
 #include "ModelDialogs.h"
 
+#include "../TextureSet.h"
 #include "ColorPickerDialog.h"
 
 #include "../model/ModelConvert.h"
@@ -7,6 +8,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -219,6 +221,18 @@ ModelTexturesDialog::ModelTexturesDialog(const QString& folder, int pictures, bo
     row->addWidget(m_folder);
     row->addWidget(browse);
     form->addRow("Folder:", row);
+    m_program = new QComboBox(this);
+    m_program->setObjectName("ModelTexturesFor");
+    m_program->addItem("Any program: one file for each texture", QString("separate"));
+    for (const TextureSet::Program& p : TextureSet::programs())
+        if (QByteArray(p.id) != "files")
+            m_program->addItem(p.name, QString(p.id));
+    m_program->setCurrentIndex(std::max(0, m_program->findData(s.value("model/program", "separate"))));
+    form->addRow("For:", m_program);
+    m_note = new QLabel(this);
+    m_note->setWordWrap(true);
+    m_note->setEnabled(false);
+    form->addRow(QString(), m_note);
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString f = QFileDialog::getExistingDirectory(this, "Export Textures", m_folder->text());
         if (!f.isEmpty())
@@ -245,6 +259,24 @@ ModelTexturesDialog::ModelTexturesDialog(const QString& folder, int pictures, bo
     m_packed->setChecked(s.value("model/packed", false).toBool());
     m_packed->setVisible(packable);
     form->addRow(QString(), m_packed);
+    m_shade = new QCheckBox("Ambient occlusion: the soft shade in corners of the model", this);
+    m_shade->setChecked(s.value("model/shade", true).toBool());
+    form->addRow(QString(), m_shade);
+    auto change = [this, bump, packable] {
+        const QString id = program();
+        m_normals->setVisible(id.isEmpty() && bump);
+        m_packed->setVisible(id.isEmpty() && packable);
+        m_shade->setVisible(!id.isEmpty());
+        m_note->setVisible(!id.isEmpty());
+        for (const TextureSet::Program& p : TextureSet::programs())
+            if (id == p.id)
+                m_note->setText(p.note);
+        if (!id.isEmpty())
+            m_note->setMinimumHeight(m_note->heightForWidth(m_folder->minimumWidth()));
+        adjustSize();
+    };
+    connect(m_program, &QComboBox::currentIndexChanged, this, change);
+    change();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Ok)->setText("Export");
     all->addWidget(buttons);
@@ -253,6 +285,8 @@ ModelTexturesDialog::ModelTexturesDialog(const QString& folder, int pictures, bo
         t.setValue("model/format", format());
         t.setValue("model/normals", m_normals->isChecked());
         t.setValue("model/packed", m_packed->isChecked());
+        t.setValue("model/shade", m_shade->isChecked());
+        t.setValue("model/program", m_program->currentData());
         accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -263,6 +297,111 @@ QString ModelTexturesDialog::format() const { return m_format->currentData().toS
 int ModelTexturesDialog::shrink() const { return m_size->currentData().toInt(); }
 bool ModelTexturesDialog::normals() const { return m_normals->isVisibleTo(this) && m_normals->isChecked(); }
 bool ModelTexturesDialog::packed() const { return m_packed->isVisibleTo(this) && m_packed->isChecked(); }
+
+QString ModelTexturesDialog::program() const
+{
+    const QString id = m_program->currentData().toString();
+    return id == "separate" ? QString() : id;
+}
+bool ModelTexturesDialog::shade() const { return m_shade->isChecked(); }
+
+// ------------------------------------------------------------------ another layout, detail
+
+namespace {
+
+QLabel* explain(const QString& text, QWidget* parent)
+{
+    auto* l = new QLabel(text, parent);
+    l->setWordWrap(true);
+    l->setFixedWidth(400);
+    l->setMinimumHeight(l->heightForWidth(400));
+    return l;
+}
+
+QComboBox* materialsBox(const Model3d& model, int current, QWidget* parent)
+{
+    auto* box = new QComboBox(parent);
+    box->addItem(QString("All materials (%1)").arg(model.materials.size()), "all");
+    if (current >= 0)
+        box->addItem(QString("Only \"%1\"").arg(model.materials[current].name), "one");
+    return box;
+}
+
+QSet<int> chosen(const QComboBox* box, int count, int current, const QSet<int>& needed = {})
+{
+    const QString what = box->currentData().toString();
+    if (what == "one")
+        return {current};
+    if (what == "needed")
+        return needed;
+    QSet<int> all;
+    for (int i = 0; i < count; ++i)
+        all << i;
+    return all;
+}
+
+} // namespace
+
+ModelLayoutDialog::ModelLayoutDialog(const Model3d& model, int current, QWidget* parent)
+    : QDialog(parent), m_needed(ModelUnwrap::needed(model)), m_count(int(model.materials.size())), m_current(current)
+{
+    setWindowTitle("New Texture Layout");
+    auto* all = new QVBoxLayout(this);
+    all->addWidget(explain("Every place on the model gets a spot of its own in the texture. Your paint is carried over, and the result opens in a tab of its own: this one stays as it is.", this));
+    auto* form = new QFormLayout;
+    m_which = materialsBox(model, current, this);
+    if (!m_needed.isEmpty() && m_needed.size() < m_count) {
+        m_which->insertItem(0, QString("Materials where places share their paint (%1)").arg(m_needed.size()), "needed");
+        m_which->setCurrentIndex(0);
+    }
+    form->addRow("For:", m_which);
+    all->addLayout(form);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttons->button(QDialogButtonBox::Ok)->setText("Make Layout");
+    all->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+}
+
+QSet<int> ModelLayoutDialog::materials() const { return chosen(m_which, m_count, m_current, m_needed); }
+
+ModelDetailDialog::ModelDetailDialog(const Model3d& simple, const Model3d& fine, float apart, int current, QWidget* parent)
+    : QDialog(parent), m_count(int(simple.materials.size())), m_current(current)
+{
+    setWindowTitle("Detail from a Finer Model");
+    auto* all = new QVBoxLayout(this);
+    QString text = QString("\"%1\" has %L2 triangles, your model %L3. What it shows more is drawn into a normal map, so your model looks as fine under any light.")
+                       .arg(fine.name).arg(fine.triangles.size()).arg(simple.triangles.size());
+    if (apart > 0.05f)
+        text += "\n\nThe two models don't lie on each other well. Parts that are too far apart stay smooth.";
+    all->addWidget(explain(text, this));
+    auto* form = new QFormLayout;
+    m_reach = new QDoubleSpinBox(this);
+    m_reach->setRange(0.1, 30);
+    m_reach->setSingleStep(0.5);
+    m_reach->setDecimals(1);
+    m_reach->setSuffix(" % of the model's size");
+    m_reach->setValue(std::clamp(double(apart) * 300, 2.0, 10.0));
+    m_reach->setToolTip("How far from the surface to look for detail. More when deep shapes are missing, less when parts next to each other get mixed up.");
+    form->addRow("Distance:", m_reach);
+    m_which = materialsBox(simple, current, this);
+    form->addRow("For:", m_which);
+    m_color = new QCheckBox("Also its colors, as a layer of its own", this);
+    form->addRow(QString(), m_color);
+    m_smooth = new QCheckBox("Smooth edges (takes four times as long)", this);
+    m_smooth->setChecked(true);
+    form->addRow(QString(), m_smooth);
+    all->addLayout(form);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    all->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+}
+
+float ModelDetailDialog::reach() const { return float(m_reach->value() / 100); }
+bool ModelDetailDialog::color() const { return m_color->isChecked(); }
+bool ModelDetailDialog::smooth() const { return m_smooth->isChecked(); }
+QSet<int> ModelDetailDialog::materials() const { return chosen(m_which, m_count, m_current); }
 
 // ------------------------------------------------------------------ text
 

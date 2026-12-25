@@ -11,6 +11,7 @@
 #include <functional>
 
 namespace ImageTrace { struct Result; }
+struct Model3d;
 class TextSearch;
 namespace Pages { enum class Layout; }
 class QAction;
@@ -383,6 +384,11 @@ private:
     void createModelMenu(QMenu* file);
     void attachModel(CanvasView* view);
     void modelCommand(const QString& what);
+    // Another version of the model with the same paint, in a tab of its own (MainWindowModelWork.cpp). False = nothing came of it.
+    bool replaceModel(const QString& path);
+    bool newModelLayout(const QSet<int>& materials);
+    bool carryPaint(const std::shared_ptr<Model3d>& to, const QString& step);
+    bool addModelDetail(const QString& path);
     QMenu* m_modelMenu = nullptr;
     // Minecraft addons (MainWindowMinecraft.cpp)
     void createAddonMenu(QMenu* file);

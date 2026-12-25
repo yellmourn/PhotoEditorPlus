@@ -11,6 +11,7 @@
 
 class CanvasView;
 class Layer;
+class QAction;
 class QComboBox;
 class QMenu;
 class QTimer;
@@ -212,6 +213,7 @@ private:
     QWidget* m_grip;
     QComboBox *m_material, *m_map, *m_fill;
     QToolButton *m_mirror, *m_light, *m_look, *m_layout, *m_open, *m_more, *m_hide, *m_add;
+    QAction* m_across; // strokes over several materials
     QWidget *m_decalBar, *m_stencilBar, *m_lineBar;
     QToolButton *m_bend, *m_stencilAdjust;
     QComboBox *m_as, *m_lineStyle;

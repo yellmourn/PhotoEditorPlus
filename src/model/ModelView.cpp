@@ -1085,6 +1085,14 @@ ModelView::ModelView(CanvasView* canvas, ToolSettings* settings) : QWidget(canva
         m_mirror->setChecked(m[0] || m[1] || m[2] || on);
     });
 
+    m_across = mirror->addAction("Paint Across Materials");
+    m_across->setToolTip("A stroke goes on over the border to the next material or texture tile");
+    m_across->setCheckable(true);
+    connect(m_across, &QAction::toggled, this, [this](bool on) { m_stage->paint().acrossMaterials = on; });
+    if (const ModelPtr model = m_canvas->document()->model())
+        for (int i = 0; i < model->materials.size() && !m_across->isChecked(); ++i)
+            m_across->setChecked(model->tileOf(i) > 0);
+
     // Hidden pieces
     auto* hidden = new QMenu(m_hide);
     hidden->setToolTipsVisible(true);
@@ -1273,9 +1281,15 @@ void ModelView::updateBar()
     m_fill->setItemText(int(ModelPaint::Fill::Triangle), d->model()->pixelated ? "Side" : "Triangle");
     m_material->setVisible(materials.size() > 1);
     m_material->setCurrentIndex(here.material);
-    if (!m_map->count())
-        for (int i = 0; i < Model3d::Normal; ++i)
+    // The normal map is only there when the model came with one, or when detail was taken over from a finer model.
+    const bool normal = here.valid() && (ModelDoc::pageOf(d, here.material, Model3d::Normal) || !materials[here.material].maps[Model3d::Normal].empty());
+    if (const int count = normal ? Model3d::MapCount : Model3d::Normal; m_map->count() != count) {
+        m_map->clear();
+        for (int i = 0; i < count; ++i)
             m_map->addItem(Model3d::mapName(i));
+    }
+    if (m_across->isVisible() != (materials.size() > 1))
+        m_across->setVisible(materials.size() > 1);
     // Maps that have a page already stand out.
     for (int i = 0; i < m_map->count(); ++i) {
         QFont f = m_map->font();

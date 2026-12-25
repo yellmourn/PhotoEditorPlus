@@ -6,6 +6,7 @@
 #include "../Parallel.h"
 #include "../VectorPath.h"
 #include "MaterialLayers.h"
+#include "ModelBake.h"
 #include "ModelDoc.h"
 #include "ModelGeometry.h"
 #include "SurfaceLines.h"
@@ -25,9 +26,13 @@ struct Spot {
     bool far = false; // the old model had nothing close to this place
 };
 using Lookup = std::vector<Spot>;
+struct Turn { // from the texture directions there to the ones here, for normal maps
+    float xx = 1, xy = 0, yx = 0, yy = 1;
+};
+using Turns = std::vector<Turn>;
 
 // For every texel of a material of the new model: where its place is in the texture of the old one.
-bool look(const ModelPtr& to, int material, const QSize& size, const ModelPtr& from, int old, Lookup* out, const std::function<bool(double)>& progress)
+bool look(const ModelPtr& to, int material, const QSize& size, const ModelPtr& from, int old, Lookup* out, Turns* turns, const std::function<bool(double)>& progress)
 {
     const auto shape = ModelGeometry::of(from);
     const float close = from->radius() * 0.04f;
@@ -41,6 +46,13 @@ bool look(const ModelPtr& to, int material, const QSize& size, const ModelPtr& f
     std::atomic<bool> stopped{false};
     constexpr int kStrip = 16;
     Spot* spots = out->data();
+    const QVector<QVector4D>*before = nullptr, *after = nullptr;
+    const auto now = ModelGeometry::of(to);
+    if (turns) {
+        turns->assign(out->size(), Turn());
+        before = &shape->tangents();
+        after = &now->tangents();
+    }
     parallelBands(0, (h - 1) / kStrip, w * kStrip * 64, [&](int first, int last) {
         for (int strip = first; strip <= last && !stopped; ++strip) {
             const int top = strip * kStrip, bottom = std::min(h - 1, top + kStrip - 1);
@@ -63,6 +75,12 @@ bool look(const ModelPtr& to, int material, const QSize& size, const ModelPtr& f
                     const QVector2D q = uv[0] * (1 - hit.b - hit.c) + uv[1] * hit.b + uv[2] * hit.c;
                     s.u = q.x() - std::floor(q.x());
                     s.v = q.y() - std::floor(q.y());
+                    if (turns) {
+                        const QVector4D &t0 = (*before)[qsizetype(hit.triangle) * 3], &t1 = (*after)[qsizetype(t) * 3];
+                        const QVector3D m = n.normalized(), r0 = t0.toVector3D(), r1 = t1.toVector3D();
+                        const QVector3D u0 = QVector3D::crossProduct(m, r0) * t0.w(), u1 = QVector3D::crossProduct(m, r1) * t1.w();
+                        (*turns)[size_t(y) * size_t(w) + size_t(x)] = {QVector3D::dotProduct(r0, r1), QVector3D::dotProduct(u0, r1), QVector3D::dotProduct(r0, u1), QVector3D::dotProduct(u0, u1)};
+                    }
                 });
             }
             rows += bottom - top + 1;
@@ -74,8 +92,11 @@ bool look(const ModelPtr& to, int material, const QSize& size, const ModelPtr& f
         return false;
     TextureSpots seams;
     seams.set(to, material, size);
-    for (const TextureSpots::Seam& s : seams.seams())
+    for (const TextureSpots::Seam& s : seams.seams()) {
         spots[s.to] = spots[s.from];
+        if (turns)
+            (*turns)[size_t(s.to)] = (*turns)[size_t(s.from)];
+    }
     return true;
 }
 
@@ -179,6 +200,40 @@ QImage carry(const QImage& from, const QPoint& offset, const Lookup& spots, cons
     return pixels<uchar, 4>(img, offset, spots, oldSize, size, farToo, Bytes());
 }
 
+// The directions in a normal map belong to the layout: they turn with it. `most` = a full channel.
+template <class T>
+void turned(QImage& img, const Turns& turns, float most, float half)
+{
+    for (int y = 0; y < img.height(); ++y) {
+        T* o = reinterpret_cast<T*>(img.scanLine(y));
+        const Turn* t = turns.data() + size_t(y) * size_t(img.width());
+        constexpr int red = std::is_same_v<T, uchar> ? 2 : 0; // (8 bits: blue, green, red)
+        for (int x = 0; x < img.width(); ++x, o += 4) {
+            const float middle = float(o[3]) / most * half, a = float(o[red]) - middle, b = float(o[1]) - middle;
+            auto put = [&](float v) {
+                if constexpr (std::is_same_v<T, float>)
+                    return v;
+                else
+                    return T(std::clamp(v + 0.5f, 0.f, float(o[3])));
+            };
+            o[red] = put(a * t[x].xx + b * t[x].xy + middle);
+            o[1] = put(a * t[x].yx + b * t[x].yy + middle);
+        }
+    }
+}
+
+void turn(QImage& img, const Turns& turns)
+{
+    if (img.isNull())
+        return;
+    if (img.format() == QImage::Format_RGBA64_Premultiplied)
+        turned<quint16>(img, turns, 65535, 32767.5f);
+    else if (img.format() == QImage::Format_RGBA32FPx4_Premultiplied)
+        turned<float>(img, turns, 1, 0.5f);
+    else if (img.format() == QImage::Format_ARGB32_Premultiplied)
+        turned<uchar>(img, turns, 255, 127.5f);
+}
+
 void carry(LayerMask& m, const Lookup& spots, const QSize& oldSize, const QSize& size)
 {
     if (m.image.isNull())
@@ -212,6 +267,7 @@ struct Carrier {
     bool sameLayout;
     QHash<QString, QJsonObject>& lines;
     QColor plain;
+    const Turns* turns; // null = this is not a normal map
 
     QJsonObject fitting(const QJsonObject& material) const
     {
@@ -221,10 +277,10 @@ struct Carrier {
         const QString key = QString::fromUtf8(QJsonDocument(material).toJson(QJsonDocument::Compact));
         auto it = lines.find(key);
         if (it == lines.end()) {
-            SurfaceLines::Line line = SurfaceLines::lineOf(job.from, material);
+            SurfaceLines::Line line = SurfaceLines::lineOf(job.old, material);
             const auto shape = ModelGeometry::of(job.to);
             for (QVector3D& p : line.points)
-                if (const auto hit = shape->nearest(p); hit.valid()) {
+                if (const auto hit = shape->nearest(job.fit.map(p)); hit.valid()) {
                     const int* v = job.to->triangles[hit.triangle].v;
                     p = job.to->points[v[0]] * (1 - hit.b - hit.c) + job.to->points[v[1]] * hit.b + job.to->points[v[2]] * hit.c;
                 }
@@ -252,6 +308,10 @@ struct Carrier {
                 l.hiOffset = QPoint();
                 l.image = carry(l.image, l.offset, spots, oldSize, size, l.isBackground);
                 l.offset = QPoint();
+                if (turns) {
+                    turn(l.hi, *turns);
+                    turn(l.image, *turns);
+                }
                 if (l.isBackground) { // between the pieces of the layout
                     for (int y = 0; y < size.height(); ++y) {
                         QRgb* o = reinterpret_cast<QRgb*>(l.image.scanLine(y));
@@ -291,7 +351,7 @@ QColor plainOf(const Model3d::Material& m, int map)
 Job plan(const Document* d, const ModelPtr& to)
 {
     Job j;
-    j.from = d->model();
+    j.old = d->model();
     j.to = to;
     j.pages = ModelDoc::editable(d);
     j.dpi = d->dpi();
@@ -307,6 +367,8 @@ bool run(Job& job, const std::function<bool(int)>& progress)
 {
     const int count = int(job.to->materials.size());
     job.made = std::make_shared<PageSet>();
+    job.fit = ModelBake::align(*job.to, *job.old);
+    job.from = job.fit.isIdentity() ? job.old : ModelPtr(ModelBake::moved(*job.old, job.fit));
     // Which material of the old model each one of the new model goes on with: by name, or by where it lies
     const auto shape = ModelGeometry::of(job.from);
     QVector<int> old(count, -1);
@@ -321,17 +383,33 @@ bool run(Job& job, const std::function<bool(int)>& progress)
         for (int t = 0; t < job.to->triangles.size(); ++t)
             if (job.to->triangles[t].material == m)
                 mine << t;
-        QMap<int, int> votes;
-        int all = 0;
-        for (qsizetype i = 0; i < mine.size(); i += std::max<qsizetype>(1, mine.size() / 300), ++all) {
+        QMap<int, float> votes; // by area
+        float all = 0;
+        for (qsizetype i = 0; i < mine.size(); i += std::max<qsizetype>(1, mine.size() / 600)) {
             const int* v = job.to->triangles[mine[i]].v;
+            const float area = QVector3D::crossProduct(job.to->points[v[1]] - job.to->points[v[0]], job.to->points[v[2]] - job.to->points[v[0]]).length();
+            all += area;
             if (const auto hit = shape->nearest((job.to->points[v[0]] + job.to->points[v[1]] + job.to->points[v[2]]) / 3, job.from->radius() * 0.04f); hit.valid())
-                ++votes[job.from->triangles[hit.triangle].material];
+                votes[job.from->triangles[hit.triangle].material] += area;
         }
         for (auto it = votes.constBegin(); it != votes.constEnd(); ++it)
             if (it.value() * 3 > all && (old[m] < 0 || it.value() > votes.value(old[m])))
                 old[m] = it.key();
     }
+    for (int o = 0; o < job.from->materials.size(); ++o)
+        if (!old.contains(o))
+            job.left << job.from->materials[o].name;
+    // Where nothing was painted, the model keeps looking as it did (some kinds of files forget about metal or roughness).
+    auto same = std::make_shared<Model3d>(*job.to);
+    for (int m = 0; m < count; ++m)
+        if (old[m] >= 0) {
+            const Model3d::Material& was = job.from->materials[old[m]];
+            same->materials[m].color = was.color;
+            same->materials[m].glow = was.glow;
+            same->materials[m].roughness = was.roughness;
+            same->materials[m].metal = was.metal;
+        }
+    job.to = same;
     QHash<QString, QJsonObject> lines;
     quint64 id = 0;
     for (int m = 0; m < count; ++m) {
@@ -349,12 +427,12 @@ bool run(Job& job, const std::function<bool(int)>& progress)
                 pages.insert(job.places[int(i)].second, job.pages->pages[i]);
         const DocPagePtr color = pages.value(Model3d::Color);
         const QSize size = color ? color->size : QSize(job.size, job.size);
-        const bool same = sameLayout(job.to, m, job.from, old[m], size);
-        ++(same ? job.kept : job.carried);
-        if (!same) // pictures the old model came with and that nobody painted yet
-            for (int map = 0; map < Model3d::MapCount; ++map)
-                if (!pages.contains(map) && !job.from->materials[old[m]].maps[size_t(map)].empty() && job.to->materials[m].maps[size_t(map)].empty())
-                    pages.insert(map, ModelDoc::startPage(*job.from, old[m], map, 0, size.width(), true, false));
+        const bool stays = sameLayout(job.to, m, job.from, old[m], size);
+        ++(stays ? job.kept : job.carried);
+        // Pictures the old model came with and that nobody painted yet
+        for (int map = 0; map < Model3d::MapCount; ++map)
+            if (!pages.contains(map) && !job.from->materials[old[m]].maps[size_t(map)].empty() && job.to->materials[m].maps[size_t(map)].empty())
+                pages.insert(map, ModelDoc::startPage(*job.from, old[m], map, 0, size.width(), true, false));
         std::map<std::pair<int, int>, Lookup> lookups; // for each size
         int done = 0;
         for (auto it = pages.constBegin(); it != pages.constEnd(); ++it, ++done) {
@@ -362,15 +440,21 @@ bool run(Job& job, const std::function<bool(int)>& progress)
             const LayerPtr was = page->tree();
             if (!was)
                 continue;
-            Lookup& spots = lookups[{page->size.width(), page->size.height()}];
-            if (!same && spots.empty() && !look(job.to, m, page->size, job.from, old[m], &spots, [&](double part) { return tell(part * 0.8); }))
+            // Small pictures get finer, or their paint would turn blocky in another layout.
+            QSize texels = page->size;
+            if (!stays && std::max(texels.width(), texels.height()) < 1024)
+                texels *= std::ceil(1024.0 / std::max(texels.width(), texels.height()));
+            Lookup& spots = lookups[{texels.width(), texels.height()}];
+            Turns turns;
+            const bool turning = !stays && it.key() == Model3d::Normal;
+            if (!stays && (spots.empty() || turning) && !look(job.to, m, texels, job.from, old[m], &spots, turning ? &turns : nullptr, [&](double part) { return tell(part * 0.8); }))
                 return false;
             const LayerPtr root = was->shallowClone();
-            const Carrier carrier{job, spots, page->size, page->size, m, it.key(), same, lines, plainOf(job.to->materials[m], it.key())};
+            const Carrier carrier{job, spots, page->size, texels, m, it.key(), stays, lines, plainOf(job.to->materials[m], it.key()), turning ? &turns : nullptr};
             carrier.layer(*root, false);
             auto now = std::make_shared<DocPage>();
             now->id = ++id;
-            now->size = page->size;
+            now->size = texels;
             now->dpi = page->dpi;
             now->activePath = page->activePath;
             now->setTree(root);

@@ -10,9 +10,11 @@
 #include "Layer.h"
 #include "OptionsBar.h"
 #include "ToolBox.h"
+#include "dialogs/Background.h"
 #include "dialogs/ModelDialogs.h"
 #include "model/ModelConvert.h"
 #include "model/ModelExport.h"
+#include "model/ModelGeometry.h"
 #include "model/ModelImport.h"
 #include "model/ModelUnwrap.h"
 #include "model/MaterialLayers.h"
@@ -23,9 +25,7 @@
 
 #include <QApplication>
 #include <QClipboard>
-#include <QEventLoop>
 #include <QFileDialog>
-#include <QFutureWatcher>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -33,10 +33,6 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <QTemporaryDir>
-#include <QTimer>
-#include <QtConcurrent>
-
-#include <atomic>
 
 namespace {
 
@@ -44,54 +40,6 @@ struct Wait {
     Wait() { QApplication::setOverrideCursor(Qt::WaitCursor); }
     ~Wait() { QApplication::restoreOverrideCursor(); }
 };
-
-// Runs work in another thread while a window shows how far it is. False = the person pressed Cancel. The work may go on for a
-// moment then, so it must only touch what it shares ownership of.
-struct Progress {
-    std::atomic<int> value{-1};
-    std::atomic<bool> stop{false};
-};
-bool runInBackground(QWidget* parent, const QString& text, const std::function<void(const std::shared_ptr<Progress>&)>& work)
-{
-    auto progress = std::make_shared<Progress>();
-    QProgressDialog box(text, "Cancel", 0, 0, parent);
-    box.setWindowModality(Qt::WindowModal);
-    box.setMinimumDuration(400);
-    box.setAutoClose(false);
-    box.setAutoReset(false);
-    QFutureWatcher<void> watch;
-    QEventLoop loop;
-    QObject::connect(&watch, &QFutureWatcher<void>::finished, &loop, &QEventLoop::quit);
-    QTimer tick;
-    QObject::connect(&tick, &QTimer::timeout, &loop, [&] {
-        if (const int v = progress->value; v >= 0 && box.maximum() == 0)
-            box.setMaximum(100);
-        box.setValue(std::max(0, progress->value.load()));
-        if (box.wasCanceled()) {
-            progress->stop = true;
-            loop.quit();
-        }
-    });
-    tick.start(60);
-    watch.setFuture(QtConcurrent::run([work, progress] { work(progress); }));
-    if (!watch.isFinished())
-        loop.exec();
-    return !progress->stop;
-}
-
-std::shared_ptr<Model3d> readModel(QWidget* parent, const QString& path, QString* error, bool* stopped)
-{
-    struct Result {
-        std::shared_ptr<Model3d> model;
-        QString error;
-    };
-    auto r = std::make_shared<Result>();
-    *stopped = !runInBackground(parent, "Reading the model…", [r, path](const std::shared_ptr<Progress>&) { r->model = ModelImport::read(path, &r->error); });
-    if (*stopped)
-        return nullptr;
-    *error = r->error;
-    return r->model;
-}
 
 } // namespace
 
@@ -110,7 +58,7 @@ bool MainWindow::openModel(const QString& path)
     };
     QString error;
     bool stopped = false;
-    std::shared_ptr<Model3d> model = readModel(this, path, &error, &stopped);
+    std::shared_ptr<Model3d> model = Background::readModel(this, path, &error, &stopped);
     if (stopped)
         return true;
 
@@ -189,7 +137,7 @@ bool MainWindow::openModel(const QString& path)
     if (!fresh.isEmpty()) {
         auto ok = std::make_shared<bool>(false);
         const int size = choice.options.size;
-        if (!runInBackground(this, "Making the texture layout…", [model, fresh, size, ok](const std::shared_ptr<Progress>& p) {
+        if (!Background::run(this, "Making the texture layout…", [model, fresh, size, ok](const std::shared_ptr<Background::Progress>& p) {
                 *ok = ModelUnwrap::unwrap(*model, fresh, size, [p](int v) {
                     p->value = v;
                     return !p->stop;
@@ -259,6 +207,10 @@ void MainWindow::createModelMenu(QMenu* file)
     m_docActions << needs.last();
     add("Materials", "materials", "The panel with materials: color, roughness, metal and bumps in one");
     add("Picture of the Model", "picture", "The model as it is seen now, as a new document");
+    m_modelMenu->addSeparator();
+    add("Detail from a Finer Model…", "detail", "Moves wrinkles, screws and other fine shapes of a detailed model onto this one, as a normal map");
+    add("Replace Model…", "replace", "Takes another version of the model and carries the paint over");
+    add("New Texture Layout…", "layout", "Lays the model out anew, without places that share their paint, and carries the paint over");
     m_modelMenu->addSeparator();
     add("Export Textures…", "textures", "Every painted picture as a file: color, roughness, metal, bump, glow");
     add("Export Painted Model…", "export", "The model with its textures, for Blender, 3ds Max, games and others");
@@ -332,7 +284,7 @@ void MainWindow::attachModel(CanvasView* view)
         side->setAddMenu(m_modelAddMenu);
         side->stage()->paint().runWork = [this](const MaterialLayers::WorkPtr& w) {
             auto ok = std::make_shared<bool>(false);
-            return runInBackground(this, "Working out the material…", [w, ok](const std::shared_ptr<Progress>& p) {
+            return Background::run(this, "Working out the material…", [w, ok](const std::shared_ptr<Background::Progress>& p) {
                 *ok = MaterialLayers::run(*w, [p](int v) {
                     p->value = v;
                     return !p->stop;
@@ -461,6 +413,27 @@ void MainWindow::modelCommand(const QString& what)
         return;
     }
 
+    if (what == "replace" || what == "layout" || what == "detail") {
+        if (model->pixelated) {
+            statusBar()->showMessage("This is not for Minecraft models.", 6000);
+            return;
+        }
+        if (what == "layout") {
+            ModelLayoutDialog dlg(*model, ModelDoc::current(d).material, this);
+            if (dlg.exec() == QDialog::Accepted)
+                newModelLayout(dlg.materials());
+            return;
+        }
+        const QString path = QFileDialog::getOpenFileName(this, what == "replace" ? "Replace Model" : "Detail from a Finer Model", QSettings().value("model/dir").toString(), ModelImport::fileFilter());
+        if (path.isEmpty())
+            return;
+        if (what == "replace")
+            replaceModel(path);
+        else
+            addModelDetail(path);
+        return;
+    }
+
     // Everything that was painted or came along.
     auto collect = [&](bool onlyPages) {
         ModelExport::Pictures out(materials);
@@ -507,16 +480,48 @@ void MainWindow::modelCommand(const QString& what)
         }
         QSettings().setValue("model/exportDir", dir.absolutePath());
         QList<QPair<QString, QImage>> files;
-        {
+        if (!dlg.program().isEmpty()) { // all a game engine wants, put together its way
+            struct Work {
+                ModelExport::Pictures pictures;
+                QVector<QPair<QString, QImage>> files;
+            };
+            auto work = std::make_shared<Work>();
+            {
+                const Wait wait;
+                work->pictures = collect(false);
+            }
+            const QString program = dlg.program();
+            const bool shade = dlg.shade();
+            if (!Background::run(this, "Putting the textures together…", [work, model, program, shade](const std::shared_ptr<Background::Progress>& p) {
+                    const int count = int(model->materials.size());
+                    for (int m = 0; m < count && !p->stop; ++m) {
+                        QSize size(1024, 1024);
+                        for (const QImage& i : work->pictures[m])
+                            if (i.width() > size.width())
+                                size = i.size();
+                        QImage dark;
+                        if (shade && model->materials[m].hasUv)
+                            dark = ModelGeometry::of(model)->maps(m, size, [&](int v) {
+                                p->value = (m * 100 + v) / count;
+                                return !p->stop;
+                            }).shade;
+                        if (!p->stop)
+                            work->files += ModelExport::filesFor(program, *model, m, work->pictures[m], dark);
+                    }
+                }))
+                return;
+            for (const auto& f : std::as_const(work->files))
+                files.append({f.first + '.' + dlg.format(), f.second});
+        } else {
             const Wait wait;
             const ModelExport::Pictures pics = collect(true);
             for (int m = 0; m < materials; ++m) {
                 const auto& p = pics[m];
                 for (int map = 0; map < Model3d::MapCount; ++map)
-                    if (!p[size_t(map)].isNull())
+                    if (!p[size_t(map)].isNull() && !(map == Model3d::Normal && dlg.normals() && !p[Model3d::Bump].isNull()))
                         files.append({ModelExport::pictureName(*model, m, map, dlg.format()), p[size_t(map)]});
                 if (dlg.normals() && !p[Model3d::Bump].isNull())
-                    files.append({ModelExport::pictureName(*model, m, Model3d::Normal, dlg.format()), ModelExport::normalFromBump(p[Model3d::Bump])});
+                    files.append({ModelExport::pictureName(*model, m, Model3d::Normal, dlg.format()), ModelExport::normalOf(p)});
                 if (dlg.packed() && (!p[Model3d::Roughness].isNull() || !p[Model3d::Metal].isNull())) {
                     const QImage rough = p[Model3d::Roughness], metal = p[Model3d::Metal];
                     QImage both(rough.isNull() ? metal.size() : rough.size(), QImage::Format_RGB32);
