@@ -53,6 +53,8 @@ public:
 
     // Where a panel that isn't in the workspace opens: as a tab next to the first of these that is in an open column.
     void setHome(const QString& name, const QStringList& beside) { m_homes[name] = beside; }
+    // Panels that need room get a column of their own there, this wide, when the window is wide enough for it.
+    void setOwnColumn(const QString& name, int width) { m_wide[name] = width; }
     void showPanel(const QString& name);       // brings it to the front (opens a flyout or floats it if needed)
     void closePanel(const QString& name);      // takes it out of the workspace
     bool isPanelOpen(const QString& name) const; // placed somewhere in the workspace
@@ -132,6 +134,7 @@ private:
 
     bool locate(const QString& name, Addr* a, int* tab) const;
     std::map<QString, QStringList> m_homes;
+    std::map<QString, int> m_wide;
     void removeFromModel(const QString& name);
     void cleanup();
     void rebuild();

@@ -1561,6 +1561,17 @@ void PanelArea::showPanel(const QString& name)
     if (const auto home = m_homes.find(name); home != m_homes.end())
         for (const QString& other : home->second)
             if (locate(other, &a, &tab) && a.kind == 0 && !m_cols[size_t(a.col)].iconic) {
+                if (const auto wide = m_wide.find(name); wide != m_wide.end() && m_win->width() >= 1250) {
+                    Column c;
+                    c.left = m_cols[size_t(a.col)].left;
+                    c.width = wide->second;
+                    c.groups.emplace_back();
+                    c.groups.back().panels << name;
+                    m_cols.insert(m_cols.begin() + a.col, c);
+                    rebuild();
+                    changed();
+                    return;
+                }
                 Group* g = groupAt(a);
                 g->panels << name;
                 g->current = int(g->panels.size()) - 1;

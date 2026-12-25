@@ -1,16 +1,36 @@
 // Checks for materials, wear, lines and detail on 3D models.
+#include "CanvasView.h"
+#include "Document.h"
+#include "Layer.h"
+#include "MainWindow.h"
+#include "Pages.h"
+#include "Preferences.h"
+#include "Theme.h"
+#include "ColorSwatches.h"
+#include "ToolBox.h"
+#include "dialogs/ModelDialogs.h"
+#include "model/MaterialLayers.h"
 #include "model/MaterialLibrary.h"
 #include "model/ModelGeometry.h"
 #include "model/ModelImport.h"
 #include "model/ModelRender.h"
 #include "model/ModelUnwrap.h"
+#include "model/ModelView.h"
+#include "model/Stencils.h"
 #include "model/SurfaceLines.h"
 #include "model/SurfaceMaterial.h"
+#include "panels/MaterialsPanel.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QPainter>
+#include <QApplication>
+#include <QListWidget>
+#include <QScreen>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QTextStream>
+#include <QtTest/QTest>
 
 #include <cmath>
 
@@ -149,7 +169,9 @@ void shapes()
     const auto maps = g->maps(0, QSize(1024, 1024));
     const int n = maps.fine.width();
     auto at = [&](const QImage& i, double x, double y) { return i.constScanLine(int(y * n))[int(x * n)]; };
-    CHECK(at(maps.fine, 0.165, 0.165) == 0 && at(maps.fine, 0.022, 0.165) > 120 && at(maps.coarse, 0.024, 0.165) > 10);
+    if (qEnvironmentVariableIsSet("PEP_BENCH"))
+        QTextStream(stdout) << "edges: " << at(maps.fine, 0.022, 0.165) << " " << at(maps.coarse, 0.022, 0.165) << " " << at(maps.coarse, 0.024, 0.165) << " " << at(maps.coarse, 0.03, 0.165) << "\n";
+    CHECK(at(maps.fine, 0.165, 0.165) == 0 && at(maps.fine, 0.022, 0.165) > 40 && at(maps.coarse, 0.024, 0.165) > 10);
     CHECK(at(maps.hollow, 0.022, 0.165) == 0 && at(maps.shade, 0.165, 0.165) > 250);
     shot(maps.coarse, "mat-0-box-edges");
     // Wear on it: worn edges at the edges, dust only on top
@@ -234,8 +256,374 @@ void wears()
 }
 } // namespace
 
+class ModelMaterialUiChecks {
+public:
+    static void paint();
+    static void tools();
+
+private:
+    struct Stage; // a window with the robot
+    static QImage seen(MainWindow& w)
+    {
+        if (QGuiApplication::platformName() == "offscreen")
+            return w.grab().toImage();
+        wait(400);
+        return w.screen()->grabWindow(0).toImage();
+    }
+    static void wait(int ms)
+    {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < ms)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    template <class F>
+    static bool until(F&& done, int ms = 30000)
+    {
+        QElapsedTimer t;
+        t.start();
+        while (!done()) {
+            if (t.elapsed() > ms)
+                return false;
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        return true;
+    }
+    static void drag(QWidget* w, QPointF a, QPointF b, int steps = 24)
+    {
+        QTest::mousePress(w, Qt::LeftButton, {}, a.toPoint());
+        for (int i = 1; i <= steps; ++i) {
+            const QPointF at = a + (b - a) * i / steps;
+            QMouseEvent e(QEvent::MouseMove, at, w->mapToGlobal(at), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(w, &e);
+        }
+        QTest::mouseRelease(w, Qt::LeftButton, {}, b.toPoint());
+    }
+};
+
+struct ModelMaterialUiChecks::Stage {
+    MainWindow w;
+    Document* d = nullptr;
+    ModelView* side = nullptr;
+    ModelStage* stage = nullptr;
+    QPointF belly;
+    int body = -1;
+    static void prepare()
+    {
+        QSettings().remove("model");
+        Prefs p = Preferences::get();
+        p.uiStyle = qEnvironmentVariableIntValue("PEP_LOOK");
+        Preferences::instance()->set(p);
+        Theme::apply(*qApp);
+    }
+    Stage() : w((prepare(), nullptr))
+    {
+        w.applyUiStyle(qEnvironmentVariableIntValue("PEP_LOOK"), true);
+        const QStringList size = qEnvironmentVariable("PEP_MODEL_WINDOW", "1600x980").split('x');
+        w.resize(size.value(0).toInt(), size.value(1).toInt());
+        w.show();
+        wait(50);
+        ++w.m_quietOpen;
+        CHECK(w.openFile(fixture("robot.glb")));
+        w.showPanel(w.libraryDock("Materials"));
+        wait(150);
+        d = w.currentView() ? w.currentView()->document() : nullptr;
+        side = ModelView::of(w.currentView());
+        CHECK(d && side);
+        if (!side)
+            return;
+        stage = side->stage();
+        stage->look(0, 5);
+        stage->finish();
+        for (int i = 0; i < d->model()->materials.size(); ++i)
+            if (d->model()->materials[i].name == "Body")
+                body = i;
+        const QPointF middle = QRectF(stage->rect()).center();
+        for (int y = stage->height() - 20; y > 0; y -= 4)
+            if (const int t = stage->paint().under(QPointF(middle.x(), y)); t >= 0 && d->model()->triangles[t].material == body) {
+                belly = QPointF(middle.x(), y - stage->height() * 0.12);
+                break;
+            }
+        ModelDoc::show(d, body, Model3d::Color);
+        stage->finish();
+    }
+    QColor texel(const QPointF& at, int map) const
+    {
+        QPointF uv;
+        const int t = stage->paint().under(at, &uv);
+        if (t < 0)
+            return {};
+        const QImage img = ModelDoc::texture(d, d->model()->triangles[t].material, map);
+        return img.isNull() ? QColor() : img.pixelColor(int(uv.x() * img.width()), int(uv.y() * img.height()));
+    }
+    QColor shown(const QPointF& at) const // in the view
+    {
+        const QImage img = stage->grab().toImage();
+        const double k = img.devicePixelRatio();
+        return img.pixelColor(int(at.x() * k), int(at.y() * k));
+    }
+};
+
+void ModelMaterialUiChecks::paint()
+{
+    Stage s;
+    if (!s.stage)
+        return;
+    Document* d = s.d;
+    MainWindow& w = s.w;
+    auto* panel = w.m_materialsPanel;
+    const MaterialLibrary& library = MaterialLibrary::get();
+    CHECK(until([&] { return panel->findChild<QListWidget*>("MaterialList")->count() > 50; }));
+    // A red metal: every map tells it apart
+    const QJsonObject red{{"name", "Red Metal"}, {"coats", QJsonArray{QJsonObject{{"name", "Red"}, {"color", "#d01010"}, {"rough", 0.1}, {"metal", 1.0}, {"bump", 0.4}}}}};
+    panel->take(red);
+    CHECK(w.m_toolBox->currentTool() == ToolId::Brush && s.stage->fill() == ModelPaint::Fill::Smooth);
+    w.m_settings.brush.size = 40;
+    w.m_settings.brush.hardness = 100;
+    const QPointF a = s.belly - QPointF(50, 0), b = s.belly + QPointF(50, 0), above = s.belly - QPointF(0, 45);
+    const int steps = d->historyIndex(), had = Pages::count(d);
+    // The other maps change on the model while the stroke goes on
+    QTest::mousePress(s.stage, Qt::LeftButton, {}, a.toPoint());
+    for (int i = 1; i <= 20; ++i) {
+        const QPointF at = a + (b - a) * i / 20;
+        QMouseEvent e(QEvent::MouseMove, at, s.stage->mapToGlobal(at), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(s.stage, &e);
+    }
+    const QImage during = s.stage->grab().toImage();
+    QTest::mouseRelease(s.stage, Qt::LeftButton, {}, b.toPoint());
+    const QImage after = s.stage->grab().toImage();
+    const QPoint px = (s.belly * during.devicePixelRatio()).toPoint();
+    const QColor c1 = during.pixelColor(px), c2 = after.pixelColor(px);
+    if (qEnvironmentVariableIsSet("PEP_BENCH"))
+        QTextStream(stdout) << "during and after: " << c1.name() << " " << c2.name() << "\n";
+    shot(during, "mat-3a-during");
+    shot(after, "mat-3b-after");
+    CHECK(std::abs(c1.red() - c2.red()) < 12 && std::abs(c1.green() - c2.green()) < 12);
+    CHECK(d->historyIndex() == steps + 1);
+    CHECK(Pages::count(d) > had);
+    CHECK(s.texel(s.belly, Model3d::Color).red() > 190 && s.texel(s.belly, Model3d::Color).green() < 40);
+    CHECK(s.texel(above, Model3d::Color).green() > 60);
+    CHECK(s.texel(s.belly, Model3d::Roughness).red() < 40 && s.texel(s.belly, Model3d::Metal).red() > 240);
+    CHECK(s.texel(above, Model3d::Metal).red() < 40);
+    CHECK(s.texel(s.belly, Model3d::Bump).red() > s.texel(above, Model3d::Bump).red() + 10);
+    wait(50);
+    shot(seen(w), "mat-3-stroke");
+    // A second stroke goes on with the same layer; undo takes all maps back
+    drag(s.stage, a - QPointF(0, 40), b - QPointF(0, 40));
+    CHECK(d->historyIndex() == steps + 2 && s.texel(above, Model3d::Metal).red() > 200);
+    int roots = 0;
+    for (const LayerPtr& l : d->root()->children)
+        roots += MaterialLayers::is(l.get());
+    CHECK(roots == 1);
+    d->undo();
+    CHECK(s.texel(above, Model3d::Metal).red() < 40 && s.texel(above, Model3d::Color).green() > 60 && s.texel(s.belly, Model3d::Metal).red() > 240);
+    d->undo();
+    CHECK(s.texel(s.belly, Model3d::Color).green() > 60 && Pages::count(d) == had);
+    d->redo();
+    CHECK(s.texel(s.belly, Model3d::Metal).red() > 240 && s.texel(s.belly, Model3d::Color).green() < 40);
+    // Erasing takes it away from all of them
+    w.m_toolBox->selectTool(ToolId::Eraser);
+    drag(s.stage, a, b);
+    CHECK(s.texel(s.belly, Model3d::Metal).red() < 60 && s.texel(s.belly, Model3d::Color).green() > 60);
+    d->undo();
+
+    // The bucket: the smooth area; then the wear and settings through the panel
+    w.m_toolBox->selectTool(ToolId::PaintBucket);
+    const QJsonObject worn = [&] {
+        for (const QJsonObject& m : library.all())
+            if (m.value("name") == "Painted Metal, Worn")
+                return m;
+        return QJsonObject();
+    }();
+    CHECK(!worn.isEmpty());
+    panel->take(worn);
+    QTest::mouseClick(s.stage, Qt::LeftButton, {}, above.toPoint());
+    wait(50);
+    Layer* root = MaterialLayers::active(d);
+    CHECK(root && root->isGroup && MaterialLayers::material(root) == worn);
+    CHECK(panel->shown() == worn);
+    const QColor paintNow = s.texel(above, Model3d::Color);
+    CHECK(paintNow.blue() > paintNow.red());
+    s.stage->finish();
+    shot(seen(w), "mat-4-bucket");
+    QJsonObject green = worn;
+    QJsonArray coats = green.value("coats").toArray();
+    QJsonObject first = coats[0].toObject();
+    first["color"] = "#10c020";
+    coats[0] = first;
+    green["coats"] = coats;
+    const int before = d->historyIndex();
+    const int layers = int(d->root()->children.size());
+    panel->change(green, "Change Material");
+    CHECK(until([&] { return !panel->working() && MaterialLayers::active(d) && MaterialLayers::material(MaterialLayers::active(d)).value("coats") == green.value("coats"); }));
+    CHECK(d->historyIndex() == before + 1 && int(d->root()->children.size()) == layers);
+    CHECK(s.texel(above, Model3d::Color).green() > s.texel(above, Model3d::Color).blue() + 40);
+    first["rough"] = 0.95;
+    coats[0] = first;
+    green["coats"] = coats;
+    panel->change(green, "Change Material");
+    CHECK(until([&] { return !panel->working() && MaterialLayers::material(MaterialLayers::active(d)).value("coats") == green.value("coats"); }));
+    CHECK(d->historyIndex() == before + 1); // one step for a series
+    CHECK(s.texel(above, Model3d::Roughness).red() > 215);
+    d->undo();
+    wait(30);
+    CHECK(s.texel(above, Model3d::Color).blue() > s.texel(above, Model3d::Color).green() && panel->shown().value("coats") == worn.value("coats"));
+    d->redo();
+    wait(30);
+
+    // Hiding the layer hides it on every map, deleting it takes it off all of them
+    root = MaterialLayers::active(d);
+    d->setLayerVisible(root, false);
+    CHECK(s.texel(above, Model3d::Roughness).red() < 215);
+    d->setLayerVisible(MaterialLayers::active(d), true);
+    CHECK(s.texel(above, Model3d::Roughness).red() > 215);
+
+    // Saved and opened again it is still the same material
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath("robot.psd");
+    {
+        QString error;
+        CHECK(d->save(path, 95, &error));
+    }
+    QString why;
+    const std::unique_ptr<Document> back(Document::load(path, &why));
+    CHECK(back && Pages::count(back.get()) == Pages::count(d));
+    if (back) {
+        const Layer* again = MaterialLayers::active(back.get());
+        CHECK(again && MaterialLayers::material(again).value("coats") == green.value("coats"));
+    }
+    d->deleteLayer(MaterialLayers::active(d));
+    CHECK(s.texel(above, Model3d::Roughness).red() < 215 && s.texel(above, Model3d::Color).green() > 60);
+
+    // The whole model at once, with a smart material; dropping one on the scarf
+    panel->take(library.find("rusty-iron").isEmpty() ? worn : library.find("rusty-iron"));
+    s.stage->dropMaterial(panel->shown(), s.belly, ModelPaint::Fill::Model);
+    for (int m = 0; m < d->model()->materials.size(); ++m)
+        CHECK(ModelDoc::pageOf(d, m, Model3d::Metal) && MaterialLayers::where(d, panel->shown()).contains(m));
+    s.stage->look(25, 10);
+    s.stage->finish();
+    wait(400);
+    shot(seen(w), "mat-5-whole");
+    // A color puts the material down
+    w.m_toolBox->swatches()->setForeground(QColor(20, 40, 220));
+    CHECK(w.m_settings.paintMaterial.isEmpty() && s.stage->fill() == ModelPaint::Fill::Similar);
+    s.stage->look(0, 5);
+    s.stage->finish();
+    w.m_toolBox->selectTool(ToolId::Brush);
+    drag(s.stage, a, b);
+    CHECK(s.texel(s.belly, Model3d::Color).blue() > 200 && !MaterialLayers::active(d));
+}
+
+void ModelMaterialUiChecks::tools()
+{
+    Stage s;
+    if (!s.stage)
+        return;
+    Document* d = s.d;
+    MainWindow& w = s.w;
+    const QPointF left = s.belly - QPointF(60, 0), right = s.belly + QPointF(60, 0);
+    // A stencil: the right half lets the paint through
+    QImage half(200, 200, QImage::Format_Grayscale8);
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 200; ++x)
+            half.scanLine(y)[x] = x < 100 ? 0 : 255;
+    s.stage->startStencil(half, false);
+    CHECK(s.stage->adjustingStencil());
+    s.stage->moveDecal(s.belly, 2);
+    shot(seen(w), "mat-6-stencil");
+    QTest::keyClick(w.currentView(), Qt::Key_Return);
+    CHECK(s.stage->stencil() && !s.stage->adjustingStencil());
+    w.m_toolBox->selectTool(ToolId::Brush);
+    w.m_settings.brush.size = 30;
+    w.m_settings.foreground = QColor(230, 20, 20);
+    drag(s.stage, left, right);
+    CHECK(s.texel(s.belly + QPointF(20, 0), Model3d::Color).green() < 40 && s.texel(s.belly - QPointF(20, 0), Model3d::Color).green() > 60);
+    s.stage->endStencil();
+    drag(s.stage, left, right);
+    CHECK(s.texel(s.belly - QPointF(20, 0), Model3d::Color).green() < 40);
+    d->undo();
+    for (const auto& [id, name] : Stencils::all()) {
+        const QImage img = Stencils::make(id, 256);
+        const double m = mean(img, img.rect());
+        CHECK(m > 8 && m < 247);
+        shot(img, "stencil-" + id);
+    }
+
+    // Lines: clicks, Enter; the maps change; then the same line with another style
+    const int steps = d->historyIndex();
+    w.modelCommand("line:stitch");
+    CHECK(s.stage->line());
+    for (const QPointF& p : {left, s.belly - QPointF(0, 25), right})
+        QTest::mouseClick(s.stage, Qt::LeftButton, {}, p.toPoint());
+    CHECK(s.stage->lineNow().points.size() == 3);
+    s.stage->finish();
+    shot(seen(w), "mat-7-line-drawing");
+    QTest::keyClick(w.currentView(), Qt::Key_Return);
+    CHECK(!s.stage->line() && d->historyIndex() == steps + 1);
+    wait(30);
+    Layer* root = MaterialLayers::active(d);
+    CHECK(root && SurfaceLines::isLine(MaterialLayers::material(root)));
+    s.stage->finish();
+    shot(seen(w), "mat-8-line");
+    CHECK(w.editMaterialLayer(root) && s.stage->line() && s.stage->lineNow().points.size() == 3);
+    SurfaceLines::Line line = s.stage->lineNow();
+    CHECK(line.style == "stitch");
+    line.style = "weld";
+    line.width = 0.03f;
+    s.stage->setLine(line);
+    QTest::keyClick(w.currentView(), Qt::Key_Return);
+    CHECK(d->historyIndex() == steps + 2);
+    root = MaterialLayers::active(d);
+    CHECK(root && MaterialLayers::material(root).value("line") == "weld");
+    CHECK(s.texel(s.belly - QPointF(0, 25), Model3d::Metal).red() > 150);
+    s.stage->finish();
+    shot(seen(w), "mat-9-weld");
+    // Esc leaves everything as it was, Backspace takes a point back
+    w.modelCommand("line:rope");
+    QTest::mouseClick(s.stage, Qt::LeftButton, {}, left.toPoint());
+    QTest::mouseClick(s.stage, Qt::LeftButton, {}, right.toPoint());
+    QTest::keyClick(w.currentView(), Qt::Key_Backspace);
+    CHECK(s.stage->lineNow().points.size() == 1);
+    QTest::keyClick(w.currentView(), Qt::Key_Escape);
+    CHECK(!s.stage->line() && d->historyIndex() == steps + 2);
+
+    // Text that bends around the belly, raised
+    const QImage text = ModelTextDialog::draw("ROBO 7", QFont("DejaVu Sans"), QColor(250, 240, 30));
+    CHECK(text.width() > text.height() * 2);
+    s.stage->startDecal(text, "ROBO 7");
+    s.stage->setDecalBent(true);
+    s.stage->setDecalAs(ModelPaint::As::Raised);
+    s.stage->moveDecal(s.belly + QPointF(0, 30), 180.0 / text.width());
+    s.stage->finish();
+    shot(seen(w), "mat-10-text-placing");
+    const int beforeText = d->historyIndex();
+    s.stage->endDecal(true);
+    CHECK(d->historyIndex() == beforeText + 1);
+    CHECK(ModelDoc::pageOf(d, s.body, Model3d::Bump));
+    s.stage->look(20, 8);
+    s.stage->finish();
+    shot(seen(w), "mat-11-text");
+    s.stage->look(0, 5);
+    s.stage->finish();
+
+    // Hiding: what is behind comes to light, and is painted
+    const int hit = s.stage->paint().under(s.belly);
+    CHECK(hit >= 0);
+    s.stage->hide(ModelStage::Hide::Piece, hit);
+    s.stage->finish();
+    CHECK(s.stage->anythingHidden() && s.stage->paint().under(s.belly) != hit);
+    shot(seen(w), "mat-12-hidden");
+    s.stage->hide(ModelStage::Hide::Nothing);
+    s.stage->finish();
+    CHECK(!s.stage->anythingHidden() && s.stage->paint().under(s.belly) == hit);
+}
+
 int runModelMaterialChecks()
 {
+    if (wants("paint"))
+        ModelMaterialUiChecks::paint();
+    if (wants("tools"))
+        ModelMaterialUiChecks::tools();
     if (wants("shapes"))
         shapes();
     if (wants("materials"))

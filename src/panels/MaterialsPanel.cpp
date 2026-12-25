@@ -238,6 +238,8 @@ MaterialsPanel::MaterialsPanel(ToolSettings* settings, QWidget* parent) : QWidge
         f->setDefaultValue(def);
         f->setBarWidth(-1);
         f->setToolTip(tip);
+        if (auto* l = f->findChild<QLabel*>()) // (all boxes under each other)
+            l->setMinimumWidth(86);
         connect(f, &ScrubField::valueChanged, this, [this, key, wear](int v) { setNumber(key, v / 100.0, wear); });
         to->addWidget(f);
         return f;
@@ -509,6 +511,7 @@ void MaterialsPanel::take(const QJsonObject& material)
 {
     m_settings->paintMaterial = material;
     m_layer.clear();
+    m_active = MaterialLayers::uid(MaterialLayers::active(m_view ? m_view->document() : nullptr));
     m_index = 0;
     if (material.isEmpty())
         m_list->setCurrentItem(nullptr);

@@ -29,6 +29,8 @@ void ModelStage::connectPaint()
 {
     // Another map of the material, or the texture next door, changed along with the open one.
     connect(&m_paint, &ModelPaint::mapPainted, this, [this](int material, int map, const QImage& now, const QRect& part) {
+        if (m_shadeStale)
+            loadSurfaces(); // (what it is added to must be there first)
         if (material >= m_surfaces.size())
             return;
         ModelRender::Surface& s = m_surfaces[material];
