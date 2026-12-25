@@ -152,6 +152,7 @@ Document* create(const std::shared_ptr<Model3d>& model, const Options& options, 
     if (!doc)
         return nullptr;
     doc->setFilePath(QString());
+    doc->meta()["model"] = note(0, Model3d::Color); // (the helper has a page 1 of its own)
     doc->setModel(model);
     doc->setPageNumbers(1, 1);
     doc->refresh();

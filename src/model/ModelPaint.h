@@ -98,6 +98,7 @@ private:
     bool m_sheetStale = true; // the camera moved
     QRect m_changed; // of the sheet, since the last projection
     bool m_changedAll = false;
+    bool m_redrawn = false; // the stroke became a clean shape
     void prepareSheet(ToolId tool);
     void copySettings(ToolId tool);
     ToolEvent scaled(const ToolEvent& e) const;

@@ -243,7 +243,9 @@ void ModelPaint::copySettings(ToolId tool)
 void ModelPaint::prepareSheet(ToolId tool)
 {
     // Fine enough for what the screen shows, also on screens with Windows scaling.
-    const double screen = std::clamp(m_canvas->devicePixelRatioF(), 1.0, 2.0);
+    // Twice as fine where that stays quick, because textures often have more detail than the view.
+    const double area = double(m_view.width()) * m_view.height();
+    const double screen = std::max(std::clamp(m_canvas->devicePixelRatioF(), 1.0, 2.0), std::min(2.0, std::sqrt(5e6 / std::max(1.0, area))));
     const QSize size = (QSizeF(m_view) * screen).toSize().expandedTo(QSize(1, 1));
     if (!m_sheet || m_sheet->size() != size || m_sheetStale) {
         m_scale = screen;
@@ -269,7 +271,12 @@ void ModelPaint::prepareSheet(ToolId tool)
         m_sheetView->resize(size + QSize(8, 8));
         m_sheetView->setZoomCentered(1);
         connect(m_sheetView.get(), &CanvasView::statusMessage, m_canvas, &CanvasView::statusMessage);
-        connect(m_sheetView.get(), &CanvasView::toolRested, this, [this] { m_changedAll = true; });
+        connect(m_sheetView.get(), &CanvasView::strokeRedrawn, this, [this] {
+            // From now on every move draws the shape anew.
+            m_changedAll = m_redrawn = true;
+            if (m_busy)
+                projectChanges();
+        });
         m_sheetStale = false;
         // The place to copy from, seen from here.
         if (m_haveSource) {
@@ -317,7 +324,7 @@ bool ModelPaint::startSheet(ToolId tool)
     m_sheet->refresh();
     m_sheet->resetHistory("Sheet");
     m_changed = QRect();
-    m_changedAll = false;
+    m_changedAll = m_redrawn = false;
     return true;
 }
 
@@ -577,6 +584,7 @@ void ModelPaint::findFaces()
 
 void ModelPaint::projectChanges()
 {
+    m_changedAll |= m_redrawn && !m_changed.isEmpty();
     if (m_changedAll)
         m_changed = QRect(QPoint(0, 0), m_sheet->size());
     m_changed &= QRect(QPoint(0, 0), m_sheet->size());

@@ -505,6 +505,45 @@ void PolyMesh::addTo(Model3d& model, const QMatrix4x4& place, int part) const
     }
 }
 
+void PolyMesh::toLimit()
+{
+    const int count = int(points.size());
+    QVector<QVector3D> across(count), rim(count);
+    QHash<quint64, QPair<int, int>> edges; // how many faces, where the edge starts
+    QVector<int> valence(count, 0), rims(count, 0);
+    for (int f = 0; f < faces(); ++f) {
+        const int a = starts[f];
+        if (starts[f + 1] - a != 4)
+            return;
+        for (int k = 0; k < 4; ++k) {
+            const int v = corners[a + k], w = corners[a + (k + 1) % 4];
+            across[v] += points[corners[a + (k + 2) % 4]];
+            ++edges[quint64(std::min(v, w)) << 32 | quint64(std::max(v, w))].first;
+        }
+    }
+    QVector<QVector3D> beside(count);
+    for (auto it = edges.cbegin(); it != edges.cend(); ++it) {
+        const int v = int(it.key() >> 32), w = int(it.key() & 0xffffffff);
+        for (const auto& [p, q] : {std::pair(v, w), std::pair(w, v)}) {
+            beside[p] += points[q];
+            ++valence[p];
+            if (it.value().first != 2) {
+                rim[p] += points[q];
+                ++rims[p];
+            }
+        }
+    }
+    QVector<QVector3D> to = points;
+    for (int i = 0; i < count; ++i) {
+        const float n = float(valence[i]);
+        if (rims[i] == 2)
+            to[i] = (points[i] * 4 + rim[i]) / 6;
+        else if (!rims[i] && valence[i] >= 3)
+            to[i] = (points[i] * n * n + beside[i] * 4 + across[i]) / (n * (n + 5));
+    }
+    points = to;
+}
+
 PolyMesh PolyMesh::subdivided(bool keepCorners) const
 {
     PolyMesh out;

@@ -134,6 +134,7 @@ public:
 signals:
     void zoomChanged(double zoom);
     void rotationChanged();
+    void strokeRedrawn(); // a stroke became a clean shape
     void undoRequested(bool redo); // a tap with two or three fingers
     void viewChanged();
     void cursorMoved(const QPoint& imagePos, bool insideImage);
@@ -193,6 +194,10 @@ public:
     // Draws the document image (src in image pixels) into target.
     void drawDocImage(QPainter& p, const QRectF& target, const QRectF& src);
     void applyGpuSetting(bool rebuild = false);
+    // A widget (child of this one) that takes a share of the room on the left: the 3D view. 0 = only as much as it needs
+    // at least, 1 = everything.
+    void setSide(QWidget* side, double share);
+    bool handHeld() const { return effectiveTool() == ToolId::Hand; } // the Hand tool, or the space bar is down
 
 private:
     QPointF origin() const;
@@ -251,6 +256,8 @@ private:
     bool m_gpuDirtyAll = true;
     qint64 m_gpuKnownKey = 0;          // image version the dirty area describes
     qint64 m_gpuSentKey = 0;           // image version last given to the window
+    QPointer<QWidget> m_side;
+    double m_sideShare = 0;
     bool m_hidden = false;
     bool m_gpuFailed = false;          // the card stopped working for this view: processor drawing
     void paintGpu(const QRect& rect);

@@ -951,6 +951,7 @@ void Reader::mesh(const Ref& ob, const Ref& me, const QMatrix4x4& at)
     const QString name = ob.idName();
     // What the object does to its shape.
     int smooth = 0;
+    bool toLimit = false;
     for (const Ref& item : ob.list({"modifiers"})) {
         const Ref head = item.field("modifier") ? item.inner("modifier") : item;
         const int type = head.integer("type");
@@ -958,8 +959,12 @@ void Reader::mesh(const Ref& ob, const Ref& me, const QMatrix4x4& at)
             continue;
         if (type == ModMirror)
             mirror(p, item, at);
-        else if (type == ModSubsurf)
+        else if (type == ModSubsurf) {
+            if (item.integer({"subdivType"}, 0) == 1) // "simple" only adds faces
+                continue;
             smooth = std::max(smooth, item.integer({"levels"}, 1));
+            toLimit = !(item.integer({"flags"}, 0) & (1 << 6)); // "Use Limit Surface"
+        }
         else if (!kHarmless.contains(type))
             open[type < int(std::size(kModifiers)) ? QString::fromLatin1(kModifiers[type]) : QStringLiteral("a newer modifier")].insert(name);
     }
@@ -990,6 +995,8 @@ void Reader::mesh(const Ref& ob, const Ref& me, const QMatrix4x4& at)
             break;
         p = p.subdivided();
         ++subdivided;
+        if (toLimit && i + 1 == std::min(smooth, 3))
+            p.toLimit();
     }
     model.parts << name;
     p.addTo(model, at, int(model.parts.size()) - 1);

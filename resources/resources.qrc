@@ -174,6 +174,9 @@
         <file>icons/panel-timeline.svg</file>
         <file>icons/panel-tool-presets.svg</file>
         <file>icons/symmetry.svg</file>
+        <file>icons/model-light.svg</file>
+        <file>icons/model-view.svg</file>
+        <file>icons/model-layout.svg</file>
         <file>icons/airbrush.svg</file>
         <file>icons/drawing-guide.svg</file>
         <file>icons/comic-panel.svg</file>

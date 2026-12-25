@@ -226,7 +226,15 @@ double CanvasView::unitsPerPixel(int unit) const
 void CanvasView::layoutRulers()
 {
     const bool on = viewOptions().rulers && !turned(); // (they would not line up with a turned canvas)
-    setViewportMargins(on ? kRuler : 0, on ? kRuler : 0, 0, 0);
+    int left = 0;
+    if (m_side) {
+        const QRect all = contentsRect();
+        const int width = m_sideShare >= 1 ? all.width() : m_sideShare <= 0 ? m_side->minimumWidth()
+                                           : std::clamp(int(all.width() * m_sideShare), std::min(220, all.width()), std::max(220, all.width() - 120));
+        m_side->setGeometry(all.x(), all.y(), width, all.height());
+        left = std::min(width, std::max(0, all.width() - 120)); // (the canvas goes on existing below it)
+    }
+    setViewportMargins(left + (on ? kRuler : 0), on ? kRuler : 0, 0, 0);
     m_hRuler->setVisible(on);
     m_vRuler->setVisible(on);
     m_rulerCorner->setVisible(on);
@@ -236,6 +244,18 @@ void CanvasView::layoutRulers()
     m_hRuler->setGeometry(vp.left(), vp.top() - kRuler, vp.width(), kRuler);
     m_vRuler->setGeometry(vp.left() - kRuler, vp.top(), kRuler, vp.height());
     m_rulerCorner->setGeometry(vp.left() - kRuler, vp.top() - kRuler, kRuler, kRuler);
+}
+
+void CanvasView::setSide(QWidget* side, double share)
+{
+    m_side = side;
+    m_sideShare = share;
+    layoutRulers();
+    if (side)
+        side->raise();
+    updateScrollBars();
+    viewport()->update();
+    emit viewChanged();
 }
 
 void CanvasView::viewOptionsChanged()
@@ -1035,6 +1055,7 @@ void CanvasView::toolRested()
 {
     if (m_recActive)
         recordToolEvent(3, {});
+    emit strokeRedrawn();
 }
 
 bool CanvasView::replayToolStep(ToolId tool, const QJsonObject& p)
@@ -1206,7 +1227,7 @@ void CanvasView::applyGpuSetting(bool rebuild)
         }
         // Widgets floating over the canvas (Contextual Task Bar) need windows of their own to stay above it.
         for (QWidget* w : findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
-            if (w->objectName() == "ContextTaskBar" && gpu) {
+            if ((w->objectName() == "ContextTaskBar" || w == m_side) && gpu) {
                 w->setAttribute(Qt::WA_NativeWindow);
                 w->raise();
             }

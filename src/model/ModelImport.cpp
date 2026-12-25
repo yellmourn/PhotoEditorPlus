@@ -256,6 +256,8 @@ bool readUfbx(const QString& path, Model3d& model, QString* error)
             out.roughness = float(std::clamp(m->pbr.roughness.value_real, 0.0, 1.0));
         if (m->pbr.metalness.has_value)
             out.metal = float(std::clamp(m->pbr.metalness.value_real, 0.0, 1.0));
+        else if (scene->metadata.exporter == UFBX_EXPORTER_BLENDER_BINARY || scene->metadata.exporter == UFBX_EXPORTER_BLENDER_ASCII)
+            out.metal = float(std::clamp(m->fbx.reflection_factor.value_real, 0.0, 1.0)); // (where Blender puts it)
         const double ek = m->pbr.emission_factor.has_value ? m->pbr.emission_factor.value_real : 1.0;
         const ufbx_vec4 ev = m->pbr.emission_color.value_vec4;
         out.glow = toColor(ev.x * ek, ev.y * ek, ev.z * ek);

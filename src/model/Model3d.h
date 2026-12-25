@@ -98,5 +98,7 @@ struct PolyMesh {
     void addFace(std::initializer_list<int> c, int material = 0, quint32 smooth = 1);
     // Every face cut in four and rounded off (Catmull-Clark). Places in the texture stay where they are.
     PolyMesh subdivided(bool keepCorners = false) const; // keepCorners: corners of open edges stay put (as in 3ds Max)
+    // Moves the points of a mesh that was subdivided to where they would end up after endlessly many times more.
+    void toLimit();
     void addTo(Model3d& model, const QMatrix4x4& place, int part) const;
 };

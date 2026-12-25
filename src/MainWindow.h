@@ -65,7 +65,8 @@ private:
     friend class StudioChecks;     // tests/StudioChecks.cpp
     friend class MakerChecks;      // tests/MakerChecks.cpp
     friend class LooksChecks;      // tests/LooksChecks.cpp
-    friend class PagesUiChecks;    // tests/PagesChecks.cpp
+    friend class PagesUiChecks;
+    friend class ModelUiChecks;    // tests/PagesChecks.cpp
     // setup
     void createMenus();
     void createDocks();
@@ -369,6 +370,12 @@ private:
     class LessonCoach* m_coach = nullptr;
     void saveTimeLapse();
     bool openPdf(const QString& path);
+    // MainWindowModel.cpp: painting on 3D models
+    bool openModel(const QString& path);
+    void createModelMenu(QMenu* file);
+    void attachModel(CanvasView* view);
+    void modelCommand(const QString& what);
+    QMenu* m_modelMenu = nullptr;
     void checkForUpdates();
     bool putViewBack(Document* flat); // false = not a view of a 360-degree photo
     struct PanoLink {
