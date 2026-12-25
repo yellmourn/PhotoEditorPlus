@@ -31,3 +31,4 @@
 - Pose Figure: the hands are the right way round, and spread fingers really spread. A pose figure you moved stays where it is when you change it
 - Double-clicking a layer's small picture opens it again (pose figures, QR codes, text, Layer Style)
 - Uninstalling works again. It used to stop with a message about a missing file, Qt6Network.dll. Updating repairs the copy you have
+- Generative Expand and Generative Fill no longer make the graphics card time out, and if a card does stop, the program carries on at a smaller size
