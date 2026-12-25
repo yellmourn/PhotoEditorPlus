@@ -111,6 +111,11 @@ jobs:
           $q = Start-Process .\build\lookscheck.exe -ArgumentList "--pages" -NoNewWindow -PassThru -RedirectStandardError looks\pages-log.txt -RedirectStandardOutput looks\pages-out.txt
           if (-not $q.WaitForExit(120000)) { $q.Kill(); Write-Host "::warning::the pages check took too long" }
           Get-Content looks\pages-out.txt | Out-Host
+          $env:PEP_MODEL_SHOTS = $env:PEP_LOOK_SCREEN
+          $m = Start-Process .\build\lookscheck.exe -ArgumentList "--model" -NoNewWindow -PassThru -RedirectStandardError looks\model-log.txt -RedirectStandardOutput looks\model-out.txt
+          if (-not $m.WaitForExit(180000)) { $m.Kill(); Write-Host "::warning::the 3D model check took too long" }
+          Get-Content looks\model-out.txt | Out-Host
+          if ($m.ExitCode -ne 0) { Write-Host "::warning::3D model check failed: $(Get-Content looks\model-out.txt -Raw)" }
           if ($q.ExitCode -ne 0) { Write-Host "::warning::pages check failed: $(Get-Content looks\pages-out.txt -Raw)" }
           Get-Content looks\log.txt, looks\out.txt | Select-String "FAILED|looks:|GPU canvas" | Out-Host
           $bad = @(Get-Content looks\log.txt | Select-String "FAILED" | Select-Object -ExpandProperty Line -Unique)
@@ -216,6 +221,7 @@ jobs:
           Copy-Item installer\licenses\pdfium.txt "$out\pdfium\LICENSE.txt"
           New-Item -ItemType Directory -Force -Path "$out\licenses" | Out-Null
           Copy-Item installer\licenses\libmypaint.txt "$out\licenses"
+          Copy-Item installer\licenses\model-readers.txt "$out\licenses"
           # G'MIC: the helper with its filters.
           Copy-Item -Recurse gmic-built "$out\gmic"
           if (-not (Test-Path "$out\gmic\pepgmic.exe")) { Write-Host "::error::G'MIC helper missing"; exit 1 }

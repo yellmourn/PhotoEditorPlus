@@ -116,11 +116,14 @@ private:
     QRect m_touched; // of the texture, the whole stroke
     struct Face {
         int triangle;
-        QRectF box[8]; // on the view, for each mirror
-        bool front;
         QVector3D normal;
     };
+    struct Box {
+        float l = 0, t = 0, r = -1, b = -1; // empty
+        bool meets(const Box& o) const { return l < o.r && o.l < r && t < o.b && o.t < b; }
+    };
     QVector<Face> m_faces;
+    QVector<Box> m_boxes; // on the view: for each face one for each mirror
     QVector<QMatrix4x4> m_mirrors;
     void findFaces();
     void projectChanges();

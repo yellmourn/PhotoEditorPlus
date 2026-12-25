@@ -5,6 +5,7 @@
 #include <QtMath>
 
 #include <atomic>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -150,7 +151,8 @@ void ModelRender::trace(const ModelProjection& projection)
     struct Corner {
         double x, y, w;
     };
-    QVector<Corner> place(points);
+    QVector<Corner> places(points);
+    Corner* place = places.data();
     parallelBands(0, points - 1, 8, [&](int a, int b) {
         for (int i = a; i <= b; ++i) {
             double v[3];
@@ -164,7 +166,9 @@ void ModelRender::trace(const ModelProjection& projection)
     struct Box {
         int left, top, right, bottom;
     };
-    QVector<Box> boxes(count);
+    QVector<Box> boxList(count);
+    Box* boxes = boxList.data();
+    float* detail = m_detail.data();
     parallelBands(0, count - 1, 24, [&](int first, int last) {
         for (int t = first; t <= last; ++t) {
             const Corner &a = place[model.triangles[t].v[0]], &b = place[model.triangles[t].v[1]], &c = place[model.triangles[t].v[2]];
@@ -182,12 +186,28 @@ void ModelRender::trace(const ModelProjection& projection)
             const double det = a.x * (b.y * c.w - b.w * c.y) - a.y * (b.x * c.w - b.w * c.x) + a.w * (b.x * c.y - b.y * c.x);
             const QVector2D* uv = &model.uvs[t * 3];
             const double area = std::abs(double(uv[1].x() - uv[0].x()) * double(uv[2].y() - uv[0].y()) - double(uv[1].y() - uv[0].y()) * double(uv[2].x() - uv[0].x()));
-            m_detail[t] = std::abs(det) > 1e-300 ? float(area / std::abs(det)) : 0;
+            detail[t] = std::abs(det) > 1e-300 ? float(area / std::abs(det)) : 0;
         }
     });
     Pixel* pixels = m_pixels.data();
     // Narrow stripes, handed out as threads get free: models are rarely spread evenly.
     const int stripe = 16, stripes = (h + stripe - 1) / stripe;
+    // Neighbors in the list are mostly neighbors on the model: whole groups that lie elsewhere are passed over.
+    constexpr int kGroup = 128;
+    struct Rows {
+        int top = INT_MAX, bottom = -1;
+    };
+    QVector<Rows> groupList((count + kGroup - 1) / kGroup);
+    Rows* groups = groupList.data();
+    const int groupCount = int(groupList.size());
+    parallelBands(0, groupCount - 1, kGroup, [&](int first, int last) {
+        for (int g = first; g <= last; ++g)
+            for (int t = g * kGroup; t < std::min(count, (g + 1) * kGroup); ++t)
+                if (boxes[t].left <= boxes[t].right && boxes[t].top <= boxes[t].bottom) {
+                    groups[g].top = std::min(groups[g].top, boxes[t].top);
+                    groups[g].bottom = std::max(groups[g].bottom, boxes[t].bottom);
+                }
+    });
     std::atomic<int> next{0};
     parallelBands(0, std::max(1, std::min(stripes, 64)) - 1, w * h, [&](int, int) {
         for (;;) {
@@ -197,6 +217,10 @@ void ModelRender::trace(const ModelProjection& projection)
             const int top = s * stripe, bottom = std::min(h, top + stripe) - 1;
             std::fill(pixels + qsizetype(top) * w, pixels + qsizetype(bottom + 1) * w, Pixel());
             for (int t = 0; t < count; ++t) {
+                if (t % kGroup == 0 && (groups[t / kGroup].top > bottom || groups[t / kGroup].bottom < top)) {
+                    t += kGroup - 1;
+                    continue;
+                }
                 const Box& box = boxes[t];
                 if (box.top > bottom || box.bottom < top || box.left > box.right)
                     continue;

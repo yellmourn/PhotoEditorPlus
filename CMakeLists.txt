@@ -199,8 +199,9 @@ endif()
 option(PEP_BUILD_LOOKSCHECK "Build the lookscheck tool" OFF)
 if(PEP_BUILD_TOOLS OR PEP_BUILD_LOOKSCHECK)
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp)
+    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/ModelChecks.cpp)
     target_link_libraries(lookscheck PRIVATE pepcore Qt6::Test)
+    target_compile_definitions(lookscheck PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 endif()
 
 # Developer tool for checking .psd reading/writing (not shipped).

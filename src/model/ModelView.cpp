@@ -826,8 +826,8 @@ bool ModelView::middlePans() { return QSettings().value("model/middlePans", fals
 ModelView::ModelView(CanvasView* canvas, ToolSettings* settings) : QWidget(canvas), m_canvas(canvas)
 {
     setObjectName("ModelView");
-    if (canvas->usesGpu())
-        setAttribute(Qt::WA_NativeWindow); // beside a window drawn by the graphics card
+    if (canvas->hasOwnWindow())
+        setAttribute(Qt::WA_NativeWindow); // beside and over a window drawn by the graphics card
     setMinimumWidth(kStrip);
     m_stage = new ModelStage(canvas, settings, this);
     m_bar = new QWidget(this);

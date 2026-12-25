@@ -1,9 +1,14 @@
 #include "Lessons.h"
 
 #include "Document.h"
+#include "model/ModelDoc.h"
+#include "model/ModelImport.h"
+#include "model/ModelUnwrap.h"
 #include "Tools.h"
 #include "VectorPath.h"
 
+#include <QSet>
+#include <QTemporaryDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -367,11 +372,37 @@ const Lesson* forTool(const QString& name)
 
 QStringList pictures()
 {
-    return {"scene", "dull", "layers", "face", "sign", "logo", "lines", "shape", "blank"};
+    return {"scene", "dull", "layers", "face", "sign", "logo", "lines", "shape", "blank", "robot"};
+}
+
+// The robot of the lesson about 3D models, with a texture layout where every spot is used only once.
+static std::unique_ptr<Document> robot()
+{
+    QTemporaryDir dir;
+    const QString file = dir.filePath("Robot.glb");
+    if (!dir.isValid() || !QFile::copy(":/lessons/robot.glb", file))
+        return nullptr;
+    const std::shared_ptr<Model3d> model = ModelImport::read(file, nullptr);
+    QSet<int> all;
+    for (int i = 0; model && i < model->materials.size(); ++i)
+        all << i;
+    if (!model || !ModelUnwrap::unwrap(*model, all, 1024))
+        return nullptr;
+    for (Model3d::Material& m : model->materials)
+        m.maps = {};
+    ModelDoc::Options options;
+    options.size = 1024;
+    std::unique_ptr<Document> doc(ModelDoc::create(model, options));
+    if (doc)
+        doc->setUntitledName("Practice robot");
+    return doc;
 }
 
 std::unique_ptr<Document> practice(const QString& picture)
 {
+    if (picture == "robot")
+        if (std::unique_ptr<Document> d = robot())
+            return d;
     QImage back = picture == "scene"    ? scene(true, true)
                   : picture == "dull"   ? dull()
                   : picture == "layers" ? scene(false, false)

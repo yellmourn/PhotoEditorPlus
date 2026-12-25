@@ -1003,7 +1003,7 @@ void StudioChecks::lessons()
     w.show();
     for (const QString& p : Lessons::pictures()) {
         std::unique_ptr<Document> d = Lessons::practice(p);
-        CHECK(d && d->size() == QSize(1200, 800));
+        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == QSize(1200, 800)));
         s_shot(d->composite8(), qPrintable("lesson-" + p));
     }
     w.startLesson(*Lessons::find("first"), true);

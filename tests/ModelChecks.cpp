@@ -22,6 +22,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QPainter>
+#include <QScreen>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -228,8 +229,17 @@ void programs()
 class ModelUiChecks {
 public:
     static void run();
+    static void time();
 
 private:
+    // The window as the screen shows it: what the graphics card draws isn't in a grabbed widget.
+    static QImage seen(MainWindow& w)
+    {
+        if (QGuiApplication::platformName() == "offscreen")
+            return w.grab().toImage();
+        wait(400);
+        return w.screen()->grabWindow(0).toImage();
+    }
     static void wait(int ms)
     {
         QElapsedTimer t;
@@ -272,14 +282,15 @@ void ModelUiChecks::run()
 {
     QTemporaryDir tmp;
     QSettings().remove("model");
+    const int style = qEnvironmentVariableIntValue("PEP_LOOK"); // pictures of another workspace style
     {
         Prefs p = Preferences::get();
-        p.uiStyle = 0;
+        p.uiStyle = style;
         Preferences::instance()->set(p);
     }
     Theme::apply(*qApp);
     MainWindow w;
-    w.applyUiStyle(0, true);
+    w.applyUiStyle(style, true);
     w.resize(1600, 980);
     w.show();
     wait(50);
@@ -300,7 +311,7 @@ void ModelUiChecks::run()
     stage->look(0, 5);
     stage->finish();
     wait(50);
-    shot(w.grab().toImage(), "1-open");
+    shot(seen(w), "model-1-open");
     const QPointF middle = QRectF(stage->rect()).center();
     auto materialAt = [&](const QPointF& at) {
         const int t = stage->paint().under(at);
@@ -343,7 +354,7 @@ void ModelUiChecks::run()
     CHECK(texel(belly - QPointF(0, 40)).green() > 100); // beside the stroke
     stage->finish();
     wait(20);
-    shot(w.grab().toImage(), "2-stroke");
+    shot(seen(w), "model-2-stroke");
     {
         const QColor seen = stage->grab().toImage().scaled(stage->size()).pixelColor(belly.toPoint());
         CHECK(seen.red() > seen.green() * 2); // and it shows on the model at once
@@ -404,7 +415,7 @@ void ModelUiChecks::run()
     d->addLayer();
     drag(stage, line(belly - QPointF(0, 60), belly + QPointF(0, 60)));
     CHECK(painted(d->activeLayer()->image) > 20000);
-    shot(stage->grab().toImage(), "3-gradient");
+    shot(stage->grab().toImage(), "model-3-gradient");
     d->undo();
     d->undo();
 
@@ -451,7 +462,7 @@ void ModelUiChecks::run()
     stage->finish();
     side->updateBar();
     wait(30);
-    shot(w.grab().toImage(), "4-maps");
+    shot(seen(w), "model-4-maps");
 
     // The paint bucket fills by pieces of the model.
     w.m_toolBox->selectTool(ToolId::PaintBucket);
@@ -465,7 +476,7 @@ void ModelUiChecks::run()
     stage->setFill(ModelPaint::Fill::Material);
     QTest::mouseClick(stage, Qt::LeftButton, {}, middle.toPoint());
     CHECK(onePart > 1000 && painted(d->activeLayer()->image) >= onePart);
-    shot(stage->grab().toImage(), "5-bucket");
+    shot(stage->grab().toImage(), "model-5-bucket");
     d->undo();
     d->undo();
     d->undo();
@@ -496,7 +507,7 @@ void ModelUiChecks::run()
     stage->startDecal(badge, "Badge");
     drag(stage, line(middle, belly, 6)); // drag it down to the belly
     wait(20);
-    shot(w.grab().toImage(), "6-decal");
+    shot(seen(w), "model-6-decal");
     QTest::keyClick(v, Qt::Key_Return);
     CHECK(!stage->decal() && d->layerCount() == layers + 1 && d->activeLayer()->name == "Badge");
     CHECK(painted(d->activeLayer()->image) > 1000);
@@ -505,11 +516,11 @@ void ModelUiChecks::run()
     side->setMode(ModelView::TextureOnly);
     wait(30);
     CHECK(side->width() < 60 && !stage->isVisible());
-    shot(w.grab().toImage(), "7-texture-only");
+    shot(seen(w), "model-7-texture-only");
     side->setMode(ModelView::ModelOnly);
     wait(30);
     CHECK(side->width() >= v->width() - 4);
-    shot(w.grab().toImage(), "8-model-only");
+    shot(seen(w), "model-8-model-only");
     side->setMode(ModelView::Both);
     wait(30);
 
@@ -552,7 +563,7 @@ void ModelUiChecks::run()
     drag(stage, line(left, left + QPointF(20, 0), 6));
     CHECK(texel(right - QPointF(5, 0)).green() < 90);
     CHECK(std::abs(double(painted(d->activeLayer()->image)) / double(oneSide) - 2) < 0.15);
-    shot(stage->grab().toImage(), "9-mirror");
+    shot(stage->grab().toImage(), "model-9-mirror");
     d->undo();
     stage->paint().options.mirror[0] = false;
     drag(stage, line(c - QPointF(30, 0), c + QPointF(30, 0)));
@@ -597,7 +608,7 @@ void ModelUiChecks::run()
                 off += qAlpha(d->activeLayer()->image.pixel(int(q.x() * d->width()), int(q.y() * d->height()))) > 128;
         }
         CHECK(off == 0 && painted(d->activeLayer()->image) > 200);
-        shot(stage->grab().toImage(), "9b-straight");
+        shot(stage->grab().toImage(), "model-9b-straight");
     }
     // Natural brushes
     w.m_toolBox->selectTool(ToolId::MyPaint);
@@ -624,18 +635,75 @@ void ModelUiChecks::run()
         ModelOpenDialog dlg(m, "robot.blend", QString());
         dlg.show();
         wait(20);
-        shot(dlg.grab().toImage(), "10-open-window");
+        shot(dlg.grab().toImage(), "model-10-open-window");
         CHECK(dlg.choice().layout == ModelOpenDialog::Keep || !ModelUnwrap::needed(*m).isEmpty());
         ModelTexturesDialog out(tmp.path(), 3, true, true);
         out.show();
         wait(20);
-        shot(out.grab().toImage(), "11-textures-window");
+        shot(out.grab().toImage(), "model-11-textures-window");
         CHECK(out.format() == "png");
     }
 }
 
+// How long things take with a model of your choice: PEP_MODEL=time PEP_MODEL_FILE=<file>
+void ModelUiChecks::time()
+{
+    const QString file = qEnvironmentVariable("PEP_MODEL_FILE");
+    if (file.isEmpty())
+        return;
+    MainWindow w;
+    w.resize(1600, 980);
+    w.show();
+    wait(50);
+    QTextStream out(stdout);
+    QElapsedTimer t;
+    t.start();
+    auto lap = [&](const char* what) {
+        out << what << ": " << double(t.nsecsElapsed()) / 1e6 << " ms\n";
+        out.flush();
+        t.restart();
+    };
+    ++w.m_quietOpen;
+    w.openFile(file);
+    lap("open");
+    ModelView* side = ModelView::of(w.currentView());
+    if (!side)
+        return;
+    ModelStage* stage = side->stage();
+    stage->finish();
+    lap("first picture");
+    const QPointF c = QRectF(stage->rect()).center();
+    for (int i = 0; i < 10; ++i) {
+        stage->look(i * 3, 10);
+        QMouseEvent e(QEvent::MouseMove, c, stage->mapToGlobal(c), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(stage, &e);
+        stage->repaint();
+    }
+    lap("10 turned views");
+    stage->finish();
+    lap("fine picture");
+    w.m_toolBox->selectTool(ToolId::Brush);
+    w.m_settings.brush.size = 40;
+    for (int i = 0; i < 3; ++i) {
+        t.restart();
+        QTest::mousePress(stage, Qt::LeftButton, {}, c.toPoint());
+        lap("press");
+        for (const QPointF& p : line(c, c + QPointF(100, 20 * i), 25)) {
+            QMouseEvent e(QEvent::MouseMove, p, stage->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(stage, &e);
+            stage->repaint();
+        }
+        lap("25 moves");
+        QTest::mouseRelease(stage, Qt::LeftButton, {}, (c + QPointF(100, 20 * i)).toPoint());
+        lap("release");
+    }
+    w.currentView()->document()->setModified(false);
+}
+
 int runModelChecks()
 {
+    if (wants("time"))
+        ModelUiChecks::time();
     if (wants("read"))
         readers();
     if (wants("layout"))

@@ -7,6 +7,7 @@
 
 int runLooksChecks();
 int runPagesUiChecks(); // PagesChecks.cpp
+int runModelChecks();   // ModelChecks.cpp
 
 int main(int argc, char* argv[])
 {
@@ -18,5 +19,7 @@ int main(int argc, char* argv[])
     Theme::apply(app);
     if (app.arguments().contains("--pages")) // documents with several pages: both pages of a spread on the canvas
         return runPagesUiChecks() ? 1 : 0;
+    if (app.arguments().contains("--model")) // painting on 3D models, with the 3D view beside the canvas
+        return runModelChecks() ? 1 : 0;
     return runLooksChecks() ? 1 : 0;
 }

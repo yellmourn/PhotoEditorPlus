@@ -29,7 +29,8 @@ namespace {
 const char* kUninstallKey = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PhotoEditorPlus";
 const char* kOldKeyName = "{6C1E7B52-3F7A-4C35-9B7E-2E5B3C9A1F40}_is1";
 const char* kExe = "PhotoEditorPlus.exe";
-const QStringList kTypes = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".psd", ".psb", ".gif", ".xcf"};
+const QStringList kTypes = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".psd", ".psb", ".gif", ".xcf",
+                            ".obj", ".fbx", ".glb", ".gltf", ".blend", ".max", ".3ds", ".dae", ".stl", ".ply"}; // ("Open with" only)
 
 QString cleanDir(const QString& d)
 {

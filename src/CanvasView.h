@@ -63,6 +63,7 @@ public:
 
     double zoom() const { return m_zoom; }
     bool usesGpu() const { return m_gpu; }
+    bool hasOwnWindow() const { return m_gpuBox; } // what lies over the canvas needs a window of its own too then
     // True when the canvas is drawn by the graphics card (Preferences > Performance > Graphics Processor).
     static bool gpuAvailable();
     // Processor time of the last GPU frame (ms), for timings.

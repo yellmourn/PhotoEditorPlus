@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/lessons">
         <file alias="lessons.json">lessons/lessons.json</file>
+        <file alias="robot.glb">lessons/robot.glb</file>
     </qresource>
 </RCC>

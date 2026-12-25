@@ -1227,7 +1227,7 @@ void CanvasView::applyGpuSetting(bool rebuild)
         }
         // Widgets floating over the canvas (Contextual Task Bar) need windows of their own to stay above it.
         for (QWidget* w : findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
-            if ((w->objectName() == "ContextTaskBar" || w == m_side) && gpu) {
+            if ((w->objectName() == "ContextTaskBar" && gpu) || (w == m_side && m_gpuBox)) {
                 w->setAttribute(Qt::WA_NativeWindow);
                 w->raise();
             }

@@ -451,6 +451,7 @@ void ModelPaint::release(const ToolEvent& e)
         tool->deactivate();
     const auto target = std::move(m_target);
     m_faces.clear();
+    m_boxes.clear();
     if (m_touched.isEmpty())
         return;
     const QString name = m_sheetTool == ToolId::Gradient ? QStringLiteral("Gradient")
@@ -537,49 +538,78 @@ void ModelPaint::findFaces()
         for (int i = int(m_mirrors.size()) - 1; i >= 0; --i)
             m_mirrors.append(m * m_mirrors[i]);
     }
-    m_faces.clear();
+    // Triangles that look away only count where they can be seen all the same (the inside of an open shape).
+    QVector<bool> shown;
+    if (!options.through) {
+        shown.fill(false, model.triangles.size());
+        for (const ModelRender::Pixel& p : m_render->pixels())
+            if (p.triangle >= 0)
+                shown[p.triangle] = true;
+    }
     const QVector3D eye = m_projection.eye;
-    const QRectF view(QPointF(0, 0), QSizeF(m_view));
+    const Box view{0, 0, float(m_view.width()), float(m_view.height())};
+    const int mirrors = int(m_mirrors.size());
+    struct Part {
+        int first;
+        QVector<Face> faces;
+        QVector<Box> boxes;
+    };
+    QVector<Part> parts;
     std::mutex lock;
     parallelBands(0, int(model.triangles.size()) - 1, 60, [&](int first, int last) {
-        QVector<Face> mine;
+        Part mine{first, {}, {}};
+        Box box[8];
         for (int t = first; t <= last; ++t) {
             if (model.triangles[t].material != m_material)
                 continue;
-            Face f;
-            f.triangle = t;
-            f.front = false;
-            bool seen = false;
             const QVector3D p[3] = {model.points[model.triangles[t].v[0]], model.points[model.triangles[t].v[1]], model.points[model.triangles[t].v[2]]};
-            f.normal = QVector3D::crossProduct(p[1] - p[0], p[2] - p[0]).normalized();
-            for (int m = 0; m < m_mirrors.size(); ++m) {
-                double l = 1e30, r = -1e30, u = 1e30, b = -1e30;
+            const QVector3D normal = QVector3D::crossProduct(p[1] - p[0], p[2] - p[0]);
+            bool wanted = false;
+            for (int m = 0; m < mirrors; ++m) {
+                box[m] = Box();
+                const QVector3D n = m ? m_mirrors[m].mapVector(normal) : normal;
+                if (!options.through && !(!m && shown[t]) && QVector3D::dotProduct(n, eye - (m ? m_mirrors[m].map(p[0]) : p[0])) <= 0)
+                    continue;
+                float l = 1e30f, r = -1e30f, u = 1e30f, b = -1e30f;
                 bool behind = false;
                 for (const QVector3D& c : p) {
                     double v[3];
-                    m_projection.map(m_mirrors[m].map(c), v);
+                    m_projection.map(m ? m_mirrors[m].map(c) : c, v);
                     if (v[2] <= 1e-9) {
                         behind = true;
                         continue;
                     }
-                    l = std::min(l, v[0] / v[2]);
-                    r = std::max(r, v[0] / v[2]);
-                    u = std::min(u, v[1] / v[2]);
-                    b = std::max(b, v[1] / v[2]);
+                    const float x = float(v[0] / v[2]), y = float(v[1] / v[2]);
+                    l = std::min(l, x);
+                    r = std::max(r, x);
+                    u = std::min(u, y);
+                    b = std::max(b, y);
                 }
-                f.box[m] = behind ? (r < l ? QRectF() : view) : QRectF(QPointF(l, u), QPointF(r, b)).adjusted(-1, -1, 1, 1);
-                seen |= !f.box[m].isNull() && f.box[m].intersects(view);
+                if (r < l)
+                    continue;
+                box[m] = behind ? view : Box{l - 1, u - 1, r + 1, b + 1};
+                if (!box[m].meets(view))
+                    box[m] = Box();
+                else
+                    wanted = true;
             }
-            if (seen)
-                mine.append(f);
+            if (wanted) {
+                mine.faces.append({t, normal.normalized()});
+                for (int m = 0; m < mirrors; ++m)
+                    mine.boxes.append(box[m]);
+            }
         }
         const std::lock_guard<std::mutex> guard(lock);
-        m_faces += mine;
+        parts.append(std::move(mine));
     });
-    for (Face& f : m_faces)
-        f.front = QVector3D::dotProduct(f.normal, eye - model.points[model.triangles[f.triangle].v[0]]) > 0;
     // (the same order every time, whichever thread was first)
-    std::sort(m_faces.begin(), m_faces.end(), [](const Face& a, const Face& b) { return a.triangle < b.triangle; });
+    std::sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.first < b.first; });
+    m_faces.clear();
+    m_boxes.clear();
+    for (const Part& p : std::as_const(parts)) {
+        m_faces += p.faces;
+        m_boxes += p.boxes;
+    }
 }
 
 void ModelPaint::projectChanges()
@@ -610,10 +640,11 @@ void ModelPaint::projectChanges()
     m_changed = QRect();
     m_changedAll = false;
 
+    const Box near{float(part.left()), float(part.top()), float(part.right()), float(part.bottom())};
     QVector<int> hit;
     for (int i = 0; i < m_faces.size(); ++i)
         for (int m = 0; m < m_mirrors.size(); ++m)
-            if (m_faces[i].box[m].intersects(part)) {
+            if (m_boxes[i * m_mirrors.size() + m].meets(near)) {
                 hit << i;
                 break;
             }
@@ -660,7 +691,7 @@ void ModelPaint::projectChanges()
                 const bool twoSided = model.materials[t.material].twoSided;
                 const QVector3D p[3] = {model.points[t.v[0]], model.points[t.v[1]], model.points[t.v[2]]};
                 for (int m = 0; m < m_mirrors.size(); ++m) {
-                    if (!f.box[m].intersects(part))
+                    if (!m_boxes[index * m_mirrors.size() + m].meets(near))
                         continue;
                     QVector3D q[3];
                     double v[3][3];
