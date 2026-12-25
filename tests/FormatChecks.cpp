@@ -144,8 +144,10 @@ void helper()
         CHECK(near(img.pixelColor(img.width() * 7 / 30, img.height() * 6 / 20), Qt::red, 20)); // (the red box)
         CHECK(near(img.pixelColor(img.width() * 7 / 30, img.height() * 18 / 20), Qt::white, 6));
     }
-    if (!Pdf::available())
+    if (!Pdf::available()) { // (EPS needs it)
+        CHECK(!qEnvironmentVariableIsSet("PEP_FORMATS_ALL"));
         return;
+    }
     const QTemporaryDir dir;
     put(dir.filePath("a.eps"), "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 50\n%%EndComments\n"
                                "1 0 0 setrgbcolor 10 10 30 30 rectfill\n0 0 1 setrgbcolor newpath 75 25 15 0 360 arc fill\nshowpage\n%%EOF\n");

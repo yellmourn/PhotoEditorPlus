@@ -103,24 +103,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path docs-built | Out-Null
           Copy-Item docreader\target\release\pepdocs.exe docs-built
 
-      - name: File types check (files of other programs)
-        shell: pwsh
-        run: |
-          $env:QT_PLUGIN_PATH = "$env:QT_ROOT_DIR\plugins"
-          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
-          $env:QT_FORCE_STDERR_LOGGING = "1"
-          # From a folder with letters outside English, like a user name can have.
-          $dir = Join-Path $env:RUNNER_TEMP "Zo$([char]0xEB) $([char]0x141) docs"
-          Copy-Item -Recurse docs-built $dir
-          $env:PEP_DOCS_HOST = Join-Path $dir "pepdocs.exe"
-          $env:PEP_FORMATS_ALL = "1"
-          $f = Start-Process .\build\lookscheck.exe -ArgumentList "--formats" -NoNewWindow -PassThru -RedirectStandardError formats-log.txt -RedirectStandardOutput formats-out.txt
-          $h = $f.Handle  # (without this, ExitCode stays empty)
-          $done = $f.WaitForExit(240000)
-          if (-not $done) { $f.Kill() }
-          Get-Content formats-log.txt, formats-out.txt | Out-Host
-          if (-not $done -or $f.ExitCode -ne 0) { Write-Host "::error::file types check failed"; exit 1 }
-
       - name: Graphics card checks (software rendering)
         shell: pwsh
         continue-on-error: true
@@ -278,6 +260,25 @@ jobs:
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out
+
+      - name: File types check (files of other programs)
+        shell: pwsh
+        run: |
+          $env:QT_PLUGIN_PATH = "$env:QT_ROOT_DIR\plugins"
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_FORCE_STDERR_LOGGING = "1"
+          # From a folder with letters outside English, like a user name can have.
+          $dir = Join-Path $env:RUNNER_TEMP "Zo$([char]0xEB) $([char]0x141) docs"
+          Copy-Item -Recurse dist\PhotoEditorPlus\docs $dir
+          $env:PEP_DOCS_HOST = Join-Path $dir "pepdocs.exe"
+          $env:PEP_PDFIUM = (Resolve-Path dist\PhotoEditorPlus\pdfium\pdfium.dll).Path
+          $env:PEP_FORMATS_ALL = "1"
+          $f = Start-Process .\build\lookscheck.exe -ArgumentList "--formats" -NoNewWindow -PassThru -RedirectStandardError formats-log.txt -RedirectStandardOutput formats-out.txt
+          $h = $f.Handle  # (without this, ExitCode stays empty)
+          $done = $f.WaitForExit(240000)
+          if (-not $done) { $f.Kill() }
+          Get-Content formats-log.txt, formats-out.txt | Out-Host
+          if (-not $done -or $f.ExitCode -ne 0) { Write-Host "::error::file types check failed"; exit 1 }
 
       - name: G'MIC check (filters through the helper)
         shell: pwsh
