@@ -14,16 +14,37 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QStatusBar>
 
 #include <memory>
+
+bool MainWindow::keepEarlierVersion(const QString& path)
+{
+    if (Versions::instance()->beforeSave(path) || m_unattended > 0)
+        return true;
+    QApplication::setOverrideCursor(Qt::ArrowCursor); // (a save shows the waiting one)
+    QMessageBox box(QMessageBox::Warning, "Save",
+                    QString("The earlier version of \"%1\" could not be kept, probably because the disk with your user folder is full.\n\n"
+                            "If you save now, File > Version History can't bring back what is in the file at the moment.")
+                        .arg(QFileInfo(path).fileName()),
+                    QMessageBox::Cancel, this);
+    QPushButton* anyway = box.addButton("Save Anyway", QMessageBox::AcceptRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    QApplication::restoreOverrideCursor();
+    return box.clickedButton() == anyway;
+}
 
 bool MainWindow::saveFile(Document* doc, const QString& path, int quality, QString* error)
 {
     // Contents of smart objects are edited in throw-away files.
     const bool keep = !m_smartLinks.contains(QFileInfo(path).absoluteFilePath());
-    if (keep)
-        Versions::instance()->beforeSave(path);
+    if (keep && !keepEarlierVersion(path)) {
+        if (error)
+            error->clear();
+        return false;
+    }
     if (!doc->save(path, quality, error))
         return false;
     if (keep)

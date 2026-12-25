@@ -11,6 +11,7 @@
 #include "VectorPath.h"
 #include "dialogs/ImageTraceDialog.h"
 #include "tools/PathTools.h"
+#include "SafeFile.h"
 
 #include <QApplication>
 #include <QDir>
@@ -191,10 +192,10 @@ void MainWindow::saveAsSvg()
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const QByteArray data = ImageAssets::svg(d, d->root(), true);
     QApplication::restoreOverrideCursor();
-    QFile f(path);
-    if (data.isEmpty() || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size()) {
+    QString error;
+    if (data.isEmpty() || !SafeFile::write(path, data, &error)) {
         QMessageBox::warning(this, "Save as SVG", data.isEmpty() ? QString("There is nothing to save: every layer is empty or hidden.")
-                                                                  : "The file could not be saved.\n\n" + f.errorString());
+                                                                  : "The file could not be saved.\n\n" + error);
         return;
     }
     statusBar()->showMessage("Saved " + QFileInfo(path).fileName() + ". Shapes and type stay sharp at any size, everything else is saved as pixels.", 7000);

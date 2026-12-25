@@ -1,4 +1,5 @@
 #include "Script.h"
+#include "SafeFile.h"
 
 #include "Adjustments.h"
 #include "AtnImport.h"
@@ -344,9 +345,7 @@ QVariant ScriptHost::readFile(const QString& p) const
 
 bool ScriptHost::writeFile(const QString& p, const QString& text)
 {
-    QFile f(p);
-    const QByteArray data = text.toUtf8();
-    return f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
+    return SafeFile::write(p, text.toUtf8());
 }
 
 bool ScriptHost::copyFile(const QString& a, const QString& b)

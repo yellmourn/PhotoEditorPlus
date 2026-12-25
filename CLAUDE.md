@@ -398,5 +398,9 @@
   shapes and pictures an addon only refers to (env `PEP_MINECRAFT_JAVA|BEDROCK|VANILLA`). An open texture is a normal document with page meta
   "minecraft" = {addon, entry}; Save writes into the addon, its layers are kept in the data folder. Java mobs have no shape (the game has them in its
   code), nor have Bedrock poly_mesh models. Never tried in the real game.
+- Writing files: anything that can land on a person's file goes through `SafeFile` (`write` = bytes, `save` = an image, `replace` = a writer that needs a
+  file name) or `QSaveFile`: a complete new file, then a swap, so a crash can't damage the old one. Never `QFile` + `WriteOnly` or `img.save(path)` there.
+  `MainWindow::keepEarlierVersion(path)` before saving over an original (version history copy; asks when there's no room). Checks: `tests/SaveChecks.cpp`
+  (`PEP_ONLY_SAVE=1 layerops`, `PEP_SAVE_KILLS=<n>`; CI: `lookscheck --save`) kill a second copy of the program in the middle of saves.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

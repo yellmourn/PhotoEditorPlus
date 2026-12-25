@@ -466,22 +466,21 @@ void MainWindow::modelCommand(const QString& what)
             return;
         const Wait wait;
         QStringList failed;
+        int done = 0;
         for (const auto& [path, place] : files) {
             QString why;
-            // Written beside it first, so that the old file stays when something goes wrong.
-            const QFileInfo info(path);
-            const QString fresh = info.dir().filePath(info.completeBaseName() + ".pep-new." + info.suffix());
-            if (!ExportFiles::writeImage(ModelDoc::texture(d, place.material, place.map), fresh, 95, 72, &why) || !QFile::remove(path) || !QFile::rename(fresh, path)) {
-                failed << info.fileName();
-                if (QFileInfo::exists(path))
-                    QFile::remove(fresh);
-            }
+            if (!keepEarlierVersion(path)) // the picture as it was stays in File > Version History
+                break;
+            if (!ExportFiles::writeImage(ModelDoc::texture(d, place.material, place.map), path, 95, 72, &why))
+                failed << QFileInfo(path).fileName();
+            else
+                ++done;
         }
         QApplication::setOverrideCursor(Qt::ArrowCursor);
         if (!failed.isEmpty())
             QMessageBox::warning(this, "Save Textures over the Originals", "These files could not be written:\n\n" + failed.join('\n'));
-        else
-            statusBar()->showMessage(QString("Replaced %1.").arg(files.size() == 1 ? names.first() : QString("%1 files").arg(files.size())), 8000);
+        else if (done > 0)
+            statusBar()->showMessage(QString("Replaced %1.").arg(files.size() == 1 ? names.first() : QString("%1 files").arg(done)), 8000);
         QApplication::restoreOverrideCursor();
     }
 }

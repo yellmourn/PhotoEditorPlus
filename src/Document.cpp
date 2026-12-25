@@ -22,6 +22,7 @@
 #include "PixelArt.h"
 #include "BoxFormats.h"
 #include "PsdFormat.h"
+#include "SafeFile.h"
 
 #include <algorithm>
 #include <numeric>
@@ -242,8 +243,8 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
         }
     } else {
         const bool boxed = BoxFormats::handles(suffix); // HEIC, AVIF, JPEG XL
-        QImageWriter writer(path);
         QImage out;
+        int quality = -1;
         if (suffix == "jpg" || suffix == "jpeg") {
             // JPEG has no transparency: flatten onto white like other editors do.
             out = QImage(m_size, QImage::Format_RGB32);
@@ -251,15 +252,11 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
             QPainter p(&out);
             p.drawImage(0, 0, composite8());
             p.end();
-            writer.setQuality(jpegQuality);
-            writer.setOptimizedWrite(true);
-            writer.setProgressiveScanWrite(true);
+            quality = jpegQuality;
         } else {
             out = composite8().convertToFormat(hasAlpha() ? QImage::Format_ARGB32 : QImage::Format_RGB32);
-            if (suffix == "png")
-                writer.setCompression(6);
-            else if (suffix == "webp")
-                writer.setQuality(jpegQuality);
+            if (suffix == "webp")
+                quality = jpegQuality;
         }
         const ColorSetup& cs = Channels::setup(this);
         const bool deep = cs.depth >= 16 && (boxed || suffix == "png" || suffix == "tif" || suffix == "tiff")
@@ -315,23 +312,34 @@ bool Document::save(const QString& path, int jpegQuality, QString* errorMessage,
             const bool gray = ColorProfiles::spaceOf(icc) == ColorProfiles::Space::Gray;
             ok = BoxFormats::write(out, path, jpegQuality, {gray && suffix != "jxl" ? QByteArray() : icc, PhotoInfo::exif(info, m_size), PhotoInfo::xmp(info)}, errorMessage);
         } else {
-            ok = writer.write(out);
-        }
-        if (!ok && !boxed && errorMessage)
-            *errorMessage = writer.errorString();
-        if (ok && ownIcc) {
-            if (QFile* f = qobject_cast<QFile*>(writer.device()))
-                f->close();
-            ColorProfiles::embedInFile(writer.fileName().isEmpty() ? path : writer.fileName(), icc);
-        }
-        if (ok && !boxed && !info.empty()) {
-            // Author, copyright and camera details of the original file.
-            if (QFile* f = qobject_cast<QFile*>(writer.device()))
-                f->close();
-            PhotoInfo::embed(path, info, m_size);
+            // Everything goes into a new file first, which then takes the place of the old one.
+            ok = SafeFile::replace(path, [&](const QString& file) {
+                {
+                    QImageWriter writer(file);
+                    writer.setQuality(quality);
+                    if (suffix == "jpg" || suffix == "jpeg") {
+                        writer.setOptimizedWrite(true);
+                        writer.setProgressiveScanWrite(true);
+                    } else if (suffix == "png") {
+                        writer.setCompression(6);
+                    }
+                    if (!writer.write(out)) {
+                        if (errorMessage)
+                            *errorMessage = writer.errorString();
+                        return false;
+                    }
+                }
+                if (ownIcc)
+                    ColorProfiles::embedInFile(file, icc);
+                if (!info.empty()) // author, copyright and camera details of the original file
+                    PhotoInfo::embed(file, info, m_size);
+                return true;
+            }, errorMessage);
         }
     }
 
+    if (!ok && errorMessage && errorMessage->isEmpty())
+        *errorMessage = "The file could not be written.";
     if (ok && !asCopy) {
         m_filePath = QFileInfo(path).absoluteFilePath();
         setModified(false);

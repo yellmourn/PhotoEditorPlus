@@ -1843,7 +1843,8 @@ bool MainWindow::saveDocument(CanvasView* view)
     const bool ok = saveFile(doc, doc->filePath(), quality, &error);
     QApplication::restoreOverrideCursor();
     if (!ok) {
-        QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
+        if (!error.isEmpty())
+            QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
         return false;
     }
     statusBar()->showMessage(QString("Saved %1").arg(doc->displayName()), 3000);
@@ -1944,7 +1945,8 @@ bool MainWindow::writeDocumentAs(CanvasView* view, QString path, bool asCopy)
     const bool ok = asCopy ? doc->save(path, quality, &error, true) : saveFile(doc, path, quality, &error);
     QApplication::restoreOverrideCursor();
     if (!ok) {
-        QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
+        if (!error.isEmpty())
+            QMessageBox::warning(this, "Save", "Could not save the file.\n\n" + error);
         return false;
     }
     if (!asCopy) {

@@ -2,6 +2,7 @@
 
 #include "dialogs/MaskCanvas.h"
 #include "dialogs/SelectDialogs.h"
+#include "SafeFile.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -435,9 +436,9 @@ void ImageTraceDialog::saveSvg()
     if (m_result.isEmpty())
         return;
     const QByteArray data = ImageTrace::svg(m_result);
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size()) {
-        QMessageBox::warning(this, "Save as SVG", "The file could not be saved.\n\n" + f.errorString());
+    QString error;
+    if (!SafeFile::write(path, data, &error)) {
+        QMessageBox::warning(this, "Save as SVG", "The file could not be saved.\n\n" + error);
         return;
     }
     m_svgPath = path;

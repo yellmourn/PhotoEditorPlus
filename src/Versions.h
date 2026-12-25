@@ -37,7 +37,8 @@ public:
 
     // Around every save over `path`: the first keeps what is on disk when it isn't known yet (an original, or
     // something another program wrote), the second adds the new state. Copying happens in the background.
-    void beforeSave(const QString& path);
+    // False: the copy of the old file could not be written (no room), so saving now would leave no way back.
+    bool beforeSave(const QString& path);
     void afterSave(const Document* doc, const QString& path);
     void waitForCopies(); // before quitting, and in checks
 
@@ -61,7 +62,7 @@ signals:
 private:
     Versions();
     struct Store;
-    void add(const QString& path, const QImage& preview, const QSize& size, int layers, bool found);
+    bool add(const QString& path, const QImage& preview, const QSize& size, int layers, bool found);
     void tidy(const QString& path);
     class QThreadPool* m_pool;
 };
