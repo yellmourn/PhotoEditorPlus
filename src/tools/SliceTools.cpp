@@ -153,7 +153,7 @@ void SliceSelectTool::press(const ToolEvent& e)
     if (hit > 0 && !locked)
         m_drag = -1;
     if (locked)
-        status("Slices are locked (View › Lock Slices).");
+        status("Slices are locked (View › Slices › Lock Slices).");
 }
 
 void SliceSelectTool::move(const ToolEvent& e)
@@ -274,7 +274,7 @@ void SliceTool::press(const ToolEvent& e)
         return;
     }
     if (CanvasView::viewOptions().lockSlices) {
-        status("Slices are locked (View › Lock Slices).");
+        status("Slices are locked (View › Slices › Lock Slices).");
         return;
     }
     m_dragging = true;

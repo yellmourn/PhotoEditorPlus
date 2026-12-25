@@ -487,7 +487,7 @@ void FrameTool::release(const ToolEvent&)
     parent->addChild(layer, index);
     d->setActiveLayer(layer.get());
     d->commit("Frame Tool");
-    status("Frame made. Paste (Ctrl+V) or File > Place to put a picture inside it.");
+    status("Frame made. Paste (Ctrl+V) or File > Place > Place Embedded to put a picture inside it.");
 }
 
 void FrameTool::paintOverlay(QPainter& p)

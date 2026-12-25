@@ -1410,7 +1410,7 @@ QWidget* OptionsBar::buildGradientPage()
     pick->setAutoRaise(true);
     pick->setPopupMode(QToolButton::InstantPopup);
     pick->setIconSize(QSize(90, 18));
-    pick->setToolTip("Gradient (manage presets in Window > Gradients)");
+    pick->setToolTip("Gradient (manage presets in Window > Color Panels > Gradients)");
     auto* menu = new QMenu(pick);
     pick->setMenu(menu);
     auto refresh = [this, pick, menu] {

@@ -424,6 +424,7 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_toolBox, &ToolBox::screenModeRequested, this, [this] { setScreenMode(m_screenMode + 1); });
     rebuildRecentMenus();
     Shortcuts::registerMenus(menuBar());
+    tidyMenus();
     updateAiActions();
     {
         // The workspace style: laid out afresh only when it changed (e.g. picked in the installer).
@@ -2836,6 +2837,7 @@ void MainWindow::showPreferences(int page)
 {
     PreferencesDialog dlg(this, page);
     dlg.exec();
+    updateAiActions(); // AI packs come and go there, also when the window is cancelled
 }
 
 void MainWindow::openReferenceImage()

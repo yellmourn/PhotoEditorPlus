@@ -1,5 +1,6 @@
 // The workspace styles (src/looks, MainWindowLooks.cpp): everything their tool boxes and bars name exists, no command or
 // tool gets lost, and switching back and forth leaves the window as it was.
+// PEP_MENU_TREE=1 prints all menus, PEP_MENU_SHOTS=<folder> keeps a picture of each.
 // PEP_LOOK_SHOTS=<folder> keeps a picture of the window for every style and tool.
 #include "CanvasView.h"
 #include "Document.h"
@@ -13,6 +14,7 @@
 #include "ToolBox.h"
 #include "ToolLayout.h"
 #include "UiStyle.h"
+#include "ai/AiCatalog.h"
 #include "looks/Look.h"
 #include "panels/LookPanels.h"
 
@@ -153,6 +155,40 @@ void LooksChecks::run()
                 }
             }
         }
+
+    // The menus (MainWindowMenus.cpp): every command has a place, and none of them is too long for a glance.
+    for (const QString& what : w.m_menuProblems)
+        CHECK_THAT(false, what);
+    CHECK(w.m_aiMenu && w.m_aiMenu->menuAction()->isVisible() == AiCatalog::runtimeInstalled());
+    for (const char* id : {"Edit/Generative Fill", "Image/Upscale", "Select/Subject", "Filter/Neural Filters"})
+        CHECK_THAT(Shortcuts::menusOf(Shortcuts::findCommand(id)) == QStringList{"AI"}, QString("not in the AI menu: ") + id + " but in " + Shortcuts::menusOf(Shortcuts::findCommand(id)).join(" > "));
+    CHECK((Shortcuts::menusOf(Shortcuts::findCommand("Edit/Puppet Warp")) == QStringList{"Edit", "Warp and Scale"}));
+    CHECK((Shortcuts::menusOf(Shortcuts::findCommand("Edit/Preferences/Local Models")) == QStringList{"Edit", "Preferences"}));
+    {
+        const bool tree = qEnvironmentVariableIsSet("PEP_MENU_TREE");
+        std::function<void(const QMenu*, int)> print = [&](const QMenu* m, int depth) {
+            for (const QAction* a : m->actions()) {
+                if (tree)
+                    QTextStream(stdout) << QString(depth * 4, ' ') << (a->isSeparator() ? QString("-") : a->text()) << (a->isVisible() ? "" : "  (hidden)") << "\n";
+                if (a->menu() && depth < 2)
+                    print(a->menu(), depth + 1);
+            }
+        };
+        for (const QAction* a : w.menuBar()->actions()) {
+            int n = 0;
+            for (const QAction* c : a->menu()->actions())
+                n += !c->isSeparator();
+            if (tree)
+                QTextStream(stdout) << a->text() << "  " << n << (a->isVisible() ? "" : "  (hidden)") << "\n";
+            print(a->menu(), 1);
+            if (const QString dir = qEnvironmentVariable("PEP_MENU_SHOTS"); !dir.isEmpty() && a->isVisible()) {
+                a->menu()->popup(QPoint(0, 0));
+                a->menu()->grab().save(dir + "/menu-" + Shortcuts::cleanText(a->text()) + ".png");
+                a->menu()->close();
+            }
+            CHECK_THAT(n > 0 && n <= 32, QString("the %1 menu has %2 entries").arg(a->text()).arg(n));
+        }
+    }
 
     QSet<QAction*> all;
     for (QAction* a : w.menuBar()->actions())

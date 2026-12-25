@@ -129,7 +129,7 @@ bool editOptions(QWidget* parent, AlphaChannel& c, const QString& title)
         paintSwatch();
         name->setText(ink.name); // the print shop goes by the name
     });
-    auto* printed = new QLabel(QString("Printed with %1 (Edit > Color Settings > Spot).")
+    auto* printed = new QLabel(QString("Printed with %1 (Edit > Color Management > Color Settings > Spot).")
                                    .arg(ColorProfiles::describe(ColorProfiles::workingSpot())), &dlg);
     printed->setStyleSheet("color: #9a9a9a;");
     form->addRow(QString(), printed);

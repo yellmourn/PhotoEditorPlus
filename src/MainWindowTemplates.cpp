@@ -56,7 +56,7 @@ void MainWindow::saveAsTemplate()
     ok = Templates::saveOwn(v->document(), name, &why);
     QApplication::restoreOverrideCursor();
     if (ok)
-        statusBar()->showMessage("Saved. It is under File > New from Template > My Templates.", 8000);
+        statusBar()->showMessage("Saved. It is under File > Templates > New from Template > My Templates.", 8000);
     else
         QMessageBox::warning(this, "Save as Template", "The template could not be saved.\n\n" + why);
 }

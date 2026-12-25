@@ -1024,8 +1024,8 @@ void SetupWindow::downloadAi(const Options& o)
         m_cancel->setText("Cancel");
         QString note;
         if (ok)
-            note = "The offline AI tools are ready. Find them in Select > Subject, the Object Selection and Remove tools, "
-                   "Image > Upscale and more. Manage them in Edit > Preferences > Local Models.";
+            note = "The offline AI tools are ready. Find them in the AI menu and in the Object Selection and Remove tools. "
+                   "Manage them in Edit > Preferences > Local Models.";
         else if (error == "Cancelled.")
             note = "The AI downloads were skipped. Add the packs later in Edit > Preferences > Local Models.";
         else

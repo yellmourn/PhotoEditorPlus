@@ -128,7 +128,7 @@ void MainWindow::typeToOutlines(int kind)
     } else {
         doc->commit(kind == 1 ? "Convert to Shape" : "Convert to Frame");
         statusBar()->showMessage(kind == 1 ? "The text is now a shape: edit its points with the path tools."
-                                           : "The text is now a frame. Paste (Ctrl+V) or File > Place to put a picture inside it.", 5000);
+                                           : "The text is now a frame. Paste (Ctrl+V) or File > Place > Place Embedded to put a picture inside it.", 5000);
     }
     refreshTypeUi();
     updateLayerActions();

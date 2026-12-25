@@ -574,6 +574,9 @@ private:
     void showPopupPalette(const QPoint& global);
     void createStyleActions(class ColorSwatches* sw);
     QList<QAction*> m_aiActions;
+    void tidyMenus();           // the order of the menus (MainWindowMenus.cpp)
+    QStringList m_menuProblems; // what its list got wrong, for the checks
+    QMenu* m_aiMenu = nullptr;  // only there when offline AI is installed
     bool m_touchUi = false;
     int m_appliedStyle = -1;
     class QToolBar* m_styleBar = nullptr;
