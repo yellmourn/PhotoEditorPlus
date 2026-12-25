@@ -13,7 +13,16 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QTextStream>
+#include <QThread>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 // Build-machine check: system check, install into DIR, check the result, uninstall, check again.
@@ -71,10 +80,20 @@ int selfTest(const QString& dir)
         const QByteArray answer = probe.readAllStandardOutput().trimmed();
         out << "AI helper probe: " << answer << "\n";
         expect(ran && answer.contains("\"dml\":{\"ok\":true"), "AI helper loads the DirectML engine");
+        // Installing over a broken copy repairs it (its uninstaller runs further down).
+        const QString self = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
+        QFile::remove(dir + "/Qt6Network.dll");
+        QFile stale(dir + "/" + self);
+        stale.remove();
+        if (stale.open(QIODevice::WriteOnly))
+            stale.write("an uninstaller that can't start");
+        stale.close();
         // Back to Core-Only: the AI files go again.
         Setup::InstallJob back(o);
         back.copyFiles();
         expect(!QFile::exists(dir + "/PhotoEditorPlus.AIWorker.exe"), "switching to Core-Only removes the AI helper");
+        expect(QFileInfo(dir + "/" + self).size() == QFileInfo(QCoreApplication::applicationFilePath()).size(),
+               "installing again repairs a broken copy");
     }
 #ifdef Q_OS_WIN
     const Setup::Existing e = Setup::findExisting();
@@ -84,11 +103,35 @@ int selfTest(const QString& dir)
     if (mine.open(QIODevice::WriteOnly))
         mine.write("keep");
     mine.close();
-    Setup::UninstallJob un(dir, false, false);
-    bool removed = false;
-    QObject::connect(&un, &Setup::UninstallJob::done, [&](bool ok, const QString& e2) { removed = ok; err = e2; });
-    un.run();
-    expect(removed, "uninstall ran " + err);
+    // The way Windows does it: start the installed copy, which starts itself again from a temporary folder.
+    // Only Windows' own folders are searched for DLLs, so a file missing from that copy shows up here
+    // even when the build machine has Qt.
+    const QString report = QDir::tempPath() + "/pep-uninstall-check.txt";
+    QFile::remove(report);
+    QProcess un;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+#ifdef Q_OS_WIN
+    const QString root = env.value("SystemRoot");
+    env.insert("PATH", root + "\\System32;" + root);
+    SetErrorMode(SEM_FAILCRITICALERRORS); // a program that can't start ends instead of showing a message
+#endif
+    env.remove("QT_PLUGIN_PATH");
+    env.remove("QT_QPA_PLATFORM_PLUGIN_PATH");
+    un.setProcessEnvironment(env);
+    // The second copy inherits these, and a pipe would be closed by the time it writes to it.
+    un.setStandardOutputFile(QProcess::nullDevice());
+    un.setStandardErrorFile(QProcess::nullDevice());
+    un.start(dir + "/" + QFileInfo(QCoreApplication::applicationFilePath()).fileName(), {"--uninstall", "--check", report});
+    expect(un.waitForFinished(60000) && un.exitStatus() == QProcess::NormalExit && un.exitCode() == 0, "installed uninstaller starts");
+    QString said;
+    for (int i = 0; i < 600 && said.isEmpty(); ++i) {
+        QThread::msleep(200);
+        QFile f(report);
+        if (f.open(QIODevice::ReadOnly))
+            said = QString::fromUtf8(f.readAll());
+    }
+    QFile::remove(report);
+    expect(said == "ok", "its copy in the temporary folder starts and removes the program: " + (said.isEmpty() ? QString("never started") : said));
     expect(!QFile::exists(dir + "/PhotoEditorPlus.exe"), "program removed");
     expect(QFile::exists(dir + "/my-notes.txt"), "other files in the folder kept");
     expect(!Setup::findExisting().found, "no installed copy listed any more");
@@ -96,6 +139,33 @@ int selfTest(const QString& dir)
     return fails ? 1 : 0;
 }
 } // namespace
+
+// The uninstall window without anyone to press its buttons (selfTest): shows it, removes the program and
+// writes "ok" or what went wrong into REPORT.
+static int uninstallCheck(const QString& dir, const QString& report)
+{
+    QString said;
+    {
+        Setup::SetupWindow w(Setup::SetupWindow::Mode::Uninstall, dir);
+        w.show();
+        QApplication::processEvents();
+        QThread::msleep(2000); // the copy that started this one is closing: its files are in use until then
+    }
+    Setup::UninstallJob job(dir, false, false);
+    QObject::connect(&job, &Setup::UninstallJob::done, [&](bool ok, const QString& e) {
+        if (!ok || !e.isEmpty())
+            said += " " + (e.isEmpty() ? QString("removing failed") : e);
+    });
+    job.run();
+    QFile f(report + ".part");
+    if (!f.open(QIODevice::WriteOnly))
+        return 1;
+    f.write(said.isEmpty() ? QByteArray("ok") : said.toUtf8());
+    f.close();
+    f.rename(report);
+    Setup::scheduleSelfCleanup();
+    return 0;
+}
 
 int main(int argc, char** argv)
 {
@@ -108,19 +178,23 @@ int main(int argc, char** argv)
     const int st = args.indexOf("--selftest");
     if (st >= 0 && st + 1 < args.size())
         return selfTest(QDir::fromNativeSeparators(args[st + 1]));
+    const int ch = args.indexOf("--check");
+    const QString report = ch >= 0 && ch + 1 < args.size() ? args[ch + 1] : QString();
     if (args.contains("--uninstall")) {
         const QString dir = QApplication::applicationDirPath();
         if (!QFile::exists(dir + "/PhotoEditorPlus.exe")) {
             QMessageBox::warning(nullptr, "Remove PhotoEditorPlus", "PhotoEditorPlus wasn't found next to this program.");
             return 1;
         }
-        if (Setup::relaunchForUninstall(dir))
+        if (Setup::relaunchForUninstall(dir, report.isEmpty() ? QStringList() : QStringList{"--check", report}))
             return 0;
         QMessageBox::warning(nullptr, "Remove PhotoEditorPlus", "Setup couldn't prepare the uninstall (temporary folder).");
         return 1;
     }
     const int at = args.indexOf("--uninstall-from");
     if (at >= 0 && at + 1 < args.size()) {
+        if (!report.isEmpty())
+            return uninstallCheck(QDir::fromNativeSeparators(args[at + 1]), report);
         auto* w = new Setup::SetupWindow(Setup::SetupWindow::Mode::Uninstall, QDir::fromNativeSeparators(args[at + 1]));
         w->setAttribute(Qt::WA_DeleteOnClose);
         w->show();
