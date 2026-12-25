@@ -1012,11 +1012,21 @@ ModelView::ModelView(CanvasView* canvas, ToolSettings* settings) : QWidget(canva
     m_grip->setToolTip("Drag to give the model or the texture more room");
     m_grip->installEventFilter(this);
 
-    auto* lay = new QHBoxLayout(m_bar);
-    lay->setContentsMargins(6, 3, 4, 3);
+    auto* rows = new QBoxLayout(QBoxLayout::LeftToRight, m_bar);
+    rows->setContentsMargins(6, 3, 4, 3);
+    rows->setSpacing(4);
+    m_lists = new QWidget(m_bar);
+    m_buttons = new QWidget(m_bar);
+    rows->addWidget(m_lists, 1);
+    rows->addWidget(m_buttons, 0, Qt::AlignLeft);
+    auto* lay = new QHBoxLayout(m_lists);
+    lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(4);
+    auto* row2 = new QHBoxLayout(m_buttons);
+    row2->setContentsMargins(0, 0, 0, 0);
+    row2->setSpacing(4);
     auto combo = [&](const QString& name, const QString& tip, int width) {
-        auto* c = new QComboBox(m_bar);
+        auto* c = new QComboBox(m_lists);
         c->setObjectName(name);
         c->setToolTip(tip);
         c->setFocusPolicy(Qt::NoFocus);
@@ -1033,13 +1043,13 @@ ModelView::ModelView(CanvasView* canvas, ToolSettings* settings) : QWidget(canva
         m_fill->addItem(t);
     lay->addStretch(1);
     auto button = [&](const QString& icon, const QString& tip) {
-        auto* b = new QToolButton(m_bar);
+        auto* b = new QToolButton(m_buttons);
         b->setIcon(Icons::named(icon));
         b->setIconSize(QSize(18, 18));
         b->setToolTip(tip);
         b->setFocusPolicy(Qt::NoFocus);
         b->setPopupMode(QToolButton::InstantPopup);
-        lay->addWidget(b);
+        row2->addWidget(b);
         return b;
     };
     m_mirror = button("symmetry", "Mirror: paint both sides at once");
@@ -1301,6 +1311,7 @@ void ModelView::updateBar()
     m_fill->setVisible(m_canvas->tool() == ToolId::PaintBucket);
     m_fill->setCurrentIndex(int(m_stage->fill()));
     m_add->setVisible(m_add->menu() && !d->model()->pixelated);
+    placeBar();
     ModelRender::Look& look = m_stage->looks();
     const int only = m_stage->property("only").toBool() ? std::max(0, here.map) : -1;
     const int faded = m_stage->property("fade").toBool() ? here.material : -1;
@@ -1309,6 +1320,22 @@ void ModelView::updateBar()
         look.faded = faded;
         m_stage->refresh();
     }
+}
+
+void ModelView::placeBar()
+{
+    if (m_mode == TextureOnly)
+        return;
+    const int w = width() - (m_mode == Both ? kGrip : 0);
+    int need = 14 + m_buttons->sizeHint().width();
+    for (const QWidget* c : {m_material, m_map, m_fill})
+        if (!c->isHidden())
+            need += 80;
+    const bool two = w < need;
+    static_cast<QBoxLayout*>(m_bar->layout())->setDirection(two ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    const int h = two ? kBar * 2 - 4 : kBar;
+    m_bar->setGeometry(0, 0, w, h);
+    m_stage->setGeometry(0, h, w, std::max(0, height() - h));
 }
 
 void ModelView::showPlace()
@@ -1339,8 +1366,7 @@ void ModelView::resizeEvent(QResizeEvent*)
         return;
     }
     const int w = width() - (m_mode == Both ? kGrip : 0);
-    m_bar->setGeometry(0, 0, w, kBar);
-    m_stage->setGeometry(0, kBar, w, std::max(0, height() - kBar));
+    placeBar();
     m_grip->setGeometry(w, 0, kGrip, height());
     updateFloatingBars();
 }

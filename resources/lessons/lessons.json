@@ -774,13 +774,13 @@
      ""
     ],
     [
-     "{menu:File/3D Model/Line on Model} puts stitches, welds, zippers and grooves on the robot. Choose one, click from place to place and press Enter.",
-     "menu:File/3D Model/Line on Model",
+     "{menu:File/3D Model/Line on Model/Stitches} sews a seam on the robot. The same menu has welds, zippers, ropes and more. Click from place to place and press Enter.",
+     "menu:File/3D Model/Line on Model/Stitches",
      ""
     ],
     [
-     "{menu:File/3D Model/Paint through Stencil} lays a pattern in front of the robot. Move it, press Enter and paint: only the light parts let paint through.",
-     "menu:File/3D Model/Paint through Stencil",
+     "{menu:File/3D Model/Paint through Stencil/Hexagons} lays a pattern in front of the robot. Move it, press Enter and paint: only the light parts let paint through.",
+     "menu:File/3D Model/Paint through Stencil/Hexagons",
      ""
     ],
     [

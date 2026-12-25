@@ -291,6 +291,10 @@ void MainWindow::attachModel(CanvasView* view)
                 });
             }) && *ok;
         };
+        connect(side->stage(), &ModelStage::decalChanged, this, [this, stage = side->stage()] {
+            if (!stage->line() && !stage->decal() && !stage->adjustingStencil())
+                statusBar()->clearMessage(); // (what to do was said there)
+        });
         connect(side->stage(), &ModelStage::materialTaken, m_materialsPanel, &MaterialsPanel::take);
     };
     make();

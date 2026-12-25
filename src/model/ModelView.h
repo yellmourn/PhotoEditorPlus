@@ -209,7 +209,8 @@ protected:
 private:
     CanvasView* m_canvas;
     ModelStage* m_stage;
-    QWidget* m_bar;
+    QWidget *m_bar, *m_lists, *m_buttons; // the bar: what is painted, and the buttons (under it when there is little room)
+    void placeBar();
     QWidget* m_grip;
     QComboBox *m_material, *m_map, *m_fill;
     QToolButton *m_mirror, *m_light, *m_look, *m_layout, *m_open, *m_more, *m_hide, *m_add;

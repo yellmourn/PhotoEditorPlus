@@ -134,7 +134,7 @@ void MainWindow::registerPanels()
     }
     m_panelArea->setHome("Pages", {"Color", "Brushes", "Properties"});
     m_panelArea->setHome("Pixel Art", {"Color", "Brushes", "Properties"});
-    m_panelArea->setHome("Materials", {"Properties", "Adjustments", "Color"});
+    m_panelArea->setHome("Materials", {"Properties", "Adjustments", "Color", "Layers"});
     m_panelArea->setOwnColumn("Materials", 300);
     m_panelArea->setHome("Minecraft Addon", {"Properties", "Adjustments", "Color"});
 }

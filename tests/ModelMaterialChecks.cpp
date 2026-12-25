@@ -593,6 +593,8 @@ void ModelMaterialUiChecks::paint()
     CHECK(paintNow.blue() > paintNow.red());
     s.stage->finish();
     shot(seen(w), "mat-4-bucket");
+    for (const char* name : {"ModelMaterial", "ModelMap", "ModelFill"}) // readable also in a small window
+        CHECK(s.side->findChild<QComboBox*>(name)->isVisible() && s.side->findChild<QComboBox*>(name)->width() >= 70);
     QJsonObject green = worn;
     QJsonArray coats = green.value("coats").toArray();
     QJsonObject first = coats[0].toObject();
