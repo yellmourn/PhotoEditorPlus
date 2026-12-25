@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QPointF>
+#include <QRect>
 #include <QSize>
 #include <QStringList>
 
@@ -75,6 +76,8 @@ struct Scene {
     Build build;
     float yaw = 0.35f, pitch = 0.08f, zoom = 1; // of the camera
     float panX = 0, panY = 0;   // parts of the picture's height
+    // The finished figure was moved or resized as a layer: seen just the same, but elsewhere (halves of the height, y up).
+    float shiftX = 0, shiftY = 0, magnify = 1;
     float lens = 0.22f;         // 0.05 = from far away, 0.8 = very wide
     float lightYaw = -0.7f, lightPitch = 0.8f;
     int look = Clay;
@@ -87,6 +90,11 @@ void fit(Scene& s, const QSize& size); // zoom and place so that the whole figur
 QPointF project(const Scene& s, const V3& p, const QSize& size, float* distance = nullptr); // pixels
 // The place at the same distance as `depthOf` under a pixel.
 V3 unproject(const Scene& s, const QPointF& pixel, const QSize& size, const V3& depthOf);
+
+// A placed figure (its recipe, with "placed" from `remember`) whose layer is now at `now` in a picture of size `doc`:
+// the recipe that draws it there.
+QJsonObject remember(QJsonObject recipe, const QRect& placed, const QSize& doc);
+QJsonObject followed(QJsonObject recipe, const QRect& now, const QSize& doc);
 
 // Transparent around the figure. Quick = while something is dragged.
 QImage render(const Scene& s, const QSize& size, bool quick);

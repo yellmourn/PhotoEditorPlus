@@ -644,6 +644,27 @@ void pose()
     CHECK(placed.size() == paper.size() && r.value("kind") == "pose");
     PoseDialog again(paper, paper.size(), r);
     CHECK(off(QPointF(joints(again.scene().pose, again.scene().build)[WristL].x, 0), QPointF(joints(dlg.scene().pose, dlg.scene().build)[WristL].x, 0)) < 0.02);
+    // Moved, or made half as big, or the picture got a wider edge: opened again it is just the same, where it is now.
+    const QRect was = ExportFiles::visibleRect(placed);
+    const QJsonObject kept = PoseFigure::remember(r, was, paper.size());
+    const QImage figure = placed.copy(was);
+    struct Way { QRect now; QSize doc; };
+    for (const Way& w : {Way{was, paper.size()}, Way{was.translated(-130, 45), paper.size()}, Way{was.translated(150, 60), QSize(1300, 1250)},
+                         Way{QRect(QPoint(400, 500), was.size() / 2), paper.size()}}) {
+        PoseDialog there(paper, w.doc, PoseFigure::followed(kept, w.now, w.doc));
+        const QImage img = there.result();
+        const QRect is = ExportFiles::visibleRect(img);
+        const QRect wanted = w.now & QRect(QPoint(), w.doc);
+        // (Not the right edge: the shadow was cut off there by the edge of the picture.)
+        CHECK(std::abs(is.left() - wanted.left()) <= 2 && std::abs(is.top() - wanted.top()) <= 2 && std::abs(is.bottom() - wanted.bottom()) <= 2);
+        if (w.now.size() != was.size())
+            continue;
+        int differ = 0; // the outline: light and shadow edges may fall a hair differently
+        for (int y = wanted.top(); y <= wanted.bottom(); ++y)
+            for (int x = wanted.left(); x <= wanted.right(); ++x)
+                differ += std::abs(qAlpha(img.pixel(x, y)) - qAlpha(figure.pixel(QPoint(x, y) - w.now.topLeft()))) > 60;
+        CHECK(differ < wanted.width() * wanted.height() / 200);
+    }
     dlg.undo();
     dlg.waitForTest();
     CHECK(off(dlg.view()->dot(WristL), hand) < 6);

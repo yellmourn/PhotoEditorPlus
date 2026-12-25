@@ -131,6 +131,7 @@ struct Camera {
     float view = 0.32f; // half the picture's height at distance 1; flat = parallel rays, half the height in world units
     bool flat = false;
     float roll = 0;
+    float shiftX = 0, shiftY = 0; // slides the finished picture, in halves of its height (y up); the view stays the same
     // The ray through a point of the picture: x, y from -1 to 1 (y up), aspect = width / height.
     void ray(float x, float y, float aspect, V3* from, V3* dir) const
     {
@@ -142,12 +143,13 @@ struct Camera {
             u = u * std::cos(roll) - r * std::sin(roll);
             r = a;
         }
+        const float X = (x * aspect - shiftX) * view, Y = (y - shiftY) * view;
         if (flat) {
-            *from = this->from + r * (x * view * aspect) + u * (y * view);
+            *from = this->from + r * X + u * Y;
             *dir = f;
         } else {
             *from = this->from;
-            *dir = normalize(f + r * (x * view * aspect) + u * (y * view));
+            *dir = normalize(f + r * X + u * Y);
         }
     }
     // Where a point is in the picture (the same units); z = distance.
@@ -163,7 +165,7 @@ struct Camera {
         }
         const V3 q = p - from;
         const float z = dot(q, f), k = flat ? 1 : 1 / std::max(1e-4f, z);
-        return {dot(q, r) * k / (view * aspect), dot(q, u) * k / view, z};
+        return {(dot(q, r) * k / view + shiftX) / aspect, dot(q, u) * k / view + shiftY, z};
     }
 };
 

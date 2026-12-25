@@ -308,6 +308,9 @@ PoseDialog::PoseDialog(const QImage& picture, const QSize& pixels, const QJsonOb
         m_zoom = std::clamp(c.value("zoom").toDouble(1), 0.05, 20.0);
         m_panX = std::clamp(c.value("x").toDouble(), -10.0, 10.0);
         m_panY = std::clamp(c.value("y").toDouble(), -10.0, 10.0);
+        m_shiftX = std::clamp(c.value("shiftX").toDouble(), -100.0, 100.0);
+        m_shiftY = std::clamp(c.value("shiftY").toDouble(), -100.0, 100.0);
+        m_magnify = std::clamp(c.value("magnify").toDouble(1), 0.01, 100.0);
     }
     m_ready = true;
     set("twist", 0);
@@ -329,6 +332,9 @@ Scene PoseDialog::scene() const
     s.zoom = float(m_zoom);
     s.panX = float(m_panX);
     s.panY = float(m_panY);
+    s.shiftX = float(m_shiftX);
+    s.shiftY = float(m_shiftY);
+    s.magnify = float(m_magnify);
     s.lens = float(0.05 * std::pow(14.0, num("lens") / 100)); // equal steps look equal
     s.lightYaw = float((m_yaw + num("lightX")) * kDegree);
     s.lightPitch = float(num("lightY") * kDegree);
@@ -346,7 +352,8 @@ QJsonObject PoseDialog::recipe() const
     QJsonObject v = values();
     v.remove("twist");
     return {{"kind", "pose"}, {"settings", v}, {"figure", m_pose.toJson()},
-            {"camera", QJsonObject{{"yaw", m_yaw}, {"pitch", m_pitch}, {"zoom", m_zoom}, {"x", m_panX}, {"y", m_panY}}}};
+            {"camera", QJsonObject{{"yaw", m_yaw}, {"pitch", m_pitch}, {"zoom", m_zoom}, {"x", m_panX}, {"y", m_panY},
+                                   {"shiftX", m_shiftX}, {"shiftY", m_shiftY}, {"magnify", m_magnify}}}};
 }
 
 QImage PoseDialog::result() const
@@ -410,8 +417,8 @@ void PoseDialog::orbit(double dx, double dy)
 
 void PoseDialog::pan(double dx, double dy)
 {
-    m_panX = std::clamp(m_panX + dx, -10.0, 10.0);
-    m_panY = std::clamp(m_panY + dy, -10.0, 10.0);
+    m_panX = std::clamp(m_panX + dx / m_magnify, -10.0, 10.0);
+    m_panY = std::clamp(m_panY + dy / m_magnify, -10.0, 10.0);
     m_quick = true;
     again(0);
 }

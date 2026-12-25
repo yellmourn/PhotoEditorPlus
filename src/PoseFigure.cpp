@@ -1025,13 +1025,51 @@ Camera camera(const Scene& s)
     const V3 by = r * (-s.panX * 2 * away * c.view) + u * (s.panY * 2 * away * c.view);
     c.from += by;
     c.at += by;
+    c.view /= std::max(0.001f, s.magnify);
+    c.shiftX = s.shiftX;
+    c.shiftY = s.shiftY;
     return c;
+}
+
+QJsonObject remember(QJsonObject recipe, const QRect& r, const QSize& doc)
+{
+    recipe["placed"] = QJsonArray{r.x(), r.y(), r.width(), r.height(), doc.width(), doc.height()};
+    return recipe;
+}
+
+QJsonObject followed(QJsonObject recipe, const QRect& now, const QSize& doc)
+{
+    const QJsonArray p = recipe.value("placed").toArray();
+    if (p.size() < 6 || now.isEmpty() || doc.isEmpty())
+        return recipe; // from before places were kept
+    double v[6];
+    for (int i = 0; i < 6; ++i)
+        v[i] = p[i].toDouble();
+    if (v[2] < 1 || v[3] < 1 || v[4] < 1 || v[5] < 1)
+        return recipe;
+    // Made larger or smaller, unless it was turned or squeezed (then only the place counts).
+    const double byWidth = now.width() / v[2], byHeight = now.height() / v[3];
+    const bool even = std::abs(byWidth - byHeight) <= std::max(0.02 * byHeight, 2 / std::min(v[2], v[3]));
+    const double size = !even ? 1 : v[2] > v[3] ? byWidth : byHeight;
+    // Its middle was at one place and is at another now; everything else follows from that.
+    const double wasX = v[0] + v[2] / 2, wasY = v[1] + v[3] / 2, isX = now.x() + now.width() / 2.0, isY = now.y() + now.height() / 2.0;
+    const double grow = size * v[5] / doc.height();
+    const double byX = (isX + size * (v[4] / 2 - wasX) - doc.width() / 2.0) * 2 / doc.height();
+    const double byY = 1 - (isY + size * (v[5] / 2 - wasY)) * 2 / doc.height();
+    QJsonObject c = recipe.value("camera").toObject();
+    c["shiftX"] = c.value("shiftX").toDouble() * grow + byX;
+    c["shiftY"] = c.value("shiftY").toDouble() * grow + byY;
+    c["magnify"] = c.value("magnify").toDouble(1) * grow;
+    recipe["camera"] = c;
+    return remember(recipe, now, doc);
 }
 
 void fit(Scene& s, const QSize& size)
 {
     s.zoom = 1;
     s.panX = s.panY = 0;
+    s.shiftX = s.shiftY = 0;
+    s.magnify = 1;
     if (s.handOnly || size.isEmpty())
         return;
     const auto all = joints(s.pose, s.build);
