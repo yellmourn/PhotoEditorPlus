@@ -30,3 +30,4 @@
 - Saving is safer: if the program or PC stops in the middle of a save, your original file stays whole, for every file type
 - Pose Figure: the hands are the right way round, and spread fingers really spread. A pose figure you moved stays where it is when you change it
 - Double-clicking a layer's small picture opens it again (pose figures, QR codes, text, Layer Style)
+- Uninstalling works again. It used to stop with a message about a missing file, Qt6Network.dll. Updating repairs the copy you have
