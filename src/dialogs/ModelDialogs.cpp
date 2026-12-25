@@ -1,5 +1,7 @@
 #include "ModelDialogs.h"
 
+#include "ColorPickerDialog.h"
+
 #include "../model/ModelConvert.h"
 #include "../model/ModelUnwrap.h"
 
@@ -8,11 +10,15 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QFontComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QVBoxLayout>
@@ -257,3 +263,130 @@ QString ModelTexturesDialog::format() const { return m_format->currentData().toS
 int ModelTexturesDialog::shrink() const { return m_size->currentData().toInt(); }
 bool ModelTexturesDialog::normals() const { return m_normals->isVisibleTo(this) && m_normals->isChecked(); }
 bool ModelTexturesDialog::packed() const { return m_packed->isVisibleTo(this) && m_packed->isChecked(); }
+
+// ------------------------------------------------------------------ text
+
+ModelTextDialog::ModelTextDialog(const QColor& color, QWidget* parent) : QDialog(parent), m_color(color)
+{
+    setWindowTitle("Text on Model");
+    auto* all = new QVBoxLayout(this);
+    m_text = new QPlainTextEdit(this);
+    m_text->setPlaceholderText("Type the text here");
+    m_text->setTabChangesFocus(true);
+    m_text->setMinimumSize(360, 70);
+    m_text->setMaximumHeight(100);
+    all->addWidget(m_text);
+    auto* row = new QHBoxLayout;
+    m_font = new QFontComboBox(this);
+    m_font->setFontFilters(QFontComboBox::ScalableFonts);
+    m_font->setMinimumWidth(180);
+    const QString family = QSettings().value("model/textFont").toString();
+    if (!family.isEmpty())
+        m_font->setCurrentFont(QFont(family));
+    m_bold = new QCheckBox("Bold", this);
+    m_bold->setChecked(QSettings().value("model/textBold", true).toBool());
+    m_italic = new QCheckBox("Italic", this);
+    m_ink = new QPushButton("Color", this);
+    row->addWidget(m_font, 1);
+    row->addWidget(m_bold);
+    row->addWidget(m_italic);
+    row->addWidget(m_ink);
+    all->addLayout(row);
+    m_preview = new QLabel(this);
+    m_preview->setFixedHeight(110);
+    m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_preview->setAlignment(Qt::AlignCenter);
+    all->addWidget(m_preview);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttons->button(QDialogButtonBox::Ok)->setText("Next");
+    buttons->button(QDialogButtonBox::Ok)->setToolTip("Then you choose the place on the model");
+    all->addWidget(buttons);
+    connect(m_text, &QPlainTextEdit::textChanged, this, &ModelTextDialog::update);
+    connect(m_font, &QFontComboBox::currentFontChanged, this, &ModelTextDialog::update);
+    connect(m_bold, &QCheckBox::toggled, this, &ModelTextDialog::update);
+    connect(m_italic, &QCheckBox::toggled, this, &ModelTextDialog::update);
+    connect(m_ink, &QPushButton::clicked, this, [this] {
+        const QColor c = ColorPickerDialog::getColor(m_color, this, "Color of the Text");
+        if (c.isValid())
+            m_color = c;
+        update();
+    });
+    connect(this, &QDialog::finished, this, [this](int result) {
+        if (result == Accepted) {
+            QSettings().setValue("model/textFont", m_font->currentFont().family());
+            QSettings().setValue("model/textBold", m_bold->isChecked());
+        }
+    });
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+        if (!text().trimmed().isEmpty())
+            accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    update();
+    m_text->setFocus();
+}
+
+QString ModelTextDialog::text() const { return m_text->toPlainText(); }
+
+QImage ModelTextDialog::draw(const QString& text, QFont font, const QColor& color, int pixels)
+{
+    font.setPixelSize(pixels);
+    font.setHintingPreference(QFont::PreferNoHinting);
+    const QFontMetricsF metrics(font);
+    QStringList lines = text.split('\n');
+    while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
+        lines.removeLast();
+    QPainterPath path;
+    path.setFillRule(Qt::WindingFill);
+    double y = 0;
+    for (const QString& line : std::as_const(lines)) {
+        path.addText(-metrics.horizontalAdvance(line) / 2, y, font, line);
+        y += metrics.lineSpacing();
+    }
+    const QRectF box = path.boundingRect();
+    if (box.isEmpty())
+        return {};
+    // (very long text gets smaller letters instead of a giant picture)
+    const double k = std::min(1.0, 4000.0 / std::max(box.width(), box.height()));
+    QImage out((box.size() * k).toSize() + QSize(12, 12), QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.translate(6, 6);
+    p.scale(k, k);
+    p.translate(-box.topLeft());
+    p.fillPath(path, color);
+    return out;
+}
+
+QImage ModelTextDialog::picture() const
+{
+    QFont f = m_font->currentFont();
+    f.setBold(m_bold->isChecked());
+    f.setItalic(m_italic->isChecked());
+    return draw(text(), f, m_color);
+}
+
+void ModelTextDialog::resizeEvent(QResizeEvent* e)
+{
+    QDialog::resizeEvent(e);
+    update();
+}
+
+void ModelTextDialog::update()
+{
+    QPixmap ink(16, 16);
+    ink.fill(m_color);
+    m_ink->setIcon(ink);
+    const QImage img = picture();
+    // On grey that both light and dark letters stand out from
+    QImage sheet((QSizeF(std::max(80, m_preview->width()), m_preview->height()) * devicePixelRatioF()).toSize(), QImage::Format_RGB32);
+    sheet.fill(qGray(m_color.rgb()) > 128 ? QColor(60, 60, 60) : QColor(190, 190, 190));
+    if (!img.isNull()) {
+        const QImage small = img.scaled(sheet.size() - QSize(16, 16), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QPainter p(&sheet);
+        p.drawImage((sheet.width() - small.width()) / 2, (sheet.height() - small.height()) / 2, small);
+    }
+    sheet.setDevicePixelRatio(devicePixelRatioF());
+    m_preview->setPixmap(QPixmap::fromImage(sheet));
+}

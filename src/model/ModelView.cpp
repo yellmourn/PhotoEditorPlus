@@ -96,6 +96,8 @@ ModelStage::ModelStage(CanvasView* canvas, ToolSettings* settings, QWidget* pare
         m_shadeStale = true;
         update();
     });
+    setAcceptDrops(true);
+    connectPaint();
     modelChanged();
 }
 
@@ -108,6 +110,8 @@ void ModelStage::modelChanged()
     if (!m_model)
         return;
     m_render.setModel(m_model);
+    m_hidden.clear();
+    m_render.setHidden({});
     m_surfaces.clear();
     m_keys.clear();
     m_liveKey = 0;
@@ -278,6 +282,7 @@ void ModelStage::draw(bool fine)
         if (m_viewStale)
             m_paint.setView(&m_render, ModelProjection(m_camera, this->size()), this->size());
         m_viewStale = false;
+        m_bentStale = true;
     }
     if (m_shadeStale) {
         loadSurfaces();
@@ -293,6 +298,7 @@ QImage ModelStage::picture(const QSize& size)
     loadSurfaces();
     ModelRender render;
     render.setModel(m_model);
+    render.setHidden(m_hidden);
     const QSize big = size * 2;
     render.trace(ModelProjection(m_camera, big), holes());
     QImage out(big, QImage::Format_RGB32);
@@ -312,27 +318,26 @@ void ModelStage::paintEvent(QPaintEvent* e)
     const double s = double(m_image.width()) / width(), t = double(m_image.height()) / height();
     const QRect r = e->rect();
     p.drawImage(QRectF(r), m_image, QRectF(r.x() * s, r.y() * t, r.width() * s, r.height() * t));
-    if (decal()) {
+    if (m_stencil.on() && !m_adjust && !m_stencilShade.isNull())
+        p.drawImage(QRectF(rect()), m_stencilShade);
+    if (const Floating* f = floating()) {
         p.setRenderHints(QPainter::SmoothPixmapTransform | QPainter::Antialiasing);
-        const QTransform at = decalPlace();
         p.save();
-        p.setOpacity(0.85);
-        p.setTransform(at, true);
-        p.drawImage(QPointF(0, 0), m_decal);
-        p.restore();
-        const QPolygonF box = at.map(QPolygonF(QRectF(m_decal.rect())));
-        const QPointF knob = decalKnob(), top = (box[0] + box[1]) / 2;
-        for (const QPen& pen : {QPen(QColor(0, 0, 0, 150), 3), QPen(Qt::white, 1)}) {
-            p.setPen(pen);
-            p.setBrush(Qt::NoBrush);
-            p.drawPolygon(box);
-            p.drawLine(top, knob);
+        if (f == &m_stencil) {
+            p.drawImage(QRectF(rect()), m_stencilShade);
+        } else if (m_bent) {
+            drawBent(p);
+        } else {
+            p.setOpacity(0.85);
+            p.setTransform(f->place(), true);
+            p.drawImage(QPointF(0, 0), f->picture);
         }
-        p.setPen(QPen(QColor(40, 40, 40), 1));
-        p.setBrush(Qt::white);
-        for (int i = 0; i < 4; ++i)
-            p.drawRect(QRectF(box[i] - QPointF(4, 4), QSizeF(8, 8)));
-        p.drawEllipse(knob, 5, 5);
+        p.restore();
+        drawHandles(p, *f);
+        return;
+    }
+    if (m_lineOn) {
+        drawLine(p);
         return;
     }
     // Where the mirrors paint as well.
@@ -368,6 +373,8 @@ void ModelStage::resizeEvent(QResizeEvent* e)
 {
     m_traceStale = m_viewStale = true;
     m_paint.cancel();
+    if (m_stencil.on())
+        updateStencil();
     if (e->oldSize().width() < 50) // the first real size
         reset();
     else
@@ -388,30 +395,91 @@ void ModelStage::startDecal(const QImage& picture, const QString& name)
         return;
     // (more than the screen shows can't be put on the model anyway)
     const int most = 2048;
-    m_decal = (std::max(picture.width(), picture.height()) > most ? picture.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation) : picture)
-                  .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    endLine(true);
+    if (m_adjust)
+        adjustStencil(false);
+    m_decal.picture = (std::max(picture.width(), picture.height()) > most ? picture.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation) : picture)
+                          .convertToFormat(QImage::Format_ARGB32_Premultiplied);
     m_decalName = name;
-    m_decalAt = QRectF(rect()).center();
-    m_decalScale = 0.4 * std::min(double(width()) / m_decal.width(), double(height()) / m_decal.height());
-    m_decalAngle = 0;
+    m_decal.at = QRectF(rect()).center();
+    m_decal.scale = 0.4 * std::min(double(width()) / m_decal.picture.width(), double(height()) / m_decal.picture.height());
+    m_decal.angle = 0;
+    m_bentStale = true;
     m_canvas->installEventFilter(this); // Enter and Esc
     emit decalChanged();
     update();
 }
 
-QTransform ModelStage::decalPlace() const
+void ModelStage::moveDecal(const QPointF& at, double scale, double angle)
+{
+    if (Floating* f = floating()) {
+        f->at = at;
+        f->scale = scale;
+        f->angle = angle;
+        m_bentStale = true;
+        if (f == &m_stencil)
+            updateStencil();
+        update();
+    }
+}
+
+void ModelStage::setDecalBent(bool on)
+{
+    m_bent = on;
+    m_bentStale = true;
+    update();
+}
+
+ModelStage::Floating* ModelStage::floating() { return m_decal.on() ? &m_decal : m_adjust && m_stencil.on() ? &m_stencil : nullptr; }
+
+QTransform ModelStage::Floating::place() const
 {
     QTransform t;
-    t.translate(m_decalAt.x(), m_decalAt.y());
-    t.rotate(m_decalAngle);
-    t.scale(m_decalScale, m_decalScale);
-    t.translate(-m_decal.width() / 2.0, -m_decal.height() / 2.0);
+    t.translate(at.x(), at.y());
+    t.rotate(angle);
+    t.scale(scale, scale);
+    t.translate(-picture.width() / 2.0, -picture.height() / 2.0);
     return t;
+}
+
+void ModelStage::drawHandles(QPainter& p, const Floating& f) const
+{
+    const QPolygonF box = f.place().map(QPolygonF(QRectF(f.picture.rect())));
+    const QPointF knob = decalKnob(), top = (box[0] + box[1]) / 2;
+    for (const QPen& pen : {QPen(QColor(0, 0, 0, 150), 3), QPen(Qt::white, 1)}) {
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawPolygon(box);
+        p.drawLine(top, knob);
+    }
+    p.setPen(QPen(QColor(40, 40, 40), 1));
+    p.setBrush(Qt::white);
+    for (int i = 0; i < 4; ++i)
+        p.drawRect(QRectF(box[i] - QPointF(4, 4), QSizeF(8, 8)));
+    p.drawEllipse(knob, 5, 5);
+}
+
+void ModelStage::drawBent(QPainter& p)
+{
+    if (m_bentStale) {
+        m_bentView = QImage();
+        if (ModelPaint::Bend bend; m_paint.bendAt(m_decal.at, m_decal.scale, m_decal.angle, &bend))
+            m_bentView = m_paint.bentPreview(m_decal.picture, bend, m_drag == Drag::None ? size() * devicePixelRatioF() : size());
+        m_bentStale = false;
+    }
+    if (m_bentView.isNull()) { // (beside the model)
+        p.setOpacity(0.35);
+        p.setTransform(m_decal.place(), true);
+        p.drawImage(QPointF(0, 0), m_decal.picture);
+    } else {
+        p.drawImage(QRectF(rect()), m_bentView);
+    }
 }
 
 QPointF ModelStage::decalKnob() const
 {
-    const QPointF top = decalPlace().map(QPointF(m_decal.width() / 2.0, 0)), way = top - m_decalAt;
+    const Floating& f = *floating();
+    const QPointF top = f.place().map(QPointF(f.picture.width() / 2.0, 0)), way = top - f.at;
     const double l = std::max(1e-6, std::hypot(way.x(), way.y()));
     return top + way / l * 26;
 }
@@ -420,27 +488,27 @@ ModelStage::Drag ModelStage::decalHit(const QPointF& at) const
 {
     if (QLineF(at, decalKnob()).length() < 11)
         return Drag::DecalTurn;
-    const QTransform t = decalPlace();
-    const double w = m_decal.width(), h = m_decal.height();
+    const QTransform t = floating()->place();
+    const double w = floating()->picture.width(), h = floating()->picture.height();
     for (const QPointF& c : {QPointF(0, 0), QPointF(w, 0), QPointF(w, h), QPointF(0, h)})
         if (QLineF(at, t.map(c)).length() < 11)
             return Drag::DecalSize;
-    return QRectF(m_decal.rect()).contains(t.inverted().map(at)) ? Drag::DecalMove : Drag::None;
+    return QRectF(floating()->picture.rect()).contains(t.inverted().map(at)) ? Drag::DecalMove : Drag::None;
 }
 
 void ModelStage::endDecal(bool apply)
 {
     if (!decal())
         return;
-    const QImage picture = m_decal;
-    const QTransform place = decalPlace();
-    m_decal = QImage();
+    const QImage picture = m_decal.picture;
+    const QTransform place = m_decal.place();
+    m_decal.picture = QImage();
     m_drag = Drag::None;
     m_canvas->removeEventFilter(this);
     if (apply) {
         finish();
         // The material in the middle of the picture gets it.
-        const int hit = m_paint.under(m_decalAt);
+        const int hit = m_paint.under(m_decal.at);
         Document* d = m_canvas->document();
         const ModelDoc::Place here = ModelDoc::current(d);
         if (hit >= 0 && m_model->triangles[hit].material != here.material) {
@@ -448,6 +516,19 @@ void ModelStage::endDecal(bool apply)
             emit placeChanged();
             finish();
         }
+        ModelPaint::Bend bend;
+        const int step = d->historyIndex();
+        if (m_bent && m_paint.bendAt(m_decal.at, m_decal.scale, m_decal.angle, &bend)) {
+            m_paint.projectBent(picture, bend, m_decalName);
+            if (d->historyIndex() != step)
+                m_paint.turnInto(m_decalAs);
+            emit decalChanged();
+            update();
+            updateCursor();
+            return;
+        }
+        if (m_bent)
+            emit m_canvas->statusMessage("The middle of the picture lies beside the model, so it was not bent around it.");
         const double dpr = std::clamp(devicePixelRatioF(), 1.0, 2.0) * 2; // (made smaller again: smooth edges)
         QImage sheet((QSizeF(size()) * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
         sheet.fill(Qt::transparent);
@@ -457,6 +538,8 @@ void ModelStage::endDecal(bool apply)
         p.drawImage(QPointF(0, 0), picture);
         p.end();
         m_paint.project(sheet, m_decalName);
+        if (d->historyIndex() != step)
+            m_paint.turnInto(m_decalAs);
     }
     emit decalChanged();
     update();
@@ -465,11 +548,22 @@ void ModelStage::endDecal(bool apply)
 
 bool ModelStage::eventFilter(QObject* o, QEvent* e)
 {
-    if (decal() && (e->type() == QEvent::KeyPress || e->type() == QEvent::ShortcutOverride)) {
-        const int key = static_cast<QKeyEvent*>(e)->key();
-        if (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Escape) {
-            if (e->type() == QEvent::KeyPress)
-                endDecal(key != Qt::Key_Escape);
+    if ((floating() || m_lineOn) && (e->type() == QEvent::KeyPress || e->type() == QEvent::ShortcutOverride)) {
+        const auto* k = static_cast<QKeyEvent*>(e);
+        const int key = k->key();
+        const bool ends = key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Escape;
+        const bool back = m_lineOn && (key == Qt::Key_Backspace || key == Qt::Key_Delete || (key == Qt::Key_Z && k->modifiers() == Qt::ControlModifier));
+        if (ends || back) {
+            if (e->type() == QEvent::KeyPress) {
+                if (decal())
+                    endDecal(key != Qt::Key_Escape);
+                else if (m_adjust)
+                    adjustStencil(false);
+                else if (back)
+                    removeLastPoint();
+                else
+                    endLine(key != Qt::Key_Escape);
+            }
             e->accept();
             return true;
         }
@@ -491,10 +585,12 @@ ModelStage::Drag ModelStage::navigation(const ToolEvent& e) const
         return Drag::None;
     if (m_canvas->handHeld())
         return Drag::Pan;
-    if (decal()) {
+    if (floating()) {
         const Drag d = decalHit(e.pos);
         return d == Drag::None ? Drag::Turn : d;
     }
+    if (m_lineOn)
+        return linePointAt(e.pos) >= 0 || m_paint.under(e.pos) >= 0 ? Drag::LinePoint : Drag::Turn;
     const ToolId tool = m_canvas->tool();
     if (tool == ToolId::Zoom)
         return Drag::Zoom;
@@ -567,6 +663,23 @@ void ModelStage::press(const ToolEvent& e)
     if (m_quick || m_traceStale || m_shadeStale)
         finish(); // painting needs to know exactly what is seen
     m_drag = navigation(e);
+    if (m_drag == Drag::LinePoint) {
+        m_linePoint = linePointAt(e.pos);
+        m_lineMoved = false;
+        m_lineNew = m_linePoint < 0;
+        QVector3D place;
+        if (m_lineNew && !m_line.closed && m_paint.under(e.pos, nullptr, &place) >= 0) {
+            m_line.points << place;
+            m_linePoint = int(m_line.points.size()) - 1;
+            lineChanged();
+        }
+        return;
+    }
+    if (m_hideMode && m_drag == Drag::None && e.button == Qt::LeftButton) {
+        hide(Hide::Piece, m_paint.under(e.pos));
+        m_drag = Drag::Turn;
+        return;
+    }
     const ToolId tool = m_canvas->tool();
     if (m_drag == Drag::None && e.button == Qt::LeftButton) {
         Document* d = m_canvas->document();
@@ -596,6 +709,7 @@ void ModelStage::press(const ToolEvent& e)
         }
         if (tool == ToolId::PaintBucket) {
             m_paint.fill(e.pos, m_fill);
+            emit placeChanged(); // (it may have led to another material or map)
             return;
         }
         if (paints && m_paint.press(e, tool)) {
@@ -624,27 +738,47 @@ void ModelStage::move(const ToolEvent& e)
     case Drag::Pick:
         pick(e.pos, m_canvas->tool() != ToolId::Eyedropper || !(e.modifiers & Qt::AltModifier));
         break;
-    case Drag::DecalMove:
-        m_decalAt += by;
-        update();
-        break;
-    case Drag::DecalSize: {
-        const double was = QLineF(m_decalAt, e.pos - by).length(), now = QLineF(m_decalAt, e.pos).length();
-        if (was > 1 && now > 1)
-            m_decalScale = std::clamp(m_decalScale * now / was, 0.005, 50.0);
-        update();
+    case Drag::LinePoint: {
+        QVector3D place;
+        if (m_linePoint >= 0 && m_linePoint < m_line.points.size() && m_paint.under(e.pos, nullptr, &place) >= 0) {
+            if (!m_lineMoved && QLineF(ModelProjection(m_camera, size()).point(m_line.points[m_linePoint]), e.pos).length() < 5)
+                break;
+            m_lineMoved = true;
+            if (m_lineNew) { // drawn in one go: a place every now and then
+                if (QLineF(ModelProjection(m_camera, size()).point(m_line.points.last()), e.pos).length() >= 16)
+                    m_line.points << place;
+            } else {
+                m_line.points[m_linePoint] = place;
+            }
+            lineChanged();
+        }
         break;
     }
+    case Drag::DecalMove:
+    case Drag::DecalSize:
     case Drag::DecalTurn: {
-        double angle = 90 - QLineF(m_decalAt, e.pos).angle(); // the knob points up at 0
-        if (e.modifiers & Qt::ShiftModifier)
-            angle = std::round(angle / 15) * 15;
-        m_decalAngle = angle;
+        Floating* f = floating();
+        if (!f)
+            break;
+        if (m_drag == Drag::DecalMove) {
+            f->at += by;
+        } else if (m_drag == Drag::DecalSize) {
+            const double was = QLineF(f->at, e.pos - by).length(), now = QLineF(f->at, e.pos).length();
+            if (was > 1 && now > 1)
+                f->scale = std::clamp(f->scale * now / was, 0.005, 50.0);
+        } else {
+            f->angle = 90 - QLineF(f->at, e.pos).angle(); // the knob points up at 0
+            if (e.modifiers & Qt::ShiftModifier)
+                f->angle = std::round(f->angle / 15) * 15;
+        }
+        m_bentStale = true;
+        if (f == &m_stencil)
+            updateStencil();
         update();
         break;
     }
     case Drag::None:
-        if (!decal() && ModelPaint::canPaint(m_canvas->tool()) && !m_canvas->handHeld()) {
+        if (!floating() && !m_lineOn && !m_hideMode && ModelPaint::canPaint(m_canvas->tool()) && !m_canvas->handHeld()) {
             m_paint.hover(e, m_canvas->tool());
             update();
         }
@@ -663,6 +797,12 @@ void ModelStage::release(const ToolEvent& e)
             m_traceStale = true;
         update();
     }
+    if (m_drag == Drag::LinePoint && !m_lineMoved && !m_lineNew && m_linePoint == 0 && m_line.points.size() > 2) {
+        m_line.closed = !m_line.closed; // a click on the first place closes the line
+        lineChanged();
+    }
+    if (m_drag >= Drag::DecalMove)
+        m_bentStale = true; // (once more, finer)
     if (m_drag == Drag::Turn || m_drag == Drag::Pan || m_drag == Drag::Zoom || m_drag == Drag::Light)
         m_fine->start();
     m_drag = Drag::None;
@@ -817,7 +957,11 @@ void ModelStage::updateCursor()
 {
     Qt::CursorShape shape = Qt::ArrowCursor;
     const ToolId tool = m_canvas->tool();
-    if (decal() && (m_drag == Drag::None || m_drag >= Drag::DecalMove)) {
+    if ((m_lineOn || m_hideMode) && (m_drag == Drag::None || m_drag == Drag::LinePoint)) {
+        setCursor(m_lineOn && linePointAt(m_pointer) >= 0 ? Qt::SizeAllCursor : m_paint.under(m_pointer) < 0 ? Qt::OpenHandCursor : m_lineOn ? Qt::CrossCursor : Qt::PointingHandCursor);
+        return;
+    }
+    if (floating() && (m_drag == Drag::None || m_drag >= Drag::DecalMove)) {
         const Drag d = m_drag == Drag::None ? decalHit(m_pointer) : m_drag;
         setCursor(d == Drag::DecalMove ? Qt::SizeAllCursor : d == Drag::DecalSize ? Qt::SizeFDiagCursor : d == Drag::DecalTurn ? Qt::PointingHandCursor : Qt::OpenHandCursor);
         return;
@@ -885,7 +1029,7 @@ ModelView::ModelView(CanvasView* canvas, ToolSettings* settings) : QWidget(canva
     m_material = combo("ModelMaterial", "The material you paint. Clicking a material on the model chooses it too.", 190);
     m_map = combo("ModelMap", "What you paint: the color, or how rough, metallic, raised or glowing the surface is", 130);
     m_fill = combo("ModelFill", "What a click with the Paint Bucket fills", 140);
-    for (const char* t : {"Similar Colors", "Material", "Part", "Texture Piece", "Triangle"})
+    for (const char* t : {"Similar Colors", "Up to Sharp Edges", "Flat Side", "Triangle", "Part", "Texture Piece", "Material", "Whole Model"})
         m_fill->addItem(t);
     lay->addStretch(1);
     auto button = [&](const QString& icon, const QString& tip) {
@@ -901,30 +1045,13 @@ ModelView::ModelView(CanvasView* canvas, ToolSettings* settings) : QWidget(canva
     m_mirror = button("symmetry", "Mirror: paint both sides at once");
     m_light = button("model-light", "Light");
     m_look = button("model-view", "Views");
+    m_hide = button("eye", "Hide pieces of the model to reach what is behind them");
+    m_add = button("model-add", "Put pictures, text and lines on the model, or paint through a stencil");
+    m_add->hide();
     m_layout = button("model-layout", "Model and texture side by side, or only one of them");
     m_more = button("more", "More for 3D models");
     m_more->hide();
-    m_decalBar = new QWidget(m_stage);
-    m_decalBar->setObjectName("ModelDecalBar");
-    m_decalBar->setAttribute(Qt::WA_StyledBackground);
-    m_decalBar->setCursor(Qt::ArrowCursor);
-    m_decalBar->setStyleSheet("QWidget#ModelDecalBar { background: #2b2b2b; border: 1px solid #4a4a4a; border-radius: 6px; }"
-                              "QToolButton { color: #e4e4e4; border: none; border-radius: 4px; padding: 5px 10px; } QToolButton:hover { background: #454545; }");
-    auto* decalRow = new QHBoxLayout(m_decalBar);
-    decalRow->setContentsMargins(4, 4, 4, 4);
-    for (const auto& [text, tip, apply] : {std::tuple("Put on Model", "Puts the picture on the model as a new layer (Enter)", true), std::tuple("Cancel", "Esc", false)}) {
-        auto* b = new QToolButton(m_decalBar);
-        b->setText(text);
-        b->setToolTip(tip);
-        b->setFocusPolicy(Qt::NoFocus);
-        decalRow->addWidget(b);
-        connect(b, &QToolButton::clicked, this, [this, ok = apply] { m_stage->endDecal(ok); });
-    }
-    m_decalBar->hide();
-    connect(m_stage, &ModelStage::decalChanged, this, [this] {
-        m_decalBar->setVisible(m_stage->decal());
-        placeDecalBar();
-    });
+    makeFloatingBars();
     m_open = new QToolButton(this);
     m_open->setText("3D");
     m_open->setToolTip("Show the model");
@@ -956,6 +1083,26 @@ ModelView::ModelView(CanvasView* canvas, ToolSettings* settings) : QWidget(canva
         const bool* m = m_stage->paint().options.mirror;
         m_mirror->setCheckable(true);
         m_mirror->setChecked(m[0] || m[1] || m[2] || on);
+    });
+
+    // Hidden pieces
+    auto* hidden = new QMenu(m_hide);
+    hidden->setToolTipsVisible(true);
+    m_hide->setMenu(hidden);
+    QAction* click = hidden->addAction("Click to Hide");
+    click->setToolTip("Every click on the model hides the piece under it");
+    click->setCheckable(true);
+    connect(click, &QAction::toggled, m_stage, &ModelStage::setHideMode);
+    connect(hidden->addAction("Hide the Other Materials"), &QAction::triggered, this, [this] { m_stage->hide(ModelStage::Hide::OtherMaterials); });
+    QAction* swap = hidden->addAction("Swap Hidden and Shown");
+    connect(swap, &QAction::triggered, this, [this] { m_stage->hide(ModelStage::Hide::Swap); });
+    QAction* all = hidden->addAction("Show Everything");
+    connect(all, &QAction::triggered, this, [this] { m_stage->hide(ModelStage::Hide::Nothing); });
+    connect(hidden, &QMenu::aboutToShow, this, [this, click, swap, all] {
+        const QSignalBlocker b(click);
+        click->setChecked(m_stage->hideMode());
+        swap->setEnabled(m_stage->anythingHidden());
+        all->setEnabled(m_stage->anythingHidden());
     });
 
     // Light
@@ -1089,12 +1236,6 @@ void ModelView::setMoreMenu(QMenu* menu)
     m_more->setVisible(menu);
 }
 
-void ModelView::placeDecalBar()
-{
-    m_decalBar->adjustSize();
-    m_decalBar->move((m_stage->width() - m_decalBar->width()) / 2, m_stage->height() - m_decalBar->height() - 14);
-}
-
 void ModelView::setMode(Mode mode)
 {
     const bool fit = m_mode != mode && isVisible();
@@ -1129,7 +1270,7 @@ void ModelView::updateBar()
         m_material->view()->setMinimumWidth(160);
     }
     m_map->setVisible(!d->model()->pixelated); // (those games know only the color)
-    m_fill->setItemText(4, d->model()->pixelated ? "Side" : "Triangle");
+    m_fill->setItemText(int(ModelPaint::Fill::Triangle), d->model()->pixelated ? "Side" : "Triangle");
     m_material->setVisible(materials.size() > 1);
     m_material->setCurrentIndex(here.material);
     if (!m_map->count())
@@ -1144,6 +1285,8 @@ void ModelView::updateBar()
     m_map->setCurrentIndex(here.map);
     m_filling = false;
     m_fill->setVisible(m_canvas->tool() == ToolId::PaintBucket);
+    m_fill->setCurrentIndex(int(m_stage->fill()));
+    m_add->setVisible(m_add->menu() && !d->model()->pixelated);
     ModelRender::Look& look = m_stage->looks();
     const int only = m_stage->property("only").toBool() ? std::max(0, here.map) : -1;
     const int faded = m_stage->property("fade").toBool() ? here.material : -1;
@@ -1185,7 +1328,7 @@ void ModelView::resizeEvent(QResizeEvent*)
     m_bar->setGeometry(0, 0, w, kBar);
     m_stage->setGeometry(0, kBar, w, std::max(0, height() - kBar));
     m_grip->setGeometry(w, 0, kGrip, height());
-    placeDecalBar();
+    updateFloatingBars();
 }
 
 bool ModelView::eventFilter(QObject* o, QEvent* e)

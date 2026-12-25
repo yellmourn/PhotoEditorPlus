@@ -4,7 +4,10 @@
 #include "../model/ModelDoc.h"
 #include "../model/ModelRender.h"
 
+#include <QColor>
 #include <QDialog>
+#include <QFont>
+#include <QImage>
 
 class QCheckBox;
 class QComboBox;
@@ -57,4 +60,26 @@ private:
     QLineEdit* m_folder;
     QComboBox *m_format, *m_size;
     QCheckBox *m_normals, *m_packed;
+};
+
+// Lettering for the model: gives a see-through picture of it.
+class ModelTextDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit ModelTextDialog(const QColor& color, QWidget* parent = nullptr);
+    QImage picture() const;
+    QString text() const;
+    static QImage draw(const QString& text, QFont font, const QColor& color, int pixels = 220); // `pixels` = height of a line
+
+protected:
+    void resizeEvent(QResizeEvent* e) override;
+
+private:
+    class QPlainTextEdit* m_text;
+    class QFontComboBox* m_font;
+    QCheckBox *m_bold, *m_italic;
+    class QPushButton* m_ink;
+    QLabel* m_preview;
+    QColor m_color;
+    void update();
 };

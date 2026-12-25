@@ -3,7 +3,9 @@
 #include "../Parallel.h"
 #include "TextureWalk.h"
 
+#include <QColor>
 #include <QHash>
+#include <QJsonArray>
 #include <QRandomGenerator>
 
 #include <cmath>
@@ -270,6 +272,168 @@ QImage drips(const ModelPtr& model, int material, const QSize& size, const Model
         const uchar v = uchar(std::lround(255 * std::clamp(k * 1.6f, 0.f, 1.f) * s.alpha * (0.3f + 0.7f * start)));
         uchar& o = bits[y * stride + x];
         o = std::max(o, v);
+    });
+    return out;
+}
+
+// ------------------------------------------------------------------ the Line tool
+
+const QVector<Style>& styles()
+{
+    static const QVector<Style> list = {{"groove", "Panel Line", 0.006f, false}, {"stitch", "Stitches", 0.012f, true}, {"double", "Double Stitches", 0.022f, true}, {"weld", "Weld Seam", 0.014f, false},
+        {"zipper", "Zipper", 0.028f, true}, {"rivets", "Rivets", 0.014f, false}, {"rope", "Rope", 0.018f, true}, {"cable", "Cable", 0.013f, true}, {"paint", "Painted Line", 0.01f, true}, {"dashes", "Dashed Line", 0.01f, true}};
+    return list;
+}
+
+QJsonObject material(const ModelPtr& model, const Line& line)
+{
+    QJsonArray points;
+    const QVector3D middle = model->center();
+    const float k = 1 / model->radius();
+    for (const QVector3D& p : line.points) {
+        const QVector3D q = (p - middle) * k;
+        for (int a = 0; a < 3; ++a)
+            points.append(std::round(double(q[a]) * 1e5) / 1e5);
+    }
+    const QString color = (line.color.isValid() ? line.color : QColor(230, 224, 208)).name(), dark = QColor(line.color.isValid() ? line.color : QColor(230, 224, 208)).darker(230).name();
+    QJsonArray coats;
+    auto coat = [&](const QString& name, const QString& shape, double width, const QString& c, double rough, double metal, double bump, const QJsonObject& affect = {}, const QJsonArray& patterns = {}) {
+        QJsonObject wear{{"kind", "line"}, {"shape", shape}, {"points", points}, {"width", double(line.width) * width}, {"closed", line.closed}, {"corners", line.corners}};
+        QJsonObject o{{"name", name}, {"color", c}, {"rough", rough}, {"metal", metal}, {"bump", bump}, {"wear", wear}};
+        if (!affect.isEmpty())
+            o["affect"] = affect;
+        if (!patterns.isEmpty())
+            o["patterns"] = patterns;
+        coats.append(o);
+    };
+    const QJsonObject dentOnly{{"color", 0.25}, {"rough", 0}, {"metal", 0}};
+    const QJsonArray thread{QJsonObject{{"type", "brushed"}, {"size", 0.05}, {"color", dark}, {"mix", 0.5}, {"rough", 0.1}}};
+    const QString s = line.style;
+    if (s == "stitch" || s == "double") {
+        coat("Seam", s == "double" ? "valleys" : "valley", 1, "#181410", 0.8, 0, -0.5, dentOnly);
+        coat("Thread", s, 1, color, 0.8, 0, 0.5, {}, thread);
+    } else if (s == "weld") {
+        coat("Heat marks", "soft", 2.6, "#3a3f58", 0.4, 1, 0, {{"color", 0.6}, {"bump", 0}});
+        coat("Weld", "weld", 1, "#8d8a86", 0.36, 1, 0.8);
+    } else if (s == "zipper") {
+        coat("Tape", "flat", 1.7, dark, 0.9, 0, 0.1);
+        coat("Teeth", "teeth", 0.8, "#b9bbbf", 0.3, 1, 0.8);
+    } else if (s == "rivets") {
+        coat("Rims", "rims", 1.35, "#15130f", 0.8, 0, -0.4, {{"color", 0.6}, {"metal", 0.5}});
+        coat("Rivets", "rivets", 1, "#9b9da1", 0.34, 1, 0.8);
+    } else if (s == "rope") {
+        coat("Shade", "soft", 1.4, "#14100c", 0.9, 0, 0, {{"color", 0.5}, {"bump", 0}, {"rough", 0}, {"metal", 0}});
+        coat("Rope", "rope", 1, color, 0.92, 0, 0.9);
+    } else if (s == "cable") {
+        coat("Shade", "soft", 1.5, "#101010", 0.9, 0, 0, {{"color", 0.5}, {"bump", 0}, {"rough", 0}, {"metal", 0}});
+        coat("Cable", "tube", 1, color, 0.45, 0, 1);
+    } else if (s == "paint" || s == "dashes") {
+        coat("Line", s == "paint" ? "flat" : "dashes", 1, color, 0.5, 0, 0.04);
+    } else {
+        coat("Panel line", "groove", 1, "#0d0d0e", 0.85, 0, -0.9, {{"color", 0.75}, {"metal", 0.7}});
+    }
+    QString name = "Line";
+    for (const Style& k : styles())
+        if (k.id == s)
+            name = k.name;
+    return QJsonObject{{"name", name}, {"line", s}, {"lineColor", line.color.isValid() ? QJsonValue(line.color.name()) : QJsonValue()}, {"coats", coats}};
+}
+
+bool isLine(const QJsonObject& m) { return m.contains("line"); }
+
+namespace {
+QVector<QVector3D> placesOf(const Model3d& model, const QJsonObject& wear)
+{
+    QVector<QVector3D> out;
+    const QJsonArray p = wear.value("points").toArray();
+    for (int i = 0; i + 2 < p.size(); i += 3)
+        out << model.center() + QVector3D(float(p[i].toDouble()), float(p[i + 1].toDouble()), float(p[i + 2].toDouble())) * model.radius();
+    return out;
+}
+} // namespace
+
+Line lineOf(const ModelPtr& model, const QJsonObject& m)
+{
+    Line l;
+    l.style = m.value("line").toString("groove");
+    const QJsonObject coat = m.value("coats").toArray().last().toObject(), wear = coat.value("wear").toObject();
+    l.points = placesOf(*model, wear);
+    l.width = float(wear.value("width").toDouble(0.01)) / (l.style == "zipper" ? 0.8f : 1.f);
+    l.closed = wear.value("closed").toBool();
+    l.corners = wear.value("corners").toBool();
+    if (m.value("lineColor").isString())
+        l.color = QColor(m.value("lineColor").toString());
+    return l;
+}
+
+QImage mask(const ModelPtr& model, int material, const QSize& size, const QJsonObject& wear)
+{
+    QImage out(size, QImage::Format_Grayscale8);
+    out.fill(0);
+    const auto shape = ModelGeometry::of(model);
+    const float width = std::max(1e-5f, float(wear.value("width").toDouble(0.01))) * model->radius();
+    const Path path = through(*shape, placesOf(*model, wear), width, wear.value("closed").toBool(), wear.value("corners").toBool());
+    if (path.size() < 2)
+        return out;
+    const QString s = wear.value("shape").toString();
+    const int kind = int(QStringList{"groove", "valley", "stitch", "valleys", "double", "soft", "weld", "flat", "teeth", "rims", "rivets", "rope", "tube", "dashes"}.indexOf(s));
+    // Whole stitches, teeth and rivets: the pattern is stretched a little to fit.
+    const float unit = kind == 2 || kind == 4 ? 3.4f : kind == 8 ? 1.1f : kind == 9 || kind == 10 ? 5.2f : kind == 13 ? 6.f : kind == 11 ? 1.7f : 0.75f;
+    const float scale = kind == 9 ? 1 / 1.35f : 1; // (the rims belong to the rivets, which are smaller)
+    const float total = path.last().along / (width * scale), count = std::max(1.f, std::round(total / unit)), step = total / count;
+    uchar* bits = out.bits();
+    const qsizetype stride = out.bytesPerLine();
+    auto smooth = [](float lo, float hi, float v) {
+        const float t = std::clamp((v - lo) / (hi - lo), 0.f, 1.f);
+        return t * t * (3 - 2 * t);
+    };
+    walk(model, material, size, {path}, [&](int x, int y, const Spot& q) {
+        const float a = std::abs(q.across), u = q.along / (width * scale), part = u / step - std::floor(u / step), end = std::min(q.along, q.total - q.along) / width;
+        float v = 0;
+        // A thread that lies in the seam: `c` = how far from its middle
+        auto thread = [&](float c, float thick) {
+            const float l = std::max(0.f, (std::abs(part - 0.5f) - 0.5f + 0.75f / step) * step) / thick, w = c / thick;
+            const float d = std::sqrt(l * l + w * w);
+            return d < 1 ? smooth(0, 0.5f, 1 - d) : 0.f;
+        };
+        switch (kind) {
+        case 0: v = 1 - smooth(0.35f, 1, a); break;
+        case 1: v = (1 - smooth(0.1f, 1, a)); break;
+        case 2: v = thread(a, 0.42f); break;
+        case 3: v = 1 - smooth(0, 0.45f, std::abs(a - 0.55f)); break;
+        case 4: v = thread(std::abs(a - 0.55f), 0.24f); break;
+        case 5: v = (1 - a) * (1 - a); break;
+        case 6: {
+            // Scales, curved towards where the welder came from
+            const float w = u - a * a * 0.9f, p = w / 0.75f - std::floor(w / 0.75f);
+            v = std::sqrt(std::max(0.f, 1 - a * a)) * (0.72f + 0.28f * std::sqrt(std::max(0.f, 1 - (2 * p - 1) * (2 * p - 1))));
+            break;
+        }
+        case 7: v = 1 - smooth(0.9f, 1, a); break;
+        case 8: {
+            const bool left = q.across < 0;
+            const float p = u / step * 2 - std::floor(u / step * 2);
+            const bool mine = (int(std::floor(u / step * 2)) & 1) == int(left);
+            v = mine && a < 0.75f && a > -0.1f ? smooth(0, 0.18f, std::min(p, 1 - p)) * (1 - smooth(0.6f, 0.75f, a)) : (a < 0.12f ? 0.5f : 0.f);
+            break;
+        }
+        case 9:
+        case 10: {
+            const float l = (part - 0.5f) * step, d = std::sqrt(l * l + q.across * q.across / (scale * scale));
+            v = kind == 10 ? std::sqrt(std::max(0.f, 1 - d * d)) : 1 - smooth(1.05f, 1.33f, d);
+            break;
+        }
+        case 11: {
+            const float p = (u + q.across * 1.1f) / step - std::floor((u + q.across * 1.1f) / step);
+            v = std::sqrt(std::max(0.f, 1 - a * a)) * (0.5f + 0.5f * std::sin(p * 3.14159265f));
+            break;
+        }
+        case 12: v = std::sqrt(std::max(0.f, 1 - a * a)); break;
+        case 13: v = part < 0.62f ? 1 - smooth(0.9f, 1, a) : 0.f; break;
+        }
+        if (!wear.value("closed").toBool() && kind != 10 && kind != 9)
+            v *= smooth(0, 0.6f, end);
+        bits[y * stride + x] = uchar(std::lround(255 * std::clamp(v, 0.f, 1.f)));
     });
     return out;
 }

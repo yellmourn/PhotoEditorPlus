@@ -13,6 +13,7 @@
 #include "CrashLog.h"
 #include "ExtraFormats.h"
 #include "panels/ScopePanels.h"
+#include "panels/MaterialsPanel.h"
 #include "panels/PixelArtPanel.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
@@ -365,6 +366,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_colorWheel, &ColorWheelPanel::colorEdited, sw, &ColorSwatches::setForeground);
     connect(m_pixelPanel, &PixelArtPanel::colorPicked, sw, &ColorSwatches::setForeground);
     connect(sw, &ColorSwatches::foregroundChanged, m_pixelPanel, &PixelArtPanel::refresh);
+    connect(sw, &ColorSwatches::foregroundChanged, this, [this] { // choosing a color puts the material down
+        if (!m_settings.paintMaterial.isEmpty())
+            m_materialsPanel->take({});
+    });
     connect(m_colorWheel, &ColorWheelPanel::backgroundPicked, sw, &ColorSwatches::setBackground);
     connect(m_colorPanel, &ColorPanel::colorEdited, sw, &ColorSwatches::setForeground);
     connect(sw, &ColorSwatches::foregroundChanged, m_swatches, &SwatchesPanel::setForeground);
@@ -2307,6 +2312,7 @@ void MainWindow::currentTabChanged()
     m_histogram->setDocument(view ? view->document() : nullptr);
     m_pagesPanel->setDocument(view ? view->document() : nullptr);
     m_pixelPanel->setDocument(view ? view->document() : nullptr);
+    m_materialsPanel->setView(view);
     setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {
         m_history->setDocument(view->document());

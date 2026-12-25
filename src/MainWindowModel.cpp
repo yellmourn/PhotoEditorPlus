@@ -15,7 +15,11 @@
 #include "model/ModelExport.h"
 #include "model/ModelImport.h"
 #include "model/ModelUnwrap.h"
+#include "model/MaterialLayers.h"
 #include "model/ModelView.h"
+#include "model/Stencils.h"
+#include "model/SurfaceLines.h"
+#include "panels/MaterialsPanel.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -209,6 +213,10 @@ bool MainWindow::openModel(const QString& path)
     addRecentFile(path);
     if (ask && !ModelPaint::canPaint(m_toolBox->currentTool()))
         m_toolBox->selectTool(ToolId::Brush);
+    if (ask && !model->pixelated && !QSettings().value("model/materialsShown").toBool()) { // (the first time)
+        QSettings().setValue("model/materialsShown", true);
+        showPanel(libraryDock("Materials"));
+    }
     if (ask)
         statusBar()->showMessage("Paint on the model or on its texture. The middle or right mouse button turns the model, the wheel zooms.", 12000);
     return true;
@@ -232,16 +240,86 @@ void MainWindow::createModelMenu(QMenu* file)
     };
     add("Place Picture on Model…", "place", "Puts a logo, a label or a photo on the model, as a layer of its own");
     add("Paste on Model", "paste", "The same with the picture that was copied");
+    add("Text on Model…", "text", "Lettering that bends around the model");
+    QMenu* lines = m_modelMenu->addMenu("Line on Model");
+    lines->setToolTipsVisible(true);
+    for (const SurfaceLines::Style& s : SurfaceLines::styles()) {
+        QAction* a = lines->addAction(s.name, this, [this, id = s.id] { modelCommand("line:" + id); });
+        m_docActions << a;
+        needs << a;
+    }
+    QMenu* stencils = m_modelMenu->addMenu("Paint through Stencil");
+    for (const auto& [id, name] : Stencils::all()) {
+        QAction* a = stencils->addAction(QIcon(QPixmap::fromImage(Stencils::make(id, 64))), name, this, [this, id = id] { modelCommand("stencil:" + id); });
+        m_docActions << a;
+        needs << a;
+    }
+    stencils->addSeparator();
+    needs << stencils->addAction("From Picture…", this, [this] { modelCommand("stencilPicture"); });
+    m_docActions << needs.last();
+    add("Materials", "materials", "The panel with materials: color, roughness, metal and bumps in one");
     add("Picture of the Model", "picture", "The model as it is seen now, as a new document");
     m_modelMenu->addSeparator();
     add("Export Textures…", "textures", "Every painted picture as a file: color, roughness, metal, bump, glow");
     add("Export Painted Model…", "export", "The model with its textures, for Blender, 3ds Max, games and others");
     add("Save Textures over the Originals…", "writeBack", "Replaces the picture files the model came with");
+    // The same behind the button of the 3D view
+    m_modelAddMenu = new QMenu(this);
+    for (QAction* a : m_modelMenu->actions())
+        if (a->menu() || a->text().startsWith("Place Picture") || a->text().startsWith("Paste") || a->text().startsWith("Text on"))
+            m_modelAddMenu->addAction(a);
+    connect(m_modelAddMenu, &QMenu::aboutToShow, this, [needs] {
+        for (QAction* a : needs)
+            a->setEnabled(true);
+    });
     connect(m_modelMenu, &QMenu::aboutToShow, this, [this, needs] {
         const bool there = currentView() && currentView()->document()->model();
         for (QAction* a : needs)
             a->setEnabled(there);
     });
+}
+
+void MainWindow::connectMaterialsPanel()
+{
+    connect(m_materialsPanel, &MaterialsPanel::taken, this, [this](const QJsonObject& material) {
+        ModelView* side = ModelView::of(currentView());
+        if (!side)
+            return;
+        // The bucket covers areas with a material, and similar colors with a color.
+        ModelStage* stage = side->stage();
+        if (!material.isEmpty() && stage->fill() == ModelPaint::Fill::Similar)
+            side->setFill(ModelPaint::Fill::Smooth);
+        else if (material.isEmpty() && stage->fill() == ModelPaint::Fill::Smooth)
+            side->setFill(ModelPaint::Fill::Similar);
+        const ToolId tool = m_toolBox->currentTool();
+        if (!material.isEmpty() && tool != ToolId::Brush && tool != ToolId::Pencil && tool != ToolId::Eraser && tool != ToolId::MyPaint && tool != ToolId::PaintBucket)
+            m_toolBox->selectTool(ToolId::Brush);
+    });
+    connect(m_materialsPanel, &MaterialsPanel::editLine, this, [this] {
+        if (CanvasView* v = currentView())
+            editMaterialLayer(MaterialLayers::active(v->document()));
+    });
+}
+
+// Double-click on the picture of a material layer
+bool MainWindow::editMaterialLayer(Layer* l)
+{
+    CanvasView* v = currentView();
+    ModelView* side = ModelView::of(v);
+    const Layer* root = MaterialLayers::rootOf(l);
+    if (!side || !root)
+        return false;
+    const QJsonObject material = MaterialLayers::material(root);
+    if (SurfaceLines::isLine(material)) {
+        if (side->mode() == ModelView::TextureOnly)
+            side->setMode(ModelView::Both);
+        side->stage()->startLine(SurfaceLines::lineOf(v->document()->model(), material), root);
+        v->setFocus();
+        return true;
+    }
+    showPanel(libraryDock("Materials"));
+    m_materialsPanel->showSettings();
+    return true;
 }
 
 void MainWindow::attachModel(CanvasView* view)
@@ -251,6 +329,17 @@ void MainWindow::attachModel(CanvasView* view)
             return;
         auto* side = new ModelView(view, &m_settings);
         side->setMoreMenu(m_modelMenu);
+        side->setAddMenu(m_modelAddMenu);
+        side->stage()->paint().runWork = [this](const MaterialLayers::WorkPtr& w) {
+            auto ok = std::make_shared<bool>(false);
+            return runInBackground(this, "Working out the material…", [w, ok](const std::shared_ptr<Progress>& p) {
+                *ok = MaterialLayers::run(*w, [p](int v) {
+                    p->value = v;
+                    return !p->stop;
+                });
+            }) && *ok;
+        };
+        connect(side->stage(), &ModelStage::materialTaken, m_materialsPanel, &MaterialsPanel::take);
     };
     make();
     connect(view->document(), &Document::modelChanged, view, make);
@@ -306,6 +395,60 @@ void MainWindow::modelCommand(const QString& what)
         side->stage()->startDecal(img, name);
         v->setFocus();
         statusBar()->showMessage("Drag the picture into place, its corners for the size and the round handle to turn it. Enter puts it on the model.", 12000);
+        return;
+    }
+    if (model->pixelated && (what == "text" || what == "materials" || what.startsWith("line:") || what.startsWith("stencil"))) {
+        statusBar()->showMessage("This is not for Minecraft models.", 6000);
+        return;
+    }
+    if (what == "materials") {
+        showPanel(libraryDock("Materials"));
+        return;
+    }
+    if (what == "text" || what.startsWith("line:") || what.startsWith("stencil")) {
+        QImage img;
+        QString name;
+        if (what == "text") {
+            ModelTextDialog dlg(m_settings.foreground, this);
+            if (dlg.exec() != QDialog::Accepted)
+                return;
+            img = dlg.picture();
+            name = dlg.text().simplified().left(40);
+        } else if (what == "stencilPicture") {
+            QSettings s;
+            const QString path = QFileDialog::getOpenFileName(this, "Paint through Stencil", s.value("lastDir").toString(), openFilter(), nullptr, QFileDialog::HideNameFilterDetails);
+            if (path.isEmpty())
+                return;
+            QString why;
+            const std::unique_ptr<Document> pic(Document::load(path, &why));
+            if (!pic) {
+                QMessageBox::warning(this, "Paint through Stencil", QString("Could not open \"%1\".\n\n%2").arg(QFileInfo(path).fileName(), why));
+                return;
+            }
+            img = Stencils::fromPicture(pic->composite8());
+        }
+        if (side->mode() == ModelView::TextureOnly)
+            side->setMode(ModelView::Both);
+        ModelStage* stage = side->stage();
+        if (what == "text") {
+            stage->startDecal(img, name);
+            statusBar()->showMessage("Drag the text into place, its corners for the size and the round handle to turn it. Enter puts it on the model.", 12000);
+        } else if (what.startsWith("line:")) {
+            SurfaceLines::Line line;
+            line.style = what.mid(5);
+            for (const SurfaceLines::Style& s : SurfaceLines::styles())
+                if (s.id == line.style) {
+                    line.width = s.width;
+                    if (s.colored)
+                        line.color = m_settings.foreground;
+                }
+            stage->startLine(line);
+            statusBar()->showMessage("Click on the model from place to place, or draw the line in one go. Click the first point to close it. Enter finishes, Backspace takes the last point back.", 15000);
+        } else {
+            stage->startStencil(what == "stencilPicture" ? img : Stencils::make(what.mid(8), 768), what != "stencilPicture");
+            statusBar()->showMessage("Move and size the stencil, press Enter, then paint: only the light parts let the paint through.", 12000);
+        }
+        v->setFocus();
         return;
     }
     if (what == "picture") {

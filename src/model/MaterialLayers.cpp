@@ -290,6 +290,7 @@ WorkPtr planPut(const Document* d, const QJsonObject& material, const QVector<Ar
     for (const Area& a : areas) {
         Work::Piece p;
         p.material = a.material;
+        p.fresh = freshUid();
         p.cover = a.cover;
         // The same material again: its layer covers more, as long as only other materials lie above it.
         LayerPtr keep;
@@ -433,7 +434,7 @@ bool finish(Document* d, const Work& w)
     };
     bool any = false;
     for (const Work::Piece& piece : w.pieces) {
-        const QString id = piece.uid.isEmpty() ? freshUid() : piece.uid;
+        const QString id = piece.uid.isEmpty() ? piece.fresh : piece.uid;
         const auto recipe = std::make_shared<const QJsonObject>(QJsonObject{{"kind", kRoot}, {"uid", id}, {"material", w.material}});
         QVector<quint64> pages;
         for (int map = 0; map < Model3d::Normal; ++map)
@@ -580,6 +581,52 @@ void copyTo(Layer& to, const Layer& from)
 
 } // namespace
 
+QVector<int> where(const Document* d, const QJsonObject& wanted)
+{
+    QVector<int> out;
+    for (int m = 0; d->model() && m < d->model()->materials.size(); ++m)
+        for (int map = 0; map < Model3d::Normal && !out.contains(m); ++map) {
+            LayerPtr keep;
+            QVector<Layer*> all;
+            if (const Layer* tree = treeOf(d, m, map, &keep))
+                roots(const_cast<Layer*>(tree), &all);
+            for (const Layer* l : std::as_const(all))
+                if (material(l) == wanted) {
+                    out << m;
+                    break;
+                }
+        }
+    return out;
+}
+
+bool removeAll(Document* d, const QJsonObject& wanted, const QString& step)
+{
+    const std::shared_ptr<PageSet> set = ModelDoc::editable(d);
+    bool any = false;
+    for (DocPagePtr& p : set->pages) {
+        LayerPtr tree = p->tree();
+        QVector<Layer*> all;
+        if (tree)
+            roots(tree.get(), &all);
+        if (std::none_of(all.begin(), all.end(), [&](const Layer* l) { return material(l) == wanted; }))
+            continue;
+        tree = tree->shallowClone();
+        all.clear();
+        roots(tree.get(), &all);
+        for (Layer* l : std::as_const(all))
+            if (material(l) == wanted)
+                l->parent->takeChild(l);
+        auto now = std::make_shared<DocPage>(*p);
+        now->setTree(tree);
+        now->activePath = {std::max(0, int(tree->children.size()) - 1)};
+        p = now;
+        any = true;
+    }
+    if (any)
+        d->setPages(set, d->livePage(), step);
+    return any;
+}
+
 std::shared_ptr<const PageSet> follow(const Document* d, const Layer* before, const QString& step)
 {
     const PageSetPtr set = d->pageList();
@@ -705,6 +752,27 @@ std::shared_ptr<const PageSet> follow(const Document* d, const Layer* before, co
         out->pages[i] = fresh;
     }
     return out;
+}
+
+void spread(PageSet& set, const Document* d, int modelMaterial, const QString& id, const LayerMask& mask, const QSize& size)
+{
+    for (DocPagePtr& p : set.pages) {
+        if (ModelDoc::placeOf(d, *p).material != modelMaterial)
+            continue;
+        const LayerPtr tree = p->tree();
+        if (!tree || !find(tree.get(), id))
+            continue;
+        auto now = std::make_shared<DocPage>(*p);
+        const LayerPtr copy = tree->shallowClone();
+        Layer* l = find(copy.get(), id);
+        l->mask = mask;
+        if (p->size != size) {
+            l->mask.image = scaled(whole(mask, size), p->size);
+            l->mask.offset = QPoint();
+        }
+        now->setTree(copy);
+        p = now;
+    }
 }
 
 Layer* paintLayer(Document* d)

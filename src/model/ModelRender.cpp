@@ -134,6 +134,7 @@ void MipImage::reduce(int level, const QRect& rect)
 
 void ModelRender::setModel(const ModelPtr& model)
 {
+    m_hidden.clear();
     m_model = model;
     m_pixels.clear();
     m_projection = ModelProjection();
@@ -183,7 +184,8 @@ void ModelRender::trace(const ModelProjection& projection, const QVector<QImage>
             const Corner &a = place[model.triangles[t].v[0]], &b = place[model.triangles[t].v[1]], &c = place[model.triangles[t].v[2]];
             Box box{1, 1, 0, 0};
             const int in = (a.w > nearest) + (b.w > nearest) + (c.w > nearest);
-            if (in == 3) {
+            if (isHidden(t)) {
+            } else if (in == 3) {
                 const double x[3] = {a.x / a.w, b.x / b.w, c.x / c.w}, y[3] = {a.y / a.w, b.y / b.w, c.y / c.w};
                 const double l = std::min({x[0], x[1], x[2]}), r = std::max({x[0], x[1], x[2]}), u = std::min({y[0], y[1], y[2]}), d = std::max({y[0], y[1], y[2]});
                 if (r > 0 && d > 0 && l < w && u < h)

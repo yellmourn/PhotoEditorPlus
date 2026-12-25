@@ -182,6 +182,10 @@ private:
     class HistogramPanel* m_histogram = nullptr;
     class PagesPanel* m_pagesPanel = nullptr;
     class PixelArtPanel* m_pixelPanel = nullptr;
+    class MaterialsPanel* m_materialsPanel = nullptr;
+    void connectMaterialsPanel();
+    bool editMaterialLayer(Layer* l);
+    QMenu* m_modelAddMenu = nullptr;
     // Documents with several pages (MainWindowPages.cpp).
     void createPagesMenu(QMenu* image);
     void connectPagesPanel();

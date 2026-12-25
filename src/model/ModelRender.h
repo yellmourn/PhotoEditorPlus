@@ -83,6 +83,9 @@ public:
 
     void setModel(const ModelPtr& model);
     const ModelPtr& model() const { return m_model; }
+    // Triangles that are left out, so that one can reach what is behind them (1 = hidden; empty = none).
+    void setHidden(const QVector<uchar>& hidden) { m_hidden = hidden; }
+    bool isHidden(int triangle) const { return triangle < m_hidden.size() && m_hidden[triangle]; }
     // Works out what every pixel shows; needed after each change of the camera or the size.
     // `holes`: for each material its color texture (ARGB32), whose empty texels let through what is behind; null = none.
     void trace(const ModelProjection& projection, const QVector<QImage>& holes = {});
@@ -103,5 +106,6 @@ private:
     ModelPtr m_model;
     ModelProjection m_projection;
     QVector<Pixel> m_pixels;
+    QVector<uchar> m_hidden;
     QVector<float> m_detail; // for each triangle: how texture size and distance go together
 };

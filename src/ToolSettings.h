@@ -164,6 +164,8 @@ struct ToolSettings {
         bool identity() const { return w == 100 && h == 100 && angle == 0 && !flipH && !flipV; }
     };
     CloneSlot cloneSlots[5];
+    // Painting on 3D models: the material in hand (model/SurfaceMaterial.h); empty = the foreground color.
+    QJsonObject paintMaterial;
     int cloneSlot = 0;
     bool cloneOverlay = false;
     int cloneOverlayOpacity = 70;

@@ -689,9 +689,12 @@ void Document::commitRegion(const QString& historyName, const QRect& rect, bool 
     // way around it too (as far as that blur reaches).
     const int reach = clarity ? int(RawMath::clarityRadius(width(), height()) * 3) + 12 : 0;
     refresh(rect.adjusted(-reach, -reach, reach, reach)); // cheap: the painted part only
+    followMaterials(historyName);
     setModified(true);
     pushHistory(historyName);
     emit layersChanged();
+    if (std::exchange(m_pagesFollowed, false))
+        emit pagesChanged();
 }
 
 void Document::setActiveLayer(Layer* layer)

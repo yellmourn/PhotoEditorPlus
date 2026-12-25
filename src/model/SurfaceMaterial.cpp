@@ -630,6 +630,8 @@ Result render(const ModelPtr& model, int material, const QSize& size, const QJso
         if (wear.kind == "drips")
             drips = SurfaceLines::drips(model, material, size, shape, wear.amount, wear.reach, wear.size, wear.seed);
     }
+    if (masked && wear.kind == "line")
+        drips = SurfaceLines::mask(model, material, size, wearJson);
     uchar* mask = nullptr;
     qsizetype maskStride = 0;
     if (masked) {
@@ -644,7 +646,7 @@ Result render(const ModelPtr& model, int material, const QSize& size, const QJso
     const float k = 1 / m.radius();
     const QVector3D middle = m.center();
     const float low = m.low.y(), high = std::max(m.high.y() - low, 1e-9f);
-    const int kind = wear.kind == "edges" ? 0 : wear.kind == "hollows" ? 1 : wear.kind == "dust" ? 2 : wear.kind == "drips" ? 3 : wear.kind == "bottom" ? 4 : wear.kind == "spots" ? 5 : wear.kind == "scratches" ? 6 : 7;
+    const int kind = wear.kind == "edges" ? 0 : wear.kind == "hollows" ? 1 : wear.kind == "dust" ? 2 : wear.kind == "drips" ? 3 : wear.kind == "bottom" ? 4 : wear.kind == "spots" ? 5 : wear.kind == "scratches" ? 6 : wear.kind == "line" ? 8 : 7;
     Pattern lines;
     lines.type = Scratches;
     lines.seed = wear.seed + 5;
@@ -723,6 +725,9 @@ Result render(const ModelPtr& model, int material, const QSize& size, const QJso
                         g = l.v * step(1 - wear.amount - 0.25f, 1 - wear.amount + 0.35f, 0.5f + 0.5f * rough + e * 0.4f);
                         break;
                     }
+                    case 8:
+                        g = float(drips.constScanLine(y)[x]) / 255;
+                        break;
                     default:
                         g = cut(step(-0.1f, 0.9f, -ny));
                     }

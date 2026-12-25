@@ -223,7 +223,7 @@ bool MainWindow::editRecipe(Layer* l)
     else if (kind == "balloon")
         m_toolBox->selectTool(ToolId::Balloon);
     else
-        return false;
+        return kind.startsWith("material3d") && editMaterialLayer(l);
     return true;
 }
 

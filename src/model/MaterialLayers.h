@@ -43,6 +43,7 @@ struct Work {
         int material = 0;
         QImage cover;
         QString uid; // the instance that is changed or gets more area; empty = a new one
+        QString fresh; // the name a new one will have
         QVector<QSize> sizes; // of the pages
         QVector<QVector<SurfaceMaterial::Result>> results; // for each size: each coat
         QVector<QVector<QImage>> oldMasks; // Change: the wear before, to find what was painted by hand
@@ -63,8 +64,16 @@ bool finish(Document* d, const Work& w);
 // All three at once.
 bool put(Document* d, const QJsonObject& material, const QVector<Area>& areas, const QString& step);
 
+// Takes every layer of this material (the same in everything) off all pages.
+bool removeAll(Document* d, const QJsonObject& material, const QString& step);
+// The materials of the model that have a layer of it.
+QVector<int> where(const Document* d, const QJsonObject& material);
+
 // For Document: the pages with their layers brought in line with the live page; null when nothing is different.
 std::shared_ptr<const PageSet> follow(const Document* d, const Layer* before, const QString& step);
+
+// Puts this mask on all pages of a material of the model (for pages that are not open).
+void spread(PageSet& set, const Document* d, int modelMaterial, const QString& uid, const LayerMask& mask, const QSize& size);
 
 // For brushes with a color while a material layer is chosen: a layer above it to paint on (made when there is none).
 Layer* paintLayer(Document* d);
