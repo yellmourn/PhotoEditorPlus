@@ -10,3 +10,6 @@
 
 **New lesson** (Help > Lessons)
 - Paint a 3D model, with a little robot to practice on
+
+**Fixed**
+- The MyPaint Brush sometimes left out a whole stroke

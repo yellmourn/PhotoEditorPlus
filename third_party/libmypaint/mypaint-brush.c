@@ -179,7 +179,8 @@ mypaint_brush_new(void)
 MyPaintBrush *
 mypaint_brush_new_with_buckets(int num_smudge_buckets)
 {
-    MyPaintBrush *self = (MyPaintBrush *)malloc(sizeof(MyPaintBrush));
+    // (PhotoEditorPlus: calloc, because settings_value was read before the first dab had set it)
+    MyPaintBrush *self = (MyPaintBrush *)calloc(1, sizeof(MyPaintBrush));
 
     if (!self) {
       return NULL;
