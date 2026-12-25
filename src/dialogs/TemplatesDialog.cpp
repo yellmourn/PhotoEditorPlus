@@ -71,7 +71,7 @@ TemplatesDialog::TemplatesDialog(QWidget* parent) : QDialog(parent)
                           "QListWidget::item:hover { background: #3a3a3a; }"
                           "QListWidget::item:selected { background: #3a3a3a; border: 2px solid #2d7de0; color: white; }");
     mid->addWidget(m_list, 1);
-    m_none = new QLabel("No templates here yet. Open a picture or design of yours and choose File > Save as Template.", this);
+    m_none = new QLabel("No templates here yet. Open a picture or design of yours and choose File > Templates > Save as Template.", this);
     m_none->setWordWrap(true);
     m_none->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
     m_none->setStyleSheet("color: #a0a0a0; font-size: 13px; padding: 60px;");
@@ -173,7 +173,7 @@ void TemplatesDialog::refill()
         it->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
         it->setToolTip(t.about);
     }
-    m_none->setText(words.isEmpty() ? "No templates here yet. Open a picture or design of yours and choose File > Save as Template."
+    m_none->setText(words.isEmpty() ? "No templates here yet. Open a picture or design of yours and choose File > Templates > Save as Template."
                                     : "Nothing found.");
     m_none->setVisible(m_shown.empty());
     m_list->setVisible(!m_shown.empty());

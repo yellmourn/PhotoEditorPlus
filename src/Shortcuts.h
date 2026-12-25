@@ -42,4 +42,6 @@ QString toolKey(const ToolVariant& v);
 void setToolKey(const QString& toolName, const QString& key, const QString& defaultKey);
 
 QString cleanText(QString menuText); // "Free &Transform…" -> "Free Transform"
+// The menus a command stands in now, from the menu bar on: {"Edit", "Warp and Scale"}. Empty when it's in none.
+QStringList menusOf(const QAction* a);
 } // namespace Shortcuts

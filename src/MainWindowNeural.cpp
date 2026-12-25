@@ -1,4 +1,4 @@
-// The second round of offline AI commands: Edit > Describe a Change, Harmonize, Remove Reflections and Rotate Object,
+// The second round of offline AI commands: AI > Describe a Change, Harmonize, Remove Reflections and Rotate Object,
 // Filter > Neural Filters, Layer > Clean Up Layers. The pixel work is in ai/AiMake; results go on new layers.
 #include "MainWindow.h"
 
@@ -82,7 +82,7 @@ static QDialogButtonBox* okCancel(QDialog* d, const QString& ok)
     return b;
 }
 
-// Edit > Describe a Change, and Remove Reflections (the same model with a fixed sentence).
+// AI > Describe a Change, and Remove Reflections (the same model with a fixed sentence).
 void MainWindow::aiDescribeChange(bool reflections)
 {
     CanvasView* v = currentView();
@@ -178,7 +178,7 @@ void MainWindow::aiDescribeChange(bool reflections)
     d->commit(title);
 }
 
-// Edit > Harmonize: colours for the active layer that fit its surroundings, clipped onto it.
+// AI > Harmonize: colours for the active layer that fit its surroundings, clipped onto it.
 void MainWindow::aiHarmonize()
 {
     CanvasView* v = currentView();
@@ -237,7 +237,7 @@ void MainWindow::aiHarmonize()
     statusBar()->showMessage("The matched colors are on their own layer. Lower its opacity for a weaker effect.", 7000);
 }
 
-// Edit > Rotate Object: the active layer's object, or the selected one in a flat picture.
+// AI > Rotate Object: the active layer's object, or the selected one in a flat picture.
 void MainWindow::aiRotateObject()
 {
     CanvasView* v = currentView();

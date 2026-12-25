@@ -121,7 +121,7 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
     m_gradientsPanel = grads;
 
     // Patterns
-    auto* pats = new PresetGridPanel("New pattern from the selection (Edit > Define Pattern)", "", this);
+    auto* pats = new PresetGridPanel("New pattern from the selection (Edit > Define Preset > Define Pattern)", "", this);
     pats->items = [] {
         std::vector<PresetGridPanel::Item> v;
         const auto& all = Patterns::all();

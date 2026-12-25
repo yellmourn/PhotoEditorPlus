@@ -15,7 +15,7 @@ Blue words can be clicked. A command opens its menu and shows you where it is, a
 - {menu:Help/Show Me This Tool} walks you through the tool you have in your hand.
 
 ## screen | The parts of the window | interface layout workspace panels toolbar options bar status bar
-- **Menus** at the top hold every command.
+- **Menus** at the top hold every command. Can't find one? Press {keys:Keys/Command Search} and type its name.
 - **Options bar**, below the menus: the settings of the tool you have now, such as the size of a brush. They change with every tool.
 - **Tools**: click one to use it. A tool with a small triangle in its corner has others behind it: hold the mouse button down to see them. Rest the mouse on a tool to read its name and key.
 - **The picture** is in the middle. Several pictures open as tabs.
@@ -97,7 +97,7 @@ For print, 300 pixels for every inch looks sharp: a 6 x 4 inch photo needs 1800 
 Try it: {lesson:remove}
 
 ## cutout | Remove or change the background | transparent cut out isolate subject hair replace sky
-1. Choose {menu:Select/Subject}, or drag around the thing with the {tool:Object Selection Tool} or {tool:Quick Selection Tool}.
+1. Drag around the thing with the {tool:Object Selection Tool} or {tool:Quick Selection Tool}. With the offline AI tools, {menu:Select/Subject} finds it by itself, see {topic:ai}.
 2. For hair and fur, make the edge better with {menu:Select/Select and Mask}.
 3. Choose {menu:Layer/Layer Mask/Reveal Selection}. The background is hidden now, not deleted.
 4. To keep it see-through, export a PNG. For a new background, put a picture or a color on a layer below.
@@ -214,6 +214,7 @@ Try it: {lesson:model} or {lesson:materials}
 ## ai | Offline AI tools | generative artificial intelligence local models download subject upscale
 Some tools use AI. It runs on your own computer, and your pictures are not sent anywhere.
 - {menu:Edit/Preferences/Local Models} shows which AI packs you have. You can download, add or remove them there.
+- The commands are together in the AI menu. It appears once the offline AI tools are installed.
 - {menu:Edit/Generative Fill} paints something new into a selected place.
 - {menu:Edit/Describe a Change} changes the picture the way you write it.
 - {menu:Filter/Neural Filters} has skin smoothing, coloring old photos and more.

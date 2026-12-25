@@ -1,4 +1,4 @@
-// Offline AI commands in the menus: Edit > Remove Selected Area, Image > Upscale, Generative Fill/Expand.
+// Offline AI commands (the AI menu): Upscale, Generative Fill/Expand. And Edit > Retouch > Remove Selected Area.
 // The AI-only ones are hidden when their models aren't installed (Core-Only installs never see them).
 #include "MainWindow.h"
 #include "LensBlur.h"
@@ -22,6 +22,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QLineEdit>
 #include <QPainter>
@@ -37,6 +38,7 @@ void MainWindow::updateAiActions()
         const QString task = a->data().toString();
         a->setVisible(task == "runtime" ? AiCatalog::runtimeInstalled() : !task.isEmpty() && AiClient::hasTask(task));
     }
+    m_aiMenu->menuAction()->setVisible(AiCatalog::runtimeInstalled());
 }
 
 void MainWindow::aiRemoveSelection()

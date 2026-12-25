@@ -153,6 +153,25 @@ QString cleanText(QString t)
     return t.trimmed();
 }
 
+QStringList menusOf(const QAction* a)
+{
+    QStringList out;
+    for (int depth = 0; a && depth < 6; ++depth) {
+        const QMenu* in = nullptr;
+        bool top = false; // (a menu bar without room for all its menus puts some into a menu of its own)
+        for (QObject* o : a->associatedObjects()) {
+            top |= qobject_cast<QMenuBar*>(o) != nullptr;
+            if (!in)
+                in = qobject_cast<QMenu*>(o);
+        }
+        if (!in || top)
+            break;
+        out.prepend(cleanText(in->title()));
+        a = in->menuAction();
+    }
+    return out;
+}
+
 void registerMenus(QMenuBar* bar)
 {
     QList<MenuCommand> extras;

@@ -77,7 +77,7 @@ MissingFontsDialog::MissingFontsDialog(const QString& fileName, const QStringLis
     } else {
         lay->addWidget(area);
     }
-    auto* note = new QLabel("You can do this later with Type > Replace Missing Fonts.", this);
+    auto* note = new QLabel("You can do this later with Type > Fonts > Replace Missing Fonts.", this);
     note->setEnabled(false);
     lay->addWidget(note);
     auto* buttons = new QDialogButtonBox(this);

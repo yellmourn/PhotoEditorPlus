@@ -19,6 +19,8 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace {
 constexpr int kIdRole = Qt::UserRole + 1;
 
@@ -34,10 +36,19 @@ QList<Entry> allEntries()
 {
     QList<Entry> out;
     for (const auto& c : Shortcuts::menuCommands()) {
-        const int slash = c.id.indexOf('/');
-        out.push_back({"menu:" + c.id, c.id.left(slash), c.id.mid(slash + 1).replace("/", " > "),
-                       c.action->shortcuts(), c.defaults});
+        // Where the command stands now; its id only says where it was made.
+        QStringList path = Shortcuts::menusOf(c.action);
+        path << Shortcuts::cleanText(c.action->text());
+        if (path.size() < 2)
+            path = {c.id.section('/', 0, 0), c.id.section('/', 1).replace("/", " > ")};
+        const QString top = path.takeFirst();
+        out.push_back({"menu:" + c.id, top, path.join(" > "), c.action->shortcuts(), c.defaults});
     }
+    QStringList tops; // one menu after the other
+    for (const Entry& e : std::as_const(out))
+        if (!tops.contains(e.section))
+            tops << e.section;
+    std::stable_sort(out.begin(), out.end(), [&tops](const Entry& a, const Entry& b) { return tops.indexOf(a.section) < tops.indexOf(b.section); });
     for (const auto& g : toolGroups())
         for (const auto& v : g.items) {
             if (!v.implemented)

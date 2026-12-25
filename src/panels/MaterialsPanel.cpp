@@ -564,7 +564,7 @@ void MaterialsPanel::refresh()
     m_put->setVisible(there && !isLine);
     m_put->setEnabled(fits);
     m_hint->setText(d && d->model() && d->model()->pixelated ? "Materials need roughness and bumps, which Minecraft models don't have."
-                    : fits ? "Drag a material onto the model, click with the Paint Bucket, or paint with a brush." : "Materials go on 3D models: File > 3D Model > Open 3D Model.");
+                    : fits ? "Drag a material onto the model, click with the Paint Bucket, or paint with a brush." : "Materials go on 3D models: 3D > Open 3D Model.");
     m_hint->setVisible(!there || !fits);
     m_box->setVisible(there);
     m_line->setVisible(isLine);

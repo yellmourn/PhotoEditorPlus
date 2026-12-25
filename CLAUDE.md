@@ -79,6 +79,10 @@
   Layout JSON in QSettings `panels/layout`; workspaces in `workspaceLayout()` (MainWindowWorkspace.cpp). The old
   QDockWidgets stay as hidden handles (title = panel name): use `showPanel(dock)` / `isPanelShown` / `hidePanel`,
   never dock->show().
+- Menus: commands are made in `createMenus` and its helpers and get their ids there (never change an id: shortcuts, actions, lessons and
+  help use it). `MainWindowMenus.cpp` then puts them in their final order (one readable list: submenus, the AI menu that only shows when
+  offline AI is installed, the 3D menu); a new command needs a line there. In texts, name the menu where the command *stands*
+  (`Shortcuts::menusOf`), not its id. Check: `PEP_ONLY_LOOKS=1 layerops` (`PEP_MENU_TREE=1` prints all menus).
 - Batch E modules: `CrashLog` (crash/error reports in AppLocalData/CrashReports, `CrashLog::Application` catches
   exceptions, `CrashLog::note` breadcrumbs, test env `PEP_TEST_CRASH=crash|throw`), `AutoSave` (recovery PSDs in
   AppLocalData/AutoRecover, test env `PEP_AUTOSAVE_SECONDS=2`), `DocArea` (replaces the document QTabWidget: panes for

@@ -315,7 +315,7 @@ void MainWindow::modelCommand(const QString& what)
     CanvasView* v = currentView();
     ModelView* side = ModelView::of(v);
     if (!v || !side || !v->document()->model()) {
-        statusBar()->showMessage("This is for documents with a 3D model: File > 3D Model > Open 3D Model.", 6000);
+        statusBar()->showMessage("This is for documents with a 3D model: 3D > Open 3D Model.", 6000);
         return;
     }
     v->finishTool();
