@@ -165,6 +165,32 @@ pub enum Blend {
     Luminosity,
 }
 
+/// PhotoEditorPlus: a fountain fill (a gradient). It spans the shape's bounding box on the page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fountain {
+    pub kind: FountainKind,
+    /// Counterclockwise from the x axis, in degrees.
+    pub angle: f64,
+    /// The angle turns with the shape.
+    pub turns: bool,
+    /// The middle of the kinds that have one: shares of the box away from its center, y up.
+    pub center: (f64, f64),
+    /// The share of the box at each end that the first and the last color fill alone.
+    pub edge: f64,
+    /// Where two colors are mixed evenly, 0 to 1.
+    pub mid: f64,
+    /// From the start color to the end color: the place from 0 to 1.
+    pub stops: Vec<(f64, Color)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FountainKind {
+    Linear,
+    Radial,
+    Conical,
+    Square,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
     pub geometry: Geometry,
@@ -174,6 +200,8 @@ pub struct Shape {
     pub fill: Option<Color>,
     /// A two-color pattern, a color bitmap or a texture that fills the shape.
     pub tiles: Option<Tiles>,
+    /// PhotoEditorPlus: a fountain fill, for a shape whose `fill` is `None`.
+    pub fountain: Option<Fountain>,
     pub outline: Option<Outline>,
     /// The outline's arrowheads; none on a shape without an outline or without open subpaths.
     pub arrowheads: Arrowheads,
@@ -194,6 +222,7 @@ impl Shape {
             matrix,
             fill,
             tiles: None,
+            fountain: None,
             outline,
             arrowheads: Arrowheads::default(),
             nonzero: false,

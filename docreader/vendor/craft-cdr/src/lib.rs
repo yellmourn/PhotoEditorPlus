@@ -41,6 +41,7 @@ pub mod synth;
 #[cfg(any(test, feature = "synth"))]
 pub mod synth_cmx;
 mod text;
+mod text16;
 mod tiles;
 mod wl;
 mod write;

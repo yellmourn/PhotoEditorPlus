@@ -11,6 +11,7 @@
 mod affinity;
 mod cdr;
 mod eps;
+mod fonts;
 mod idml;
 mod out;
 mod scene;

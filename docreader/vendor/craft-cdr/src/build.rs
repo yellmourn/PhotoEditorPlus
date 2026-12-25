@@ -943,7 +943,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         if self.p.inline_styles {
             return self.inline_object(&loda, outer, flags);
         }
-        let is_text = matches!(loda.kind, text::ARTISTIC | text::PARAGRAPH) && (text::FIRST..text::AFTER).contains(&ix.version());
+        let is_text = matches!(loda.kind, text::ARTISTIC | text::PARAGRAPH) && ix.version() >= text::FIRST;
         let geometry = if is_text { None } else { Some(self.geometry(&loda)?) };
         let (opacity, blend) = self.see_through(&loda);
         let nonzero = self.nonzero(&loda);
@@ -968,9 +968,14 @@ impl<'a, 'b> Ctx<'a, 'b> {
             return text;
         };
         let (fill_id, outline_id) = self.paint_ids(&loda);
+        let mut fountain = None;
         let (fill, tiles) = match fill_id.map(|id| self.fill_record(id)) {
             Some(Fill::Uniform(c)) => (Some(c), None),
             Some(Fill::Tiles(t)) => (None, self.tiles(t, &geometry, &matrix, around.linked)),
+            Some(Fill::Fountain(f)) => {
+                fountain = Some(f);
+                (None, None)
+            }
             Some(Fill::None) | None => (None, None),
         };
         let outline = outline_id.and_then(|id| self.outline(id));
@@ -978,7 +983,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             Some(id) if outline.is_some() && has_ends(&geometry) => self.arrowheads(id),
             _ => Arrowheads::default(),
         };
-        let shape = Box::new(Shape { geometry, matrix, fill, tiles, outline, arrowheads, nonzero, opacity, blend, flags });
+        let shape = Box::new(Shape { geometry, matrix, fill, tiles, fountain, outline, arrowheads, nonzero, opacity, blend, flags });
         // A container clips the group its argument 8005 names (R46). An argument too short to name
         // one is damage, and the container has lost what it clips as one whose group is missing
         // has.
@@ -1350,6 +1355,18 @@ impl<'a, 'b> Ctx<'a, 'b> {
         } else {
             None
         };
+        // PhotoEditorPlus: versions 16 and later.
+        if self.ix.version() >= text::AFTER {
+            let Some(t) = crate::text16::read(self.ix.data(c), self.ix.version(), self.budget.text_left(), fill) else {
+                push(self.warn, Warning::Damaged);
+                return None;
+            };
+            if t.on_path {
+                push(self.warn, Warning::UnsupportedObjects);
+            }
+            self.budget.take_text(t.taken);
+            return Some(Object::Text(Box::new(Text { frame, paragraphs: t.paragraphs, ..placed })));
+        }
         self.read_fonts();
         let t = match self.txsm(c) {
             Ok(t) => t,
@@ -1775,6 +1792,8 @@ impl<'a, 'b> Ctx<'a, 'b> {
         match self.fill_record(id) {
             Fill::None => None,
             Fill::Uniform(c) => Some(c),
+            // PhotoEditorPlus: type in a fountain fill takes the color in its middle.
+            Fill::Fountain(f) => f.stops.get(f.stops.len() / 2).map(|(_, c)| c.clone()),
             Fill::Tiles(_) => {
                 push(self.warn, Warning::UnsupportedFills);
                 None

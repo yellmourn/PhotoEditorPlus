@@ -13,11 +13,8 @@ pub fn read(bytes: &[u8], cmx: bool, out: &mut Out) -> Result<(), String> {
     })?;
     for w in &d.warnings {
         out.warn(match w {
-            Warning::UnsupportedObjects if d.version >= 1600 && d.left_out.text > 0 => {
-                "Type was left out: CorelDRAW X6 and later keep it in a form that isn't known. In CorelDRAW, Arrange > Convert to Curves first, or export the drawing as PDF."
-            }
             Warning::UnsupportedObjects => "Some objects or type formatting of this CorelDRAW file aren't supported and were left out.",
-            Warning::UnsupportedFills => "Some fountain or pattern fills aren't supported: those shapes came in without them.",
+            Warning::UnsupportedFills => "Some pattern fills aren't supported: those shapes came in without them.",
             Warning::UnknownColors => "Some colors are kept in a way that isn't supported and show as black.",
             Warning::SpotLooks => "Some spot colors don't say how they look and show as black.",
             Warning::Arrowheads => "Some arrowheads were left out.",
@@ -27,8 +24,8 @@ pub fn read(bytes: &[u8], cmx: bool, out: &mut Out) -> Result<(), String> {
             Warning::Damaged => "Parts of this file are damaged and were left out.",
         });
     }
-    if d.left_out.text > 0 && d.version < 1600 {
-        out.warn("Some type of this CorelDRAW file could not be read and was left out.");
+    if d.left_out.text > 0 {
+        out.warn("Some type of this CorelDRAW file could not be read and was left out. In CorelDRAW, convert it to curves first, or export the drawing as PDF.");
     }
     let count = d.pages.len();
     for (i, page) in d.pages.iter().enumerate() {
@@ -87,8 +84,9 @@ fn objects(list: &[Object], page: M, out: &mut Out) -> Result<Vec<Value>, String
                 let mut line = (**container).clone();
                 line.fill = None;
                 line.tiles = None;
+                line.fountain = None;
                 let mut all = Vec::new();
-                if fill.fill.is_some() || fill.tiles.is_some() {
+                if fill.fill.is_some() || fill.tiles.is_some() || fill.fountain.is_some() {
                     fill.flags = Flags::default();
                     all.push(shape(&fill, page, out)?);
                 }
@@ -217,6 +215,10 @@ fn shape(s: &Shape, page: M, out: &mut Out) -> Result<Value, String> {
     if let Some(c) = &s.fill {
         set(&mut n, "fill", json!({"c": color(c)}));
     }
+    if let Some(f) = &s.fountain {
+        let g = fountain(f, &n["p"], s.matrix.0);
+        set(&mut n, "fill", g);
+    }
     if let Some(t) = &s.tiles {
         let img = raster(&t.raster, t.mono.as_ref(), out)?;
         let unit = [t.raster.width as f64, 0.0, 0.0, t.raster.height as f64, 0.0, 0.0];
@@ -233,6 +235,62 @@ fn shape(s: &Shape, page: M, out: &mut Out) -> Result<Value, String> {
     }
     common(&mut n, name, s.flags.hidden, s.flags.locked, s.opacity as f64, &format!("{:?}", s.blend));
     Ok(n)
+}
+
+/// A fountain fill as a gradient. It spans the box around `p`, the shape's path on the page; `m` is the shape's own
+/// matrix (y pointing up).
+fn fountain(f: &Fountain, p: &Value, m: M) -> Value {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for v in p.as_array().into_iter().flatten().filter_map(|s| s["p"].as_array()) {
+        for q in v.chunks_exact(2) {
+            let (x, y) = (q[0].as_f64().unwrap_or(0.0), q[1].as_f64().unwrap_or(0.0));
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    let (w, h) = ((x1 - x0).max(1e-3), (y1 - y0).max(1e-3));
+    let (sin, cos) = f.angle.to_radians().sin_cos();
+    let mut dir = (cos, sin);
+    if f.turns {
+        dir = (m[0] * cos + m[2] * sin, m[1] * cos + m[3] * sin);
+    }
+    let l = dir.0.hypot(dir.1);
+    let (dx, dy) = if l > 1e-9 { (dir.0 / l, -dir.1 / l) } else { (cos, -sin) }; // (y down from here on)
+    let middle = (x0 + w * (0.5 + f.center.0), y0 + h * (0.5 - f.center.1));
+    let (kind, to) = match f.kind {
+        FountainKind::Linear => {
+            let half = (w * dx.abs() + h * dy.abs()) / 2.0 * (1.0 - 2.0 * f.edge);
+            let (cx, cy) = (x0 + w / 2.0, y0 + h / 2.0);
+            ("linear", [2.0 * half * dx, 2.0 * half * dy, -2.0 * half * dy, 2.0 * half * dx, cx - half * dx, cy - half * dy])
+        }
+        FountainKind::Conical => ("conical", [w * dx, w * dy, w * dy, -w * dx, middle.0, middle.1]),
+        // (a square one comes in as a round one)
+        FountainKind::Radial | FountainKind::Square => {
+            let far = (middle.0 - x0).abs().max((x1 - middle.0).abs()).hypot((middle.1 - y0).abs().max((y1 - middle.1).abs()));
+            let r = (far * (1.0 - 2.0 * f.edge)).max(1e-3);
+            ("radial", [r, 0.0, 0.0, r, middle.0, middle.1])
+        }
+    };
+    let mut stops: Vec<Value> = f.stops.iter().map(|(at, c)| json!({"o": at, "c": color(c), "mid": 0.5})).collect();
+    if stops.len() == 2 && f.mid > 0.0 && f.mid < 1.0 {
+        stops[0]["mid"] = json!(f.mid);
+    }
+    if kind == "radial" {
+        // The start color lies outside.
+        stops.reverse();
+        for s in &mut stops {
+            s["o"] = json!(1.0 - s["o"].as_f64().unwrap_or(0.0));
+            s["mid"] = json!(1.0 - f.mid.clamp(0.05, 0.95));
+        }
+        if stops.len() != 2 {
+            stops.iter_mut().for_each(|s| s["mid"] = json!(0.5));
+        }
+    } else if kind == "conical" {
+        // From the angle both ways round to the other side.
+        let half: Vec<Value> = stops.clone();
+        stops = half.iter().map(|s| json!({"o": s["o"].as_f64().unwrap_or(0.0) / 2.0, "c": s["c"], "mid": 0.5})).collect();
+        stops.extend(half.iter().rev().map(|s| json!({"o": 1.0 - s["o"].as_f64().unwrap_or(0.0) / 2.0, "c": s["c"], "mid": 0.5})));
+    }
+    json!({"g": {"kind": kind, "stops": stops, "m": to}})
 }
 
 /// Arrowheads as shapes of their own.

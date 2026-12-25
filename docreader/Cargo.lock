@@ -102,6 +102,7 @@ dependencies = [
  "craft-codepage",
  "crc32fast",
  "flate2",
+ "serde_json",
 ]
 
 [[package]]

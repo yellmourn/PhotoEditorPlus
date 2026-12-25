@@ -3,7 +3,7 @@
 
 use crate::bytes::Rd;
 use crate::layout::{ColorLayout, Profile};
-use crate::model::{Blend, Cap, Color, Join, Matrix, Outline};
+use crate::model::{Fountain, FountainKind, Blend, Cap, Color, Join, Matrix, Outline};
 use crate::riff::push;
 use crate::{Limits, Warning};
 
@@ -274,6 +274,8 @@ pub(crate) enum Fill {
     Uniform(Color),
     /// A two-color pattern, a color bitmap or a texture, repeated as tiles (R89).
     Tiles(TileFill),
+    /// PhotoEditorPlus: a fountain fill.
+    Fountain(Fountain),
 }
 
 /// A fill of repeated tiles (R89).
@@ -304,6 +306,7 @@ pub(crate) enum TileSize {
 }
 
 /// Fill types (R11).
+const FOUNTAIN: u16 = 2;
 const TWO_COLOR_PATTERN: u16 = 7;
 const COLOR_BITMAP: u16 = 9;
 const TEXTURE: u16 = 11;
@@ -340,12 +343,78 @@ pub(crate) fn fill(b: &[u8], p: &Profile, warn: &mut Vec<Warning>) -> Option<(u3
         // Files of 16-bit fields hold tiles that no public file shows: they are not read.
         TWO_COLOR_PATTERN if !p.short => Fill::Tiles(pattern(&mut r, p, warn)?),
         COLOR_BITMAP | TEXTURE if !p.short => Fill::Tiles(image_tiles(&mut r, p, warn)?),
+        FOUNTAIN => match fountain(&mut r, p, warn) {
+            Some(f) => Fill::Fountain(f),
+            None => {
+                push(warn, Warning::UnsupportedFills);
+                Fill::None
+            }
+        },
         _ => {
             push(warn, Warning::UnsupportedFills);
             Fill::None
         }
     };
     Some((id, fill))
+}
+
+/// PhotoEditorPlus: a fountain fill after its fill type. Where its fields lie was learned from
+/// libcdr (CDRParser::readFild).
+fn fountain(r: &mut Rd, p: &Profile, warn: &mut Vec<Warning>) -> Option<Fountain> {
+    let mut r = if p.tagged {
+        Rd::new(tagged_body(r)?)
+    } else {
+        r.skip(2)?;
+        *r
+    };
+    let kind = match r.u8()? {
+        2 => FountainKind::Radial,
+        3 => FountainKind::Conical,
+        4 => FountainKind::Square,
+        _ => FountainKind::Linear,
+    };
+    let edge = if p.tagged {
+        r.skip(17)?;
+        i32::from(r.i16()?)
+    } else if p.short {
+        r.skip(11)?;
+        i32::from(r.i16()?)
+    } else {
+        r.skip(19)?;
+        r.i32()?
+    };
+    let angle = angle(&mut r, p)?;
+    let whole = |r: &mut Rd| if p.short { r.i16().map(i32::from) } else { r.i32() };
+    let (x, y) = (whole(&mut r)?, whole(&mut r)?);
+    if !p.short {
+        r.skip(2)?;
+    }
+    whole(&mut r)?;
+    let mid = r.u8()?;
+    r.skip(1)?;
+    let count = r.u16()?;
+    if !p.short && !p.tagged {
+        r.skip(2)?;
+    }
+    let mut stops = Vec::new();
+    for _ in 0..count {
+        let color = if p.tagged { property_color(property_list(&mut r)?, p, warn)? } else { color(&mut r, p, warn)? };
+        let at = r.u16()?;
+        if !p.short && !p.tagged {
+            r.skip(2)?;
+        }
+        stops.push(((f64::from(at) / 100.0).clamp(0.0, 1.0), color));
+    }
+    let share = |v: i32| (f64::from(v) / 100.0).clamp(-10.0, 10.0);
+    (!stops.is_empty()).then(|| Fountain {
+        kind,
+        angle,
+        turns: !p.short,
+        center: (share(x), share(y)),
+        edge: share(edge).clamp(0.0, 0.49),
+        mid: f64::from(mid.min(100)) / 100.0,
+        stops,
+    })
 }
 
 /// A two-color pattern (R89) after its fill type: 2 bytes before version 13 and the head of a

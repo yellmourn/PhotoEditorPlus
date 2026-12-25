@@ -3,10 +3,25 @@
 use std::path::Path;
 
 pub fn read(bytes: &[u8], folder: &Path) -> Result<(), String> {
-    let done = craft_ps::read::eps_to_pdf(bytes, craft_ps::read::Limits::default()).map_err(|e| format!("This EPS file could not be drawn ({e})."))?;
+    let bytes = &from_start(bytes)[..];
+    let done = craft_ps::read::eps_to_pdf(bytes, craft_ps::read::Limits { fallback_font: Some(crate::fonts::stand_in), ..Default::default() }).map_err(|e| format!("This EPS file could not be drawn ({e})."))?;
     std::fs::write(folder.join("drawing.pdf"), &done.pdf).map_err(|e| e.to_string())?;
     let notes: Vec<String> = done.warnings.iter().map(|w| w.to_string()).collect();
     std::fs::write(folder.join("warnings.txt"), notes.join("\n")).map_err(|e| e.to_string())
+}
+
+/// Printer drivers put commands for the printer in front, and some programs forget the first line.
+fn from_start(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let head = &bytes[..bytes.len().min(16384)];
+    if !bytes.starts_with(&[0xC5, 0xD0, 0xD3, 0xC6]) && !bytes.starts_with(b"%!") {
+        if let Some(at) = head.windows(4).position(|w| w == b"%!PS") {
+            return bytes[at..].into();
+        }
+        if head.windows(14).any(|w| w == b"%%BoundingBox:") {
+            return [b"%!PS-Adobe-3.0 EPSF-3.0\n", bytes].concat().into();
+        }
+    }
+    bytes.into()
 }
 
 /// EPS files for Windows carry a small TIFF or WMF picture next to the PostScript.
