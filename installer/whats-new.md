@@ -20,5 +20,10 @@
 **New lesson** (Help > Lessons)
 - Paint a 3D model, with a little robot to practice on
 
+**New: help for the whole program** (F1)
+- F1 opens a help window you can keep open while you work: how to do the everyday things, every tool, all keyboard shortcuts, and what to try when something doesn't work
+- Type what you want to do, and it finds the right page, tool or menu command. Click a command to see where it is
+- "Show Me This Tool" is still in the Help menu, without a key
+
 **Fixed**
 - The MyPaint Brush sometimes left out a whole stroke

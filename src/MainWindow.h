@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LessonCoach.h"
 #include "Panorama360.h"
 #include "ToolSettings.h"
 #include "Tools.h"
@@ -367,6 +368,9 @@ private:
     void createTimeLapseUi(QMenu* file); // MainWindowDraw.cpp
     void createLessonUi(QMenu* help);    // MainWindowLessons.cpp
     void showLessons();
+    void showHelp(const QString& page = {}); // empty = the start page
+    LessonCoach::Host lessonHost();
+    class HelpWindow* m_help = nullptr;
     void startLesson(const struct Lesson& lesson, bool practice);
     class LessonCoach* m_coach = nullptr;
     void saveTimeLapse();

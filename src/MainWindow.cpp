@@ -1363,20 +1363,7 @@ void MainWindow::createMenus()
     // Help
     QMenu* help = mb->addMenu("&Help");
     createLessonUi(help);
-    help->addAction("Keyboard Shortcuts", this, [this] {
-        QMessageBox::information(this, "Keyboard Shortcuts",
-            "<b>Tools</b><br>V Move · M Marquee · L Lasso · W Quick Selection/Magic Wand · C Crop · I Eyedropper<br>"
-            "J Healing · B Brush · S Clone Stamp · Y History Brush · E Eraser · G Gradient/Bucket · O Dodge/Burn<br>"
-            "T Type · H Hand · Z Zoom · Shift + the letter switches between tools that share it<br>"
-            "Change any of these in Edit › Keyboard Shortcuts (Alt+Shift+Ctrl+K)<br><br>"
-            "<b>Type</b><br>Ctrl+Enter or Esc commits · Ctrl+drag moves the text · Shift+Ctrl+&lt; / &gt; size<br>"
-            "Alt+←/→ tracking · Alt+↑/↓ leading · Shift+Ctrl+B/I/U bold/italic/underline<br><br>"
-            "<b>Colors</b><br>X swap foreground/background · D reset to black/white<br><br>"
-            "<b>View</b><br>Ctrl + / Ctrl - zoom · Ctrl+0 fit on screen · Ctrl+1 100%<br>"
-            "Ctrl+scroll or Alt+scroll zooms at the cursor · Shift+scroll scrolls sideways<br>"
-            "Hold Space and drag, or drag with the middle mouse button, to pan<br>"
-            "F11 full screen");
-    });
+    help->addAction("Keyboard Shortcuts", this, [this] { showHelp("keys:Tools"); });
     help->addSeparator();
     help->addAction("Open Crash Reports Folder", this, [] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(CrashLog::folder()));

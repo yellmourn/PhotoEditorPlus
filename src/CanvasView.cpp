@@ -618,7 +618,7 @@ bool CanvasView::event(QEvent* event)
 {
     // While typing, every key goes to the type tool instead of menu and tool shortcuts.
     if (event->type() == QEvent::ShortcutOverride) {
-        if (Tool* t = currentTool(); t && t->capturesKeyboard()) {
+        if (Tool* t = currentTool(); t && t->capturesKeyboard() && static_cast<QKeyEvent*>(event)->key() != Qt::Key_F1) {
             event->accept();
             return true;
         }

@@ -1,4 +1,4 @@
-// Help > Lessons and Help > Show Me This Tool.
+// Help > PhotoEditorPlus Help (F1), Lessons and Show Me This Tool.
 #include "MainWindow.h"
 #include "model/ModelView.h"
 
@@ -12,6 +12,7 @@
 #include "PanelArea.h"
 #include "Shortcuts.h"
 #include "ToolBox.h"
+#include "dialogs/HelpWindow.h"
 #include "dialogs/LessonsDialog.h"
 
 #include <QAbstractButton>
@@ -100,8 +101,9 @@ QRect optionRect(OptionsBar* bar, const QString& words)
 
 void MainWindow::createLessonUi(QMenu* help)
 {
+    help->addAction("PhotoEditorPlus Help", QKeySequence("F1"), this, [this] { showHelp(); })->setProperty("pepSelfRecord", true);
     help->addAction("Lessons…", this, [this] { showLessons(); })->setProperty("pepSelfRecord", true);
-    help->addAction("Show Me This Tool", QKeySequence("F1"), this, [this] {
+    help->addAction("Show Me This Tool", this, [this] {
         const CanvasView* v = currentView();
         const Lesson* l = v ? Lessons::forTool(toolInfo(v->toolId()).name) : nullptr; // Free Transform and the like
         if (!l || !l->steps.first().spot.startsWith("menu:"))
@@ -119,6 +121,133 @@ void MainWindow::showLessons()
         startLesson(*dlg.chosen(), dlg.practice());
 }
 
+LessonCoach::Host MainWindow::lessonHost()
+{
+    LessonCoach::Host h;
+    h.state = [this] {
+        LessonCoach::State s;
+        const CanvasView* v = currentView();
+        if (!v)
+            return s;
+        const Document* d = v->document();
+        s.document = true;
+        s.tool = m_toolBox->currentEntry().name;
+        s.viewTool = toolInfo(v->toolId()).name;
+        const auto& step = d->history()[size_t(d->historyIndex())];
+        s.history = QString("%1 %2 %3 %4").arg(d->historyIndex()).arg(d->history().size()).arg(quintptr(step.root.get())).arg(step.name);
+        s.selection = d->hasSelection();
+        s.canRedo = d->canRedo();
+        s.zoom = v->zoom();
+        s.angle = v->rotation();
+        s.center = v->visibleImageRect().center();
+        s.color = m_settings.foreground;
+        s.layer = d->activeLayer() ? d->activeLayer()->id() : 0;
+        s.meta = QString("%1 %2 %3 ").arg(quintptr(d->root()->slices.get())).arg(quintptr(d->root()->paths.get())).arg(d->guides().size())
+                 + QString::fromUtf8(QJsonDocument(d->meta()).toJson(QJsonDocument::Compact));
+        return s;
+    };
+    h.rect = [this](const QString& spot) -> QRect {
+        const QString what = spot.section(':', 1);
+        if (spot == "tools")
+            return onScreen(m_toolBox);
+        if (spot == "model")
+            return onScreen(ModelView::of(currentView()));
+        if (spot == "swatches")
+            return onScreen(m_toolBox->swatches());
+        if (spot.startsWith("tool:"))
+            return onScreen(m_toolBox->slotOf(what));
+        if (spot.startsWith("option:"))
+            return optionRect(m_optionsBar, what);
+        if (spot == "panel:Timeline") // at the bottom, not among the others
+            return m_timelineDock && m_timelineDock->isVisible() ? onScreen(m_timelineDock) : QRect();
+        if (spot.startsWith("panel:"))
+            return m_panelArea && m_panelArea->isPanelVisible(what) ? onScreen(m_panelArea->content(what)) : QRect();
+        if (spot.startsWith("menu:")) {
+            const auto menus = menusOf(Shortcuts::findCommand(what), menuBar());
+            if (menus.isEmpty() || !menuBar()->isVisible())
+                return {};
+            const QRect r = menuBar()->actionGeometry(menus.first()->menuAction());
+            return QRect(menuBar()->mapToGlobal(r.topLeft()), r.size());
+        }
+        return {};
+    };
+    h.show = [this](const QString& spot) {
+        const QString what = spot.section(':', 1);
+        if (spot.startsWith("tool:")) {
+            m_toolBox->selectTool(what);
+        } else if (spot == "panel:Timeline") {
+            showPanel(m_timelineDock);
+        } else if (spot.startsWith("panel:")) {
+            if (!m_panelArea || !m_panelArea->isPanelVisible(what))
+                showPanelByName(what);
+        } else if (spot.startsWith("menu:")) {
+            QAction* a = Shortcuts::findCommand(what);
+            const auto menus = menusOf(a, menuBar());
+            if (menus.isEmpty())
+                return;
+            activateWindow();
+            menuBar()->setActiveAction(menus.first()->menuAction());
+            // Then one level after the other, once the one before is open.
+            for (int i = 0; i < menus.size(); ++i) {
+                const QPointer<QMenu> m = menus[i];
+                const QPointer<QAction> next = i + 1 < menus.size() ? menus[i + 1]->menuAction() : a;
+                QTimer::singleShot(60 + i * 260, this, [m, next] {
+                    if (m && m->isVisible() && next)
+                        m->setActiveAction(next);
+                });
+            }
+        }
+    };
+    h.word = [this](const QString& kind, const QString& what) -> QString {
+        if (kind == "tool")
+            return what;
+        if (kind == "key") {
+            const ToolVariant* v = variantOf(what);
+            const QString key = v ? Shortcuts::toolKey(*v) : QString();
+            return key.isEmpty() ? QString() : " (its key is " + key + ")";
+        }
+        QAction* a = Shortcuts::findCommand(what);
+        if (kind == "keys" && a && !a->shortcut().isEmpty())
+            return a->shortcut().toString(QKeySequence::NativeText);
+        QStringList names;
+        for (const QMenu* m : menusOf(a, menuBar()))
+            names << Shortcuts::cleanText(m->title());
+        names << (a ? Shortcuts::cleanText(a->text()) : what.section('/', -1));
+        return names.join(" > ");
+    };
+    h.canvas = [this] { return currentView() ? onScreen(currentView()->viewport()) : onScreen(this); };
+    h.canvasWidget = [this]() -> QWidget* { return currentView() ? currentView()->viewport() : nullptr; };
+    return h;
+}
+
+void MainWindow::showHelp(const QString& page)
+{
+    if (!m_help) {
+        const LessonCoach::Host look = lessonHost();
+        HelpWindow::Host h;
+        h.word = look.word;
+        h.show = [this, look](const QString& spot) {
+            activateWindow();
+            QTimer::singleShot(80, this, [look, spot] { look.show(spot); }); // a menu only stays open in the window in front
+        };
+        h.lesson = [this](const QString& id) {
+            if (const Lesson* l = Lessons::find(id)) {
+                m_help->hide(); // it would cover what the lesson points at
+                startLesson(*l, true);
+            }
+        };
+        h.tool = [this] { return m_toolBox->currentEntry().name; };
+        m_help = new HelpWindow(h, this);
+    } else if (!m_help->isVisible()) {
+        m_help->openHome(); // always from the start, not where it was closed
+    }
+    if (!page.isEmpty())
+        m_help->openPage(page);
+    m_help->show();
+    m_help->raise();
+    m_help->activateWindow();
+}
+
 void MainWindow::startLesson(const Lesson& lesson, bool practice)
 {
     if (CanvasView* v = currentView())
@@ -129,101 +258,7 @@ void MainWindow::startLesson(const Lesson& lesson, bool practice)
     }
     showHome(false);
     if (!m_coach) {
-        LessonCoach::Host h;
-        h.state = [this] {
-            LessonCoach::State s;
-            const CanvasView* v = currentView();
-            if (!v)
-                return s;
-            const Document* d = v->document();
-            s.document = true;
-            s.tool = m_toolBox->currentEntry().name;
-            s.viewTool = toolInfo(v->toolId()).name;
-            const auto& step = d->history()[size_t(d->historyIndex())];
-            s.history = QString("%1 %2 %3 %4").arg(d->historyIndex()).arg(d->history().size()).arg(quintptr(step.root.get())).arg(step.name);
-            s.selection = d->hasSelection();
-            s.canRedo = d->canRedo();
-            s.zoom = v->zoom();
-            s.angle = v->rotation();
-            s.center = v->visibleImageRect().center();
-            s.color = m_settings.foreground;
-            s.layer = d->activeLayer() ? d->activeLayer()->id() : 0;
-            s.meta = QString("%1 %2 %3 ").arg(quintptr(d->root()->slices.get())).arg(quintptr(d->root()->paths.get())).arg(d->guides().size())
-                     + QString::fromUtf8(QJsonDocument(d->meta()).toJson(QJsonDocument::Compact));
-            return s;
-        };
-        h.rect = [this](const QString& spot) -> QRect {
-            const QString what = spot.section(':', 1);
-            if (spot == "tools")
-                return onScreen(m_toolBox);
-            if (spot == "model")
-                return onScreen(ModelView::of(currentView()));
-            if (spot == "swatches")
-                return onScreen(m_toolBox->swatches());
-            if (spot.startsWith("tool:"))
-                return onScreen(m_toolBox->slotOf(what));
-            if (spot.startsWith("option:"))
-                return optionRect(m_optionsBar, what);
-            if (spot == "panel:Timeline") // at the bottom, not among the others
-                return m_timelineDock && m_timelineDock->isVisible() ? onScreen(m_timelineDock) : QRect();
-            if (spot.startsWith("panel:"))
-                return m_panelArea && m_panelArea->isPanelVisible(what) ? onScreen(m_panelArea->content(what)) : QRect();
-            if (spot.startsWith("menu:")) {
-                const auto menus = menusOf(Shortcuts::findCommand(what), menuBar());
-                if (menus.isEmpty() || !menuBar()->isVisible())
-                    return {};
-                const QRect r = menuBar()->actionGeometry(menus.first()->menuAction());
-                return QRect(menuBar()->mapToGlobal(r.topLeft()), r.size());
-            }
-            return {};
-        };
-        h.show = [this](const QString& spot) {
-            const QString what = spot.section(':', 1);
-            if (spot.startsWith("tool:")) {
-                m_toolBox->selectTool(what);
-            } else if (spot == "panel:Timeline") {
-                showPanel(m_timelineDock);
-            } else if (spot.startsWith("panel:")) {
-                if (!m_panelArea || !m_panelArea->isPanelVisible(what))
-                    showPanelByName(what);
-            } else if (spot.startsWith("menu:")) {
-                QAction* a = Shortcuts::findCommand(what);
-                const auto menus = menusOf(a, menuBar());
-                if (menus.isEmpty())
-                    return;
-                activateWindow();
-                menuBar()->setActiveAction(menus.first()->menuAction());
-                // Then one level after the other, once the one before is open.
-                for (int i = 0; i < menus.size(); ++i) {
-                    const QPointer<QMenu> m = menus[i];
-                    const QPointer<QAction> next = i + 1 < menus.size() ? menus[i + 1]->menuAction() : a;
-                    QTimer::singleShot(60 + i * 260, this, [m, next] {
-                        if (m && m->isVisible() && next)
-                            m->setActiveAction(next);
-                    });
-                }
-            }
-        };
-        h.word = [this](const QString& kind, const QString& what) -> QString {
-            if (kind == "tool")
-                return what;
-            if (kind == "key") {
-                const ToolVariant* v = variantOf(what);
-                const QString key = v ? Shortcuts::toolKey(*v) : QString();
-                return key.isEmpty() ? QString() : " (its key is " + key + ")";
-            }
-            QAction* a = Shortcuts::findCommand(what);
-            if (kind == "keys" && a && !a->shortcut().isEmpty())
-                return a->shortcut().toString(QKeySequence::NativeText);
-            QStringList names;
-            for (const QMenu* m : menusOf(a, menuBar()))
-                names << Shortcuts::cleanText(m->title());
-            names << (a ? Shortcuts::cleanText(a->text()) : what.section('/', -1));
-            return names.join(" > ");
-        };
-        h.canvas = [this] { return currentView() ? onScreen(currentView()->viewport()) : onScreen(this); };
-        h.canvasWidget = [this]() -> QWidget* { return currentView() ? currentView()->viewport() : nullptr; };
-        m_coach = new LessonCoach(this, h);
+        m_coach = new LessonCoach(this, lessonHost());
         connect(m_coach, &LessonCoach::anotherRequested, this, &MainWindow::showLessons);
     }
     const Lesson copy = lesson;
