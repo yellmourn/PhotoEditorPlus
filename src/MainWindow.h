@@ -2,6 +2,7 @@
 
 #include "LessonCoach.h"
 #include "Panorama360.h"
+#include "PyPlugins.h"
 #include "ToolSettings.h"
 #include "Tools.h"
 
@@ -267,6 +268,12 @@ private:
     // MainWindowScript.cpp
     void createDroplet();
     QString runJsx(const QString& path); // "" = fine
+    // Python plug-ins (MainWindowPlugins.cpp)
+    QString runPlugin(const QString& id, bool showDialog, const QJsonObject& settings = {}); // a command; "" = fine
+    void addPlugins(const QStringList& paths);
+    void managePlugins();
+    friend struct PluginProbe;       // tests/PluginChecks.cpp
+    void makePlugin();
     void customizeToolbar();
     // MainWindowTypeExtras.cpp
     void typeToOutlines(int kind);       // 0 Work Path, 1 shape layer, 2 frame
@@ -482,6 +489,19 @@ private:
     void smartObjectAction(int what); // 0 convert, 1 via copy, 2 replace, 3 export, 4 reset transform
     // Filters (MainWindowFilters.cpp)
     void createFilterMenu(QMenu* filter);
+    void createPluginMenu(QMenu* menu);
+    void setUpPlugins();
+    void pluginsChanged();
+    void askAboutPlugins();
+    void selectPluginTool(const QString& id);
+    QStringList m_pluginToolNames;
+    void pluginProblem(const PyPlugins::Item& item, const QVariantMap& answer);
+    Script::App scriptApp();
+    QMenu* m_pluginMenus[3] = {};    // Filters, Commands, Tools
+    QHash<QString, QAction*> m_pluginActions; // stay for good: shortcuts and recorded actions know them by name
+    bool m_askingAboutPlugins = false;
+    int m_pluginQuiet = 0;
+    bool m_pluginWasPlaying = false;
     void runFilter(const QString& id, bool showDialog, const QJsonObject& params = {});
     bool m_filterAccepted = false;      // set when runFilter finished (not cancelled)
     QString m_rawInfo;                  // camera name for the Camera Raw window of a RAW file being opened

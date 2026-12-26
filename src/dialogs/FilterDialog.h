@@ -42,6 +42,9 @@ public:
     FilterDialog(const Filters::Def& def, const QJsonObject& start, QWidget* parent);
     QJsonObject params() const { return m_panel->params(); }
     bool previewOn() const;
+    // For previews that are worked out in the background.
+    void setBusy(bool on);
+    void setProblem(const QString& text); // "" = none
 
 signals:
     void changed(); // debounced
@@ -50,4 +53,5 @@ private:
     FilterParamPanel* m_panel;
     QTimer* m_timer;
     QCheckBox* m_preview;
+    class QLabel* m_state;
 };

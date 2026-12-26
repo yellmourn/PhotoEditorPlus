@@ -3,6 +3,7 @@
 #include "Tools.h"
 #include "TextEngine.h"
 
+#include <QHash>
 #include <QIcon>
 #include <QToolBar>
 #include <functional>
@@ -140,6 +141,8 @@ private:
     QWidget* buildMyPaintPage();
     QWidget* buildComicPage();
     QWidget* buildGuidePage();
+    QWidget* pluginPage();
+    QHash<QByteArray, QWidget*> m_pluginPages;
     struct TypeControls {
         class QFontComboBox* family = nullptr;
         class QComboBox* style = nullptr;

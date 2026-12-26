@@ -12,6 +12,18 @@
 
 namespace {
 int g_style = 0, g_persona = 0;
+std::vector<ToolVariant> g_pluginTools;
+
+// The standard groups with the plug-ins' tools.
+std::vector<ToolGroup> allGroups()
+{
+    std::vector<ToolGroup> groups = defaultToolGroups();
+    if (g_pluginTools.empty())
+        return groups;
+    const auto hand = std::find_if(groups.begin(), groups.end(), [](const ToolGroup& g) { return g.items.front().id == ToolId::Hand; });
+    groups.insert(hand, ToolGroup{g_pluginTools, false});
+    return groups;
+}
 
 QString layoutKey()
 {
@@ -23,10 +35,10 @@ std::vector<ToolGroup> styleGroups()
 {
     const UiStyle::ToolCells& c = UiStyle::toolCells(g_style, g_persona);
     if (c.cells.isEmpty())
-        return defaultToolGroups();
+        return allGroups();
     QHash<QString, ToolVariant> all;
     QStringList order;
-    for (const ToolGroup& g : defaultToolGroups())
+    for (const ToolGroup& g : allGroups())
         for (const ToolVariant& v : g.items) {
             all.insert(v.name, v);
             order << v.name;
@@ -96,7 +108,7 @@ QJsonObject toJson(const std::vector<ToolGroup>& groups)
 std::vector<ToolGroup> fromJson(const QJsonObject& o)
 {
     QHash<QString, ToolVariant> all;
-    for (const ToolGroup& g : defaultToolGroups())
+    for (const ToolGroup& g : allGroups())
         for (const ToolVariant& v : g.items)
             all.insert(v.name, v);
     QSet<QString> used;
@@ -119,7 +131,7 @@ std::vector<ToolGroup> fromJson(const QJsonObject& o)
     ToolGroup extra = read(o["extra"].toArray());
     extra.extra = true;
     // Tools the layout doesn't know.
-    for (const ToolGroup& g : defaultToolGroups())
+    for (const ToolGroup& g : allGroups())
         for (const ToolVariant& v : g.items) {
             if (used.contains(v.name))
                 continue;
@@ -135,7 +147,7 @@ std::vector<ToolGroup> fromJson(const QJsonObject& o)
                 out.push_back({{v}, false});
         }
     if (out.empty())
-        return defaultToolGroups();
+        return allGroups();
     if (!extra.items.empty())
         out.push_back(extra);
     return out;
@@ -153,6 +165,15 @@ void reset()
     forgetChosen(std::max(standard().size(), current().size()));
     current() = standard();
     QSettings().remove(layoutKey());
+}
+
+void setPluginTools(const std::vector<ToolVariant>& tools)
+{
+    auto same = [](const ToolVariant& a, const ToolVariant& b) { return a.name == b.name && a.variant == b.variant; };
+    if (std::equal(tools.begin(), tools.end(), g_pluginTools.begin(), g_pluginTools.end(), same))
+        return;
+    g_pluginTools = tools;
+    current() = load();
 }
 
 void use(int style, int persona)

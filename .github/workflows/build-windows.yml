@@ -267,6 +267,9 @@ jobs:
           Copy-Item -Recurse gmic-built "$out\gmic"
           if (-not (Test-Path "$out\gmic\pepgmic.exe")) { Write-Host "::error::G'MIC helper missing"; exit 1 }
           Copy-Item installer\licenses\gmic.txt "$out\gmic\LICENSE.txt"
+          # Python plug-ins: Python itself with numpy, scipy and Pillow, what runs them, and the ready-made ones.
+          pwsh -NoProfile -File pyhost\build-runtime.ps1 "$out\python"
+          if (-not (Test-Path "$out\python\runtime\python.exe") -or -not (Test-Path "$out\python\host.py")) { Write-Host "::error::Python for the plug-ins missing"; exit 1 }
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
           Get-ChildItem $out
@@ -289,6 +292,35 @@ jobs:
           if (-not $done) { $f.Kill() }
           Get-Content formats-log.txt, formats-out.txt | Out-Host
           if (-not $done -or $f.ExitCode -ne 0) { Write-Host "::error::file types check failed"; exit 1 }
+
+      - name: Plug-ins check (Python, on a real window)
+        shell: pwsh
+        run: |
+          $env:QT_PLUGIN_PATH = "$env:QT_ROOT_DIR\plugins"
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_FORCE_STDERR_LOGGING = "1"
+          $env:PEP_GPU_SOFTWARE = "1"
+          # From a folder with letters outside English, like a user name can have.
+          $dir = Join-Path $env:RUNNER_TEMP "Zo$([char]0xEB) $([char]0x141) python"
+          Copy-Item -Recurse dist\PhotoEditorPlus\python $dir
+          $env:PEP_PYTHON_DIR = $dir
+          New-Item -ItemType Directory -Force -Path plug-ins | Out-Null
+          $env:PEP_PLUGIN_SHOTS = (Resolve-Path plug-ins).Path
+          $f = Start-Process .\build\lookscheck.exe -ArgumentList "--plugins" -NoNewWindow -PassThru -RedirectStandardError plug-ins\log.txt -RedirectStandardOutput plug-ins\out.txt
+          $h = $f.Handle  # (without this, ExitCode stays empty)
+          $done = $f.WaitForExit(300000)
+          if (-not $done) { $f.Kill() }
+          Get-Content plug-ins\log.txt, plug-ins\out.txt | Out-Host
+          if (-not $done -or $f.ExitCode -ne 0) { Write-Host "::error::plug-ins check failed"; exit 1 }
+
+      - name: Upload pictures of the plug-ins
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: plug-ins
+          path: plug-ins
+          retention-days: 7
 
       - name: G'MIC check (filters through the helper)
         shell: pwsh

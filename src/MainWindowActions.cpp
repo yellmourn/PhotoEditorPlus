@@ -177,6 +177,10 @@ QString MainWindow::playStep(const ActionStep& st, const ActionSet* set, int dep
     ActionManager& m = ActionManager::get();
     if (st.type == "script")
         return runJsx(st.id);
+    if (st.type == "plugin") {
+        std::unique_ptr<NormalCursor> c(st.dialog ? new NormalCursor : nullptr);
+        return runPlugin(st.id, st.dialog, st.params);
+    }
     if (st.type == "stop") {
         const NormalCursor c;
         QMessageBox box(QMessageBox::Information, "Actions", st.params.value("text").toString(), QMessageBox::NoButton, this);

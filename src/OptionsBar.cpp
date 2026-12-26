@@ -2,6 +2,8 @@
 #include "looks/Look.h"
 #include "looks/Icons.h"
 #include "UiStyle.h"
+#include <QJsonDocument>
+#include <QRandomGenerator>
 #include <QMap>
 #include "OptionsBar.h"
 #include "Theme.h"
@@ -20,6 +22,7 @@
 #include "CanvasView.h"
 #include "Perspective.h"
 #include "Balloon.h"
+#include "PyPlugins.h"
 #include "Video.h"
 #include "Comic.h"
 #include "MyPaintPicker.h"
@@ -1945,6 +1948,8 @@ void OptionsBar::setTypeState(const CharStyle& s, const ParaStyle& p, int antiAl
 
 QWidget* OptionsBar::page(ToolId id)
 {
+    if (id == ToolId::Plugin)
+        return pluginPage();
     // Some styles have pages of their own for the main tools.
     const int style = Look::style();
     const bool brush = id == ToolId::Brush || id == ToolId::Pencil || id == ToolId::Eraser;
@@ -2032,6 +2037,117 @@ QWidget* OptionsBar::page(ToolId id)
                 box->setStretchFactor(l, 1);
     m_stack->addWidget(w);
     m_pages.push_back({wanted, w});
+    turnPage(w);
+    return w;
+}
+
+// The settings of the plug-in tool in hand, one page for each.
+QWidget* OptionsBar::pluginPage()
+{
+    const PyPlugins::Item* item = PyPlugins::Catalog::get().item(PyPlugins::currentTool());
+    const QByteArray what = item ? item->id.toUtf8() + QJsonDocument(item->settings).toJson(QJsonDocument::Compact) : QByteArray();
+    if (QWidget* w = m_pluginPages.value(what))
+        return w;
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    if (item) {
+        const QString id = item->id;
+        auto save = [id](const QString& key, const QJsonValue& v) {
+            QJsonObject s = PyPlugins::toolSettings(id);
+            s[key] = v;
+            PyPlugins::setToolSettings(id, s);
+        };
+        const Filters::Def def = PyPlugins::settingsDef(*item);
+        for (const Filters::Param& prm : def.params) {
+            const QString key = prm.key;
+            auto now = [id, key] { return PyPlugins::toolSettings(id).value(key); };
+            switch (prm.type) {
+            case Filters::Param::Bool: {
+                auto* c = new QCheckBox(prm.label, w);
+                c->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+                c->setFocusPolicy(Qt::NoFocus);
+                c->setChecked(now().toBool());
+                connect(c, &QCheckBox::toggled, w, [save, key](bool on) { save(key, on); });
+                lay->addWidget(c);
+                break;
+            }
+            case Filters::Param::Choice: {
+                lay->addWidget(new QLabel(prm.label + ":", w));
+                auto* c = new QComboBox(w);
+                c->setFocusPolicy(Qt::NoFocus);
+                c->addItems(prm.choices);
+                c->setCurrentIndex(now().toInt());
+                connect(c, &QComboBox::currentIndexChanged, w, [save, key](int i) { save(key, i); });
+                lay->addWidget(c);
+                break;
+            }
+            case Filters::Param::Color: {
+                lay->addWidget(new QLabel(prm.label + ":", w));
+                auto* b = new QToolButton(w);
+                b->setFocusPolicy(Qt::NoFocus);
+                b->setIconSize(QSize(26, 14));
+                b->setIcon(TypeUi::colorIcon(QColor(now().toString()), QSize(26, 14)));
+                connect(b, &QToolButton::clicked, w, [this, b, now, save, key, label = prm.label] {
+                    const QColor c = QColorDialog::getColor(QColor(now().toString()), this, label);
+                    if (!c.isValid())
+                        return;
+                    save(key, c.name());
+                    b->setIcon(TypeUi::colorIcon(c, QSize(26, 14)));
+                });
+                lay->addWidget(b);
+                break;
+            }
+            case Filters::Param::Seed: {
+                auto* b = smallButton(prm.label, w);
+                connect(b, &QPushButton::clicked, w, [save, key] { save(key, double(QRandomGenerator::global()->bounded(1, 1000000000))); });
+                lay->addWidget(b);
+                break;
+            }
+            case Filters::Param::Text:
+            case Filters::Param::File:
+            case Filters::Param::Folder: {
+                lay->addWidget(new QLabel(prm.label + ":", w));
+                auto* e = new QLineEdit(now().toString(), w);
+                e->setMinimumWidth(120);
+                e->setMaximumWidth(260);
+                connect(e, &QLineEdit::editingFinished, w, [save, key, e] { save(key, e->text()); });
+                lay->addWidget(e);
+                break;
+            }
+            case Filters::Param::Double: { // (the number fields of the bar only know whole numbers)
+                lay->addWidget(new QLabel(prm.label + ":", w));
+                auto* s = new QDoubleSpinBox(w);
+                s->setDecimals(prm.decimals);
+                s->setRange(prm.min, prm.max);
+                s->setSingleStep((prm.max - prm.min) / 50);
+                s->setSuffix(prm.suffix);
+                s->setKeyboardTracking(false);
+                s->setValue(now().toDouble());
+                connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), w, [save, key](double v) { save(key, v); });
+                lay->addWidget(s);
+                break;
+            }
+            default: {
+                auto* f = new ScrubField(prm.label + ":", int(prm.min), int(prm.max), prm.suffix, true, w);
+                f->setDefaultValue(int(prm.def));
+                f->setValue(int(std::lround(now().toDouble())));
+                connect(f, &ScrubField::valueChanged, w, [save, key](int v) { save(key, v); });
+                lay->addWidget(f);
+                break;
+            }
+            }
+        }
+        const QString hint = item->hint.isEmpty() ? item->about.section('\n', 0, 0) : item->hint;
+        if (!hint.isEmpty())
+            lay->addWidget(hintLabel(hint, w), 1);
+        else
+            lay->addStretch();
+    } else {
+        lay->addWidget(hintLabel("This plug-in is turned off.", w), 1);
+    }
+    m_stack->addWidget(w);
+    m_pluginPages.insert(what, w);
+    m_pages.push_back({-1 - int(m_pluginPages.size()), w});
     turnPage(w);
     return w;
 }

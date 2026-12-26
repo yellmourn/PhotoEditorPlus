@@ -1,4 +1,5 @@
 #include "Filters.h"
+#include "PyPlugins.h"
 #include "FilterUtil.h"
 #include "Panorama360.h"
 #include "PixelArt.h"
@@ -1641,6 +1642,8 @@ const Def* find(const QString& id)
     for (const Def& d : externalDefs())
         if (d.id == id)
             return &d;
+    if (id.startsWith("py:"))
+        return PyPlugins::filterDef(id);
     return nullptr;
 }
 
@@ -1657,6 +1660,8 @@ QJsonObject defaults(const Def& d)
             o[p.key] = p.def != 0;
         else if (p.type == Param::Color)
             o[p.key] = QColor::fromRgba(quint32(p.def)).name();
+        else if (p.type == Param::Text || p.type == Param::File || p.type == Param::Folder)
+            o[p.key] = p.text;
         else
             o[p.key] = p.def;
     }
