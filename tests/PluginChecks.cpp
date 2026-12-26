@@ -70,6 +70,16 @@ QString outside()
     return dir;
 }
 
+// (qputenv loses letters on Windows that aren't in the PC's own code page)
+void setEnv(const char* name, const QString& value)
+{
+#ifdef Q_OS_WIN
+    _wputenv_s(reinterpret_cast<const wchar_t*>(QString(name).utf16()), reinterpret_cast<const wchar_t*>(value.utf16()));
+#else
+    qputenv(name, QFile::encodeName(value));
+#endif
+}
+
 void keep(const QImage& img, const QString& name)
 {
     if (!shots().isEmpty() && !img.isNull())
@@ -112,7 +122,12 @@ QString plugin(const char* name, const QByteArray& code)
     return name;
 }
 
-const Plugin* find(const QString& key) { return Catalog::get().find(key); }
+const Plugin* find(const QString& key)
+{
+    static const Plugin none;
+    const Plugin* p = Catalog::get().find(key);
+    return p ? p : &none; // (a check that fails here must not end the others)
+}
 
 QVariantMap filterProblem(const QString& id)
 {
@@ -155,7 +170,7 @@ void press(QWidget* window, const QString& button)
 
 void hostChecks()
 {
-    CHECK(find("pixel_sort") && find("pixel_sort")->state == Plugin::On && find("pixel_sort")->builtIn);
+    CHECK(find("pixel_sort")->state == Plugin::On && find("pixel_sort")->builtIn);
     for (const Plugin& p : Catalog::get().plugins()) {
         CHECK(p.state == Plugin::On && p.error.isEmpty() && !p.about.isEmpty() && p.needs.isEmpty());
         if (!p.error.isEmpty())
@@ -168,7 +183,7 @@ void hostChecks()
     const QString trace = other.filePath("ran");
     write(userFolder() + "/spy.py", "import pep\nopen(r'" + trace.toUtf8() + "', 'w')\n@pep.filter('Spy')\ndef f(image, s): pass\n");
     Catalog::get().rescan(true);
-    CHECK(find("spy") && find("spy")->state == Plugin::New && !Catalog::get().item("py:spy/spy") && !QFile::exists(trace));
+    CHECK(find("spy")->state == Plugin::New && !Catalog::get().item("py:spy/spy") && !QFile::exists(trace));
     Plugin look = *find("spy");
     CHECK(Catalog::get().peek(look) && !QFile::exists(trace));
     // It writes a file somewhere without having asked: refused.
@@ -242,7 +257,7 @@ void hostChecks()
     QString why;
     const QString key = Catalog::get().addText("Sure! Here it is:\r\n\r\n```python\r\nimport pep\r\n\r\npep.plugin(\"Très Joli!\")\r\n\r\n@pep.filter(\"Joli\")\r\n"
                                                "def f(image, s):\r\n    image.rgb = 1 - image.rgb\r\n```\r\nHave fun.", QString(), &why);
-    CHECK(key == "tr_s_joli" && why.isEmpty() && find(key) && find(key)->state == Plugin::New);
+    CHECK(key == "tr_s_joli" && why.isEmpty() && find(key)->state == Plugin::New);
     Catalog::get().setOn(key, true);
     CHECK(find(key)->state == Plugin::On && find(key)->name == QString::fromUtf8("Très Joli!") && filterProblem("py:tr_s_joli/joli").isEmpty());
     CHECK(Catalog::get().addText("Hello there", QString(), &why).isEmpty() && !why.isEmpty());
@@ -254,8 +269,8 @@ void hostChecks()
     why.clear();
     CHECK(Catalog::get().add(other.filePath("Two Files"), &why) == "Two Files" && why.isEmpty());
     Catalog::get().setOn("Two Files", true);
-    CHECK(find("Two Files") && find("Two Files")->state == Plugin::On && filterProblem("py:Two Files/half").isEmpty());
-    if (find("Two Files") && !find("Two Files")->error.isEmpty())
+    CHECK(find("Two Files")->state == Plugin::On && filterProblem("py:Two Files/half").isEmpty());
+    if (!find("Two Files")->error.isEmpty())
         QTextStream(stdout) << "  " << find("Two Files")->error << "\n";
 
     for (const char* k : {"spy", "wrong", "syntax", "nothing", "endless", "tr_s_joli"})
@@ -549,6 +564,14 @@ void drag(CanvasView* v, const QList<QPointF>& points)
     QApplication::processEvents();
 }
 
+void trigger(const char* command)
+{
+    QAction* a = Shortcuts::findCommand(command);
+    CHECK(a);
+    if (a)
+        a->trigger();
+}
+
 void toolChecks(MainWindow& w)
 {
     Document* d = newPicture(w, {600, 420});
@@ -563,7 +586,7 @@ void toolChecks(MainWindow& w)
     drag(v, {{480, 40}, {400, 120}, {330, 220}, {250, 380}});
     CHECK(d->history().size() == 2 && d->history().back().name == "Lightning Tool" && d->root()->children.size() == 2);
     keep(d->composite8(), "tool-lightning");
-    Shortcuts::findCommand("Plug-ins/Confetti Brush")->trigger();
+    trigger("Plug-ins/Confetti Brush");
     CHECK(currentTool() == "py:confetti/confetti-brush");
     QList<QPointF> line;
     for (int i = 0; i < 30; ++i)
@@ -608,7 +631,7 @@ void toolChecks(MainWindow& w)
     d->insertLayer(Layer::createPixelLayer("Paint", QImage(), {}));
     d->commit("New Layer");
     CHECK(Shortcuts::findCommand("Plug-ins/Events"));
-    Shortcuts::findCommand("Plug-ins/Events")->trigger();
+    trigger("Plug-ins/Events");
     setToolSettings("py:tools/events", {{"n", 7}});
     drag(v, {{50, 50}, {70, 60}, {90, 60}});
     CHECK(d->activeLayer()->name == "n7" && d->history().size() == 3);
@@ -622,7 +645,7 @@ void toolChecks(MainWindow& w)
     CHECK(d->activeLayer()->name == "key");
 
     // A tool that fails: taken back, and told once.
-    Shortcuts::findCommand("Plug-ins/Breaks")->trigger();
+    trigger("Plug-ins/Breaks");
     const int steps = int(d->history().size());
     int told = 0;
     whenOpen([&told](QWidget* win) {
@@ -641,9 +664,9 @@ void toolChecks(MainWindow& w)
         for (const ToolVariant& x : g.items)
             brushes += x.name == "Brush Tool" || x.name == "Brush Tool (2)";
     CHECK(brushes == 2);
-    Shortcuts::findCommand("Plug-ins/Brush Tool")->trigger();
+    trigger("Plug-ins/Brush Tool");
     CHECK(currentTool() == "py:tools/brush-tool");
-    Shortcuts::findCommand("Plug-ins/Breaks")->trigger();
+    trigger("Plug-ins/Breaks");
 
     // Turned off while in hand.
     Catalog::get().setOn("tools", false);
@@ -699,11 +722,11 @@ void windowChecks(MainWindow& w)
         press(win, "Turn On");
     });
     press(&make, "Paste Plug-in");
-    CHECK(asked.contains("Blue") && asked.contains("internet") && find("blue") && find("blue")->state == Plugin::On);
+    CHECK(asked.contains("Blue") && asked.contains("internet") && find("blue")->state == Plugin::On);
     keep(make.grab().toImage(), "window-make");
     QApplication::clipboard()->setText("```\nimport pep\n@pep.filter('Blue')\ndef blue(image, s)\n    pass\n```");
     press(&make, "Paste Plug-in");
-    CHECK(find("blue") && find("blue")->state == Plugin::Broken);
+    CHECK(find("blue")->state == Plugin::Broken);
     keep(make.grab().toImage(), "window-make-broken");
     press(&make, "Copy Problem for Claude");
     CHECK(QApplication::clipboard()->text().contains("def blue(image, s)\n") && QApplication::clipboard()->text().contains("## Tools"));
@@ -753,13 +776,13 @@ int runPluginChecks()
     QTemporaryDir tmp(QDir::tempPath() + QString::fromUtf8("/pep-plug-ins-ü中-XXXXXX"));
     outside();
     QTemporaryDir temp;
-    std::map<const char*, QByteArray> had;
+    std::map<const char*, QString> had;
     for (const char* k : {"TMPDIR", "TEMP", "TMP"})
-        had[k] = qgetenv(k);
+        had[k] = qEnvironmentVariable(k);
     for (const char* k : {"TMPDIR", "TEMP", "TMP"})
-        qputenv(k, QFile::encodeName(QDir::toNativeSeparators(temp.path())));
+        setEnv(k, QDir::toNativeSeparators(temp.path()));
     endWaitingHosts(); // (those of earlier checks know the old one)
-    qputenv("PEP_PYTHON_PLUGINS", QFile::encodeName(tmp.path()));
+    setEnv("PEP_PYTHON_PLUGINS", tmp.path());
     QSettings s;
     for (const QString& k : s.allKeys())
         if (k.startsWith("plugins/"))
@@ -802,7 +825,10 @@ int runPluginChecks()
     }
     qunsetenv("PEP_PYTHON_PLUGINS");
     for (const auto& [k, v] : had)
-        v.isEmpty() ? qunsetenv(k) : qputenv(k, v);
+        if (v.isEmpty())
+            qunsetenv(k);
+        else
+            setEnv(k, v);
     endWaitingHosts();
     QTextStream(stdout) << (failures ? "PluginChecks: failed\n" : "PluginChecks: ok\n");
     return failures;
