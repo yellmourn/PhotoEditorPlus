@@ -913,8 +913,13 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
             QApplication::setOverrideCursor(Qt::WaitCursor);
             job.restore();
             QRect r = shown;
+            StopWindow wait(&dlg, "Plug-in", historyName);
+            if (python)
+                PyPlugins::setProgress(wait.asker());
             if (dlg.previewOn())
                 r = r.united(job.apply(*def, dlg.params()));
+            PyPlugins::setProgress({});
+            wait.finish();
             shown = r;
             d->refresh(r.isEmpty() ? QRect(QPoint(), d->size()) : r);
             QApplication::restoreOverrideCursor();

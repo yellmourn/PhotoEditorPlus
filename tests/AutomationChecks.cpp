@@ -269,6 +269,7 @@ void actions()
 
 void toolbar()
 {
+    ToolLayout::setPluginTools({}); // (a window of earlier checks may have brought some)
     const auto& std0 = defaultToolGroups();
     QSet<QString> names;
     size_t count = 0;

@@ -19,6 +19,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QThread>
@@ -334,6 +335,12 @@ void closePool()
     g_pool.clear();
 }
 } // namespace
+
+void endWaitingHosts()
+{
+    QMutexLocker lock(&g_poolMutex);
+    g_pool.clear();
+}
 
 std::shared_ptr<Host> borrowHost()
 {
@@ -702,10 +709,20 @@ void Catalog::publish()
             }
         }
     }
+    // The tool bar knows its tools by their names: one that is taken gets a number.
+    QSet<QString> taken;
+    for (const ToolGroup& g : defaultToolGroups())
+        for (const ToolVariant& v : g.items)
+            taken << v.name;
     std::vector<ToolVariant> tools;
     int n = 0;
-    for (const Item& i : items(Item::Tool))
-        tools.push_back({i.name, ":/icons/plugin-tool.svg", QString(), ToolId::Plugin, n++, true});
+    for (const Item& i : items(Item::Tool)) {
+        QString name = i.name;
+        for (int k = 2; taken.contains(name); ++k)
+            name = QString("%1 (%2)").arg(i.name).arg(k);
+        taken << name;
+        tools.push_back({name, ":/icons/plugin-tool.svg", QString(), ToolId::Plugin, n++, true});
+    }
     ToolLayout::setPluginTools(tools);
 }
 
@@ -895,6 +912,11 @@ QByteArray keyOf(const QString& id, const QJsonObject& params, const QImage& img
     return h.result();
 }
 
+qint64 limitMs()
+{
+    return qEnvironmentVariableIsSet("PEP_PYTHON_LIMIT") ? qEnvironmentVariableIntValue("PEP_PYTHON_LIMIT") : 120000;
+}
+
 // What a filter does in Filters::run().
 void applyFilter(const Item& item, QImage& img, const QJsonObject& given, const Filters::Context& c)
 {
@@ -915,7 +937,14 @@ void applyFilter(const Item& item, QImage& img, const QJsonObject& given, const 
             for (int y = 0; y < floats.h; ++y)
                 std::memcpy(in.scanLine(y), floats.px(0, y), size_t(floats.w) * 16);
         }
-        result = runFilter(item, in, given, c, &t_problem, onMainThread() ? g_alive : std::function<bool(float)>());
+        std::function<bool(float)> alive = onMainThread() ? g_alive : std::function<bool(float)>();
+        QElapsedTimer time;
+        time.start();
+        if (!alive) // nobody can press Stop (smart filters being drawn again): one that hangs must not hold up the program
+            alive = [&time](float) { return time.elapsed() < limitMs(); };
+        result = runFilter(item, in, given, c, &t_problem, alive);
+        if (t_problem.value("stopped").toBool())
+            t_problem["error"] = "It took too long and was stopped.";
         if (result.isNull())
             return;
     }

@@ -39,6 +39,7 @@
 
 #include <cmath>
 #include <functional>
+#include <map>
 
 using namespace PyPlugins;
 
@@ -230,6 +231,12 @@ void hostChecks()
     if (const Item* i = Catalog::get().item("py:endless/endless"))
         CHECK(runFilter(*i, photo(40, 40), {}, {}, &problem, [&](float) { return time.elapsed() < 400; }).isNull());
     CHECK(problem.value("stopped").toBool() && time.elapsed() < 5000);
+    time.restart(); // and where nobody can press Stop it ends by itself
+    QImage img = photo(40, 40);
+    qputenv("PEP_PYTHON_LIMIT", "1000");
+    Filters::run("py:endless/endless", img, {}, {});
+    qunsetenv("PEP_PYTHON_LIMIT");
+    CHECK(img == photo(40, 40) && lastProblem().value("error").toString().contains("too long") && time.elapsed() < 10000);
 
     // Text from a chat, with words around the program.
     QString why;
@@ -590,6 +597,7 @@ void toolChecks(MainWindow& w)
            "    def draw(self, view, e):\n"
            "        view.line(0, 0, 9, 9); view.circle(5, 5, 3, '#ff0000', 2); view.box(1, 1, 5, 5); view.path([(1, 1), (2, 5)], closed=True)\n"
            "        view.text(5, 5, 'x'); view.picture(np.ones((4, 4, 4)), 3, 3, 0.5)\n"
+           "@pep.tool('Brush Tool')\nclass Same:\n    def press(self, doc, e): pass\n"
            "@pep.tool('Breaks')\n"
            "class B:\n"
            "    def press(self, doc, e): doc.layer.name = 'broken'\n"
@@ -626,6 +634,16 @@ void toolChecks(MainWindow& w)
     drag(v, {{50, 50}, {70, 60}, {90, 60}});
     QTest::qWait(200);
     CHECK(told == 1 && int(d->history().size()) == steps && d->activeLayer()->name == "key");
+
+    // A name the program uses itself: both are there.
+    int brushes = 0;
+    for (const ToolGroup& g : toolGroups())
+        for (const ToolVariant& x : g.items)
+            brushes += x.name == "Brush Tool" || x.name == "Brush Tool (2)";
+    CHECK(brushes == 2);
+    Shortcuts::findCommand("Plug-ins/Brush Tool")->trigger();
+    CHECK(currentTool() == "py:tools/brush-tool");
+    Shortcuts::findCommand("Plug-ins/Breaks")->trigger();
 
     // Turned off while in hand.
     Catalog::get().setOn("tools", false);
@@ -735,8 +753,12 @@ int runPluginChecks()
     QTemporaryDir tmp(QDir::tempPath() + QString::fromUtf8("/pep-plug-ins-ü中-XXXXXX"));
     outside();
     QTemporaryDir temp;
+    std::map<const char*, QByteArray> had;
+    for (const char* k : {"TMPDIR", "TEMP", "TMP"})
+        had[k] = qgetenv(k);
     for (const char* k : {"TMPDIR", "TEMP", "TMP"})
         qputenv(k, QFile::encodeName(QDir::toNativeSeparators(temp.path())));
+    endWaitingHosts(); // (those of earlier checks know the old one)
     qputenv("PEP_PYTHON_PLUGINS", QFile::encodeName(tmp.path()));
     QSettings s;
     for (const QString& k : s.allKeys())
@@ -779,6 +801,9 @@ int runPluginChecks()
             windowChecks(w);
     }
     qunsetenv("PEP_PYTHON_PLUGINS");
+    for (const auto& [k, v] : had)
+        v.isEmpty() ? qunsetenv(k) : qputenv(k, v);
+    endWaitingHosts();
     QTextStream(stdout) << (failures ? "PluginChecks: failed\n" : "PluginChecks: ok\n");
     return failures;
 }

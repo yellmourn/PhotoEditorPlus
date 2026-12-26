@@ -112,6 +112,7 @@ private:
 
 // One of the waiting processes, or a new one. Goes back by itself.
 std::shared_ptr<Host> borrowHost();
+void endWaitingHosts();
 
 QVariantMap jobFor(const Item& item, const QJsonObject& settings); // what every job needs
 // Problems of a run in words for a message; `details` = for whoever wrote the plug-in.
