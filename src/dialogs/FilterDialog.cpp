@@ -5,6 +5,10 @@
 #include <QComboBox>
 #include <QSpinBox>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -128,11 +132,30 @@ FilterDialog::FilterDialog(const Filters::Def& def, const QJsonObject& start, QW
     bottom->addStretch();
     bottom->addWidget(buttons);
 
+    m_state = new QLabel(this);
+    m_state->setWordWrap(true);
+    m_state->setTextFormat(Qt::PlainText);
+    m_state->hide();
     auto* lay = new QVBoxLayout(this);
     lay->addWidget(m_panel);
+    lay->addWidget(m_state);
     lay->addSpacing(8);
     lay->addLayout(bottom);
     setMinimumWidth(420);
+}
+
+void FilterDialog::setBusy(bool on)
+{
+    m_state->setStyleSheet("color: #9a9a9a;");
+    m_state->setText(on ? QString("Working on the preview…") : QString());
+    m_state->setVisible(on);
+}
+
+void FilterDialog::setProblem(const QString& text)
+{
+    m_state->setStyleSheet("color: #ffb36b;");
+    m_state->setText(text);
+    m_state->setVisible(!text.isEmpty());
 }
 
 bool FilterDialog::previewOn() const { return m_preview->isChecked(); }
@@ -183,6 +206,52 @@ void FilterParamPanel::buildRow(QGridLayout* grid, int row, const Filters::Param
             paint();
         });
         grid->addWidget(btn, row, 1, Qt::AlignLeft);
+        break;
+    }
+    case Filters::Param::Text: {
+        auto* label = new QLabel(p.label + ":", this);
+        grid->addWidget(label, row, 0, p.lines ? Qt::AlignTop : Qt::Alignment());
+        if (p.lines) {
+            auto* edit = new QPlainTextEdit(m_params.value(key).toString(), this);
+            edit->setFixedHeight(84);
+            edit->setTabChangesFocus(true);
+            connect(edit, &QPlainTextEdit::textChanged, this, [this, key, edit] { set(key, edit->toPlainText()); });
+            m_resetters.push_back([this, edit, key] {
+                const QSignalBlocker b(edit);
+                edit->setPlainText(m_params.value(key).toString());
+            });
+            grid->addWidget(edit, row, 1, 1, 2);
+            break;
+        }
+        auto* edit = new QLineEdit(m_params.value(key).toString(), this);
+        connect(edit, &QLineEdit::textChanged, this, [this, key](const QString& t) { set(key, t); });
+        m_resetters.push_back([this, edit, key] {
+            const QSignalBlocker b(edit);
+            edit->setText(m_params.value(key).toString());
+        });
+        grid->addWidget(edit, row, 1, 1, 2);
+        break;
+    }
+    case Filters::Param::File:
+    case Filters::Param::Folder: {
+        grid->addWidget(new QLabel(p.label + ":", this), row, 0);
+        auto* edit = new QLineEdit(QDir::toNativeSeparators(m_params.value(key).toString()), this);
+        connect(edit, &QLineEdit::textChanged, this, [this, key](const QString& t) { set(key, QDir::fromNativeSeparators(t.trimmed())); });
+        m_resetters.push_back([this, edit, key] {
+            const QSignalBlocker b(edit);
+            edit->setText(QDir::toNativeSeparators(m_params.value(key).toString()));
+        });
+        auto* choose = new QPushButton("Choose…", this);
+        connect(choose, &QPushButton::clicked, this, [this, edit, p] {
+            const QString types = p.fileTypes.isEmpty() ? QString("All files (*)") : p.label + " (" + p.fileTypes + ");;All files (*)";
+            const QString f = p.type == Filters::Param::Folder ? QFileDialog::getExistingDirectory(this, p.label, edit->text())
+                              : p.save                         ? QFileDialog::getSaveFileName(this, p.label, edit->text(), types)
+                                                               : QFileDialog::getOpenFileName(this, p.label, edit->text(), types);
+            if (!f.isEmpty())
+                edit->setText(QDir::toNativeSeparators(f));
+        });
+        grid->addWidget(edit, row, 1);
+        grid->addWidget(choose, row, 2);
         break;
     }
     case Filters::Param::Seed: {

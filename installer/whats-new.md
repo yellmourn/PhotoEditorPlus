@@ -1,6 +1,8 @@
-**Changed: shorter, tidier menus**
-- The long menus (Edit, File, View, Window and others) are sorted into groups, so related commands stand together
-- New AI menu with all the offline AI commands. It only shows when offline AI is installed
-- New 3D menu for 3D models and Minecraft addons
-- All keyboard shortcuts, recorded actions and lessons work as before
-- Can't find a command? Press Ctrl+F (in the Standard style), type its name, and you see which menu it's in now
+**New: plug-ins**
+- New Plug-ins menu. Plug-ins are small text files that add filters, commands and tools. Nothing extra to install, no coding needed
+- Make a Plug-in: say what you want in your own words, copy the request into a chat with Claude, and paste the answer back
+- Drop a plug-in file on the window to add it. New ones only run after you say yes
+- Plug-in filters have a preview, work inside a selection and as smart filters. Each run is one step you can undo
+- If a plug-in fails or takes too long, your picture stays as it was
+- Eight are ready to use: Pixel Sort, Retro Dither, ASCII Art, Color Palette from Picture, Rename Layers, Arrange Layers in a Grid, Lightning and Confetti Brush
+- F1 has a page about plug-ins

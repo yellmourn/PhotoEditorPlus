@@ -285,6 +285,12 @@ Type/Insert Dynamic Text
 Edit/Check Spelling
 Edit/Find and Replace Text
 
+[Plug-ins]
+Plug-ins/Make a Plug-in
+Plug-ins/Add Plug-in File
+Plug-ins/Plug-in Manager
+Plug-ins/Open Plug-in Folder
+
 [Window]
 Window/Arrange
 Window/Workspace

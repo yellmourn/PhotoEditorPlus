@@ -177,6 +177,7 @@ void MainWindow::arrangeMenus(int style)
         top(menus.value("Filter"), "Filte&rs");
         top(menus.value("AI"));
         top(menus.value("3D"));
+        top(menus.value("Plug-ins"));
         top(menus.value("Window"), "&Windows");
         top(menus.value("Help"));
         break;
@@ -192,6 +193,7 @@ void MainWindow::arrangeMenus(int style)
         top(menus.value("Filter"));
         top(menus.value("AI"));
         top(menus.value("3D"));
+        top(menus.value("Plug-ins"));
         top(toolsMenu());
         auto* settings = new QMenu("Setti&ngs", this);
         m_styleMenus << settings;
@@ -227,6 +229,7 @@ void MainWindow::arrangeMenus(int style)
         top(pixel);
         top(menus.value("AI"));
         top(menus.value("3D"));
+        top(menus.value("Plug-ins"));
         top(menus.value("Layer"));
         top(menus.value("View"));
         top(menus.value("Window"));
@@ -245,6 +248,7 @@ void MainWindow::arrangeMenus(int style)
         top(menus.value("Filter"), "Effe&cts");
         top(menus.value("AI"));
         top(menus.value("3D"));
+        top(menus.value("Plug-ins"));
         nest(menus.value("View"), menus.value("Window"), "&Window");
         nest(menus.value("File"), menus.value("Help"), "&Help");
         break;

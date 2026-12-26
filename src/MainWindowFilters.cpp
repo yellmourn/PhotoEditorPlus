@@ -27,11 +27,13 @@
 #include "tools/BlurGalleryTool.h"
 #include "Gmic.h"
 #include "Plugins.h"
+#include "PyPlugins.h"
 #include "dialogs/FilterDialog.h"
 #include "dialogs/FilterGalleryDialog.h"
 #include "dialogs/GmicDialog.h"
 #include "dialogs/LiquifyDialog.h"
 #include "dialogs/PuppetWarpDialog.h"
+#include "dialogs/StopWindow.h"
 #include "dialogs/VanishingPointDialog.h"
 
 #include <QAction>
@@ -39,20 +41,24 @@
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
-#include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
 #include <QJsonDocument>
 #include <QSpinBox>
 #include <QLabel>
 #include <QStatusBar>
+#include <QThread>
 #include <QVBoxLayout>
+#include <QtConcurrent>
+
+#include <atomic>
 
 namespace {
 
@@ -279,57 +285,6 @@ void showGmicProblem(QWidget* parent, const QString& name, const QString& why)
     box.setInformativeText(why.contains("not changed") ? why : why + "\n\nYour picture was not changed.");
     box.exec();
 }
-
-// A window with a Stop button for filters that take longer than a moment.
-class GmicWait
-{
-public:
-    GmicWait(QWidget* parent, const QString& name)
-        : m_box("Working on \u201C" + name + "\u201D…", "Stop", 0, 0, parent)
-    {
-        m_box.setWindowTitle("G'MIC");
-        m_box.setWindowModality(Qt::WindowModal);
-        m_box.setAutoClose(false);
-        m_box.setAutoReset(false);
-        m_box.setMinimumDuration(1000000);
-        m_box.reset();
-        m_time.start();
-    }
-    std::function<bool(float)> asker()
-    {
-        return [this](float percent) {
-            if (!m_shown && m_time.elapsed() > 700) {
-                m_shown = true;
-                QApplication::setOverrideCursor(Qt::ArrowCursor);
-                m_box.show();
-            }
-            if (!m_shown)
-                return true;
-            if (percent >= 0 && percent <= 100) {
-                m_box.setMaximum(100);
-                m_box.setValue(int(percent));
-            }
-            QCoreApplication::processEvents();
-            m_stopped = m_box.wasCanceled();
-            return !m_stopped;
-        };
-    }
-    void finish()
-    {
-        if (m_shown)
-            QApplication::restoreOverrideCursor();
-        m_shown = false;
-        m_box.hide();
-        m_time.restart();
-    }
-    bool stopped() const { return m_stopped; }
-    ~GmicWait() { finish(); }
-
-private:
-    QProgressDialog m_box;
-    QElapsedTimer m_time;
-    bool m_shown = false, m_stopped = false;
-};
 
 // The layers with pixels a filter can work on, topmost first.
 std::vector<Layer*> gmicLayers(Document* d, Layer* active, int input)
@@ -819,7 +774,7 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         const int input = alone ? int(GmicDialog::OnlyThis) : params.value("input").toInt(GmicDialog::OnlyThis);
         const int output = alone ? int(GmicDialog::Replace) : params.value("output").toInt();
         const QString name = def->name;
-        GmicWait wait(this, name);
+        StopWindow wait(this, "G'MIC", name);
         if (!alone) {
             // Run here first: what comes back decides whether the layer changes or new ones are made.
             const std::vector<Gmic::Param> ps = Gmic::params(*Gmic::find(def->id));
@@ -862,6 +817,95 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
     }
 
     const QString historyName = QString(def->name).remove("…");
+    const bool python = def->id.startsWith("py:");
+    if (showDialog && python && job.kind == FilterJob::Pixels && !def->params.empty()) {
+        // The preview is worked out in the background: a slow plug-in never holds up its own window.
+        const PyPlugins::Item* found = PyPlugins::Catalog::get().item(def->id);
+        if (!found)
+            return;
+        const PyPlugins::Item item = *found;
+        const FilterJob::Input in = job.input(*def);
+        const QRect part = in.area.translated(-in.full.topLeft());
+        const QImage bytes = in.img.copy(part).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const QImage source = in.deep.isNull() ? bytes : in.deep.copy(part);
+        Filters::Context ctx = job.ctx;
+        ctx.offset = in.area.topLeft();
+        struct Result {
+            QJsonObject params;
+            QImage image;
+            QVariantMap problem;
+        };
+        FilterDialog dlg(*def, params, this);
+        Result last;                       // the newest one that is done
+        QJsonObject running;               // the settings being worked on
+        std::atomic<bool> outdated{false}, closing{false};
+        QFutureWatcher<Result> work;
+        QRect shown;
+        const auto show = [&] {
+            job.restore();
+            QRect r = shown;
+            if (dlg.previewOn() && !last.image.isNull()) {
+                PyPlugins::remember(def->id, last.params, bytes, last.image);
+                r = r.united(job.apply(*def, last.params));
+            }
+            shown = r;
+            d->refresh(r.isEmpty() ? QRect(QPoint(), d->size()) : r);
+        };
+        const auto start = [&] {
+            outdated = false;
+            running = dlg.params();
+            dlg.setBusy(true);
+            work.setFuture(QtConcurrent::run([&outdated, &closing, item, source, ctx, p = running] {
+                Result r;
+                r.params = p;
+                QElapsedTimer time;
+                time.start();
+                // One that is nearly done may finish: starting Python again takes a moment too.
+                r.image = PyPlugins::runFilter(item, source, p, ctx, &r.problem, [&](float) { return !closing && (!outdated || time.elapsed() < 600); });
+                return r;
+            }));
+        };
+        connect(&work, &QFutureWatcher<Result>::finished, &dlg, [&] {
+            const Result r = work.result();
+            const bool current = r.params == dlg.params();
+            if (!r.image.isNull() || current) {
+                last = r;
+                show();
+            }
+            if (!current && dlg.previewOn())
+                return start();
+            dlg.setBusy(false);
+            dlg.setProblem(r.image.isNull() && !r.problem.value("stopped").toBool() ? PyPlugins::problemText(r.problem) : QString());
+        });
+        connect(&dlg, &FilterDialog::changed, this, [&] {
+            if (work.isRunning())
+                outdated = true;
+            else if (dlg.previewOn() && last.params != dlg.params())
+                start();
+            else
+                show();
+        });
+        start();
+        const int res = dlg.exec();
+        params = dlg.params();
+        closing = res != QDialog::Accepted || params != running;
+        work.disconnect();
+        StopWindow wait(this, "Plug-in", historyName);
+        for (const auto ask = wait.asker(); !work.isFinished(); QThread::msleep(5))
+            if (!closing && !ask(-1))
+                closing = true;
+        wait.finish();
+        if (const Result r = work.result(); r.params == params && !r.image.isNull())
+            last = r;
+        job.restore();
+        if (res != QDialog::Accepted || wait.stopped()) {
+            d->refresh(shown.isEmpty() ? QRect(QPoint(), d->size()) : shown);
+            return;
+        }
+        if (last.params == params && !last.image.isNull())
+            PyPlugins::remember(def->id, params, bytes, last.image);
+        showDialog = false;
+    }
     if (showDialog && !def->params.empty()) {
         FilterDialog dlg(*def, params, this);
         QRect shown;
@@ -874,6 +918,8 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
             shown = r;
             d->refresh(r.isEmpty() ? QRect(QPoint(), d->size()) : r);
             QApplication::restoreOverrideCursor();
+            if (python)
+                dlg.setProblem(PyPlugins::lastProblem().isEmpty() ? QString() : PyPlugins::problemText(PyPlugins::lastProblem()));
         };
         connect(&dlg, &FilterDialog::changed, this, preview);
         preview();
@@ -897,10 +943,14 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
                 statusBar()->showMessage("Noise was removed with the quick method: " + why, 8000);
         }
     }
-    std::unique_ptr<GmicWait> gmicWait;
+    std::unique_ptr<StopWindow> stopWindow;
     if (gmic) {
-        gmicWait = std::make_unique<GmicWait>(this, historyName);
-        Gmic::setProgress(gmicWait->asker());
+        stopWindow = std::make_unique<StopWindow>(this, "G'MIC", historyName);
+        Gmic::setProgress(stopWindow->asker());
+    }
+    if (python) {
+        stopWindow = std::make_unique<StopWindow>(this, "Plug-in", historyName);
+        PyPlugins::setProgress(stopWindow->asker());
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     if (deepCameraRaw || (def->id == "cameraRaw" && job.kind == FilterJob::Pixels && HighBit::has(*l) && !d->hasSelection())) {
@@ -915,8 +965,8 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
         CameraRaw::clearPrepCache();
     if (gmic) {
         Gmic::setProgress({});
-        const bool stopped = gmicWait->stopped();
-        gmicWait.reset();
+        const bool stopped = stopWindow->stopped();
+        stopWindow.reset();
         if (!Gmic::lastError().isEmpty()) {
             job.restore();
             d->refresh(QRect(QPoint(), d->size()));
@@ -924,6 +974,20 @@ void MainWindow::runFilter(const QString& id, bool showDialog, const QJsonObject
                 showGmicProblem(this, historyName, Gmic::lastError());
             return;
         }
+    }
+    if (python) {
+        PyPlugins::setProgress({});
+        const bool stopped = stopWindow->stopped();
+        stopWindow.reset();
+        if (const QVariantMap problem = PyPlugins::lastProblem(); !problem.isEmpty()) {
+            job.restore();
+            d->refresh(QRect(QPoint(), d->size()));
+            if (const PyPlugins::Item* i = PyPlugins::Catalog::get().item(def->id); i && !stopped)
+                pluginProblem(*i, problem);
+            return;
+        }
+        if (job.kind == FilterJob::Pixels && l->isBackground && seeThrough(l->image))
+            freeBackground(l);
     }
     if (plugin && !Plugins::lastError().isEmpty()) {
         job.restore();

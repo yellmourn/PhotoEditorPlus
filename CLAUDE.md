@@ -437,5 +437,14 @@
   Its vendored crates and what we changed in them: `docreader/vendor/README.md`. Without the helper its file types disappear from the windows.
   Models: `model/UsdFile`, `MayaFile` (.ma tried with real files; .mb only with self-made ones; modeling history we can't redo is named or refused),
   `ZBrushFile` (from published notes, never tried with a real file). Cinema 4D can't be read: the message says what to export.
+- Python plug-ins (`PyPlugins` namespace, `pyhost/`, `MainWindowPlugins.cpp`, `dialogs/PluginsDialog`, `tools/PluginTool`; checks `tests/PluginChecks.cpp`:
+  `PEP_ONLY_PLUGINS=1 layerops`, parts `PEP_PLUGINS=<host,filters,commands,tools,windows>`, pictures `PEP_PLUGIN_SHOTS=<dir>`; CI: `lookscheck --plugins`). `Plugins` without Py = .8bf.
+  They run in a process of their own: `python/runtime/python.exe -I host.py` (messages: `pyhost/pep/_wire.py`; CI makes the folder with `pyhost/build-runtime.ps1`; on Linux
+  `python3` with numpy, scipy, Pillow; env `PEP_PYTHON`, `PEP_PYTHON_DIR`, `PEP_PYTHON_PLUGINS`). `PyPlugins::Catalog` = what there is; a person's file is only run when its
+  hash was allowed (`plugins/on/<key>`), descriptions are cached by hash. `pyhost/pep` is what plug-ins import, `pyhost/GUIDE.md` its description, which "Make a Plug-in" copies for the
+  chat: change both together (the checks run the guide's examples). Old plug-ins must keep working: only add to it.
+  Filters are ordinary `Filters::Def`s with ids "py:<file>/<name>" (`Filters::find`); commands and tools reach the document through `Script::Bridge` (the functions of `ScriptHost`, by name).
+  `Document::holdHistory`/`releaseHistory` = everything in between is one step or is taken back. Menu actions of plug-ins are never deleted, only hidden (`m_pluginActions`).
+  The rules about internet, files and programs in host.py (`needs`) are a safety net for honest plug-ins, no wall: what protects the person is the question before the first run.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

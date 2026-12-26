@@ -251,6 +251,13 @@ public:
     void redo();
     void jumpToHistory(int index);
     void joinHistorySince(int index, const QString& name); // everything after step `index` becomes one step
+    // From holdHistory() on, commits change the document but add no steps; releaseHistory() makes one step of it all,
+    // or takes everything back (keep = false). Calls can be nested: only the outermost pair counts.
+    void holdHistory();
+    void releaseHistory(const QString& name, bool keep = true);
+    bool historyHeld() const { return m_hold > 0; }
+    // While held: the pixels of a layer changed in `rect` (document coordinates). Draws just that part again.
+    void touchHeld(const QRect& rect);
     int historyIndex() const { return m_historyIndex; }
     const std::vector<HistoryEntry>& history() const { return m_history; }
     static int historyLimit();
@@ -314,6 +321,9 @@ private:
     bool m_pagesFollowed = false;
     bool keepLockedLayers(); // true when something had to be put back
     int m_wholeDocument = 0;
+    int m_hold = 0;               // holdHistory() without its releaseHistory()
+    bool m_heldChange = false;
+    bool m_heldWasModified = false;
     HistoryEntry captureState(const QString& name) const;
     void restoreState(const HistoryEntry& e);
     HistoryEntry onPage(const HistoryEntry& e, quint64 id) const; // the same state while showing another page

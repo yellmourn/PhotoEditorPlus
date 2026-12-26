@@ -35,13 +35,17 @@
 #include <QJsonObject>
 #include <QMessageBox>
 #include <QPointer>
+#include <QMetaMethod>
+#include <QPainter>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QThread>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -131,6 +135,21 @@ public:
         m_timer.start();
     }
     QString logText;
+    mutable QString problem;
+    int idFor(Document* d) { return idOf(d); }
+    void finish(const QString& title, bool keep);
+
+    // ---- pixels, for plug-ins (Bridge). A layer "" is the whole picture; places are pixels of the document.
+    Q_INVOKABLE QVariant pixels(int doc, const QString& layer, const QVariantList& box);
+    Q_INVOKABLE void setPixels(int doc, const QString& layer, const QImage& img, int x, int y);
+    Q_INVOKABLE void paint(int doc, const QString& layer, const QImage& img, int x, int y, double opacity);
+    Q_INVOKABLE QString addPixels(int doc, const QString& name, const QImage& img, int x, int y);
+    Q_INVOKABLE QVariant selection(int doc);
+    Q_INVOKABLE void setSelection(int doc, const QVariant& mask);
+    Q_INVOKABLE QVariant mask(int doc, const QString& layer);
+    Q_INVOKABLE void setMask(int doc, const QString& layer, const QVariant& mask);
+    Q_INVOKABLE void hold(int doc);
+    Q_INVOKABLE void letGo(int doc, const QString& title, bool keep);
 
     // ---- program
     Q_INVOKABLE QString version() const { return APP_VERSION; }
@@ -187,7 +206,13 @@ public:
     Q_INVOKABLE QString layerOp(int doc, const QString& id, const QString& op, const QVariantMap& a);
 
 private:
-    void fail(const QString& why) const { m_engine->throwError(why); }
+    void fail(const QString& why) const
+    {
+        if (m_engine)
+            m_engine->throwError(why);
+        else if (problem.isEmpty())
+            problem = why; // for Bridge::call
+    }
     void check(const QString& why) const
     {
         if (!why.isEmpty())
@@ -199,7 +224,7 @@ private:
     static QString key(const Layer* l) { return l ? QString::number(l->id()) : QString(); }
     void focus(Document* d, Layer* l = nullptr);
     void play(const ActionStep& s) { check(m_app.play(s)); }
-    bool paintable(Layer* l);
+    bool paintable(Layer* l, bool emptyToo = false);
     void setText(Document* d, Layer* l, const QString& key, const QVariant& v);
 
     QJSEngine* m_engine;
@@ -214,10 +239,11 @@ private:
         QString name;
     };
     QHash<int, Suspended> m_suspended;
+    QSet<int> m_held; // documents whose changes become one step
 
     struct Pause { // Esc belongs to the window that is open
-        explicit Pause(EscWatcher* e) : w(e) { w->paused = true; QApplication::setOverrideCursor(Qt::ArrowCursor); }
-        ~Pause() { w->paused = false; QApplication::restoreOverrideCursor(); }
+        explicit Pause(EscWatcher* e) : w(e) { if (w) w->paused = true; QApplication::setOverrideCursor(Qt::ArrowCursor); }
+        ~Pause() { if (w) w->paused = false; QApplication::restoreOverrideCursor(); }
         EscWatcher* w;
     };
 };
@@ -880,9 +906,9 @@ void ScriptHost::setLayer(int doc, const QString& id, const QString& k, const QV
     }
 }
 
-bool ScriptHost::paintable(Layer* l)
+bool ScriptHost::paintable(Layer* l, bool emptyToo)
 {
-    if (!l || l->isGroup || l->isSpecial() || l->image.isNull())
+    if (!l || l->isGroup || l->isSpecial() || (l->image.isNull() && !emptyToo))
         fail("This layer has no pixels of its own to change.");
     else if (l->text || l->shape || l->smart)
         fail(QString("\"%1\" is a type, shape or smart object layer. Call rasterize() on it first.").arg(l->name));
@@ -1098,6 +1124,302 @@ QString ScriptHost::layerOp(int docId, const QString& id, const QString& op, con
     }
     return {};
 }
+
+// ------------------------------------------------------------------ pixels
+
+QVariant ScriptHost::pixels(int docId, const QString& id, const QVariantList& box)
+{
+    Document* d = find(docId);
+    Layer* l = d ? findLayer(d, id) : nullptr;
+    if (!l)
+        return {};
+    const QRect r = box.size() == 4 ? QRect(box[0].toInt(), box[1].toInt(), box[2].toInt(), box[3].toInt()) : QRect(QPoint(), d->size());
+    if (r.width() < 1 || r.height() < 1 || qint64(r.width()) * r.height() > 500000000) {
+        fail("A picture can't have that size.");
+        return {};
+    }
+    m_app.settle(d);
+    const bool deep = HighBit::depth(d) > 8 && l != d->root() && HighBit::has(*l);
+    QImage from;
+    QPoint at;
+    if (l == d->root()) {
+        from = d->composite8();
+    } else if (l->isGroup) {
+        fail(QString("\"%1\" is a group: ask for the pixels of its layers.").arg(l->name));
+        return {};
+    } else {
+        from = deep ? HighBit::mergedFloat(*l, l->image) : l->image;
+        at = l->offset;
+    }
+    QImage out(r.size(), deep ? QImage::Format_RGBA32FPx4_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+    if (out.isNull()) {
+        fail("There isn't enough memory for that.");
+        return {};
+    }
+    out.fill(Qt::transparent);
+    const QRect part = r & QRect(at, from.size());
+    const qsizetype px = out.depth() / 8;
+    if (!from.isNull() && !part.isEmpty()) {
+        from = from.convertToFormat(out.format());
+        for (int y = part.top(); y <= part.bottom(); ++y) // by hand: values above 1.0 stay
+            std::memcpy(out.scanLine(y - r.top()) + (part.left() - r.left()) * px,
+                        from.constScanLine(y - at.y()) + (part.left() - at.x()) * px, size_t(part.width() * px));
+    }
+    return out.convertToFormat(deep ? QImage::Format_RGBA32FPx4 : QImage::Format_RGBA8888);
+}
+
+void ScriptHost::setPixels(int docId, const QString& id, const QImage& img, int x, int y)
+{
+    Document* d = find(docId);
+    Layer* l = d ? findLayer(d, id) : nullptr;
+    if (!l || !paintable(l, true) || img.isNull())
+        return;
+    m_app.settle(d);
+    // The layer grows to hold what is put on it; the Background is always as large as the canvas.
+    QRect r(QPoint(x, y), img.size());
+    if (l->isBackground)
+        r &= QRect(QPoint(), d->size());
+    if (r.isEmpty())
+        return;
+    const bool keepsEdges = !l->isBackground && l->isLocked(Layer::LockTransparency);
+    const QImage before = keepsEdges ? l->image : QImage(); // (another reference would mean copying the layer)
+    const QPoint beforeAt = l->offset;
+    const int bits = HighBit::depth(d);
+    const bool deep = bits > 8;
+    const QRect full = QRect(l->offset, l->image.size()) | r;
+    const QImage::Format format = deep ? QImage::Format_RGBA32FPx4_Premultiplied : QImage::Format_ARGB32_Premultiplied;
+    const qsizetype px = deep ? 16 : 4;
+    QImage all;
+    if (deep || full != QRect(l->offset, l->image.size())) {
+        const QImage old = deep ? HighBit::has(*l) ? HighBit::mergedFloat(*l, l->image) : l->image.convertToFormat(format) : l->image.convertToFormat(format);
+        all = QImage(full.size(), format);
+        all.fill(Qt::transparent);
+        const QPoint o = l->offset - full.topLeft();
+        for (int row = 0; row < old.height(); ++row)
+            std::memcpy(all.scanLine(row + o.y()) + o.x() * px, old.constScanLine(row), size_t(old.width() * px));
+        l->hi = QImage();
+    } else {
+        all = std::move(l->image);
+        l->image = QImage();
+        if (all.format() != format)
+            all = all.convertToFormat(format);
+    }
+    const QImage in = img.convertToFormat(format);
+    for (int row = r.top(); row <= r.bottom(); ++row)
+        std::memcpy(all.scanLine(row - full.top()) + (r.left() - full.left()) * px, in.constScanLine(row - y) + (r.left() - x) * px, size_t(r.width() * px));
+    if (l->isBackground) { // it has no see-through parts: white shows there
+        for (int row = r.top(); row <= r.bottom(); ++row) {
+            uchar* line = all.scanLine(row - full.top()) + (r.left() - full.left()) * px;
+            if (deep) {
+                float* f = reinterpret_cast<float*>(line);
+                for (int i = 0; i < r.width(); ++i, f += 4)
+                    for (int c = 3; c >= 0; --c)
+                        f[c] += 1.f - f[3];
+            } else {
+                QRgb* q = reinterpret_cast<QRgb*>(line);
+                for (int i = 0; i < r.width(); ++i)
+                    if (const int a = 255 - qAlpha(q[i]))
+                        q[i] = qRgb(qRed(q[i]) + a, qGreen(q[i]) + a, qBlue(q[i]) + a);
+            }
+        }
+    }
+    l->offset = full.topLeft();
+    l->image = deep ? all.convertToFormat(QImage::Format_ARGB32_Premultiplied) : all;
+    if (keepsEdges)
+        ImageOps::restoreTransparency(l->image, l->offset, before, beforeAt);
+    if (deep)
+        HighBit::setHi(l, all, bits);
+    if (d->historyHeld())
+        d->touchHeld(r);
+    else
+        d->commit("Pixels");
+}
+
+void ScriptHost::paint(int docId, const QString& id, const QImage& img, int x, int y, double opacity)
+{
+    Document* d = find(docId);
+    Layer* l = d ? findLayer(d, id) : nullptr;
+    if (!l || !paintable(l, true) || img.isNull())
+        return;
+    // A selection keeps the paint inside, as for every brush.
+    const QRect r = QRect(QPoint(x, y), img.size()) & QRect(QPoint(), d->size());
+    if (r.isEmpty())
+        return;
+    const QImage under = pixels(docId, id, {r.x(), r.y(), r.width(), r.height()}).value<QImage>();
+    if (under.isNull())
+        return;
+    const bool deep = under.format() == QImage::Format_RGBA32FPx4;
+    QImage out = under.convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied);
+    const QImage in = img.copy(r.translated(-x, -y)).convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied);
+    for (int row = 0; row < r.height(); ++row) {
+        float* o = reinterpret_cast<float*>(out.scanLine(row));
+        const float* s = reinterpret_cast<const float*>(in.constScanLine(row));
+        for (int i = 0; i < r.width(); ++i, o += 4, s += 4) {
+            const float k = float(opacity) * d->selectionAt(r.x() + i, r.y() + row) / 255.f, rest = 1.f - s[3] * k;
+            for (int c = 0; c < 4; ++c)
+                o[c] = s[c] * k + o[c] * rest;
+        }
+    }
+    setPixels(docId, id, out.convertToFormat(deep ? QImage::Format_RGBA32FPx4 : QImage::Format_RGBA8888), r.x(), r.y());
+}
+
+QString ScriptHost::addPixels(int docId, const QString& name, const QImage& img, int x, int y)
+{
+    Document* d = find(docId);
+    if (!d || img.isNull())
+        return {};
+    m_app.settle(d);
+    const int bits = HighBit::depth(d);
+    LayerPtr l = Layer::createPixelLayer(name.isEmpty() ? d->nextLayerName() : name, img.convertToFormat(QImage::Format_ARGB32_Premultiplied), QPoint(x, y));
+    if (bits > 8)
+        HighBit::setHi(l.get(), img.convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied), bits);
+    d->insertLayer(l);
+    d->commit("New Layer");
+    return key(l.get());
+}
+
+QVariant ScriptHost::selection(int docId)
+{
+    Document* d = find(docId);
+    return d && d->hasSelection() ? QVariant(d->selection().convertToFormat(QImage::Format_Grayscale8)) : QVariant();
+}
+
+void ScriptHost::setSelection(int docId, const QVariant& mask)
+{
+    Document* d = find(docId);
+    if (!d)
+        return;
+    m_app.settle(d);
+    const QImage m = mask.value<QImage>();
+    if (m.isNull()) {
+        if (d->hasSelection())
+            d->deselect();
+    } else if (m.size() != d->size()) {
+        fail("The selection doesn't have the size of the picture.");
+    } else {
+        d->setSelection(m.convertToFormat(QImage::Format_Grayscale8), "Selection");
+    }
+}
+
+QVariant ScriptHost::mask(int docId, const QString& id)
+{
+    Document* d = find(docId);
+    Layer* l = d ? findLayer(d, id) : nullptr;
+    if (!l || l->mask.isNull())
+        return {};
+    return ToolUtil::maskToGray(l, d->size()).convertToFormat(QImage::Format_Grayscale8);
+}
+
+void ScriptHost::setMask(int docId, const QString& id, const QVariant& mask)
+{
+    Document* d = find(docId);
+    Layer* l = d ? findLayer(d, id) : nullptr;
+    if (!l)
+        return;
+    m_app.settle(d);
+    if (l == d->root() || l->isBackground) {
+        fail("The Background can't have a mask. Set is_background = False on it first.");
+        return;
+    }
+    if (l->isLocked(Layer::LockPixels)) {
+        fail(QString("\"%1\" is locked.").arg(l->name));
+        return;
+    }
+    const QImage m = mask.value<QImage>();
+    if (!m.isNull() && m.size() != d->size()) {
+        fail("The mask doesn't have the size of the picture.");
+        return;
+    }
+    l->mask = LayerMask();
+    if (!m.isNull())
+        l->mask.image = m.convertToFormat(QImage::Format_Grayscale8).copy();
+    d->commit(m.isNull() ? "Delete Layer Mask" : "Layer Mask");
+}
+
+void ScriptHost::hold(int docId)
+{
+    Document* d = find(docId);
+    if (!d || m_held.contains(docId))
+        return;
+    m_app.settle(d);
+    m_held.insert(docId);
+    d->holdHistory();
+}
+
+void ScriptHost::letGo(int docId, const QString& title, bool keep)
+{
+    if (!m_held.remove(docId))
+        return;
+    if (Document* d = m_docs.value(docId))
+        d->releaseHistory(title, keep);
+}
+
+void ScriptHost::finish(const QString& title, bool keep)
+{
+    for (int id : QSet<int>(m_held))
+        letGo(id, title, keep);
+}
+
+// ------------------------------------------------------------------ for plug-ins
+
+namespace Script {
+
+Bridge::Bridge(const App& app) : m_app(app)
+{
+    m_host = std::make_unique<ScriptHost>(nullptr, m_app, QString(), nullptr);
+}
+
+Bridge::~Bridge() { finish("Plug-in", true); }
+
+int Bridge::idOf(Document* d) { return m_host->idFor(d); }
+
+void Bridge::finish(const QString& title, bool keep) { m_host->finish(title, keep); }
+
+QVariant Bridge::call(const QString& name, const QVariantList& args, QString* error)
+{
+    // (Files are the plug-in's own business: Python writes them itself, watched by pyhost/host.py.)
+    static const QSet<QString> known{"version", "color", "setColor", "menu", "playAction", "fonts", "alert", "confirm", "prompt", "askFiles",
+        "askSave", "askFolder", "documents", "active", "activate", "open", "newDocument", "doc", "docOp", "children", "addLayer", "layer",
+        "setLayer", "layerOp", "pixels", "setPixels", "paint", "addPixels", "selection", "setSelection", "mask", "setMask", "hold", "letGo"};
+    m_host->problem.clear();
+    const QMetaObject* mo = m_host->metaObject();
+    for (int i = mo->methodOffset(); i < mo->methodCount(); ++i) {
+        const QMetaMethod m = mo->method(i);
+        if (!known.contains(name) || m.name() != name.toUtf8() || m.parameterCount() != args.size())
+            continue;
+        QVariantList values = args;
+        QList<QByteArray> types = m.parameterTypes();
+        QGenericArgument a[6];
+        for (int k = 0; k < args.size() && k < 6; ++k) {
+            const QMetaType t = m.parameterMetaType(k);
+            if (t == QMetaType::fromType<QVariant>()) {
+                a[k] = QGenericArgument("QVariant", &values[k]);
+                continue;
+            }
+            if (!values[k].convert(t)) {
+                *error = QString("%1 was given something it can't use.").arg(name);
+                return {};
+            }
+            a[k] = QGenericArgument(types[k].constData(), values[k].constData());
+        }
+        QVariant back;
+        const QMetaType rt = m.returnMetaType();
+        QGenericReturnArgument r;
+        if (rt == QMetaType::fromType<QVariant>()) {
+            r = QGenericReturnArgument("QVariant", &back);
+        } else if (rt.id() != QMetaType::Void) {
+            back = QVariant(rt);
+            r = QGenericReturnArgument(m.typeName(), back.data());
+        }
+        m.invoke(m_host.get(), Qt::DirectConnection, r, a[0], a[1], a[2], a[3], a[4], a[5]);
+        *error = m_host->problem;
+        return error->isEmpty() ? back : QVariant();
+    }
+    *error = "The program has no function " + name + ".";
+    return {};
+}
+
+} // namespace Script
 
 // ------------------------------------------------------------------ running
 

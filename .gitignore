@@ -5,3 +5,4 @@ out/
 *.user
 CMakeUserPresets.json
 docreader/target/
+__pycache__/

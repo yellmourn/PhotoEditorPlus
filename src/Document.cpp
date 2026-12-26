@@ -1309,8 +1309,44 @@ void Document::resetHistory(const QString& firstStateName)
     emit historyChanged();
 }
 
+void Document::holdHistory()
+{
+    if (m_hold++ == 0) {
+        m_heldChange = false;
+        m_heldWasModified = m_modified;
+    }
+}
+
+void Document::releaseHistory(const QString& name, bool keep)
+{
+    if (m_hold == 0 || --m_hold > 0)
+        return;
+    if (!std::exchange(m_heldChange, false))
+        return;
+    if (keep) {
+        structureChanged(name);
+    } else {
+        revertToCurrentState();
+        setModified(m_heldWasModified);
+    }
+}
+
+void Document::touchHeld(const QRect& rect)
+{
+    m_heldChange = true;
+    refresh(rect);
+    setModified(true);
+}
+
 void Document::pushHistory(const QString& name)
 {
+    if (m_hold > 0) {
+        m_heldChange = true;
+        m_pageChanged = true;
+        m_liveRev.clear();
+        m_stroke = StrokeRegion();
+        return;
+    }
     m_pageChanged = true;
     m_liveRev.clear();
     const StrokeRegion stroke = std::exchange(m_stroke, StrokeRegion());

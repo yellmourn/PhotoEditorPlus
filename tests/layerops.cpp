@@ -110,6 +110,7 @@ int runColorChecks();                      // ColorChecks.cpp
 int runTypeChecks();                       // TypeChecks.cpp
 int runGmicChecks();                       // GmicChecks.cpp
 int runPagesChecks();                      // PagesChecks.cpp
+int runPluginChecks();                      // PluginChecks.cpp
 int runMakerChecks();                       // MakerChecks.cpp
 int runModelChecks();                       // ModelChecks.cpp
 int runAddonChecks();                       // AddonChecks.cpp
@@ -147,6 +148,8 @@ int main(int argc, char* argv[])
         return runColorChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_GMIC")) // just G'MIC's filters
         return runGmicChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_PLUGINS")) // just Python plug-ins
+        return runPluginChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_PAGES")) // just documents with several pages
         return runPagesChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_TYPE")) // just type and shapes
@@ -3957,6 +3960,7 @@ int main(int argc, char* argv[])
     failures += runModelChecks();
     failures += runAddonChecks();
     failures += runFormatChecks();
+    failures += runPluginChecks();
     failures += runAutomationChecks();
     failures += runLooksChecks();
     failures += runCloudChecks();
