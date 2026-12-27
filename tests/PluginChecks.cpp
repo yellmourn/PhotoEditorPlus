@@ -240,7 +240,7 @@ void hostChecks()
     CHECK(find("nothing")->state == Plugin::Broken);
 
     // Looking again (the folder changed) never takes one away for a moment, and what is known is kept in a file.
-    plugin("known", "@pep.filter('Known')\ndef f(image, s): pass\n");
+    plugin("known", "@pep.filter('Known')\ndef f(image, s): image.rgb = 1 - image.rgb\n");
     Catalog::get().rescan();
     CHECK(Catalog::get().item("py:known/known"));
     QFile kept(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/plug-ins.json");
