@@ -650,6 +650,7 @@ void Catalog::rescan(bool wait)
     QSettings s;
     QFile cf(cacheFile());
     QJsonObject cache = cf.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(cf.readAll()).object() : QJsonObject();
+    cf.close(); // (Windows can't replace a file that is still open)
     std::vector<Plugin> todo;
     for (Plugin& p : now) {
         const QString yes = s.value("plugins/on/" + p.key).toString();
@@ -661,8 +662,16 @@ void Catalog::rescan(bool wait)
             p.state = Plugin::Off;
         else
             p.state = yes.isEmpty() ? Plugin::New : Plugin::Changed;
+        // One that is known stays as it is: it must not be gone for a moment while somebody uses it.
+        const auto before = std::find_if(m_plugins.begin(), m_plugins.end(), [&](const Plugin& o) {
+            return o.path == p.path && o.hash == p.hash && !o.items.empty() && o.state != Plugin::Broken;
+        });
         const QJsonObject known = cache.value(p.key).toObject();
-        if (known.value("for").toString() == cacheKey(p)) {
+        if (before != m_plugins.end()) {
+            const Plugin::State state = p.state;
+            p = *before;
+            p.state = state;
+        } else if (known.value("for").toString() == cacheKey(p)) {
             const QVariantMap k = known.toVariantMap();
             p.name = k.value("name").toString();
             p.version = k.value("version").toString();

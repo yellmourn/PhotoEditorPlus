@@ -32,6 +32,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextStream>
@@ -237,6 +238,14 @@ void hostChecks()
     CHECK(find("syntax")->state == Plugin::Broken && find("syntax")->line == 3 && !find("syntax")->error.isEmpty());
     plugin("nothing", "x = 1\n");
     CHECK(find("nothing")->state == Plugin::Broken);
+
+    // Looking again (the folder changed) never takes one away for a moment, and what is known is kept in a file.
+    plugin("known", "@pep.filter('Known')\ndef f(image, s): pass\n");
+    Catalog::get().rescan();
+    CHECK(Catalog::get().item("py:known/known"));
+    QFile kept(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/plug-ins.json");
+    CHECK(kept.open(QIODevice::ReadOnly) && kept.readAll().contains("\"known\""));
+    kept.close();
 
     // One that never ends can be stopped.
     plugin("endless", "@pep.filter('Endless')\ndef f(image, s):\n    while True: pass\n");
