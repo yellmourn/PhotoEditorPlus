@@ -164,6 +164,16 @@ if(NOT WIN32)
     endif()
 endif()
 
+# Python plug-ins: what runs them, the ready-made ones and the description for whoever writes one. Python itself is put
+# beside it by the build machine (python/runtime); on Linux the installed one with numpy, scipy and Pillow is used.
+file(GLOB_RECURSE PYHOST_FILES CONFIGURE_DEPENDS pyhost/*.py pyhost/*.md)
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/python/copied.txt
+                   COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_BINARY_DIR}/python/pep ${CMAKE_BINARY_DIR}/python/plugins
+                   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/pyhost ${CMAKE_BINARY_DIR}/python
+                   COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/python/copied.txt
+                   DEPENDS ${PYHOST_FILES})
+add_custom_target(pyhost ALL DEPENDS ${CMAKE_BINARY_DIR}/python/copied.txt)
+
 # Offline AI worker: runs ONNX Runtime models in their own process. ONNX Runtime itself is loaded at run
 # time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it.
 add_executable(PEPAIWorker aiworker/main.cpp aiworker/OrtRuntime.cpp aiworker/Tasks.cpp aiworker/Diffusion.cpp
@@ -211,7 +221,7 @@ endif()
 option(PEP_BUILD_LOOKSCHECK "Build the lookscheck tool" OFF)
 if(PEP_BUILD_TOOLS OR PEP_BUILD_LOOKSCHECK)
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp)
+    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp tests/PluginChecks.cpp)
     target_link_libraries(lookscheck PRIVATE pepcore Qt6::Test)
     target_compile_definitions(lookscheck PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 endif()
@@ -221,7 +231,7 @@ option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
     add_executable(psdtool tests/psdtool.cpp)
     target_link_libraries(psdtool PRIVATE pepcore)
-    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/GmicChecks.cpp tests/MakerChecks.cpp tests/MotionChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp)
+    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/GmicChecks.cpp tests/MakerChecks.cpp tests/MotionChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp tests/PluginChecks.cpp)
     find_package(Qt6 REQUIRED COMPONENTS Test) # simulated fingers
     target_link_libraries(layerops PRIVATE pepcore Qt6::Test)
     target_compile_definitions(layerops PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

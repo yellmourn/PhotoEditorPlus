@@ -188,6 +188,23 @@ Try it: {lesson:trace}
 - Shadows, glows and outlines around a layer are under {menu:Layer/Layer Style/Drop Shadow}.
 Try it: {lesson:live}
 
+## plugins | Plug-ins: add your own filters and tools | plug-in python script make own extension addon add
+Plug-ins are small text files that add filters, commands and tools. They all stand in the Plug-ins menu. Nothing else has to be installed, and you don't need to write code.
+### Get a new one made
+1. Open {menu:Plug-ins/Make a Plug-in} and say in your own words what you want.
+2. Press **Copy Request** and paste it into a chat with Claude or another AI.
+3. Copy the answer, come back and press **Paste Plug-in**.
+- Doesn't it work? **Copy Problem for Claude** copies everything that is needed to repair it. Paste it into the same chat.
+### Use a file you got
+- {menu:Plug-ins/Add Plug-in File}, or drop the .py file on the window.
+- A plug-in is a program. Only turn on plug-ins from someone you trust. If it wants to use the internet, write files anywhere or start other programs, you are asked before.
+### Good to know
+- Plug-in filters have a preview, work inside a selection and can be used as smart filters. Everything a plug-in does is one step in the {panel:History}.
+- A plug-in that takes too long can be stopped. If it fails, your picture stays as it was.
+- {menu:Plug-ins/Plug-in Manager} turns plug-ins on and off and removes them. Some come with the program: lightning, confetti, letters, old computer colors and more.
+- Actions can play plug-in filters and commands, and {menu:Edit/Keyboard Shortcuts} can give them keys.
+- Filters from Photoshop (.8bf) are something else. They stand in the Filter menu.
+
 ## pages | Pages, booklets and printing | print paper booklet pdf several multi page layout photo id
 - {menu:File/Print} prints the picture. {menu:File/Print Layout} puts several photos on one sheet.
 - {menu:Image/Pages/Add Page} makes a document with several pages, and the {panel:Pages} shows them.

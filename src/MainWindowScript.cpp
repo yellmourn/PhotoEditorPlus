@@ -20,11 +20,9 @@
 
 #include <algorithm>
 
-QString MainWindow::runJsx(const QString& path)
+// What scripts and plug-ins can ask of the program.
+Script::App MainWindow::scriptApp()
 {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
-        return "Could not read " + path;
     auto viewOf = [this](const Document* d) -> CanvasView* {
         if (currentView() && currentView()->document() == d)
             return currentView();
@@ -99,14 +97,21 @@ QString MainWindow::runJsx(const QString& path)
         else
             m_toolBox->swatches()->setBackground(c);
     };
+    return app;
+}
 
+QString MainWindow::runJsx(const QString& path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return "Could not read " + path;
     ActionManager& m = ActionManager::get();
     const bool wasPlaying = m.playing();
     m.setPlaying(true); // commands don't get recorded and use their saved settings
     ++m_quietOpen;
     ++m_unattended;
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    const Script::Result r = Script::run(QString::fromUtf8(f.readAll()), QFileInfo(path).absoluteFilePath(), app);
+    const Script::Result r = Script::run(QString::fromUtf8(f.readAll()), QFileInfo(path).absoluteFilePath(), scriptApp());
     QApplication::restoreOverrideCursor();
     --m_unattended;
     --m_quietOpen;

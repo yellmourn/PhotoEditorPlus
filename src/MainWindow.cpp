@@ -230,6 +230,8 @@ MainWindow::MainWindow(QWidget* parent)
             m_settings.pathSelectVariant = variant;
         if (id == ToolId::Shape)
             m_settings.shapeKind = variant;
+        if (id == ToolId::Plugin)
+            PyPlugins::setCurrentTool(variant);
     });
     connect(m_optionsBar, &OptionsBar::alignRequested, this, [this](int what) { alignLayers(what); });
     connect(m_optionsBar, &OptionsBar::shapeStyleEdited, this, [this] { applyShapeOptions(); });
@@ -447,6 +449,7 @@ MainWindow::MainWindow(QWidget* parent)
             }
         }
     }
+    setUpPlugins();
     installActionRecorder();
     m_touchUi = Preferences::get().touchUi;
     connect(Preferences::instance(), &Preferences::changed, this, [this] {
@@ -1319,6 +1322,7 @@ void MainWindow::createMenus()
     createTypeMenu(mb);
 
     // Window
+    createPluginMenu(mb->addMenu("&Plug-ins"));
     QMenu* window = mb->addMenu("&Window");
     QAction* ctb = window->addAction("Contextual Task Bar");
     ctb->setCheckable(true);
@@ -2753,6 +2757,12 @@ void MainWindow::dropEvent(QDropEvent* event)
         for (const QUrl& url : md->urls())
             if (url.isLocalFile())
                 paths << url.toLocalFile();
+        const bool plugins = std::all_of(paths.begin(), paths.end(), [](const QString& p) { return p.endsWith(".py", Qt::CaseInsensitive); });
+        if (!paths.isEmpty() && plugins) {
+            event->acceptProposedAction();
+            QTimer::singleShot(0, this, [this, paths] { addPlugins(paths); });
+            return;
+        }
         // A picture dropped on a picture frame goes inside it.
         CanvasView* v = currentView();
         if (v && paths.size() == 1 && !PsPresets::kindOf(paths.first()) && (!m_home || !m_home->isVisible())) {

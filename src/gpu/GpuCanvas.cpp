@@ -13,6 +13,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <vector>
 
@@ -296,7 +297,10 @@ bool GpuCanvasWindow::renderNow(const GpuFrame& f)
         }
         d.scReady = true;
     }
+    QElapsedTimer spent;
+    spent.start();
     QRhi::FrameOpResult fr = rhi->beginFrame(d.sc.get());
+    const qint64 began = spent.elapsed();
     if (fr == QRhi::FrameOpSwapChainOutOfDate) {
         if (!d.sc->createOrResize())
             return false;
@@ -496,7 +500,14 @@ bool GpuCanvasWindow::renderNow(const GpuFrame& f)
         }
     }
     cb->endPass();
+    const qint64 drawn = spent.elapsed();
     fr = rhi->endFrame(d.sc.get());
+    static const bool trace = qEnvironmentVariableIsSet("PEP_GPU_TRACE"); // frames that take long, and with what
+    if (trace && spent.elapsed() > 200) {
+        fprintf(stderr, "[canvas] slow frame: %lld ms to begin, %lld to draw, %lld to show (%d x %d)\n", began, drawn - began,
+                spent.elapsed() - drawn, width(), height());
+        fflush(stderr);
+    }
     if (fr == QRhi::FrameOpDeviceLost) {
         Gpu::deviceLost("device lost");
         return false;

@@ -16,7 +16,7 @@
 namespace Filters {
 
 struct Param {
-    enum Type { Int, Double, Choice, Bool, Angle, Color, Seed };
+    enum Type { Int, Double, Choice, Bool, Angle, Color, Seed, Text, File, Folder }; // (the last three: plug-ins)
     QString key;
     QString label;
     Type type = Int;
@@ -24,6 +24,10 @@ struct Param {
     int decimals = 0;
     QStringList choices; // Choice
     QString suffix;      // " px", " %", "°"
+    QString text;        // Text, File, Folder: the starting value
+    bool lines = false;  // Text: several lines
+    bool save = false;   // File: one to write
+    QString fileTypes;   // File: "*.png *.jpg"
 };
 
 struct Context {
@@ -45,7 +49,7 @@ struct Def {
 };
 
 const std::vector<Def>& all();
-const Def* find(const QString& id);       // also finds external (.8bf plug-in) filters
+const Def* find(const QString& id);       // also finds external ones (.8bf, G'MIC, Python plug-ins)
 // Filters from plug-ins (ids "8bf:..."). Call once at start-up, before the Filter menu is built.
 void registerExternal(std::vector<Def> defs);
 void addExternal(std::vector<Def> defs);  // more of them, e.g. G'MIC's (ids "gmic:...")

@@ -12,6 +12,7 @@
 #include "Preferences.h"
 #include "Shortcuts.h"
 #include "ToolBox.h"
+#include "PyPlugins.h"
 #include "ToolLayout.h"
 #include "UiStyle.h"
 #include "ai/AiCatalog.h"
@@ -238,9 +239,15 @@ void LooksChecks::run()
             for (const QToolButton* b : w.findChildren<QToolButton*>())
                 CHECK_THAT(!b->property("pepMissing").isValid(), "a button without its command: " + b->property("pepMissing").toString());
             QSet<QString> there;
+            size_t ofPlugins = 0; // (they aren't among the program's own)
             for (const ToolGroup& g : toolGroups())
-                for (const ToolVariant& v : g.items)
-                    there << v.name;
+                for (const ToolVariant& v : g.items) {
+                    if (v.id == ToolId::Plugin)
+                        ++ofPlugins;
+                    else
+                        there << v.name;
+                }
+            CHECK_THAT(ofPlugins == PyPlugins::Catalog::get().items(PyPlugins::Item::Tool).size(), QString("style %1 lost a plug-in's tool").arg(style));
             CHECK_THAT(there == tools, QString("style %1 lost a tool").arg(style));
             const bool home = round == 0;
             CHECK(w.m_optionsBar->isVisible() == (!home && style != UiStyle::Gimp && style != UiStyle::Krita));

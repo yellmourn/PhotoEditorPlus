@@ -4,12 +4,15 @@
 
 #include <QColor>
 #include <QString>
+#include <QVariant>
 
 #include <functional>
+#include <memory>
 #include <vector>
 
 class Document;
 class QWidget;
+class ScriptHost;
 
 // Runs .jsx scripts (File > Scripts > Browse). The objects a script sees are written in resources/scripts/dom.js
 // on top of the functions of ScriptHost in Script.cpp.
@@ -38,6 +41,22 @@ struct Result {
     bool stopped = false;  // Esc
     QString error;         // in plain words, with the line
     QString log;           // what the script wrote with $.writeln
+};
+
+// The same functions for programs in another language: plug-ins call them by name (PyPlugins.h). Pictures go in and out as
+// QImage (straight RGBA8888 or RGBA32FPx4, masks Grayscale8). Everything done to a document becomes one history step.
+class Bridge
+{
+public:
+    explicit Bridge(const App& app);
+    ~Bridge();
+    QVariant call(const QString& name, const QVariantList& args, QString* error);
+    int idOf(Document* d);
+    void finish(const QString& title, bool keep); // makes the history steps, or takes everything back
+
+private:
+    std::unique_ptr<ScriptHost> m_host;
+    App m_app;
 };
 
 Result run(const QString& code, const QString& path, const App& app);

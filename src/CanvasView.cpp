@@ -30,6 +30,7 @@
 #include "tools/ArtboardTool.h"
 #include "tools/TextTool.h"
 #include "tools/PathTools.h"
+#include "tools/PluginTool.h"
 #include "tools/CropTool.h"
 #include "tools/FillTools.h"
 #include "tools/MoveTool.h"
@@ -553,6 +554,7 @@ Tool* CanvasView::currentTool()
     case ToolId::Slice: t = std::make_unique<SliceTool>(this, m_settings); break;
     case ToolId::SliceSelect: t = std::make_unique<SliceSelectTool>(this, m_settings); break;
     case ToolId::Artboard: t = std::make_unique<ArtboardTool>(this, m_settings); break;
+    case ToolId::Plugin: t = std::make_unique<PluginTool>(this, m_settings); break;
     default: return nullptr;
     }
     Tool* raw = t.get();
@@ -977,7 +979,7 @@ bool recordableTool(ToolId t)
     case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop: case ToolId::ColorSampler: case ToolId::Ruler: case ToolId::PerspectiveGuide:
     case ToolId::Note: case ToolId::Count: case ToolId::PerspectiveCrop: case ToolId::Frame:
     case ToolId::Slice: case ToolId::SliceSelect: case ToolId::Artboard: case ToolId::AutoColor: case ToolId::ComicPanel: case ToolId::DrawingGuide: case ToolId::TileMap:
-    case ToolId::Balloon: case ToolId::GradientMesh: case ToolId::Animate:
+    case ToolId::Balloon: case ToolId::GradientMesh: case ToolId::Animate: case ToolId::Plugin:
         return false;
     default:
         return true;

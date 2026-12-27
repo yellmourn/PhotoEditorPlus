@@ -75,6 +75,7 @@ enum class ToolId {
     TileMap,         // puts tiles on a tile layer
     Balloon,         // speech balloons with tails
     GradientMesh,    // a net of colors that flow into each other
+    Plugin,          // the tools of Python plug-ins (PyPlugins.h says which one is in hand)
     Animate,         // keyframes of a video layer on the canvas; started from the Timeline, not shown in the tool bar
 };
 
@@ -155,6 +156,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::DrawingGuide, "Drawing Guide Tool",      ":/icons/drawing-guide.svg", QKeySequence("I"), true, false},
         {ToolId::Balloon,     "Speech Balloon Tool",      ":/icons/balloon.svg",    QKeySequence("K"), true, false},
         {ToolId::GradientMesh, "Gradient Mesh Tool",      ":/icons/gradient-mesh.svg", QKeySequence("G"), true, false},
+        {ToolId::Plugin,      "Plug-in Tool",             ":/icons/plugin-tool.svg", QKeySequence(), true, false},
         {ToolId::Animate,     "Animate",                  ":/icons/move.svg",       QKeySequence(), true, false},
         {ToolId::CageWarp,    "Cage Warp",                ":/icons/move.svg",       QKeySequence(), true, false},
         {ToolId::Relight,     "Relight",                  ":/icons/move.svg",       QKeySequence(), true, false},
