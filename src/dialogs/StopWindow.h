@@ -38,11 +38,16 @@ public:
             }
             if (!m_shown)
                 return true;
+            // Where drawing the picture is slow (no graphics card), looking at clicks after every step would take most of the time.
+            if (m_looked.isValid() && m_looked.elapsed() < qMin<qint64>(m_took * 4, 1500))
+                return !m_stopped;
+            m_looked.start();
             if (percent >= 0 && percent <= 100) {
                 m_box->setMaximum(100);
-                m_box->setValue(int(percent));
+                m_box->setValue(int(percent)); // (this looks too)
             }
             QCoreApplication::processEvents();
+            m_took = m_looked.restart();
             m_stopped = m_box->wasCanceled();
             return !m_stopped;
         };
@@ -63,6 +68,7 @@ private:
     QString m_title, m_name;
     int m_delay;
     std::unique_ptr<QProgressDialog> m_box;
-    QElapsedTimer m_time;
+    QElapsedTimer m_time, m_looked;
+    qint64 m_took = 0; // ms the last look at what happened in the windows took
     bool m_shown = false, m_stopped = false;
 };

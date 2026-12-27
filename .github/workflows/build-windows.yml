@@ -307,6 +307,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path plug-ins | Out-Null
           $env:PEP_PLUGIN_SHOTS = (Resolve-Path plug-ins).Path
           $env:PEP_PLUGIN_TRACE = "1"
+          $env:PEP_GPU_TRACE = "1"
           $f = Start-Process .\build\lookscheck.exe -ArgumentList "--plugins" -NoNewWindow -PassThru -RedirectStandardError plug-ins\log.txt -RedirectStandardOutput plug-ins\out.txt
           $h = $f.Handle  # (without this, ExitCode stays empty)
           $done = $f.WaitForExit(300000)
