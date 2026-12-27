@@ -525,7 +525,7 @@ void commandChecks(MainWindow& w)
     whenOpen([&](QWidget* win) { // the window with its preview
         auto* f = qobject_cast<FilterDialog*>(win);
         CHECK(f);
-        const QImage now = d->composite8().copy();
+        const QImage now = was; // (the preview may be there already)
         QElapsedTimer t;
         t.start();
         while (d->composite8() == now && t.elapsed() < 10000)

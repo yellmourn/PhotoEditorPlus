@@ -186,6 +186,7 @@ protected:
             return end("Python could not be started.");
         bool mine = false;           // our turn to speak ("ready" comes first)
         QByteArray got;
+        QElapsedTimer listening;
         while (!quit) {
             if (mine) {
                 QVariantMap m;
@@ -222,6 +223,11 @@ protected:
                     if (!p.waitForBytesWritten(50) && p.state() == QProcess::NotRunning)
                         break;
                 mine = false;
+                listening.start();
+            }
+            if (listening.isValid() && listening.elapsed() > 4000) {
+                trace(QString("still listening: %1 bytes here, %2 to read, %3 to write, state %4").arg(got.size()).arg(p.bytesAvailable()).arg(p.bytesToWrite()).arg(p.state()));
+                listening.start();
             }
             // Listen until it is our turn again.
             if (p.bytesAvailable() == 0 && !p.waitForReadyRead(50) && p.state() == QProcess::NotRunning && p.bytesAvailable() == 0)
@@ -616,6 +622,7 @@ void Catalog::load(Plugin& p)
 void Catalog::rescan(bool wait)
 {
     ++m_round;
+    trace("looking for plug-ins");
     std::vector<Plugin> now;
     auto look = [&now](const QString& dir, bool builtIn) {
         for (const QFileInfo& f : QDir(dir).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {

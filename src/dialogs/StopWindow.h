@@ -15,6 +15,8 @@ public:
     StopWindow(QWidget* parent, const QString& title, const QString& name, int delay = 700)
         : m_parent(parent), m_title(title), m_name(name), m_delay(delay)
     {
+        if (qEnvironmentVariableIsSet("PEP_STOP_DELAY")) // (checks: as on a slow computer)
+            m_delay = qEnvironmentVariableIntValue("PEP_STOP_DELAY");
         m_time.start();
     }
     ~StopWindow() { finish(); }

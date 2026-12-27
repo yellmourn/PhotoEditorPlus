@@ -313,6 +313,17 @@ jobs:
           if (-not $done) { $f.Kill() }
           Get-Content plug-ins\log.txt, plug-ins\out.txt | Out-Host
           if (-not $done -or $f.ExitCode -ne 0) { Write-Host "::error::plug-ins check failed"; exit 1 }
+          # Again as on a slow computer: the window with the Stop button is there from the start.
+          $env:PEP_STOP_DELAY = "0"
+          $env:PEP_PLUGINS = "filters,commands,tools"
+          foreach ($i in 1..3) {
+            $f = Start-Process .\build\lookscheck.exe -ArgumentList "--plugins" -NoNewWindow -PassThru -RedirectStandardError plug-ins\slow-log.txt -RedirectStandardOutput plug-ins\slow-out.txt
+            $h = $f.Handle
+            $done = $f.WaitForExit(120000)
+            if (-not $done) { $f.Kill() }
+            Get-Content plug-ins\slow-out.txt | Out-Host
+            if (-not $done -or $f.ExitCode -ne 0) { Get-Content plug-ins\slow-log.txt | Out-Host; Write-Host "::error::plug-ins check failed (slow computer)"; exit 1 }
+          }
 
       - name: Upload pictures of the plug-ins
         if: always()
