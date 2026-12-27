@@ -54,6 +54,21 @@ QString interpreter()
 #endif
 }
 
+// PEP_PLUGIN_TRACE=1 writes down what goes back and forth, with times, and where a plug-in is that takes long.
+void trace(const QString& line)
+{
+    static const bool on = qEnvironmentVariableIsSet("PEP_PLUGIN_TRACE");
+    if (!on)
+        return;
+    static QElapsedTimer time;
+    static QMutex mutex;
+    QMutexLocker lock(&mutex);
+    if (!time.isValid())
+        time.start();
+    fprintf(stderr, "[plug-in %.2f] %s\n", time.elapsed() / 1000.0, line.toUtf8().constData());
+    fflush(stderr);
+}
+
 bool onMainThread() { return QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread(); }
 
 // ------------------------------------------------------------------ messages (pyhost/pep/_wire.py)
@@ -211,7 +226,10 @@ protected:
             // Listen until it is our turn again.
             if (p.bytesAvailable() == 0 && !p.waitForReadyRead(50) && p.state() == QProcess::NotRunning && p.bytesAvailable() == 0)
                 return end("The plug-in stopped unexpectedly.");
-            errors = (errors + p.readAllStandardError()).right(20000);
+            const QByteArray said = p.readAllStandardError();
+            if (!said.isEmpty())
+                trace("Python: " + QString::fromUtf8(said).trimmed());
+            errors = (errors + said).right(20000);
             got += p.readAllStandardOutput();
             while (!mine) {
                 if (got.size() < 8)
@@ -284,6 +302,7 @@ bool Host::dead() const { return m_thread->dead || m_thread->quit; }
 QVariantMap Host::run(const QVariantMap& job, const Handlers& h)
 {
     Thread& t = *m_thread;
+    trace("job " + job.value("kind").toString() + " " + job.value("id").toString() + (dead() ? " (process is gone)" : ""));
     t.send(job);
     float percent = -1;
     for (;;) {
@@ -298,8 +317,10 @@ QVariantMap Host::run(const QVariantMap& job, const Handlers& h)
             }
         }
         const QString kind = m.value("t").toString();
-        if (kind == "done")
+        if (kind == "done") {
+            trace("done");
             return m;
+        }
         if (kind == "gone") {
             m["ok"] = false;
             CrashLog::note("Plug-in process ended: " + m.value("details").toString().right(300));
@@ -309,12 +330,20 @@ QVariantMap Host::run(const QVariantMap& job, const Handlers& h)
             percent = m.value("v").toFloat();
         if (kind == "call") {
             QString error;
+            trace("call " + m.value("fn").toString());
             const QVariant v = h.call ? h.call(m.value("fn").toString(), m.value("a").toList(), &error) : QVariant();
             if (!h.call)
                 error = "A filter only changes the pixels it is given. Make it a command to do more.";
+            trace("answered");
             t.send({{"t", "reply"}, {"ok", error.isEmpty()}, {"value", v}, {"error", error}});
         }
-        if (h.alive && !h.alive(percent)) {
+        QElapsedTimer busy;
+        busy.start();
+        const bool go = !h.alive || h.alive(percent);
+        if (busy.elapsed() > 500)
+            trace(QString("the program itself was busy for %1 ms").arg(busy.elapsed()));
+        if (!go) {
+            trace("stopped");
             t.quit = true; // Python can't be interrupted safely: the process goes
             QMutexLocker lock(&t.mutex);
             t.wake.wakeAll();
@@ -381,7 +410,8 @@ bool available()
 QString guide()
 {
     QFile f(hostFolder() + "/GUIDE.md");
-    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    // (on Windows the file may have been checked out with the line ends of Windows)
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).remove('\r') : QString();
 }
 
 QString userFolder()

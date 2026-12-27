@@ -292,11 +292,19 @@ def run(job):
 
 def main():
     _wire.open_streams()
+    trace = "PEP_PLUGIN_TRACE" in os.environ
+    if trace:
+        import faulthandler
     sys.addaudithook(_guard)
     _wire.send({"t": "ready", "python": sys.version.split()[0], "numpy": np.__version__, "api": pep.API})
     try:
         while True:
-            run(_wire.receive())
+            job = _wire.receive()
+            if trace:
+                faulthandler.dump_traceback_later(5, repeat=True, file=sys.stderr)
+            run(job)
+            if trace:
+                faulthandler.cancel_dump_traceback_later()
     except _wire.Closed:
         pass
     os._exit(0)
