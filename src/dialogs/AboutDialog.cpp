@@ -67,7 +67,7 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent, Qt::Dialog | Qt::Fra
     all->addLayout(top);
 
     all->addSpacing(30);
-    all->addWidget(label("Created by <b>Yellmourn</b>", "font-size: 15px;"));
+    all->addWidget(label("Created by <b>Jason P</b>", "font-size: 15px;"));
     all->addSpacing(6);
     all->addWidget(label("Coding by <b>Claude AI</b> by Anthropic", "font-size: 15px;"));
     all->addSpacing(26);
@@ -77,7 +77,7 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent, Qt::Dialog | Qt::Fra
     auto* others = label(link("others", "Click here for the licenses of everything used in this program"));
     all->addWidget(others);
     all->addSpacing(26);
-    all->addWidget(label("© 2026 Yellmourn. Free software under the GNU General Public License, version 3 (GPL 3.0). "
+    all->addWidget(label("© 2026 Jason P. Free software under the GNU General Public License, version 3 (GPL 3.0). "
                          "You may use, share and change it under the terms of that license. It comes without any warranty."));
     all->addSpacing(6);
     auto* own = label(link("own", "Click here for the program's license"));
