@@ -150,6 +150,10 @@ void crashes()
         CHECK(shown.contains("Call stack:") && shown.contains("#02") && shown.contains("AI job generate (test)"));
 #ifdef Q_OS_WIN
         CHECK(files.filter(".dmp").size() == (QByteArray(prefix) == "crash" ? 1 : 0));
+        CHECK(shown.contains("Access violation") && shown.contains("Detail:  writing address 0x0"));
+        // The first line is where it happened, not the crash handler: the same place as "Where".
+        const QString where = shown.section("Where:   ", 1).section('\n', 0, 0);
+        CHECK(!where.isEmpty() && shown.contains("  #00 " + where));
         CHECK(shown.contains("Program files in the call stack:") && shown.contains(" debug "));
         const QJsonObject e = QJsonDocument::fromJson(CrashSend::event(shown, {}, QByteArray(32, 'a'))).object();
         CHECK(!e["debug_meta"]["images"].toArray().isEmpty());

@@ -33,6 +33,14 @@
 namespace CrashHandler {
 namespace {
 
+// Calls that belong to the handler itself are left out of the call stack (or every report would seem to come from here):
+// so these must stay calls of their own.
+#ifdef _MSC_VER
+#define PEP_OWN_CALL __declspec(noinline)
+#else
+#define PEP_OWN_CALL __attribute__((noinline))
+#endif
+
 constexpr int kRing = 80;
 constexpr int kLine = 240;
 char g_ring[kRing][kLine];          // recent breadcrumbs and log lines, oldest overwritten
@@ -230,7 +238,7 @@ void writeParts(Out& o)
     }
 }
 
-void writeStack(Out& o, CONTEXT* ctx)
+PEP_OWN_CALL void writeStack(Out& o, CONTEXT* ctx)
 {
     o.line("");
     o.line("Call stack (module + offset; the .dmp file has the full detail):");
@@ -293,7 +301,7 @@ void writeStack(Out& o, CONTEXT* ctx)
     }
 #endif
     void* frames[48];
-    const USHORT n = CaptureStackBackTrace(0, 48, frames, nullptr);
+    const USHORT n = CaptureStackBackTrace(3, 48, frames, nullptr);
     for (USHORT i = 0; i < n; ++i) {
         DWORD64 off = 0;
         moduleOf(reinterpret_cast<DWORD64>(frames[i]), mod, sizeof mod, &off);
@@ -302,7 +310,7 @@ void writeStack(Out& o, CONTEXT* ctx)
     }
 }
 
-void writeCrash(const char* what, EXCEPTION_POINTERS* ep)
+PEP_OWN_CALL void writeCrash(const char* what, EXCEPTION_POINTERS* ep)
 {
     if (g_inCrash.exchange(true))
         return;
@@ -368,8 +376,8 @@ LONG WINAPI onUnhandled(EXCEPTION_POINTERS* ep)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-void onPureCall() { writeCrash("Pure virtual function call", nullptr); std::abort(); }
-void onInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned, uintptr_t)
+PEP_OWN_CALL void onPureCall() { writeCrash("Pure virtual function call", nullptr); std::abort(); }
+PEP_OWN_CALL void onInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned, uintptr_t)
 {
     writeCrash("Invalid parameter passed to a C runtime function", nullptr);
     std::abort();
@@ -377,7 +385,7 @@ void onInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned
 
 #else // ---------------------------------------------------------------- other systems
 
-void writeCrash(const char* what, void*)
+PEP_OWN_CALL void writeCrash(const char* what, void*)
 {
     if (g_inCrash.exchange(true))
         return;
@@ -392,12 +400,12 @@ void writeCrash(const char* what, void*)
     void* frames[48];
     const int n = backtrace(frames, 48);
     char buf[600];
-    for (int i = 0; i < n; ++i) { // as on Windows: file + offset, without folders
+    for (int i = 2; i < n; ++i) { // as on Windows: file + offset, without folders
         Dl_info d{};
         if (!dladdr(frames[i], &d) || !d.dli_fname)
             continue;
         const char* name = std::strrchr(d.dli_fname, '/');
-        std::snprintf(buf, sizeof buf, "  #%02d %s+0x%llx", i, name ? name + 1 : d.dli_fname,
+        std::snprintf(buf, sizeof buf, "  #%02d %s+0x%llx", i - 2, name ? name + 1 : d.dli_fname,
                       (unsigned long long)(static_cast<char*>(frames[i]) - static_cast<char*>(d.dli_fbase)));
         o.line(buf);
     }
@@ -408,7 +416,7 @@ void writeCrash(const char* what, void*)
 
 #endif
 
-void onSignal(int sig)
+PEP_OWN_CALL void onSignal(int sig)
 {
     const char* what = sig == SIGSEGV ? "Crash: invalid memory access (SIGSEGV)"
                        : sig == SIGABRT ? "The program aborted (SIGABRT)"
@@ -420,7 +428,7 @@ void onSignal(int sig)
     std::raise(sig);
 }
 
-void onTerminate()
+PEP_OWN_CALL void onTerminate()
 {
     char what[300] = "std::terminate called (an error nobody handled)";
     try {
@@ -470,10 +478,12 @@ void install(const Setup& setup)
                   QSysInfo::currentCpuArchitecture().toUtf8().constData(), qVersion());
     std::snprintf(g_folder8, sizeof g_folder8, "%s", QDir::toNativeSeparators(setup.folder).toUtf8().constData());
     std::set_terminate(onTerminate);
-    std::signal(SIGSEGV, onSignal);
     std::signal(SIGABRT, onSignal);
+#ifndef Q_OS_WIN // (there they come to onUnhandled, which knows the exact place; a signal handler would get them first)
+    std::signal(SIGSEGV, onSignal);
     std::signal(SIGFPE, onSignal);
     std::signal(SIGILL, onSignal);
+#endif
 #ifdef Q_OS_WIN
     g_mainThread = GetCurrentThreadId();
     wcsncpy_s(g_folderW, QDir::toNativeSeparators(setup.folder).toStdWString().c_str(), _TRUNCATE);

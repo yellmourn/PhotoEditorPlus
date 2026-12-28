@@ -190,6 +190,7 @@ jobs:
           $text = Get-Content $report -Raw
           Write-Host $text
           if ($text -notmatch "PhotoEditorPlus\.exe  base 0x.* debug .* PhotoEditorPlus\.pdb") { Write-Host "::error::the crash report can't be traced to function names"; exit 1 }
+          if ($text -notmatch "Access violation") { Write-Host "::error::the crash report doesn't say where it happened"; exit 1 }
           Remove-Item -Recurse "$env:LOCALAPPDATA\PhotoEditorPlus\PhotoEditorPlus\CrashReports"
 
       - name: Gather files
