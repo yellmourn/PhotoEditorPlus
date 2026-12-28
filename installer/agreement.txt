@@ -1,0 +1,30 @@
+PhotoEditorPlus User Agreement
+
+Please read this before you install PhotoEditorPlus. "The creators" means Jason P, who made PhotoEditorPlus, and everyone else who contributed to it or passes it on. "You" means the person installing it.
+
+1. You are at least 18 years old
+This installer is offered to adults only. By continuing you confirm that you are 18 years of age or older. If you are not, do not continue.
+
+2. You are responsible for how the program is used
+You alone decide what you do with PhotoEditorPlus, and you alone are responsible for it. That includes:
+- every picture, video, document or other work you open, create, change, publish or share with it
+- having the rights and permissions you need, such as copyright, and the consent of people shown in a picture
+- following the laws that apply to you
+- what you make with the AI tools, and checking their results before you rely on them or share them
+- plug-ins, scripts and other files from other people that you add
+- what other people do with the program on your PC when you let them use it
+The creators do not see, check, approve or control what you make.
+
+3. The creators are not liable for how the program is used
+To the fullest extent the law allows, the creators are not liable to you or anyone else for any claim, loss or damage that comes from the use or misuse of PhotoEditorPlus, or from not being able to use it. That includes lost or damaged files, lost profits or business, damage to a computer, legal claims by other people about something you made, and any indirect or consequential damage. It applies whatever the legal basis of the claim, including the creators' own negligence, and even if they were told that such damage was possible.
+
+4. No warranty
+PhotoEditorPlus is free of charge and provided "as is", without warranty of any kind, express or implied. That includes the implied warranties of merchantability, fitness for a particular purpose and non-infringement. The creators do not promise that it is free of errors or suits your purpose. Keep backup copies of your important files.
+
+5. What the law does not allow to be excluded
+Some places do not allow some of these limits. Nothing here excludes or limits liability that cannot be excluded or limited by law, for example for intentional wrongdoing, or rights you have as a consumer that cannot be waived. If one part of this agreement does not hold, the rest still does.
+
+6. The program's license stays as it is
+PhotoEditorPlus is free software under the GNU General Public License, version 3 (GPL). Parts made by others have their own licenses, listed in the program under Help > About PhotoEditorPlus. This agreement is between you and the creators about using this installer and about responsibility. It is not part of those licenses and does not take away or limit any right they give you to run, study, change or share the software. If this agreement and one of those licenses disagree, the license counts.
+
+A copy of this text is installed with the program, in the file "User Agreement.txt".

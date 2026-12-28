@@ -1,6 +1,7 @@
 #include "Installer.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -250,6 +251,31 @@ int savedSetting(const QString& key)
 {
     QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
     return s.contains(key) ? s.value(key).toInt() : -1;
+}
+
+QString agreementText()
+{
+    QFile f(":/setup/agreement.txt");
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).remove('\r') : QString();
+}
+
+bool agreedBefore()
+{
+    return savedSetting("setup/agreementVersion") >= kAgreementVersion;
+}
+
+void rememberAgreed()
+{
+    QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
+    s.setValue("setup/agreementVersion", kAgreementVersion);
+    s.setValue("setup/agreementDate", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+}
+
+void forgetAgreed()
+{
+    QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
+    s.remove("setup/agreementVersion");
+    s.remove("setup/agreementDate");
 }
 
 bool isAiFile(const QString& rel)

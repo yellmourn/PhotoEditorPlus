@@ -29,6 +29,7 @@
 #include <QSettings>
 #include <QSlider>
 #include <QStackedWidget>
+#include <QTextBrowser>
 #include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -301,6 +302,7 @@ SetupWindow::SetupWindow(Mode mode, const Existing& existing, QWidget* parent)
     m_stack = new QStackedWidget;
     if (mode == Mode::Install) {
         m_stack->addWidget(m_existing.found ? pageInstalled() : pageWelcome());
+        m_stack->addWidget(pageAgreement());
         m_stack->addWidget(pageCheck());
         m_stack->addWidget(pageOptions());
         m_stack->addWidget(pageAi());
@@ -388,7 +390,7 @@ QWidget* SetupWindow::sidebar()
     v->addWidget(label("Version " + setupVersion(), 12, false, kDim));
     v->addSpacing(26);
     m_stepNames = m_mode == Mode::Install
-                      ? QStringList{"Welcome", "System check", "Options", "AI tools", "Workspace style", "Installing", "Finish"}
+                      ? QStringList{"Welcome", "Agreement", "System check", "Options", "AI tools", "Workspace style", "Installing", "Finish"}
                       : QStringList{"Remove", "Removing", "Finish"};
     for (const QString& n : std::as_const(m_stepNames)) {
         auto* l = label(n, 13);
@@ -413,7 +415,8 @@ QWidget* SetupWindow::pageWelcome()
                            13, false, kWarn));
     v->addSpacing(12);
     v->addWidget(label("Setup will:", 13, true));
-    for (const QString& s : {QString("Check your PC and recommend settings for it"),
+    for (const QString& s : {QString("Show you the user agreement (for adults, 18 or older)"),
+                             QString("Check your PC and recommend settings for it"),
                              QString("Let you pick the graphics card option, AI tools and workspace style"),
                              QString("Install the program and add shortcuts")})
         v->addWidget(row(Mark::Ok, "", s));
@@ -481,6 +484,56 @@ void SetupWindow::pick(Action a)
     m_progressHead->setText(m_stepNames[PProgress] + " PhotoEditorPlus");
     for (int i = PCheck; i <= PStyle; ++i)
         m_steps[i]->setVisible(a == Action::Change);
+    m_steps[PAgreement]->setVisible(a != Action::Remove && needsAgreement());
+}
+
+// A new install always asks. A copy on this PC whose owner agreed already is updated or repaired without asking again.
+bool SetupWindow::needsAgreement() const
+{
+    return !m_existing.found || !agreedBefore();
+}
+
+bool SetupWindow::agreed() const
+{
+    return m_agree->isChecked() && m_adult->isChecked();
+}
+
+QWidget* SetupWindow::pageAgreement()
+{
+    QVBoxLayout* v;
+    QWidget* w = page("User agreement", "Please read this. Setup installs nothing until you have agreed.", &v);
+    // The first line is the title (the page has its own), lines like "1. ..." are headings, lines with "- " a list.
+    QString html;
+    for (const QString& line : agreementText().split('\n', Qt::SkipEmptyParts).mid(1)) {
+        const QString t = line.toHtmlEscaped();
+        if (line[0].isDigit() && line.mid(1, 2) == ". ")
+            html += "<p style='margin:12px 0 3px 0; font-weight:600'>" + t + "</p>";
+        else if (line.startsWith("- "))
+            html += "<p style='margin:0 0 3px 14px'>&bull; " + t.mid(2) + "</p>";
+        else
+            html += "<p style='margin:0 0 6px 0'>" + t + "</p>";
+    }
+    auto* text = new QTextBrowser;
+    text->setStyleSheet(QString("QTextBrowser { background:%1; border:1px solid %2; border-radius:6px; padding:4px 2px 4px 10px; }"
+                                "QScrollBar:vertical { background:transparent; width:12px; margin:0; }"
+                                "QScrollBar::handle:vertical { background:%3; border-radius:4px; min-height:30px; margin:2px; }"
+                                "QScrollBar::handle:vertical:hover { background:%4; }"
+                                "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }"
+                                "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:none; }")
+                            .arg(kCard.name(), kBorder.name(), kDim.darker(150).name(), kDim.name()));
+    text->setHtml(html);
+    v->addWidget(text, 1);
+    v->addSpacing(4);
+    m_agree = new QCheckBox("I have read this agreement and I agree to it. I am responsible for how I use the program.");
+    m_adult = new QCheckBox("I am at least 18 years old.");
+    for (QCheckBox* b : {m_agree, m_adult}) {
+        v->addWidget(b);
+        connect(b, &QCheckBox::toggled, this, [this] {
+            if (m_stack->currentIndex() == PAgreement)
+                m_next->setEnabled(agreed());
+        });
+    }
+    return w;
 }
 
 QWidget* SetupWindow::pageCheck()
@@ -780,9 +833,13 @@ void SetupWindow::go(int index)
                                                       : "Next");
         if (m_found == Found::Newer) { // nothing to do but close
             m_cancel->setVisible(false);
-            for (int i = PCheck; i < m_steps.size(); ++i)
+            for (int i = PAgreement; i < m_steps.size(); ++i)
                 m_steps[i]->setVisible(false);
         }
+        break;
+    case PAgreement:
+        m_next->setText(m_action == Action::Update ? "Agree and Update" : m_action == Action::Repair ? "Agree and Repair" : "Agree and Continue");
+        m_next->setEnabled(agreed());
         break;
     case PStyle: m_next->setText(m_found == Found::Older ? "Update" : "Install"); break;
     case PDone: m_next->setText("Finish"); break;
@@ -817,6 +874,18 @@ void SetupWindow::next()
             return;
         }
         if (m_action != Action::Change) {
+            startDirect(m_action);
+            return;
+        }
+        if (!needsAgreement()) {
+            go(PCheck);
+            return;
+        }
+    }
+    if (i == PAgreement) {
+        if (!agreed())
+            return;
+        if (m_action == Action::Update || m_action == Action::Repair) {
             startDirect(m_action);
             return;
         }
@@ -862,6 +931,11 @@ bool SetupWindow::folderFine(const QString& dir)
 // Update or repair without questions: everything stays the way this copy was set up.
 void SetupWindow::startDirect(Action a)
 {
+    if (needsAgreement() && !agreed()) {
+        pick(a);
+        go(PAgreement);
+        return;
+    }
     if (!folderFine(m_existing.dir))
         return;
     pick(a);
@@ -915,8 +989,9 @@ void SetupWindow::startRemove()
 
 void SetupWindow::back()
 {
-    if (m_stack->currentIndex() > 0)
-        go(m_stack->currentIndex() - 1);
+    const int i = m_stack->currentIndex();
+    if (i > 0)
+        go(i == PCheck && !needsAgreement() ? int(PWelcome) : i - 1);
 }
 
 void SetupWindow::runCheck()
@@ -1158,7 +1233,7 @@ QString SetupWindow::layoutProblem()
         }
     updateAiCards();
     shoot("ai-all-images");
-    for (int i = PCheck; i <= PDone; ++i) {
+    for (int i = PAgreement; i <= PDone; ++i) {
         go(i);
         if (!options().aiCuda)
             problems << QString("the CUDA choice is lost on page %1").arg(i);
@@ -1188,11 +1263,65 @@ QString SetupWindow::installedProblem(const QString& shot)
     return problems.join("; ");
 }
 
+QString SetupWindow::agreementProblem(const QString& shot)
+{
+    QStringList problems;
+    if (agreementText().size() < 1000)
+        problems << "the text is missing";
+    if (m_existing.found) {
+        next(); // Update or Repair
+    } else {
+        go(PWelcome);
+        next();
+    }
+    QApplication::processEvents();
+    if (!shot.isEmpty())
+        grab().save(shot);
+    auto held = [&](const QString& when) {
+        if (m_stack->currentIndex() != PAgreement || m_next->isEnabled())
+            problems << "it can be passed with " + when;
+        next();
+        startInstall();
+        if (m_stack->currentIndex() != PAgreement || m_busy || agreedBefore())
+            problems << "setup went on with " + when;
+    };
+    if (m_agree->isChecked() || m_adult->isChecked())
+        problems << "a box is ticked from the start";
+    held("no box ticked");
+    m_agree->setChecked(true);
+    held("only the agreement ticked");
+    m_agree->setChecked(false);
+    m_adult->setChecked(true);
+    held("only the age ticked");
+    m_agree->setChecked(true);
+    if (!m_next->isEnabled())
+        problems << "it can't be passed with both ticked";
+    if (!shot.isEmpty())
+        grab().save(QString(shot).replace(".png", "-ticked.png"));
+    if (!m_existing.found) {
+        next();
+        if (m_stack->currentIndex() != PCheck)
+            problems << "it doesn't lead to the system check";
+    }
+    return problems.join("; ");
+}
+
+bool SetupWindow::waitsForAgreement() const
+{
+    return m_stack->currentIndex() == PAgreement && !m_busy;
+}
+
 QString SetupWindow::tryAction(Action a, const QString& shot)
 {
+    const bool ask = needsAgreement();
     m_visited.clear();
     pick(a);
     next();
+    if (ask) {
+        m_agree->setChecked(true);
+        m_adult->setChecked(true);
+        next();
+    }
     for (int i = 0; i < 3000 && m_stack->currentIndex() != PDone; ++i) { // (5 minutes)
         QApplication::processEvents(QEventLoop::AllEvents, 50);
         QThread::msleep(50);
@@ -1200,7 +1329,7 @@ QString SetupWindow::tryAction(Action a, const QString& shot)
     QApplication::processEvents();
     if (!shot.isEmpty())
         grab().save(shot);
-    if (m_visited != QList<int>{PProgress, PDone})
+    if (m_visited != (ask ? QList<int>{PAgreement, PProgress, PDone} : QList<int>{PProgress, PDone}))
         return "went through other pages";
     return m_ok ? QString() : m_doneText->text();
 }
@@ -1235,6 +1364,11 @@ Options SetupWindow::options() const
 
 void SetupWindow::startInstall()
 {
+    if (needsAgreement() && !agreed()) { // whatever led here: nothing is installed without it
+        m_direct = {};
+        go(PAgreement);
+        return;
+    }
     const Options o = options();
     if (m_waitForApp > 0 && appRunning(o.dir)) {
         --m_waitForApp;
@@ -1249,6 +1383,8 @@ void SetupWindow::startInstall()
             return;
         }
     }
+    if (agreed())
+        rememberAgreed();
     go(PProgress);
     m_busy = true;
     m_progressTitle->setText("Copying files…");

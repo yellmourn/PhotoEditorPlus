@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/setup">
         <file alias="app.png">../resources/icons/app.png</file>
+        <file alias="agreement.txt">../installer/agreement.txt</file>
     </qresource>
 </RCC>

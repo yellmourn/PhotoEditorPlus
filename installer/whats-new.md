@@ -1,3 +1,8 @@
+**New: user agreement in the installer**
+- Before it installs anything, the installer shows a user agreement. You confirm that you are responsible for how you use the program, and that you are at least 18 years old
+- Updating from an earlier version asks once. After that, updates go straight to work again
+- The text is installed with the program, in the file "User Agreement.txt"
+
 **Changed: simpler updates, and a repair option**
 - Updating goes straight to work: no more system check, options, AI tools and workspace style pages. Everything stays as you set it up
 - Run the installer again to repair the program or uninstall it. "Change AI tools and options" brings the setup pages back

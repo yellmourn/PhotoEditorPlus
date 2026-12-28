@@ -53,6 +53,13 @@ int selfTest(const QString& dir)
     }
     const QString shots = qEnvironmentVariable("PEP_SETUP_SHOTS");
     auto shot = [&](const QString& name) { return shots.isEmpty() ? QString() : shots + "/" + name + ".png"; };
+    Setup::forgetAgreed();
+    {
+        Setup::SetupWindow w(Setup::SetupWindow::Mode::Install, {});
+        w.show();
+        const QString problem = w.agreementProblem(shot("agreement-new"));
+        expect(problem.isEmpty(), "a new install needs the agreement and the age " + problem);
+    }
     using Found = Setup::Found;
     using Window = Setup::SetupWindow;
     auto copy = [&](const QString& version) { return Setup::Existing{true, dir, version, false}; };
@@ -105,11 +112,24 @@ int selfTest(const QString& dir)
         noShortcut.finish(&err);
         const QString settings = QString::number(Setup::savedSetting("setup/aiTier"));
         {
+            Window w(Window::Mode::Install, copy("0.0.1"));
+            w.show();
+            const QString problem = w.agreementProblem(shot("agreement-update"));
+            expect(problem.isEmpty(), "an update from a version without the agreement asks for it " + problem);
+        }
+        {
+            Window w(Window::Mode::Install, copy("0.0.1"));
+            w.show();
+            w.updateNow();
+            expect(w.waitsForAgreement(), "an update started by the program asks for it too");
+        }
+        {
             QFile::remove(dir + "/PhotoEditorPlus.exe");
             Window w(Window::Mode::Install, copy("0.0.1"));
             w.show();
             const QString problem = w.tryAction(Window::Action::Update, shot("update-done"));
             expect(problem.isEmpty() && QFile::exists(dir + "/PhotoEditorPlus.exe"), "update goes straight to the end " + problem);
+            expect(Setup::agreedBefore(), "the agreement is remembered, the repair below doesn't ask again");
         }
         expect(QFile::exists(dir + "/PhotoEditorPlus.AIWorker.exe") && !Setup::hasDesktopShortcut()
                    && settings == QString::number(Setup::savedSetting("setup/aiTier")), "update keeps the choices made before");

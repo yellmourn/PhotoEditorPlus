@@ -56,6 +56,14 @@ struct Options {
 // Settings already saved by the app (to prefill the choices when updating); -1 when missing.
 int savedSetting(const QString& key);
 
+// The agreement every install needs (installer/agreement.txt). Raise the number when its meaning changes:
+// then people who update are asked again.
+constexpr int kAgreementVersion = 1;
+QString agreementText();
+bool agreedBefore();   // this version of it, on this PC
+void rememberAgreed();
+void forgetAgreed();   // (self-check)
+
 class InstallJob : public QObject
 {
     Q_OBJECT

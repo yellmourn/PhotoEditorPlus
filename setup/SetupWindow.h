@@ -37,6 +37,9 @@ public:
     QString layoutProblem();
     // Self-check: the first page for this installed copy (its buttons and whether it fits); `shot` = file for a picture.
     QString installedProblem(const QString& shot);
+    // Self-check: nothing starts before both boxes of the agreement are ticked.
+    QString agreementProblem(const QString& shot);
+    bool waitsForAgreement() const;
     // Self-check: does `a` as if it was picked and started, waits for the end. Returns what went wrong.
     QString tryAction(Action a, const QString& shot);
 
@@ -47,11 +50,12 @@ protected:
     void closeEvent(QCloseEvent* e) override;
 
 private:
-    enum Page { PWelcome, PCheck, POptions, PAi, PStyle, PProgress, PDone };
+    enum Page { PWelcome, PAgreement, PCheck, POptions, PAi, PStyle, PProgress, PDone };
     QWidget* titleBar();
     QWidget* sidebar();
     QWidget* pageWelcome();
     QWidget* pageInstalled();
+    QWidget* pageAgreement();
     QWidget* pageCheck();
     QWidget* pageOptions();
     QWidget* pageAi();
@@ -62,6 +66,8 @@ private:
     void go(int page);
     void next();
     void pick(Action a);
+    bool needsAgreement() const; // still has to be shown and agreed to before anything is installed
+    bool agreed() const;         // both boxes are ticked
     void startDirect(Action a);
     void startRemove();
     bool folderFine(const QString& dir);
@@ -101,6 +107,9 @@ private:
     QPushButton* m_back = nullptr;
     QPushButton* m_next = nullptr;
     QPushButton* m_cancel = nullptr;
+
+    QCheckBox* m_agree = nullptr;
+    QCheckBox* m_adult = nullptr;
 
     QVBoxLayout* m_checkRows = nullptr;
     QLabel* m_checkVerdict = nullptr;
