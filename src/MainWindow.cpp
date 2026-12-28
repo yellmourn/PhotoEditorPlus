@@ -1384,6 +1384,7 @@ void MainWindow::createMenus()
     createLessonUi(help);
     help->addAction("Keyboard Shortcuts", this, [this] { showHelp("keys:Tools"); });
     help->addSeparator();
+    help->addAction("Send Crash Report…", this, [this] { CrashLog::showReports(this); });
     help->addAction("Open Crash Reports Folder", this, [] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(CrashLog::folder()));
     });
