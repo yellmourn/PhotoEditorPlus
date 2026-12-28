@@ -1,6 +1,7 @@
 // Rotate Object: TripoSR guesses a whole 3D object from one picture. The object is made once; after that,
 // turning it only draws it again, which is quick enough to follow the mouse. Where the photo saw the
 // surface its own pixels are used, elsewhere the model's (softer) colours.
+#include "ImageEngine.h"
 #include "Tasks.h"
 
 #include "ai/AiCatalog.h"

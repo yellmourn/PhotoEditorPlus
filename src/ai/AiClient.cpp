@@ -45,6 +45,28 @@ bool AiClient::hasTask(const QString& task)
     return AiCatalog::runtimeInstalled() && AiCatalog::bestModel(task, Preferences::get().aiMaxTier) != nullptr;
 }
 
+QList<const AiCatalog::Model*> AiClient::modelChoices(const QString& task)
+{
+    return AiCatalog::modelChoices(task, Preferences::get().aiMaxTier);
+}
+
+// Kept by name, so a finer version of the chosen model takes its place by itself.
+void AiClient::chooseModel(const QString& task, const QString& modelId)
+{
+    if (const AiCatalog::Model* m = AiCatalog::findModel(modelId))
+        QSettings().setValue("ai/model/" + task, AiCatalog::modelName(*m));
+}
+
+const AiCatalog::Model* AiClient::chosenModel(const QString& task)
+{
+    const QList<const AiCatalog::Model*> all = modelChoices(task);
+    const QString name = QSettings().value("ai/model/" + task).toString();
+    for (const AiCatalog::Model* m : all)
+        if (!name.isEmpty() && AiCatalog::modelName(*m) == name)
+            return m;
+    return all.value(0);
+}
+
 // What the helper is told when it starts; it can't change its engine afterwards.
 static QStringList workerSettings()
 {
@@ -244,7 +266,7 @@ int AiClient::run(const QString& task, const QImage& image, const QImage& mask, 
     const int id = m_nextId++;
     QString model = modelId;
     if (model.isEmpty()) {
-        if (const AiCatalog::Model* m = AiCatalog::bestModel(task, Preferences::get().aiMaxTier))
+        if (const AiCatalog::Model* m = chosenModel(task))
             model = m->id;
     }
     auto fail = [done](const QString& why) {

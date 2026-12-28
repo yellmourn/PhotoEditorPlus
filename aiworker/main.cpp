@@ -2,6 +2,7 @@
 // driver failure can never take the editor (or the open documents) down with it.
 // Usage: PhotoEditorPlus.AIWorker --connect <socket name> [--engine auto|dml|cuda|cpu] [--device N] [--idle seconds]
 //        PhotoEditorPlus.AIWorker --probe   (prints which engines load, as JSON)
+#include "ImageEngine.h"
 #include "OrtRuntime.h"
 #include "Tasks.h"
 
@@ -193,7 +194,9 @@ int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, cons
     for (int y = 0; y < img.height(); ++y)
         for (int x = 0; x < img.width(); ++x)
             job.mask.scanLine(y)[x] = x > img.width() * 3 / 4 ? 255 : 0;
-    job.params = {{"size", size}, {"steps", steps}, {"seed", 7}, {"prompt", !prompt.isEmpty() ? prompt : QString(m->task == "edit" ? "Make it sunset." : "")}};
+    job.params = {{"size", size}, {"seed", 7}, {"prompt", !prompt.isEmpty() ? prompt : QString(m->task == "edit" ? "Make it sunset." : "")}};
+    if (steps > 0)
+        job.params["steps"] = steps;
     for (const QString& r : references)
         job.extras << QImage(r).convertToFormat(QImage::Format_RGBA8888);
     QElapsedTimer t;
@@ -230,6 +233,10 @@ int main(int argc, char* argv[])
             const bool ok = rt.load(Ai::engineFromName(e), engineSearchDirs(), &why);
             o[e] = ok ? QJsonObject{{"ok", true}, {"version", rt.runtimeVersion()}} : QJsonObject{{"ok", false}, {"why", why}};
         }
+        Ai::ImageEngine images; // Z-Image and Qwen
+        QString why;
+        o["images"] = images.load(&why) ? QJsonObject{{"ok", true}, {"version", images.version()}, {"cards", QJsonArray::fromStringList(images.cards())}}
+                                        : QJsonObject{{"ok", false}, {"why", why}};
         out << QJsonDocument(o).toJson(QJsonDocument::Compact) << "\n";
         return 0;
     }
@@ -244,7 +251,7 @@ int main(int argc, char* argv[])
     else if (!loaded && wanted != Ai::Engine::Auto)
         loaded = rt.load(Ai::Engine::Auto, engineSearchDirs(), &why); // the chosen engine is missing: use what's there
     if (const QString model = arg("--try", QString()); !model.isEmpty())
-        return loaded ? tryModel(rt, model, arg("--picture", QString()), arg("--out", QString()), arg("--size", "768").toInt(), arg("--steps", "4").toInt(), args.contains("--processor"),
+        return loaded ? tryModel(rt, model, arg("--picture", QString()), arg("--out", QString()), arg("--size", "768").toInt(), arg("--steps", "0").toInt(), args.contains("--processor"),
                                  arg("--prompt", QString()), arg("--references", QString()).split(',', Qt::SkipEmptyParts), out)
                       : (out << why << "\n", 2);
     Server server(&rt, std::max(30, arg("--idle", "180").toInt()));

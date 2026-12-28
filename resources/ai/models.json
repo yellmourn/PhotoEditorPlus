@@ -336,10 +336,11 @@
   {
    "id": "t2e",
    "tier": 2,
-   "name": "Tier 2 - Generative (8 GB graphics card)",
+   "name": "Tier 2 - FLUX.2 image model (8 GB graphics card)",
    "description": "Describe a Change, Generative Fill and Expand, Remove Reflections and depth maps for Relight. Uses the graphics card heavily.",
    "minVramMB": 7680,
    "minRamMB": 16384,
+   "choice": "FLUX.2 klein",
    "license": "Apache-2.0",
    "files": [
     {
@@ -395,11 +396,12 @@
   {
    "id": "t3e",
    "tier": 3,
-   "name": "Tier 3 - Generative HD (12 GB graphics card)",
+   "name": "Tier 3 - FLUX.2 image model HD (12 GB graphics card)",
    "description": "The same generative tools with a finer version of the model: closer to what you ask for, with cleaner detail.",
    "minVramMB": 11776,
    "minRamMB": 16384,
    "replaces": "t2e",
+   "choice": "FLUX.2 klein",
    "license": "Apache-2.0",
    "files": [
     {
@@ -443,6 +445,92 @@
      "url": "https://huggingface.co/moonbox-dev/FLUX.2-klein-4B-ONNX/resolve/a4db7ae1209a26a46de5a06fcb71eb03c0c59263/int8/transformer/model.onnx.data",
      "size": 4277999616,
      "sha256": "094e10544e8eb09da9d4e4c143847a44cbcac635e45029f1fd5fe1755e4b7975"
+    },
+    {
+     "name": "depth-small/model.onnx",
+     "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx",
+     "size": 99060839,
+     "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+    }
+   ]
+  },
+  {
+   "id": "t2z",
+   "tier": 2,
+   "name": "Image model - Z-Image Turbo (6 GB graphics card)",
+   "description": "Generative Fill and Expand with realistic people and photos. Can't change a picture from a sentence (Describe a Change).",
+   "minVramMB": 5632,
+   "minRamMB": 16384,
+   "extra": true,
+   "choice": "Z-Image Turbo",
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "zimage/z_image_turbo-Q8_0.gguf",
+     "url": "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/c61c0e422dc8b541b7548cf33a4ef8302b0f8085/z_image_turbo-Q8_0.gguf",
+     "size": 6577440704,
+     "sha256": "df1c5baa86d1398c979495a6072dbcee79444fdb884a2445582ba0769c44e9a1"
+    },
+    {
+     "name": "zimage/Qwen3-4B-Q6_K.gguf",
+     "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q6_K.gguf",
+     "size": 3306260704,
+     "sha256": "8a08533841623c2a689763b9318d8e27b3e052ad5b38015d4be4c04fa96f68a3"
+    },
+    {
+     "name": "zimage/ae.safetensors",
+     "url": "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors",
+     "size": 335304388,
+     "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+    },
+    {
+     "name": "depth-small/model.onnx",
+     "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx",
+     "size": 99060839,
+     "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+    }
+   ]
+  },
+  {
+   "id": "t2q",
+   "tier": 2,
+   "name": "Image model - Qwen Image Edit (8 GB graphics card, 32 GB memory)",
+   "description": "Describe a Change, Remove Reflections, Generative Fill and Expand. Follows long sentences closely, also with text in the picture. Slower than FLUX.2: what doesn't fit on the graphics card waits in main memory.",
+   "minVramMB": 7680,
+   "minRamMB": 24576,
+   "extra": true,
+   "choice": "Qwen Image Edit",
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "qwen/qwen-image-edit-2511-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/52838251db242ddd8e8d0118de36c71006d7c397/qwen-image-edit-2511-Q4_K_M.gguf",
+     "size": 12842830432,
+     "sha256": "07951f61941a81e236cbd4a9b6f250d49626b3ba518f260135bf2e01a87cf1c8"
+    },
+    {
+     "name": "qwen/lightning-4steps.safetensors",
+     "url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/107d238d68b8387e32843d0b4a2e24ceb0d3ad86/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+     "size": 849608296,
+     "sha256": "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f"
+    },
+    {
+     "name": "qwen/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+     "size": 4683072384,
+     "sha256": "d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503"
+    },
+    {
+     "name": "qwen/mmproj-F16.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/mmproj-F16.gguf",
+     "size": 1354163040,
+     "sha256": "987dd0733033fb5dd9b124d1ca926ae865572e432384eee7618b2eec3e735e17"
+    },
+    {
+     "name": "qwen/qwen_image_vae.safetensors",
+     "url": "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors",
+     "size": 253806246,
+     "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
     },
     {
      "name": "depth-small/model.onnx",
@@ -1096,6 +1184,7 @@
    "engine": "flux2",
    "label": "FLUX.2 klein 4B (int4)",
    "quality": 40,
+   "hint": "Quick, and good at everything.",
    "vramMB": 6000,
    "files": {
     "tokenizer": "klein/tokenizer.json",
@@ -1114,6 +1203,7 @@
    "engine": "flux2",
    "label": "FLUX.2 klein 4B (int4)",
    "quality": 40,
+   "hint": "Quick, and good at everything.",
    "vramMB": 6000,
    "files": {
     "tokenizer": "klein/tokenizer.json",
@@ -1161,6 +1251,7 @@
    "engine": "flux2",
    "label": "FLUX.2 klein 4B (int8)",
    "quality": 50,
+   "hint": "Quick, and good at everything.",
    "vramMB": 9000,
    "files": {
     "tokenizer": "klein/tokenizer.json",
@@ -1179,6 +1270,7 @@
    "engine": "flux2",
    "label": "FLUX.2 klein 4B (int8)",
    "quality": 50,
+   "hint": "Quick, and good at everything.",
    "vramMB": 9000,
    "files": {
     "tokenizer": "klein/tokenizer.json",
@@ -1196,6 +1288,142 @@
    "task": "depth",
    "label": "Depth Anything V2 small",
    "quality": 22,
+   "vramMB": 800,
+   "files": {
+    "model": "depth-small/model.onnx"
+   },
+   "input": {
+    "size": 518,
+    "multiple": 14,
+    "keepAspect": true,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "output": {
+    "normalize": "minmax"
+   }
+  },
+  {
+   "id": "generate-zimage",
+   "pack": "t2z",
+   "task": "generate",
+   "engine": "sdcpp",
+   "label": "Z-Image Turbo",
+   "quality": 35,
+   "vramMB": 7500,
+   "hint": "Strong at realistic photos and people. Describe what the area should show.",
+   "files": {
+    "diffusion": "zimage/z_image_turbo-Q8_0.gguf",
+    "text": "zimage/Qwen3-4B-Q6_K.gguf",
+    "vae": "zimage/ae.safetensors"
+   },
+   "size": 1024,
+   "multiple": 16,
+   "steps": 8,
+   "fill": "picture",
+   "strength": 0.8
+  },
+  {
+   "id": "depth-anything-small-t2z",
+   "pack": "t2z",
+   "task": "depth",
+   "label": "Depth Anything V2 small",
+   "quality": 19,
+   "vramMB": 800,
+   "files": {
+    "model": "depth-small/model.onnx"
+   },
+   "input": {
+    "size": 518,
+    "multiple": 14,
+    "keepAspect": true,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "output": {
+    "normalize": "minmax"
+   }
+  },
+  {
+   "id": "generate-qwen-2511",
+   "pack": "t2q",
+   "task": "generate",
+   "engine": "sdcpp",
+   "label": "Qwen Image Edit 2511",
+   "quality": 34,
+   "vramMB": 13000,
+   "hint": "Follows detailed sentences closely and can write text. Takes longer than FLUX.2.",
+   "files": {
+    "diffusion": "qwen/qwen-image-edit-2511-Q4_K_M.gguf",
+    "lora": "qwen/lightning-4steps.safetensors",
+    "text": "qwen/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+    "vision": "qwen/mmproj-F16.gguf",
+    "vae": "qwen/qwen_image_vae.safetensors"
+   },
+   "size": 1024,
+   "multiple": 32,
+   "modelArgs": "qwen_image_zero_cond_t=true",
+   "sigmas": [
+    1.0,
+    0.9,
+    0.75,
+    0.5,
+    0.0
+   ],
+   "fill": "reference",
+   "pictureWord": "Picture"
+  },
+  {
+   "id": "edit-qwen-2511",
+   "pack": "t2q",
+   "task": "edit",
+   "engine": "sdcpp",
+   "label": "Qwen Image Edit 2511",
+   "quality": 34,
+   "vramMB": 13000,
+   "hint": "Follows detailed sentences closely and can write text. Takes longer than FLUX.2.",
+   "files": {
+    "diffusion": "qwen/qwen-image-edit-2511-Q4_K_M.gguf",
+    "lora": "qwen/lightning-4steps.safetensors",
+    "text": "qwen/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+    "vision": "qwen/mmproj-F16.gguf",
+    "vae": "qwen/qwen_image_vae.safetensors"
+   },
+   "size": 1024,
+   "multiple": 32,
+   "modelArgs": "qwen_image_zero_cond_t=true",
+   "sigmas": [
+    1.0,
+    0.9,
+    0.75,
+    0.5,
+    0.0
+   ],
+   "fill": "reference",
+   "pictureWord": "Picture"
+  },
+  {
+   "id": "depth-anything-small-t2q",
+   "pack": "t2q",
+   "task": "depth",
+   "label": "Depth Anything V2 small",
+   "quality": 18,
    "vramMB": 800,
    "files": {
     "model": "depth-small/model.onnx"

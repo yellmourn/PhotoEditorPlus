@@ -22,6 +22,7 @@ struct Model;
 namespace Ai {
 
 struct Object3d; // Rotate Object's model (Object3d.cpp)
+class ImageEngine;
 
 struct Job {
     QString task;          // AiCatalog task name
@@ -71,7 +72,11 @@ private:
     Result generate(Job& job);
     // Flux.cpp
     Result edit(Job& job);
-    Result fluxFill(Job& job, const AiCatalog::Model& m);
+    Result fill(Job& job, const AiCatalog::Model& m);
+    // One picture from the model's own engine: FLUX.2 here, the others with stable-diffusion.cpp.
+    QImage picture(Job& job, const AiCatalog::Model& m, const QString& prompt, const QSize& size, const QList<QImage>& refs,
+                   const QImage& keep, const QImage& hole, QString* why);
+    void makeRoom(const AiCatalog::Model& m); // after it ran out of memory
     QImage fluxRun(Job& job, const AiCatalog::Model& m, const QString& prompt, const QSize& size, const QList<QImage>& refs,
                    const QImage& keep, const QImage& hole, QString* why);
     // Neural.cpp
@@ -99,6 +104,7 @@ private:
     QByteArray m_textKey;
     Tensor m_text;
     std::unique_ptr<Object3d> m_object;
+    std::unique_ptr<ImageEngine> m_images;
 };
 
 namespace detail {

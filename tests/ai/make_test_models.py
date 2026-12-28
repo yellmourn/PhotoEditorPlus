@@ -57,6 +57,20 @@ save(h.make_graph([h.make_node('AveragePool',['image'],['p'],kernel_shape=[16,16
 save(h.make_graph([h.make_node('Slice',['latent','s','e','ax'],['p']),h.make_node('Resize',['p','','sc'],['image'],mode='nearest')],'dec',
    [vi('latent',[1,128,'a','b'])],[vi('image',[1,3,'h','w'])],[cst('s',[0]),cst('e',[3]),cst('ax',[1]),cst('sc',[1.,1.,16.,16.],T.FLOAT)]),'vae_decoder.onnx')
 json.dump({"model":{"vocab":{chr(33+i):i for i in range(94)},"merges":["a b"]}},open(os.path.join(d,'tokenizer.json'),'w'))
+# Two image models for the second engine. tests/ai/fake_sd.cpp takes its place: it only looks whether the files are there.
+more=[]
+for pid,choice,names in (("pictures","Stand-in Pictures",("diffusion","text","vae")),("editor","Stand-in Editor",("diffusion","text","vision","vae","lora"))):
+    e=os.path.join(root,'packs',pid); os.makedirs(e,exist_ok=True); fs=[]
+    for n in names:
+        data=(pid+n).encode(); open(os.path.join(e,n+'.gguf'),'wb').write(data)
+        fs.append({"name":n+".gguf","url":"","sha256":hashlib.sha256(data).hexdigest(),"size":len(data)})
+    more.append({"id":pid,"tier":2,"name":choice,"extra":True,"choice":choice,"files":fs})
+def sdcpp(pid,task,quality,**kw):
+    names=[p for p in more if p["id"]==pid][0]["files"]
+    return dict({"id":pid+"-"+task,"pack":pid,"task":task,"engine":"sdcpp","quality":quality,"vramMB":10000,"size":256,
+      "files":{f["name"][:-5]:f["name"] for f in names}},**kw)
+more_models=[sdcpp("pictures","generate",-1,steps=8,multiple=16,fill="picture")]+[
+  sdcpp("editor",t,-2,multiple=32,sigmas=[1,0.9,0.75,0.5,0],modelArgs="a=b",fill="reference",pictureWord="Picture") for t in ("generate","edit")]
 # The real small models that come with the program.
 import shutil
 here=os.path.dirname(os.path.abspath(__file__)); shutil.copytree(os.path.join(here,'../../aimodels/builtin'),os.path.join(root,'packs','builtin'),dirs_exist_ok=True)
@@ -64,7 +78,7 @@ real=json.load(open(os.path.join(here,'../../resources/ai/models.json'),encoding
 files=[]
 for n in sorted(os.listdir(d)):
     p=os.path.join(d,n); files.append({"name":n,"url":"","sha256":hashlib.sha256(open(p,'rb').read()).hexdigest(),"size":os.path.getsize(p)})
-cat={"version":1,"packs":[{"id":"test","tier":0,"name":"Test pack","files":files}]+[p for p in real["packs"] if p["id"]=="builtin"],
+cat={"version":1,"packs":[{"id":"test","tier":0,"name":"Test pack","files":files}]+[p for p in real["packs"] if p["id"]=="builtin"]+more,
  "models":[
   {"id":"t-subject","pack":"test","task":"subject","quality":1,"files":{"model":"subject.onnx"},"input":{"size":64},"output":{"index":0}},
   {"id":"t-up","pack":"test","task":"upscale","scale":4,"tile":32,"overlap":4,"files":{"model":"up.onnx"},"input":{},"output":{"range":1}},
@@ -75,8 +89,8 @@ cat={"version":1,"packs":[{"id":"test","tier":0,"name":"Test pack","files":files
   {"id":"t-restoreface","pack":"test","task":"restoreface","files":{"model":"restoreface.onnx"}},
   {"id":"t-style","pack":"test","task":"style","tile":256,"files":{"model":"style.onnx"}},
   {"id":"t-names","pack":"test","task":"names","files":{"model":"names.onnx"},"input":{"size":32}}]
-  +[{"id":"t-"+k,"pack":"test","task":k,"engine":"flux2","vramMB":10000,"size":256,"steps":2,"files":{"tokenizer":"tokenizer.json","text":"text.onnx",
+  +[{"id":"t-"+k,"pack":"test","task":k,"engine":"flux2","label":"FLUX test","vramMB":10000,"size":256,"steps":2,"files":{"tokenizer":"tokenizer.json","text":"text.onnx",
      "transformer":"transformer.onnx","vaeEncoder":"vae_encoder.onnx","vaeDecoder":"vae_decoder.onnx"}} for k in ("generate","edit")]
-  +[m for m in real["models"] if m["pack"]=="builtin"]}
+  +more_models+[m for m in real["models"] if m["pack"]=="builtin"]}
 json.dump(cat,open(os.path.join(root,'models.json'),'w'),indent=1)
 print("ok")

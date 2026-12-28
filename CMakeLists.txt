@@ -175,11 +175,13 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/python/copied.txt
 add_custom_target(pyhost ALL DEPENDS ${CMAKE_BINARY_DIR}/python/copied.txt)
 
 # Offline AI worker: runs ONNX Runtime models in their own process. ONNX Runtime itself is loaded at run
-# time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it.
+# time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it. The same goes for
+# stable-diffusion.cpp (ai/sdcpp).
 add_executable(PEPAIWorker aiworker/main.cpp aiworker/OrtRuntime.cpp aiworker/Tasks.cpp aiworker/Diffusion.cpp
-               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp src/ai/AiCatalog.cpp resources/ai.qrc aiworker/graphs.qrc)
+               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp aiworker/ImageEngine.cpp
+               src/ai/AiCatalog.cpp resources/ai.qrc aiworker/graphs.qrc)
 set_target_properties(PEPAIWorker PROPERTIES OUTPUT_NAME "PhotoEditorPlus.AIWorker")
-target_include_directories(PEPAIWorker PRIVATE third_party/onnxruntime/include src)
+target_include_directories(PEPAIWorker PRIVATE third_party/onnxruntime/include third_party/stable-diffusion src)
 target_link_libraries(PEPAIWorker PRIVATE Qt6::Gui Qt6::Network)
 if(NOT WIN32)
     target_link_libraries(PEPAIWorker PRIVATE ${CMAKE_DL_LIBS})
@@ -241,4 +243,10 @@ option(PEP_BUILD_AITOOL "Build the aitool check" OFF)
 if(PEP_BUILD_TOOLS OR PEP_BUILD_AITOOL)
     add_executable(aitool tests/aitool.cpp)
     target_link_libraries(aitool PRIVATE pepcore)
+    # A stand-in for stable-diffusion.cpp (PEP_AI_SDCPP = its folder), so the checks need none of the big models.
+    add_library(fakesd SHARED tests/ai/fake_sd.cpp)
+    target_include_directories(fakesd PRIVATE third_party/stable-diffusion)
+    set_target_properties(fakesd PROPERTIES OUTPUT_NAME "stable-diffusion" AUTOMOC OFF AUTOUIC OFF AUTORCC OFF
+                          RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/fakesd LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/fakesd)
+    add_dependencies(aitool fakesd)
 endif()

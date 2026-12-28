@@ -1,3 +1,4 @@
+#include "ImageEngine.h"
 #include "Tasks.h"
 
 #include "../src/ai/AiCatalog.h"
@@ -217,6 +218,8 @@ Session* Worker::session(const QString& modelId, const QString& path, QString* w
     const bool cpu = m_onProcessor || (cat && cat->spec.value("engine").toString() == "cpu");
     if (modelId != m_activeModel || cpu != m_activeOnProcessor) {
         // One model in memory at a time (the spec's 1-model cache): drop the others first.
+        if (m_images && !cpu && (!cat || cat->vramMB > 700)) // (the other engine leaves about 1 GB of the card free)
+            m_images->unload();
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.clear();
         m_activeModel = modelId;
@@ -246,10 +249,14 @@ void Worker::cancel()
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto& [k, s] : m_sessions)
         s->cancel();
+    if (m_images)
+        m_images->cancel();
 }
 
 void Worker::unloadAll()
 {
+    if (m_images)
+        m_images->unload();
     std::lock_guard<std::mutex> lock(m_mutex);
     m_sessions.clear();
     m_activeModel.clear();
@@ -261,7 +268,7 @@ void Worker::unloadAll()
 // further ones with that model until the helper restarts. (DirectML can't run every model, and memory can be short.)
 bool isCardLost(const QString& error)
 {
-    for (const char* code : {"887A0005", "887A0006", "887A0007", "887A0020"}) // removed, hung, reset, driver error
+    for (const char* code : {"887A0005", "887A0006", "887A0007", "887A0020", "DeviceLost", "device lost"}) // removed, hung, reset, driver error
         if (error.contains(QLatin1String(code), Qt::CaseInsensitive))
             return true;
     return false;
