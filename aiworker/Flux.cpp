@@ -291,7 +291,8 @@ QImage Worker::picture(Job& job, const AiCatalog::Model& m, const QString& promp
     shot.keep = keep;
     shot.hole = hole;
     if (!keep.isNull())
-        shot.strength = m.spec.value("strength").toDouble(1);
+        shot.strength = m.spec.value("strength").toDouble(1)
+                        * (job.params.value("prompt").toString().trimmed().isEmpty() && refs.isEmpty() ? 0.75 : 1); // no wish: closer to what's around it
     shot.seed = qint64(job.params.value("seed").toDouble(1234));
     shot.steps = job.params.value("steps").toInt();
     shot.progress = job.progress;
@@ -479,7 +480,7 @@ Result Worker::fill(Job& job, const AiCatalog::Model& m)
     const QString wish = job.params.value("prompt").toString().trimmed();
     // Models that edit are told what to do with the gray area; the others only make pictures, and get a description of one.
     const bool describes = m.spec.value("fill").toString() == "picture";
-    QString prompt = describes ? (wish.isEmpty() ? QString("A photo of one continuous natural scene, realistic, sharp, evenly lit.") : wish)
+    QString prompt = describes ? (wish.isEmpty() ? QString("Plain empty background, the same surface continuing, realistic photo. Nobody and no new objects.") : wish)
                      : wish.isEmpty()
                          ? QString("Fill the gray area so that it continues the surrounding scene naturally, with nothing new in it.")
                          : QString("Fill the gray area with %1. Match the light, perspective and style of the photo.").arg(wish);

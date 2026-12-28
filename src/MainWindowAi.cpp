@@ -213,9 +213,7 @@ void MainWindow::aiGenerate(bool expand)
     dlg.setWindowTitle(title);
     auto* form = new QFormLayout(&dlg);
     auto* prompt = new QLineEdit(&dlg); // always starts empty: what was typed is not kept
-    prompt->setPlaceholderText(expand ? "Optional: what the new area shows (empty = continue the picture)"
-                                      : "What to add, e.g. \"a wooden bench\" (empty = fill in the background)");
-    prompt->setMinimumWidth(420);
+    prompt->setMinimumWidth(480);
     auto* negative = new QLineEdit(&dlg);
     negative->setPlaceholderText("Optional: what to avoid");
     form->addRow("Prompt:", prompt);
@@ -253,8 +251,18 @@ void MainWindow::aiGenerate(bool expand)
         quality->addItem(s ? "Best (1024 pixels)" : "Best (40 steps)", s ? 1024 : 40);
         quality->setCurrentIndex(now);
     };
+    // Models that only make pictures (Z-Image) don't know what was there before: without a description they may add things.
+    auto placeholder = [=] {
+        const AiCatalog::Model* m = model->model();
+        const bool describe = m && m->spec.value("fill").toString() == "picture";
+        prompt->setPlaceholderText(describe ? "Describe it, e.g. \"a bench in a park\" (empty = it may add things)"
+                                   : expand ? "Optional: what the new area shows (empty = continue the picture)"
+                                            : "What to add, e.g. \"a wooden bench\" (empty = fill in the background)");
+    };
     connect(model, &QComboBox::currentIndexChanged, &dlg, fillQuality);
+    connect(model, &QComboBox::currentIndexChanged, &dlg, placeholder);
     fillQuality();
+    placeholder();
     form->addRow("Quality:", quality);
     auto* note = new QLabel("Runs offline on this PC. Each variation goes on its own layer; only the first is shown.\n"
                             "Works best on areas up to about 1000 pixels across.", &dlg);
