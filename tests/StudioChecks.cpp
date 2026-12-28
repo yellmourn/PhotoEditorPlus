@@ -1184,7 +1184,7 @@ void StudioChecks::about()
                 if (l->text().contains("href=\"others\""))
                     others = l;
             }
-            CHECK(said.contains("Jason Pieper") && said.contains("Claude") && said.contains("GPL 3.0") && said.contains(APP_VERSION) && others);
+            CHECK(said.contains("Created by <b>Yellmourn</b>") && said.contains("Coding by <b>Claude AI</b> by Anthropic") && said.contains("GPL 3.0") && said.contains(APP_VERSION) && others);
             s_shot(about->grab().toImage(), qPrintable(QString("about-%1").arg(style)));
             QTimer::singleShot(100, [&] {
                 auto* l = qobject_cast<LicensesDialog*>(QApplication::activeModalWidget());

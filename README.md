@@ -19,7 +19,7 @@ Requires Windows 10 (version 1809 or newer) or Windows 11, 64-bit.
 
 ## Credits and license
 
-Created by Jason Pieper. Coding by Claude (Anthropic).
+Created by Yellmourn. Coding by Claude AI by Anthropic.
 
 PhotoEditorPlus is free software under the [GNU General Public License, version 3](LICENSE). The licenses of the
 libraries, AI models, fonts and data in it are listed in the program under Help > About PhotoEditorPlus
