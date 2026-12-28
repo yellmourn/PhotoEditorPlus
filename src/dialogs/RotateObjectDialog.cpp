@@ -125,7 +125,7 @@ RotateObjectDialog::RotateObjectDialog(const AiMake::Solid& solid, const QImage&
     m_redraw->setChecked(can);
     v->addWidget(m_redraw);
     v->addWidget(hint(can ? "After OK the generative model paints the turned object sharply, using the original as an example. This takes longer."
-                          : "With a generative pack (tier 2 or 3) the turned object can be painted sharply afterwards. Without it the result is a bit rough."));
+                          : "With FLUX.2 or Qwen Image Edit (Edit > Preferences > Local Models) the turned object can be painted sharply afterwards. Without it the result is a bit rough."));
     v->addStretch();
     m_status = hint(QString());
     v->addWidget(m_status);

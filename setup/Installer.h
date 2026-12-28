@@ -39,6 +39,7 @@ struct Options {
     int memoryPercent = 70;
     int aiTier = 0;   // 0 = No Offline AI (Core-Only: no AI helper, engine or models), 1..4 = tiers T0..T3
     bool aiCuda = false; // also download the CUDA engine (NVIDIA cards)
+    QStringList aiPacks; // the model packs to download
     int uiStyle = 0;  // remembered for the UI styles update
 };
 

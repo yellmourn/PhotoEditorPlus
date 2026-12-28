@@ -244,6 +244,20 @@ jobs:
             foreach ($l in $lic) { Copy-Item $l.FullName "$out\ai\dml\$($p.id)-$($l.Name)" }
           }
           if (-not (Test-Path "$out\ai\dml\onnxruntime.dll")) { Write-Host "::error::ONNX Runtime missing"; exit 1 }
+          # The second image engine (Z-Image, Qwen): stable-diffusion.cpp for any graphics card with Vulkan. Pinned, because the
+          # AI helper is written for this version; third_party/stable-diffusion has its header.
+          $sd = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1352-400a530/sd-master-400a530-bin-win-vulkan-x64.zip"
+          for ($i = 1; $i -le 4; $i++) {
+            try { Invoke-WebRequest -Uri $sd -OutFile sdcpp.zip -UseBasicParsing; break }
+            catch { Write-Host "stable-diffusion.cpp attempt $i failed: $_"; Start-Sleep -Seconds (5 * $i) }
+          }
+          if (-not (Test-Path sdcpp.zip) -or (Get-FileHash sdcpp.zip -Algorithm SHA256).Hash -ne "8deed846e8ca3d3aff009f64bbde37b23719b9484e8fd091382640bfecce694a") {
+            Write-Host "::error::stable-diffusion.cpp is missing or another file than expected"; exit 1
+          }
+          Expand-Archive sdcpp.zip -DestinationPath sdcpp-dl -Force
+          New-Item -ItemType Directory -Force -Path "$out\ai\sdcpp" | Out-Null
+          Get-ChildItem sdcpp-dl -Recurse -File -Include *.dll, *.txt | Copy-Item -Destination "$out\ai\sdcpp"
+          if (-not (Test-Path "$out\ai\sdcpp\stable-diffusion.dll")) { Write-Host "::error::stable-diffusion.cpp missing"; exit 1 }
           # PDF files: PDFium (the reader inside Chrome), loaded only when a PDF is opened.
           New-Item -ItemType Directory -Force -Path "$out\pdfium" | Out-Null
           $pdf = "$nuget/bblanchon.pdfium.win32/162.0.8230/bblanchon.pdfium.win32.162.0.8230.nupkg"
@@ -272,6 +286,8 @@ jobs:
           if (-not (Test-Path "$out\python\runtime\python.exe") -or -not (Test-Path "$out\python\host.py")) { Write-Host "::error::Python for the plug-ins missing"; exit 1 }
           # Ship the Visual C++ runtime next to the app so no separate install is needed.
           Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" | Copy-Item -Destination $out
+          Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.OpenMP\vcomp140.dll" | Copy-Item -Destination $out
+          if (-not (Test-Path "$out\vcomp140.dll")) { Write-Host "::error::vcomp140.dll missing (the second image engine needs it)"; exit 1 }
           Get-ChildItem $out
 
       - name: File types check (files of other programs)
@@ -360,7 +376,24 @@ jobs:
           $env:PEP_AI_MODELS = $models
           $env:PEP_AI_ENGINES = (Resolve-Path dist\PhotoEditorPlus\ai).Path
           $env:PEP_AI_WORKER = (Resolve-Path dist\PhotoEditorPlus\PhotoEditorPlus.AIWorker.exe).Path
-          & dist\PhotoEditorPlus\PhotoEditorPlus.AIWorker.exe --probe | Out-Host
+          # The real second image engine has to open with only what is in the installer. Vulkan itself belongs to a graphics
+          # driver, which this machine doesn't have: a copy of the program gets the loader beside it.
+          $vk = Join-Path $env:RUNNER_TEMP "vulkan"
+          try {
+            Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip" -OutFile "$vk.zip" -UseBasicParsing
+            Expand-Archive "$vk.zip" -DestinationPath $vk -Force
+          } catch { Write-Host "::warning::the Vulkan loader could not be downloaded: $_" }
+          $loader = Get-ChildItem $vk -Recurse -Filter vulkan-1.dll -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          $app = Join-Path $env:RUNNER_TEMP "PEPWithVulkan"
+          Copy-Item -Recurse dist\PhotoEditorPlus $app
+          if ($loader) { Copy-Item $loader.FullName $app }
+          $probe = & "$app\PhotoEditorPlus.AIWorker.exe" --probe
+          $probe | Out-Host
+          $images = ($probe | ConvertFrom-Json).images
+          if (-not $images.ok -and ($loader -or $images.why -notmatch "Vulkan")) { Write-Host "::error::the second image engine doesn't open: $($images.why)"; exit 1 }
+          Remove-Item -Recurse -Force $app
+          # The checks use a stand-in for it: the real models are gigabytes.
+          $env:PEP_AI_SDCPP = (Resolve-Path build\fakesd).Path
           $env:PEP_AI_ENGINE = "cpu"
           .\build\aitool.exe --selftest | Out-Host
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::offline AI check (processor) failed"; exit 1 }

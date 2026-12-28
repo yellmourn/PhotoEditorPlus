@@ -212,20 +212,55 @@ def kleinModels(pk, bits, quality, vram, size):
     files = {"tokenizer": "klein/tokenizer.json", "text": "klein/text_encoder/model.onnx", "transformer": "klein/transformer/model.onnx",
              "vaeEncoder": "klein/vae_encoder.onnx", "vaeDecoder": "klein/vae_decoder.onnx"}
     return [{"id": f"{task}-klein-{bits}", "pack": pk, "task": task, "engine": "flux2", "label": f"FLUX.2 klein 4B ({bits})", "quality": quality,
+             "hint": "Quick, and good at everything.",
              "vramMB": vram, "files": files, "size": size, "steps": 4} for task in ("generate", "edit")]
 DEPTH = F("onnx-community/depth-anything-v2-small", "onnx/model.onnx", "depth-small/model.onnx", "Apache-2.0")
 def depthModel(pk, quality):
     return {"id": "depth-anything-small-" + pk, "pack": pk, "task": "depth", "label": "Depth Anything V2 small", "quality": quality, "vramMB": 800,
             "files": {"model": "depth-small/model.onnx"}, "input": dict(size=518, multiple=14, keepAspect=True, **IMAGENET), "output": {"normalize": "minmax"}}
 
-pack("t2e", 2, "Tier 2 - Generative (8 GB graphics card)",
+pack("t2e", 2, "Tier 2 - FLUX.2 image model (8 GB graphics card)",
      "Describe a Change, Generative Fill and Expand, Remove Reflections and depth maps for Relight. Uses the graphics card heavily.",
-     7680, 16384, klein("int4") + [dict(DEPTH)])
+     7680, 16384, klein("int4") + [dict(DEPTH)], choice="FLUX.2 klein")
 models += kleinModels("t2e", "int4", 40, 6000, 768) + [depthModel("t2e", 21)]
-pack("t3e", 3, "Tier 3 - Generative HD (12 GB graphics card)",
+pack("t3e", 3, "Tier 3 - FLUX.2 image model HD (12 GB graphics card)",
      "The same generative tools with a finer version of the model: closer to what you ask for, with cleaner detail.",
-     11776, 16384, klein("int8") + [dict(DEPTH)], replaces="t2e")
+     11776, 16384, klein("int8") + [dict(DEPTH)], replaces="t2e", choice="FLUX.2 klein")
 models += kleinModels("t3e", "int8", 50, 9000, 1024) + [depthModel("t3e", 22)]
+
+# Other image models the person can add and choose in the AI windows. They run with the second engine, stable-diffusion.cpp
+# (ai/sdcpp, comes with the program), which keeps what doesn't fit on the graphics card in main memory.
+# Z-Image can only make pictures: its editing version (Z-Image-Edit) was announced but isn't out (December 2026).
+# Not Qwen Image 2.1: its licence allows research and private use only.
+pack("t2z", 2, "Image model - Z-Image Turbo (6 GB graphics card)",
+     "Generative Fill and Expand with realistic people and photos. Can't change a picture from a sentence (Describe a Change).",
+     5632, 16384, [
+    F("leejet/Z-Image-Turbo-GGUF", "z_image_turbo-Q8_0.gguf", "zimage/z_image_turbo-Q8_0.gguf", "Apache-2.0"),
+    F("Qwen/Qwen3-4B-GGUF", "Qwen3-4B-Q6_K.gguf", "zimage/Qwen3-4B-Q6_K.gguf", "Apache-2.0"),
+    F("Comfy-Org/Z-Image-Turbo", "split_files/vae/ae.safetensors", "zimage/ae.safetensors", "Apache-2.0"),
+    dict(DEPTH)], extra=True, choice="Z-Image Turbo")
+models += [
+    {"id": "generate-zimage", "pack": "t2z", "task": "generate", "engine": "sdcpp", "label": "Z-Image Turbo", "quality": 35, "vramMB": 7500,
+     "hint": "Strong at realistic photos and people. Describe what the area should show.",
+     "files": {"diffusion": "zimage/z_image_turbo-Q8_0.gguf", "text": "zimage/Qwen3-4B-Q6_K.gguf", "vae": "zimage/ae.safetensors"},
+     "size": 1024, "multiple": 16, "steps": 8, "fill": "picture"},
+    depthModel("t2z", 19)]
+pack("t2q", 2, "Image model - Qwen Image Edit (8 GB graphics card, 32 GB memory)",
+     "Describe a Change, Remove Reflections, Generative Fill and Expand. Follows long sentences closely, also with text in the picture. "
+     "Slower than FLUX.2: what doesn't fit on the graphics card waits in main memory.",
+     7680, 24576, [
+    F("unsloth/Qwen-Image-Edit-2511-GGUF", "qwen-image-edit-2511-Q4_K_M.gguf", "qwen/qwen-image-edit-2511-Q4_K_M.gguf", "Apache-2.0"),
+    F("lightx2v/Qwen-Image-Edit-2511-Lightning", "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors", "qwen/lightning-4steps.safetensors", "Apache-2.0"),
+    F("unsloth/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "qwen/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "Apache-2.0"),
+    F("unsloth/Qwen2.5-VL-7B-Instruct-GGUF", "mmproj-F16.gguf", "qwen/mmproj-F16.gguf", "Apache-2.0"),
+    F("Comfy-Org/Qwen-Image", "split_files/vae/qwen_image_vae.safetensors", "qwen/qwen_image_vae.safetensors", "Apache-2.0"),
+    dict(DEPTH)], extra=True, choice="Qwen Image Edit")
+models += [{"id": task + "-qwen-2511", "pack": "t2q", "task": task, "engine": "sdcpp", "label": "Qwen Image Edit 2511", "quality": 34, "vramMB": 13000,
+            "hint": "Follows detailed sentences closely and can write text. Takes longer than FLUX.2.",
+            "files": {"diffusion": "qwen/qwen-image-edit-2511-Q4_K_M.gguf", "lora": "qwen/lightning-4steps.safetensors",
+                      "text": "qwen/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "vision": "qwen/mmproj-F16.gguf", "vae": "qwen/qwen_image_vae.safetensors"},
+            "size": 1024, "multiple": 32, "modelArgs": "qwen_image_zero_cond_t=true", "sigmas": [1.0, 0.9, 0.75, 0.5, 0.0], "fill": "reference", "pictureWord": "Picture"}
+           for task in ("generate", "edit")] + [depthModel("t2q", 18)]
 
 # On its own, because it is big: a flat object as a 3D model.
 pack("t0o", 0, "Extra - Rotate Object (processor)",

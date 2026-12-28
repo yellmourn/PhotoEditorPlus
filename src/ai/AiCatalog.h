@@ -28,7 +28,8 @@ struct Pack {
     QString os;          // empty = any; "windows" = Windows only
     bool bundled = false; // small, comes with the program: never downloaded or listed
     bool old = false;     // a better pack took its place: setup doesn't install it any more
-    bool extra = false;   // big and only for one tool: offered in Local Models, not part of a tier
+    bool extra = false;   // offered by itself (one tool only, or another image model), not part of a tier
+    QString choice;       // an image model people choose between ("Z-Image Turbo"); versions of one model share the name
     QString replaces;     // setup leaves this lower-tier pack out when this one is installed
     qint64 totalSize() const;
     bool isEngine() const { return target.startsWith("engine:"); }
@@ -77,7 +78,12 @@ QString packDir(const QString& id);      // where a pack is (or will be) install
 bool packInstalled(const QString& id);   // every file present (sizes match)
 QString modelFile(const Model& m, const QString& key); // absolute path of spec["files"][key]
 bool modelInstalled(const Model& m);
-const Model* bestModel(const QString& task, int maxTier = 3); // installed, highest quality
+// Installed models for a task, the best first. Packs that were added by themselves count whatever the tier is.
+QList<const Model*> installedModels(const QString& task, int maxTier = 3);
+const Model* bestModel(const QString& task, int maxTier = 3);
+// The same for a person to choose from: one version of each.
+QList<const Model*> modelChoices(const QString& task, int maxTier = 3);
+QString modelName(const Model& m); // as people know it
 
 // The worker program and the engine folders (each holds onnxruntime + its helpers).
 QString workerPath();
@@ -90,6 +96,7 @@ QString packTargetDir(const Pack& p);         // where install/import puts a pac
 bool runtimeInstalled(); // worker + at least one engine
 bool aiAvailable();      // runtime + at least one installed model (the small built-in ones don't count)
 QStringList tierPacks(int tier); // what setup installs for a tier
+QStringList imageModelPacks(int tier); // the image models setup offers with that tier, its own one first
 
 // hardware_profile.json (written by setup's system check or "Re-detect Hardware").
 QString hardwareProfilePath();

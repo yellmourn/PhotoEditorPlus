@@ -1,6 +1,7 @@
 // FLUX.2 [klein] 4B: changes a picture from a sentence ("make the cup blue") and fills areas with new
 // content. A flow-matching transformer in 4 steps; the picture itself goes in as a reference, so
 // everything the sentence doesn't mention stays as it was.
+#include "ImageEngine.h"
 #include "Tasks.h"
 #include "Tokenizer.h"
 
@@ -9,6 +10,7 @@
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QPainter>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
@@ -272,21 +274,60 @@ QImage Worker::fluxRun(Job& job, const AiCatalog::Model& m, const QString& promp
     return pictureFrom(px);
 }
 
-// Working size: about side x side pixels in all, the picture's shape kept, sides multiples of 16.
-static QSize workSize(const QSize& s, int side)
+static bool usesSdcpp(const AiCatalog::Model& m)
+{
+    return m.spec.value("engine").toString() == "sdcpp";
+}
+
+QImage Worker::picture(Job& job, const AiCatalog::Model& m, const QString& prompt, const QSize& size, const QList<QImage>& refs,
+                       const QImage& keep, const QImage& hole, QString* why)
+{
+    if (!usesSdcpp(m))
+        return fluxRun(job, m, prompt, size, refs, keep, hole, why);
+    ImageEngine::Shot shot;
+    shot.prompt = prompt;
+    shot.size = size;
+    shot.refs = refs;
+    shot.keep = keep;
+    shot.hole = hole;
+    shot.seed = qint64(job.params.value("seed").toDouble(1234));
+    shot.steps = job.params.value("steps").toInt();
+    shot.progress = job.progress;
+    shot.cancelled = job.cancelled;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_images)
+            m_images = std::make_unique<ImageEngine>();
+        // These models want all the memory the card has.
+        m_sessions.clear();
+        m_activeModel.clear();
+    }
+    return m_images->run(m, shot, job.onProcessor || m_rt->engine() == Engine::Cpu, m_rt->deviceId, m_rt->threads, why);
+}
+
+void Worker::makeRoom(const AiCatalog::Model& m)
+{
+    if (!usesSdcpp(m))
+        dropSession(AiCatalog::modelFile(m, "transformer"));
+    else if (m_images)
+        m_images->unload();
+}
+
+// Working size: about side x side pixels in all, the picture's shape kept, sides multiples of what the model works in.
+static QSize workSize(const QSize& s, int side, int step = 16)
 {
     const double k = side / std::sqrt(double(s.width()) * s.height());
-    auto snap = [side](double v) { return std::clamp(int(std::lround(v / 16.0)) * 16, 128, side * 3); };
+    auto snap = [side, step](double v) { return std::clamp(int(std::lround(v / step)) * step, 128, side * 3 / step * step); };
     return QSize(snap(s.width() * k), snap(s.height() * k));
 }
 
 // The model compares every token with every other one, so memory grows with the fourth power of the side. DirectML
 // can't have a block over 4 GB: above that the side comes down. It does each comparison in 8 parts (aiworker/graphs).
-static int sideThatFits(int side, int otherTokens, Engine engine, int careful)
+static int sideThatFits(const AiCatalog::Model& m, int side, int otherTokens, Engine engine, int careful)
 {
     if (careful) // the card stopped responding before
         side = std::min(side, careful == 1 ? 768 : 512);
-    if (engine == Engine::Cpu)
+    if (engine == Engine::Cpu || usesSdcpp(m)) // (that engine sorts out by itself what goes on the card)
         return side;
     // A reference picture makes every step longer. It never becomes more work than the biggest picture without one,
     // or a card that manages that size would stop responding only because of the reference. (Nor does it need more memory: a full card is many times slower.)
@@ -321,6 +362,10 @@ Result Worker::edit(Job& job)
         return r;
     }
     const int side = std::clamp(job.params.value("size").toInt(m->spec.value("size").toInt(1024)), 256, 1536);
+    // The sentence calls the pictures "Image 1", "Image 2"...; a model may have learned another word for them.
+    QString prompt = job.params.value("prompt").toString();
+    if (const QString word = m->spec.value("pictureWord").toString(); !word.isEmpty())
+        prompt.replace(QRegularExpression("\\bImage (\\d)\\b"), word + " \\1");
     // The other pictures are never blown up, and get smaller along with the work. Several share the room that one
     // has, roughly: the picture that is changed stays as big as with one.
     QList<QImage> others;
@@ -328,25 +373,26 @@ Result Worker::edit(Job& job)
         if (!e.isNull())
             others << e;
     const int room = int((job.careful ? 512 : 768) / std::sqrt(0.6 + 0.4 * std::max<qsizetype>(1, others.size())));
-    auto extraSize = [room](const QImage& e, int now) {
+    const int step = std::max(8, m->spec.value("multiple").toInt(16));
+    auto extraSize = [room, step](const QImage& e, int now) {
         const int natural = int(std::sqrt(double(e.width()) * e.height()));
-        return workSize(e.size(), std::clamp(natural, 256, std::max(256, std::min(now, room))));
+        return workSize(e.size(), std::clamp(natural, 256, std::max(256, std::min(now, room))), step);
     };
     int extraTokens = 0;
     for (const QImage& e : std::as_const(others)) {
         const QSize s = extraSize(e, side);
         extraTokens += s.width() * s.height() / 256;
     }
-    for (int now = sideThatFits(side, extraTokens, m_rt->engine(), job.careful);; now = std::max(512, now * 3 / 4)) {
-        const QSize work = workSize(job.image.size(), now);
+    for (int now = sideThatFits(*m, side, extraTokens, m_rt->engine(), job.careful);; now = std::max(512, now * 3 / 4)) {
+        const QSize work = workSize(job.image.size(), now, step);
         QList<QImage> refs{flat(job.image, Qt::white).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
         for (const QImage& e : std::as_const(others))
             refs << flat(e, Qt::white).scaled(extraSize(e, now), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         r.error.clear();
-        r.image = fluxRun(job, *m, job.params.value("prompt").toString(), work, refs, QImage(), QImage(), &r.error);
+        r.image = picture(job, *m, prompt, work, refs, QImage(), QImage(), &r.error);
         if (!r.image.isNull() || now <= 512 || !ranOutOfMemory(r.error))
             break;
-        dropSession(AiCatalog::modelFile(*m, "transformer")); // too big for this card: once more, smaller
+        makeRoom(*m); // too big for this card: once more, smaller
     }
     if (r.image.isNull())
         return r;
@@ -354,8 +400,59 @@ Result Worker::edit(Job& job)
     return r;
 }
 
-// "generate" with this model: new content for the masked area, as a soft-edged patch.
-Result Worker::fluxFill(Job& job, const AiCatalog::Model& m)
+static bool allNew(const QImage& hole)
+{
+    for (int y = 0; y < hole.height(); ++y) {
+        const uchar* p = hole.constScanLine(y);
+        if (std::any_of(p, p + hole.width(), [](uchar v) { return v < 128; }))
+            return false;
+    }
+    return true;
+}
+
+// The picture with its surroundings' colors run into the hole, so that what the model is shown has no hard edge there.
+static QImage smoothOver(const QImage& rgb, const QImage& hole)
+{
+    if (rgb.width() < 2 || rgb.height() < 2)
+        return rgb;
+    // Half the size, only from the pixels that are known; what is still open there comes from the next smaller one.
+    const int w = rgb.width(), h = rgb.height(), sw = (w + 1) / 2, sh = (h + 1) / 2;
+    QImage small(sw, sh, QImage::Format_RGB888), open(sw, sh, QImage::Format_Grayscale8);
+    small.fill(QColor(128, 128, 128));
+    bool any = false, known = false;
+    for (int y = 0; y < sh; ++y)
+        for (int x = 0; x < sw; ++x) {
+            int sum[3] = {0, 0, 0}, n = 0;
+            for (int yy = y * 2; yy < std::min(h, y * 2 + 2); ++yy)
+                for (int xx = x * 2; xx < std::min(w, x * 2 + 2); ++xx)
+                    if (hole.constScanLine(yy)[xx] <= 8) {
+                        for (int c = 0; c < 3; ++c)
+                            sum[c] += rgb.constScanLine(yy)[xx * 3 + c];
+                        ++n;
+                    }
+            open.scanLine(y)[x] = n ? 0 : 255;
+            for (int c = 0; c < 3 && n; ++c)
+                small.scanLine(y)[x * 3 + c] = uchar(sum[c] / n);
+            any = any || !n;
+            known = known || n;
+        }
+    if (any && known)
+        small = smoothOver(small, open);
+    const QImage big = small.scaled(rgb.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB888);
+    QImage out = rgb;
+    for (int y = 0; y < h; ++y) {
+        const uchar* a = hole.constScanLine(y);
+        const uchar* b = big.constScanLine(y);
+        uchar* d = out.scanLine(y);
+        for (int x = 0; x < w; ++x)
+            if (a[x] > 8)
+                std::copy(b + x * 3, b + x * 3 + 3, d + x * 3);
+    }
+    return out;
+}
+
+// "generate" with FLUX.2, Z-Image and Qwen: new content for the masked area, as a soft-edged patch.
+Result Worker::fill(Job& job, const AiCatalog::Model& m)
 {
     Result r;
     const QImage mask = growMask(job.mask.convertToFormat(QImage::Format_Grayscale8), job.params.value("grow").toInt(6));
@@ -378,16 +475,19 @@ Result Worker::fluxFill(Job& job, const AiCatalog::Model& m)
     // Small areas aren't blown up more than needed: 1.5 times their pixels is plenty.
     const int natural = int(std::sqrt(double(area.width()) * area.height()) * 1.5);
     const QString wish = job.params.value("prompt").toString().trimmed();
-    QString prompt = wish.isEmpty()
+    // Models that edit are told what to do with the gray area; the others only make pictures, and get a description of one.
+    const bool describes = m.spec.value("fill").toString() == "picture";
+    QString prompt = describes ? (wish.isEmpty() ? QString("A photo of one continuous natural scene, realistic, sharp, evenly lit.") : wish)
+                     : wish.isEmpty()
                          ? QString("Fill the gray area so that it continues the surrounding scene naturally, with nothing new in it.")
                          : QString("Fill the gray area with %1. Match the light, perspective and style of the photo.").arg(wish);
     const QString avoid = job.params.value("negative").toString().trimmed();
     if (!avoid.isEmpty())
-        prompt += " Do not include " + avoid + ".";
-    const int first = sideThatFits(std::clamp(natural, std::min(512, side), side), 0, m_rt->engine(), job.careful);
+        prompt += (describes ? " Without " : " Do not include ") + avoid + ".";
+    const int first = sideThatFits(m, std::clamp(natural, std::min(512, side), side), 0, m_rt->engine(), job.careful);
     QImage made;
     for (int now = first;; now = std::max(512, now * 3 / 4)) {
-        const QSize work = workSize(area.size(), now);
+        const QSize work = workSize(area.size(), now, std::max(8, m.spec.value("multiple").toInt(16)));
         const QColor grey(128, 128, 128);
         const QImage img = flat(crop, grey).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         const QImage mk = holeCrop.scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
@@ -400,10 +500,15 @@ Result Worker::fluxFill(Job& job, const AiCatalog::Model& m)
                     d[x * 3] = d[x * 3 + 1] = d[x * 3 + 2] = 128;
         }
         r.error.clear();
-        made = fluxRun(job, m, prompt, work, {blanked}, img, mk, &r.error);
+        if (!describes)
+            made = picture(job, m, prompt, work, {blanked}, img, mk, &r.error);
+        else if (allNew(mk)) // nothing around it: a picture of its own
+            made = picture(job, m, prompt, work, {}, QImage(), QImage(), &r.error);
+        else
+            made = picture(job, m, prompt, work, {}, smoothOver(img, mk), mk, &r.error);
         if (!made.isNull() || now <= 512 || !ranOutOfMemory(r.error))
             break;
-        dropSession(AiCatalog::modelFile(m, "transformer")); // too big for this card: once more, smaller
+        makeRoom(m); // too big for this card: once more, smaller
     }
     if (made.isNull())
         return r;

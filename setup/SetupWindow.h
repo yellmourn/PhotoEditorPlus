@@ -98,9 +98,12 @@ private:
     QList<QWidget*> m_aiCards;
     QCheckBox* m_aiShowAll = nullptr;
     QCheckBox* m_aiCuda = nullptr;
+    QWidget* m_aiImages = nullptr;         // which image models to install
+    QList<QCheckBox*> m_aiImageBoxes;      // "choice" property = the model's name in the catalog
     QLabel* m_aiDetail = nullptr;
     QLabel* m_aiNote = nullptr;
-    bool m_aiTouched = false;
+    bool m_aiTouched = false, m_aiImagesTouched = false;
+    QStringList aiPacks() const; // what the choices on the AI page add up to (without CUDA)
     QButtonGroup* m_styleGroup = nullptr;
 
     QLabel* m_progressTitle = nullptr;

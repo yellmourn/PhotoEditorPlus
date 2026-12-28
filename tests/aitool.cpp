@@ -87,6 +87,15 @@ int main(int argc, char* argv[])
                 << (r.ok ? QString(moved ? " (the graphics card failed, done on the processor)" : "") : " (" + r.error + ")") << "\n";
             out.flush();
         }
+        // Every image model the person can choose, one after the other: the engines have to make room for each other.
+        for (const char* task : {AiCatalog::kGenerate, AiCatalog::kEdit})
+            for (const AiCatalog::Model* m : AiClient::modelChoices(task)) {
+                const AiResult r = AiClient::runWithProgress(nullptr, task, task, img, task == AiCatalog::kGenerate ? hole : QImage(), {{"prompt", "abc def"}}, m->id);
+                ++ran;
+                fails += !r.ok || r.image.isNull();
+                out << (r.ok ? "ok   " : "FAIL ") << m->id << (r.ok ? QString() : " (" + r.error + ")") << "\n";
+                out.flush();
+            }
         AiClient::instance()->stop();
         out << (ran && !fails ? "AI CHECK PASSED\n" : "AI CHECK FAILED\n");
         return ran && !fails ? 0 : 1;

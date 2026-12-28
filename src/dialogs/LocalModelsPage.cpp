@@ -109,6 +109,10 @@ LocalModelsPage::LocalModelsPage(Prefs* prefs, QWidget* parent) : QWidget(parent
                            "background: transparent; } QTreeWidget::indicator:checked { background: #3d8bfd; border-color: #3d8bfd; }");
     m_packs->setToolTip("Tick packs, then press Download Ticked or Remove Ticked");
     pv->addWidget(m_packs, 1);
+    auto* which = new QLabel("<b>Image models:</b> install one or several of FLUX.2, Z-Image and Qwen Image Edit. Describe a Change, Generative Fill "
+                             "and Generative Expand then ask which one to use.", pk);
+    which->setWordWrap(true);
+    pv->addWidget(which);
     auto* buttons = new QHBoxLayout;
     m_download = new QPushButton("Download Ticked", pk);
     m_download->setToolTip("Downloads from the model makers (Hugging Face; NVIDIA for CUDA). Every file is checked before it's used.");
@@ -254,6 +258,8 @@ void LocalModelsPage::refreshPacks()
         const bool tooBig = vram >= 0 && ((p.minVramMB > 0 && vram < p.minVramMB - 256) || (ram >= 0 && ram < p.minRamMB - 512));
         if (!installed && tooBig)
             status += " · more than this PC has";
+        if (!installed && !tooBig && p.choice == "Qwen Image Edit" && ram >= 0 && ram < 30 * 1024)
+            status += " · 32 GB of memory recommended";
         if (p.isEngine() && !installed && !nvidia && !hp.isEmpty())
             status += " · needs an NVIDIA card";
         it->setText(3, status);

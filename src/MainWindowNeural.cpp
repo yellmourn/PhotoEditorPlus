@@ -13,6 +13,7 @@
 #include "ai/AiClient.h"
 #include "ai/AiEdit.h"
 #include "ai/AiMake.h"
+#include "dialogs/AiModelBox.h"
 #include "dialogs/NeuralDialog.h"
 #include "dialogs/PreferencesDialog.h"
 #include "dialogs/RotateObjectDialog.h"
@@ -132,7 +133,7 @@ void MainWindow::aiDescribeChange(bool reflections)
     if (!v)
         return;
     const QString title = reflections ? "Remove Reflections" : "Describe a Change";
-    if (!wantsAiPack(AiCatalog::kEdit, title, "Generative (tier 2 or 3)"))
+    if (!wantsAiPack(AiCatalog::kEdit, title, "FLUX.2 or Qwen Image Edit"))
         return;
     v->finishTool();
     Document* d = v->document();
@@ -218,6 +219,8 @@ void MainWindow::aiDescribeChange(bool reflections)
         inside->setChecked(true);
         form->addRow(QString(), inside);
     }
+    auto* model = new AiModelBox(AiCatalog::kEdit, &dlg);
+    form->addRow("AI model:", model);
     auto* count = new QSpinBox(&dlg);
     count->setRange(1, 4);
     count->setValue(reflections ? 1 : std::clamp(st.value("ai/variations", 1).toInt(), 1, 4));
@@ -239,6 +242,7 @@ void MainWindow::aiDescribeChange(bool reflections)
     }
     if (dlg.exec() != QDialog::Accepted)
         return;
+    model->remember();
     st.setValue("ai/quality", quality->currentIndex());
     if (wish)
         st.setValue("ai/variations", count->value());
