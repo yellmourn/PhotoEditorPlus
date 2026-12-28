@@ -5,6 +5,7 @@
 
 #include "BoxFormats.h"
 #include "PsdFormat.h"
+#include "dialogs/AboutDialog.h"
 #include "dialogs/MissingFontsDialog.h"
 #include "Animation.h"
 #include "CameraRaw.h"
@@ -1398,11 +1399,7 @@ void MainWindow::createMenus()
     });
     help->addSeparator();
     createUpdateUi(help);
-    help->addAction("About PhotoEditorPlus", this, [this] {
-        QMessageBox::about(this, "About PhotoEditorPlus",
-            QString("<h3>PhotoEditorPlus %1</h3><p>A native image editor for Windows.</p>"
-                    "<p>Built with Qt %2.</p>").arg(APP_VERSION, qVersion()));
-    });
+    help->addAction("About PhotoEditorPlus", this, [this] { AboutDialog(this).exec(); });
 }
 
 void MainWindow::createStatusBar()

@@ -271,6 +271,8 @@ jobs:
           Copy-Item $dll.FullName "$out\pdfium"
           Copy-Item installer\licenses\pdfium.txt "$out\pdfium\LICENSE.txt"
           New-Item -ItemType Directory -Force -Path "$out\licenses" | Out-Null
+          Copy-Item LICENSE "$out\LICENSE.txt"
+          Copy-Item resources\licenses\*.txt "$out\licenses"
           Copy-Item installer\licenses\libmypaint.txt "$out\licenses"
           Copy-Item installer\licenses\model-readers.txt "$out\licenses"
           Copy-Item installer\licenses\document-readers.txt "$out\licenses"

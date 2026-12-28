@@ -1,3 +1,7 @@
+**New: About window and a new icon**
+- The program, the installer and the shortcuts have a new icon
+- Help > About PhotoEditorPlus shows who made the program, and has the licenses of everything used in it
+
 **New: choose your AI image model**
 - Next to FLUX.2 you can now install Z-Image Turbo and Qwen Image Edit. Take one, two or all three
 - Setup asks which ones you want. Add or remove them later in Edit > Preferences > Local Models

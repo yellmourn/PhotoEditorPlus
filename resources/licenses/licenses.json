@@ -1,0 +1,605 @@
+{
+ "groups": [
+  {
+   "title": "This program",
+   "items": [
+    {
+     "name": "PhotoEditorPlus",
+     "what": "The program itself. Created by Jason Pieper, coding by Claude (Anthropic).",
+     "license": "GNU General Public License, version 3",
+     "url": "https://github.com/yellmourn/PhotoEditorPlus",
+     "text": [
+      "gpl-3.0.txt"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Libraries",
+   "items": [
+    {
+     "name": "Qt 6",
+     "what": "Windows, buttons, menus and drawing on the graphics card. Qt also contains parts by others; its website lists them.",
+     "license": "GNU LGPL 3.0",
+     "url": "https://doc.qt.io/qt-6/licenses-used-in-qt.html",
+     "text": [
+      "lgpl-3.0.txt",
+      "gpl-3.0.txt"
+     ]
+    },
+    {
+     "name": "Little CMS 2",
+     "what": "Color profiles",
+     "license": "MIT",
+     "url": "https://www.littlecms.com",
+     "text": [
+      "lcms2.txt"
+     ],
+     "folders": [
+      "lcms2"
+     ]
+    },
+    {
+     "name": "LibRaw",
+     "what": "Opens camera RAW files",
+     "license": "GNU LGPL 2.1 or CDDL 1.0",
+     "url": "https://www.libraw.org",
+     "text": [
+      "libraw.txt",
+      "lgpl-2.1.txt",
+      "cddl-1.0.txt"
+     ],
+     "folders": [
+      "libraw"
+     ]
+    },
+    {
+     "name": "OpenJPEG",
+     "what": "JPEG 2000 pictures",
+     "license": "BSD 2-Clause",
+     "url": "https://www.openjpeg.org",
+     "text": [
+      "openjpeg.txt"
+     ],
+     "folders": [
+      "openjpeg"
+     ]
+    },
+    {
+     "name": "libmypaint",
+     "what": "The engine of the MyPaint Brush",
+     "license": "ISC",
+     "url": "https://github.com/mypaint/libmypaint",
+     "text": [
+      "libmypaint.txt"
+     ],
+     "folders": [
+      "libmypaint"
+     ]
+    },
+    {
+     "name": "Hunspell",
+     "what": "Check Spelling",
+     "license": "MPL 1.1, GNU GPL 2.0 or GNU LGPL 2.1",
+     "url": "https://hunspell.github.io",
+     "text": [
+      "hunspell.txt",
+      "mpl-1.1.txt",
+      "gpl-2.0.txt",
+      "lgpl-2.1.txt"
+     ],
+     "folders": [
+      "hunspell"
+     ]
+    },
+    {
+     "name": "ufbx, xatlas, Zstandard and assimp",
+     "what": "Open 3D models and lay out their textures",
+     "license": "MIT and BSD",
+     "url": "https://github.com/assimp/assimp",
+     "text": [
+      "model-readers.txt"
+     ],
+     "folders": [
+      "ufbx",
+      "xatlas",
+      "zstd",
+      "assimp"
+     ]
+    },
+    {
+     "name": "craft-libs, indd-utils and Rust packages",
+     "what": "Open InDesign, Affinity, CorelDRAW, EPS and USD files",
+     "license": "MIT, Apache 2.0 and others",
+     "url": "https://github.com/storytold/craft-libs",
+     "text": [
+      "document-readers.txt",
+      "apache-2.0.txt"
+     ]
+    },
+    {
+     "name": "PDFium",
+     "what": "Opens PDF files",
+     "license": "BSD 3-Clause and Apache 2.0",
+     "url": "https://pdfium.googlesource.com/pdfium",
+     "text": [
+      "pdfium.txt"
+     ]
+    },
+    {
+     "name": "libvips, libheif and libde265",
+     "what": "Open WebP, AVIF and HEIC pictures",
+     "license": "GNU LGPL 2.1 and GNU LGPL 3.0",
+     "url": "https://www.libvips.org",
+     "text": [
+      "codecs.txt",
+      "libvips-packaging.txt",
+      "libheif.txt",
+      "lgpl-2.1.txt",
+      "lgpl-3.0.txt"
+     ]
+    },
+    {
+     "name": "FFmpeg",
+     "what": "Reads and writes video and sound, HEIC, AVIF and JPEG XL. Contains x264, x265 and other libraries.",
+     "license": "GNU GPL 3.0",
+     "url": "https://ffmpeg.org/legal.html",
+     "text": [
+      "gpl-3.0.txt"
+     ]
+    },
+    {
+     "name": "G'MIC and CImg",
+     "what": "The G'MIC filters",
+     "license": "CeCILL 2.1",
+     "url": "https://gmic.eu",
+     "text": [
+      "gmic.txt"
+     ],
+     "folders": [
+      "gmic"
+     ]
+    },
+    {
+     "name": "FFTW, libpng, libjpeg-turbo and zlib",
+     "what": "Used by the G'MIC filters",
+     "license": "GNU GPL 2.0 or later, libpng, BSD, zlib",
+     "url": "https://www.fftw.org",
+     "text": [
+      "gmic-helper.txt",
+      "gpl-2.0.txt"
+     ]
+    },
+    {
+     "name": "Microsoft Visual C++ Runtime and Direct3D compiler",
+     "what": "Parts of Windows programs that come with this one, so that nothing else has to be installed",
+     "license": "Microsoft Software License Terms",
+     "url": "https://visualstudio.microsoft.com/license-terms/",
+     "text": []
+    }
+   ]
+  },
+  {
+   "title": "Python for plug-ins",
+   "items": [
+    {
+     "name": "Python",
+     "what": "Runs the Python plug-ins",
+     "license": "PSF License 2",
+     "url": "https://www.python.org",
+     "text": [
+      "python.txt"
+     ]
+    },
+    {
+     "name": "NumPy",
+     "what": "Fast arithmetic for plug-ins",
+     "license": "BSD 3-Clause",
+     "url": "https://numpy.org",
+     "text": [
+      "numpy.txt"
+     ]
+    },
+    {
+     "name": "SciPy",
+     "what": "Scientific functions for plug-ins",
+     "license": "BSD 3-Clause",
+     "url": "https://scipy.org",
+     "text": [
+      "scipy.txt"
+     ]
+    },
+    {
+     "name": "Pillow",
+     "what": "Pictures and type in plug-ins",
+     "license": "MIT-CMU",
+     "url": "https://python-pillow.github.io",
+     "text": [
+      "pillow.txt"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Offline AI engines",
+   "items": [
+    {
+     "name": "ONNX Runtime",
+     "what": "Runs most of the AI models",
+     "license": "MIT",
+     "url": "https://onnxruntime.ai",
+     "text": [
+      "onnxruntime.txt"
+     ],
+     "folders": [
+      "onnxruntime"
+     ]
+    },
+    {
+     "name": "DirectML",
+     "what": "Lets ONNX Runtime use any graphics card",
+     "license": "Microsoft Software License Terms",
+     "url": "https://github.com/microsoft/DirectML",
+     "text": [
+      "directml.txt"
+     ]
+    },
+    {
+     "name": "stable-diffusion.cpp and ggml",
+     "what": "Runs Z-Image and Qwen Image Edit",
+     "license": "MIT",
+     "url": "https://github.com/leejet/stable-diffusion.cpp",
+     "text": [
+      "stable-diffusion-cpp.txt"
+     ],
+     "folders": [
+      "stable-diffusion"
+     ]
+    },
+    {
+     "name": "NVIDIA CUDA",
+     "what": "The CUDA engine for NVIDIA graphics cards. Only on your PC if you installed it.",
+     "license": "NVIDIA CUDA Toolkit EULA",
+     "url": "https://docs.nvidia.com/cuda/eula/index.html",
+     "text": [
+      "nvidia-cuda.txt"
+     ],
+     "packs": [
+      "cuda"
+     ]
+    },
+    {
+     "name": "NVIDIA cuDNN",
+     "what": "Part of the CUDA engine. Only on your PC if you installed it.",
+     "license": "NVIDIA cuDNN license",
+     "url": "https://developer.nvidia.com/cudnn",
+     "text": [
+      "nvidia-cudnn.txt"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "AI models",
+   "items": [
+    {
+     "name": "PCT-Net",
+     "what": "Harmonize",
+     "license": "MPL 2.0",
+     "url": "https://github.com/rakutentech/PCT-Net-Image-Harmonization",
+     "text": [
+      "mpl-2.0.txt"
+     ],
+     "models": [
+      "harmonize-pctnet"
+     ]
+    },
+    {
+     "name": "YuNet",
+     "what": "Finds faces",
+     "license": "MIT",
+     "url": "https://github.com/opencv/opencv_zoo",
+     "text": [
+      "yunet.txt"
+     ],
+     "models": [
+      "faces-yunet"
+     ]
+    },
+    {
+     "name": "MediaPipe Face Mesh",
+     "what": "Outlines of faces",
+     "license": "Apache 2.0",
+     "url": "https://github.com/google-ai-edge/mediapipe",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "faces-yunet"
+     ]
+    },
+    {
+     "name": "BiRefNet",
+     "what": "Select Subject and Remove Background",
+     "license": "MIT",
+     "url": "https://github.com/ZhengPeng7/BiRefNet",
+     "text": [
+      "birefnet.txt"
+     ],
+     "models": [
+      "subject-birefnet"
+     ]
+    },
+    {
+     "name": "LaMa",
+     "what": "Remove tool",
+     "license": "Apache 2.0",
+     "url": "https://github.com/advimman/lama",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "remove-lama"
+     ]
+    },
+    {
+     "name": "SAM 2.1",
+     "what": "Object Selection",
+     "license": "Apache 2.0",
+     "url": "https://github.com/facebookresearch/sam2",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "object-sam2"
+     ]
+    },
+    {
+     "name": "Real-ESRGAN",
+     "what": "Upscale",
+     "license": "BSD 3-Clause",
+     "url": "https://github.com/xinntao/Real-ESRGAN",
+     "text": [
+      "esrgan.txt"
+     ],
+     "models": [
+      "upscale-real"
+     ]
+    },
+    {
+     "name": "DETR",
+     "what": "Finds the sky, people and things",
+     "license": "Apache 2.0",
+     "url": "https://github.com/facebookresearch/detr",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "scene-detr"
+     ]
+    },
+    {
+     "name": "SCUNet",
+     "what": "Removes noise",
+     "license": "Apache 2.0",
+     "url": "https://github.com/cszn/SCUNet",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "denoise-scunet"
+     ]
+    },
+    {
+     "name": "DDColor",
+     "what": "Colorize",
+     "license": "Apache 2.0",
+     "url": "https://github.com/piddnad/DDColor",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "colorize-ddcolor"
+     ]
+    },
+    {
+     "name": "LivePortrait",
+     "what": "Smile and Gaze. The InsightFace models its license mentions are not used here.",
+     "license": "MIT",
+     "url": "https://github.com/KwaiVGI/LivePortrait",
+     "text": [
+      "liveportrait.txt"
+     ],
+     "models": [
+      "face-liveportrait"
+     ]
+    },
+    {
+     "name": "GFPGAN",
+     "what": "Restores faces in old photos. Some parts by others in it are for non-commercial use only.",
+     "license": "Apache 2.0, with parts under other licenses",
+     "url": "https://github.com/TencentARC/GFPGAN",
+     "text": [
+      "gfpgan.txt"
+     ],
+     "models": [
+      "restoreface-gfpgan"
+     ]
+    },
+    {
+     "name": "FBCNN",
+     "what": "JPEG repair",
+     "license": "Apache 2.0",
+     "url": "https://github.com/jiaxi-jiang/FBCNN",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "jpeg-fbcnn"
+     ]
+    },
+    {
+     "name": "Magenta Style Transfer",
+     "what": "Style Transfer",
+     "license": "Apache 2.0",
+     "url": "https://github.com/magenta/magenta",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "style-magenta"
+     ]
+    },
+    {
+     "name": "CLIP",
+     "what": "Names layers by what they show",
+     "license": "MIT",
+     "url": "https://github.com/openai/CLIP",
+     "text": [
+      "clip.txt"
+     ],
+     "models": [
+      "names-clip"
+     ]
+    },
+    {
+     "name": "Depth Anything V2 Small",
+     "what": "Depth for Relight",
+     "license": "Apache 2.0",
+     "url": "https://github.com/DepthAnything/Depth-Anything-V2",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "depth-anything-small"
+     ]
+    },
+    {
+     "name": "TripoSR",
+     "what": "Rotate Object",
+     "license": "MIT",
+     "url": "https://github.com/VAST-AI-Research/TripoSR",
+     "text": [
+      "triposr.txt"
+     ],
+     "models": [
+      "object3d-triposr"
+     ]
+    },
+    {
+     "name": "FLUX.2 klein 4B",
+     "what": "Describe a Change, Generative Fill and Expand",
+     "license": "Apache 2.0",
+     "url": "https://github.com/black-forest-labs/flux2",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "generate-klein",
+      "edit-klein"
+     ]
+    },
+    {
+     "name": "Z-Image Turbo",
+     "what": "Generative Fill and Expand. Comes with the Qwen3 language model.",
+     "license": "Apache 2.0",
+     "url": "https://github.com/Tongyi-MAI/Z-Image",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "generate-zimage"
+     ]
+    },
+    {
+     "name": "Qwen Image Edit 2511",
+     "what": "Describe a Change, Generative Fill and Expand. Comes with Qwen2.5-VL and the Lightning speed-up by LightX2V.",
+     "license": "Apache 2.0",
+     "url": "https://github.com/QwenLM/Qwen-Image",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "generate-qwen",
+      "edit-qwen"
+     ]
+    },
+    {
+     "name": "Stable Diffusion 1.5",
+     "what": "The older Generative Fill",
+     "license": "CreativeML Open RAIL-M",
+     "url": "https://github.com/CompVis/stable-diffusion",
+     "text": [
+      "openrail-m.txt"
+     ],
+     "models": [
+      "generate-sd15"
+     ]
+    },
+    {
+     "name": "Stable Diffusion 2",
+     "what": "The older Generative Fill",
+     "license": "CreativeML Open RAIL++-M",
+     "url": "https://github.com/Stability-AI/stablediffusion",
+     "text": [
+      "openrail++-m.txt"
+     ],
+     "models": [
+      "generate-sd2"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Fonts, dictionaries and data",
+   "items": [
+    {
+     "name": "Fonts of the templates",
+     "what": "Abril Fatface, Anton, Bebas Neue, Lato, Lobster Two, Pacifico, Poppins and others",
+     "license": "SIL Open Font License 1.1 and Apache 2.0",
+     "url": "https://fonts.google.com",
+     "text": [
+      "fonts.txt"
+     ]
+    },
+    {
+     "name": "Spelling dictionaries",
+     "what": "Dictionaries and hyphenation for eight languages",
+     "license": "Various open licenses",
+     "url": "https://github.com/wooorm/dictionaries",
+     "text": [
+      "spelling.txt"
+     ]
+    },
+    {
+     "name": "MyPaint brushes",
+     "what": "The brushes of the MyPaint Brush",
+     "license": "CC0 1.0 (public domain)",
+     "url": "https://github.com/mypaint/mypaint-brushes",
+     "text": [
+      "cc0-1.0.txt"
+     ]
+    },
+    {
+     "name": "Lensfun database",
+     "what": "Lens profiles in Camera Raw",
+     "license": "CC BY-SA 3.0",
+     "url": "https://lensfun.github.io",
+     "text": [
+      "lensfun.txt",
+      "cc-by-sa-3.0.txt"
+     ]
+    },
+    {
+     "name": "Press profiles",
+     "what": "CMYK color profiles, from measurements by FOGRA and CGATS",
+     "license": "Free to pass on when the source is named",
+     "url": "https://www.fogra.org",
+     "text": [
+      "profiles.txt"
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -458,5 +458,8 @@
   Filters are ordinary `Filters::Def`s with ids "py:<file>/<name>" (`Filters::find`); commands and tools reach the document through `Script::Bridge` (the functions of `ScriptHost`, by name).
   `Document::holdHistory`/`releaseHistory` = everything in between is one step or is taken back. Menu actions of plug-ins are never deleted, only hidden (`m_pluginActions`).
   The rules about internet, files and programs in host.py (`needs`) are a safety net for honest plug-ins, no wall: what protects the person is the question before the first run.
+- About window (`dialogs/AboutDialog`) + `Licenses`: resources/licenses/licenses.json lists every piece by others with its license text. A new library,
+  AI model, font or data file needs an entry there (and its text in licenses.qrc). Checks: `PEP_ONLY_STUDIO=1 PEP_STUDIO=about layerops` (compares with
+  third_party/ and models.json). The icon: resources/icons/app.png (512) and resources/app.ico (16 to 256), used by the program, setup and shortcuts.
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.
