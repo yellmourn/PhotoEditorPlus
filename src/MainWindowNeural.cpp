@@ -143,16 +143,15 @@ void MainWindow::aiDescribeChange(bool reflections)
     QPlainTextEdit* wish = nullptr;
     QLineEdit* glass = nullptr;
     if (reflections) {
-        glass = new QLineEdit(st.value("ai/lastGlass").toString(), &dlg);
+        glass = new QLineEdit(&dlg);
         glass->setPlaceholderText("Optional: where they are, e.g. \"the shop window\" or \"her glasses\"");
         glass->setMinimumWidth(420);
         form->addRow("Reflections on:", glass);
     } else {
-        wish = new QPlainTextEdit(st.value("ai/lastChange").toString(), &dlg);
+        wish = new QPlainTextEdit(&dlg); // always starts empty: what was typed is not kept
         wish->setFixedHeight(84);
         wish->setMinimumWidth(420);
         wish->setTabChangesFocus(true);
-        wish->selectAll();
         form->addRow("Change:", wish);
     }
     QList<QComboBox*> references; // the next one shows once the one before it has a layer
@@ -241,12 +240,8 @@ void MainWindow::aiDescribeChange(bool reflections)
     if (dlg.exec() != QDialog::Accepted)
         return;
     st.setValue("ai/quality", quality->currentIndex());
-    if (wish) {
-        st.setValue("ai/lastChange", wish->toPlainText().trimmed());
+    if (wish)
         st.setValue("ai/variations", count->value());
-    } else {
-        st.setValue("ai/lastGlass", glass->text().trimmed());
-    }
 
     AiMake::Wish w;
     w.prompt = wish ? wish->toPlainText().simplified() : AiMake::reflectionPrompt(glass->text());

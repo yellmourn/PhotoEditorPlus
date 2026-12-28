@@ -1,3 +1,7 @@
+**Changed: AI prompts are cleared after every use**
+- The text boxes in Generative Fill, Generative Expand, Describe a Change and Remove Reflections start empty every time
+- The program no longer saves what you type there, and deletes the last text an earlier version saved
+
 **New: show the AI what you mean**
 - Describe a Change can look at other layers while it changes your picture. Choose up to three as references
 - With one, write for example "Give the man the jacket from the reference". With more, say what is in each one: "the leather jacket from reference 1 and the straw hat from reference 2"

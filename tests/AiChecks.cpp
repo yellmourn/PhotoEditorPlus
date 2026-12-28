@@ -28,6 +28,8 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
+#include <QLineEdit>
+#include <QAbstractSpinBox>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -519,7 +521,16 @@ void inApp(const QString& shots)
     const QString file = tmp.path() + "/scene.png";
     const QImage coffee(shots.isEmpty() ? QString() : shots + "/coffee.png");
     (coffee.isNull() ? scene({320, 240}) : coffee).save(file);
+    // What was typed in the AI windows isn't kept, and what earlier versions kept is deleted.
+    const QStringList typed{"ai/lastPrompt", "ai/lastNegative", "ai/lastChange", "ai/lastGlass"};
+    for (const QString& key : typed)
+        QSettings().setValue(key, "a wooden bench");
+    auto nothingKept = [&typed] {
+        QSettings s;
+        return std::none_of(typed.begin(), typed.end(), [&s](const QString& key) { return s.contains(key); });
+    };
     MainWindow w;
+    CHECK(nothingKept());
     w.resize(1500, 900);
     w.show();
     w.openFiles({file});
@@ -568,7 +579,9 @@ void inApp(const QString& shots)
     if (wanted("app-change") && AiClient::hasTask(AiCatalog::kEdit)) {
         const int step = d->historyIndex(), n = d->layerCount();
         answer = [](QDialog* dlg) {
-            if (auto* e = dlg->findChild<QPlainTextEdit*>())
+            auto* e = dlg->findChild<QPlainTextEdit*>();
+            CHECK(e && e->toPlainText().isEmpty());
+            if (e)
                 e->setPlainText("Make the cup and saucer deep blue");
             for (QComboBox* q : dlg->findChildren<QComboBox*>())
                 q->setCurrentIndex(0);
@@ -581,7 +594,45 @@ void inApp(const QString& shots)
             d->composite8().save(shots + "/app_change.png");
         d->undo();
         CHECK(d->layerCount() == n);
+        // The next time the box is empty again.
+        CHECK(nothingKept());
+        bool empty = false;
+        answer = [&empty](QDialog* dlg) {
+            auto* e = dlg->findChild<QPlainTextEdit*>();
+            empty = e && e->toPlainText().isEmpty();
+            if (e)
+                e->setPlainText("Make the cup red");
+        };
+        run("Describe a Change…");
+        CHECK(empty && nothingKept());
+        d->undo();
+        CHECK(d->layerCount() == n);
         lap("change");
+    }
+    // The other windows with text: empty every time, and nothing is kept.
+    for (const QString& name : {QString("Generative Expand…"), QString("Remove Reflections…")}) {
+        if (!wanted("app-change") || !AiClient::hasTask(name.startsWith("Gen") ? AiCatalog::kGenerate : AiCatalog::kEdit))
+            continue;
+        for (int i = 0; i < 2; ++i) {
+            int boxes = 0, filled = 0;
+            answer = [&](QDialog* dlg) {
+                for (auto* e : dlg->findChildren<QLineEdit*>()) {
+                    if (qobject_cast<QAbstractSpinBox*>(e->parentWidget()))
+                        continue;
+                    ++boxes;
+                    filled += !e->text().isEmpty();
+                    e->setText("the shop window");
+                }
+                for (QComboBox* q : dlg->findChildren<QComboBox*>())
+                    q->setCurrentIndex(0);
+            };
+            const int step = d->historyIndex();
+            run(name);
+            CHECK(boxes == (name.startsWith("Gen") ? 2 : 1) && filled == 0 && nothingKept());
+            while (d->historyIndex() > step)
+                d->undo();
+        }
+        lap("empty boxes");
     }
     if (wanted("app-reference") && AiClient::hasTask(AiCatalog::kEdit)) {
         const QImage own(shots.isEmpty() ? QString() : shots + "/reference.png");
@@ -624,6 +675,7 @@ void inApp(const QString& shots)
                 CHECK(box && box->itemText(2).trimmed() == "Pattern");
                 box->setCurrentIndex(2);
                 CHECK(!dlg->findChild<QCheckBox*>("hideReference")->isVisible());
+                dlg->findChild<QPlainTextEdit*>()->setPlainText("Give the cup the pattern of the reference");
             };
             run("Describe a Change…");
             CHECK(d->activeLayer()->name.startsWith("Change: ") && d->activeLayer()->parent == d->root());
