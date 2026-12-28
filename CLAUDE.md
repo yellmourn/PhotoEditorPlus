@@ -458,5 +458,11 @@
   Filters are ordinary `Filters::Def`s with ids "py:<file>/<name>" (`Filters::find`); commands and tools reach the document through `Script::Bridge` (the functions of `ScriptHost`, by name).
   `Document::holdHistory`/`releaseHistory` = everything in between is one step or is taken back. Menu actions of plug-ins are never deleted, only hidden (`m_pluginActions`).
   The rules about internet, files and programs in host.py (`needs`) are a safety net for honest plug-ins, no wall: what protects the person is the question before the first run.
+- Crash reports: `CrashHandler` (Qt Core only; catches the crash, writes `<prefix>-<time>.txt` with stack + program files) is used by the editor (through `CrashLog`) and by the
+  AI helper (`--reports <folder>`, prefix "helper", never a .dmp: it would hold prompts); when the helper dies without a word `CrashLog::writeHelperReport` writes one.
+  `CrashSend::shareable` = what may leave the PC: only lines it knows, without names of files, folders and people; Sentry's event is built from that shown text and
+  nothing else. A new `CrashLog::note` whose text after ": " may be sent must be named in `cleanNote`; never put prompts, layer names or paths in a note.
+  `dialogs/CrashReportDialog` asks at the next start; nothing is sent without its button. The inbox address in CrashSend.cpp is public by design (it can only hand in).
+  CI gives Sentry the .pdb files (GitHub secret SENTRY_AUTH_TOKEN). Checks: `tests/CrashChecks.cpp` (`PEP_ONLY_CRASH=1 layerops`, `PEP_CRASH_SHOTS=<dir>`; CI: `lookscheck --crash`).
 - Never name a member `slots`/`signals` (Qt macros).
 - kStateVersion is 14.

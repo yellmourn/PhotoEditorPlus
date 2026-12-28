@@ -3,6 +3,7 @@
 // toy.png> also runs the real models and leaves pictures of the windows there.
 #include "CanvasView.h"
 #include "Compositor.h"
+#include "CrashLog.h"
 #include "Document.h"
 #include "Layer.h"
 #include "LayerCleanup.h"
@@ -928,6 +929,10 @@ static void crashRetry()
         return;
     AiClient::instance()->stop();
     qputenv("PEP_AI_TEST_CRASH", m->id.toUtf8());
+    if (CrashLog::folder().isEmpty())
+        CrashLog::install(); // the helper gets the folder from there
+    const auto helperReports = [] { return CrashLog::reports().filter("/helper-").size(); };
+    const auto before = helperReports();
     QImage img(100, 70, QImage::Format_RGBA8888);
     img.fill(Qt::white);
     for (int i = 0; i < 2; ++i) {
@@ -936,6 +941,8 @@ static void crashRetry()
         CHECK(QSettings().value("ai/processorModels").toStringList() == QStringList(m->id));
     }
     qunsetenv("PEP_AI_TEST_CRASH");
+    CHECK(helperReports() == before + 1);
+    CrashLog::markCleanExit();
     AiClient::instance()->stop();
 }
 

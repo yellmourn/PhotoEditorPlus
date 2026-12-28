@@ -1,3 +1,9 @@
+**New: send a crash report**
+- After a crash, the program shows a report at the next start and asks whether to send it. Nothing is sent unless you press Send Report
+- You see the whole text before. Names of files and folders and your user name are taken out, and pictures and AI prompts are never in it
+- Crashes of the AI helper now leave a report too
+- Help > Send Crash Report shows earlier reports. The question can be switched off in Preferences > Interface
+
 **New: choose your AI image model**
 - Next to FLUX.2 you can now install Z-Image Turbo and Qwen Image Edit. Take one, two or all three
 - Setup asks which ones you want. Add or remove them later in Edit > Preferences > Local Models

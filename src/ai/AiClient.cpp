@@ -143,6 +143,13 @@ bool AiClient::ensureWorker(QString* why)
             m_cardLost = false; // stopped on purpose, nothing was waiting
         } else if (unexpected) {
             CrashLog::note(QString("AI helper stopped (exit %1, %2)").arg(code).arg(st == QProcess::CrashExit ? "crash" : "normal"));
+            if (!m_cardLost) {
+                QStringList jobs;
+                for (const auto& [id, p] : m_pending)
+                    if (p.sent)
+                        jobs << p.json.value("task").toString() + " (" + p.model + ")";
+                CrashLog::writeHelperReport(m_started, code, "engine " + m_engine + ", working on " + (jobs.isEmpty() ? QString("nothing") : jobs.join(", ")));
+            }
             QTimer::singleShot(0, this, [this] {
                 const bool lost = std::exchange(m_cardLost, false);
                 if (retryAnotherWay(lost))
@@ -159,7 +166,9 @@ bool AiClient::ensureWorker(QString* why)
         workerGone();
     });
     m_workerSettings = workerSettings();
-    const QStringList args = QStringList{"--connect", m_server->fullServerName()} + m_workerSettings;
+    const QStringList args = QStringList{"--connect", m_server->fullServerName()} + m_workerSettings
+        + (CrashLog::folder().isEmpty() ? QStringList() : QStringList{"--reports", CrashLog::folder()});
+    m_started = QDateTime::currentDateTime();
     m_ready = false;
     m_proc->start(exe, args);
     if (!m_proc->waitForStarted(10000)) {

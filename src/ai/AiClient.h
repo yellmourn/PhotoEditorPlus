@@ -91,6 +91,7 @@ private:
     AiProtocol::Reader* m_reader = nullptr;
     std::map<int, Pending> m_pending;
     QList<int> m_queue;   // waiting for the connection
+    QDateTime m_started;             // the helper that runs now
     bool m_ready = false;
     bool m_cardLost = false; // the graphics card stopped responding in this helper
     QStringList m_workerSettings; // what the running helper was started with

@@ -11,6 +11,8 @@ int runModelChecks();   // ModelChecks.cpp
 int runAddonChecks();   // AddonChecks.cpp
 int runSaveChecks();    // SaveChecks.cpp
 int runSaveLoop(const QString& file);
+int runCrashChecks();   // CrashChecks.cpp
+int runCrashNow(const QString& folder, const QString& prefix);
 int runFormatChecks();  // FormatChecks.cpp
 int runPluginChecks();  // PluginChecks.cpp
 
@@ -30,6 +32,10 @@ int main(int argc, char* argv[])
         return runAddonChecks() ? 1 : 0;
     if (app.arguments().value(1) == "--save-loop") // started, and killed, by the save checks
         return runSaveLoop(app.arguments().value(2));
+    if (app.arguments().value(1) == "--crash-now") // started by the crash report checks
+        return runCrashNow(app.arguments().value(2), app.arguments().value(3));
+    if (app.arguments().contains("--crash")) // crash reports and sending them
+        return runCrashChecks() ? 1 : 0;
     if (app.arguments().contains("--save")) // files stay whole when the program dies while saving
         return runSaveChecks() ? 1 : 0;
     if (app.arguments().contains("--plugins")) // Python plug-ins

@@ -116,6 +116,8 @@ int runModelChecks();                       // ModelChecks.cpp
 int runAddonChecks();                       // AddonChecks.cpp
 int runSaveChecks();                        // SaveChecks.cpp
 int runSaveLoop(const QString& file);
+int runCrashChecks();                       // CrashChecks.cpp
+int runCrashNow(const QString& folder, const QString& prefix);
 int runFormatChecks();                      // FormatChecks.cpp
 
 int main(int argc, char* argv[])
@@ -126,6 +128,10 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     if (app.arguments().value(1) == "--save-loop") // started, and killed, by the save checks
         return runSaveLoop(app.arguments().value(2));
+    if (app.arguments().value(1) == "--crash-now") // started by the crash report checks
+        return runCrashNow(app.arguments().value(2), app.arguments().value(3));
+    if (qEnvironmentVariableIsSet("PEP_ONLY_CRASH")) // just crash reports
+        return runCrashChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_SAVE")) // just saving over files
         return runSaveChecks() ? 1 : 0;
     if (qgetenv("PEP_ONLY") == "basics") // just layers, locks and the everyday commands
@@ -3975,6 +3981,7 @@ int main(int argc, char* argv[])
     failures += runTypeChecks();
     failures += runWebChecks();
     failures += runSaveChecks();
+    failures += runCrashChecks();
     failures += runAiChecks();
     failures += runPolishChecks();
     failures += runStudioChecks();
