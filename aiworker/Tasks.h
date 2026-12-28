@@ -31,7 +31,7 @@ struct Job {
     int careful = 0;          // how often the graphics card stopped responding on this model: smaller pictures
     QImage image;          // RGBA8888 (unpremultiplied) or Grayscale8 for masks
     QImage mask;           // Grayscale8, same size, when the task uses one
-    QImage extra;          // RGBA8888, any size: a second picture (style, reference)
+    QList<QImage> extras;  // RGBA8888, any size: more pictures (a style, references)
     std::function<void(double)> progress;
     std::atomic<bool>* cancelled = nullptr;
 };

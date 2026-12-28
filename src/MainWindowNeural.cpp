@@ -35,6 +35,7 @@
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTreeWidget>
@@ -154,32 +155,56 @@ void MainWindow::aiDescribeChange(bool reflections)
         wish->selectAll();
         form->addRow("Change:", wish);
     }
-    QComboBox* reference = nullptr;
+    QList<QComboBox*> references; // the next one shows once the one before it has a layer
     QCheckBox* hideReference = nullptr;
     if (wish) {
-        reference = new QComboBox(&dlg);
-        reference->setObjectName("reference");
-        reference->setIconSize({24, 24});
-        reference->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        reference->setMinimumContentsLength(20);
-        reference->addItem("None", 0);
-        addReferenceLayers(reference, d->root(), 0);
-        reference->setToolTip("A layer with something the AI should use, such as a jacket, a pattern or a person.\n"
-                              "Speak of it as \"the reference\". It takes longer with one.");
-        form->addRow("Reference layer:", reference);
-        hideReference = new QCheckBox("Hide the reference layer", &dlg);
+        for (int i = 0; i < AiMake::kMostReferences; ++i) {
+            auto* box = new QComboBox(&dlg);
+            box->setObjectName(i ? QString("reference%1").arg(i + 1) : QString("reference"));
+            box->setIconSize({24, 24});
+            box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            box->setMinimumContentsLength(20);
+            box->addItem("None", 0);
+            addReferenceLayers(box, d->root(), 0);
+            box->setToolTip("A layer with something the AI should use, such as a jacket, a pattern or a person. A group counts as one picture.\n"
+                            "Speak of it as \"the reference\", or with several as \"reference 1\", \"reference 2\" and \"reference 3\". Each one takes extra time.");
+            form->addRow("Reference layer:", box);
+            references << box;
+        }
+        hideReference = new QCheckBox(&dlg);
         hideReference->setObjectName("hideReference");
         hideReference->setChecked(true);
-        hideReference->setToolTip("The layer is left out of the picture that is changed, and is hidden afterwards.\n"
-                                  "Turn this off when it is part of the picture.");
         form->addRow(QString(), hideReference);
-        auto chosen = [=] {
-            const Layer* l = d->findLayer(reference->currentData().toULongLong());
-            hideReference->setVisible(l && shownInPicture(l));
-            wish->setPlaceholderText(l ? "Say what to do with the reference, e.g.\n\"Give the man the jacket from the reference\",\n\"Put the pattern of the reference on the sofa\""
-                                       : "Say what should change, e.g.\n\"Make the car dark green\", \"Turn the summer scene into winter\",\n\"Give the man a red scarf\"");
+        auto chosen = [=, &dlg] {
+            // No gaps and no layer twice, so that the numbers are the ones the AI gets.
+            QList<int> rows;
+            for (QComboBox* box : references)
+                if (box->currentIndex() > 0 && !rows.contains(box->currentIndex()))
+                    rows << box->currentIndex();
+            const int n = int(rows.size());
+            int shown = 0;
+            for (int i = 0; i < references.size(); ++i) {
+                QComboBox* box = references[i];
+                {
+                    const QSignalBlocker quiet(box);
+                    box->setCurrentIndex(rows.value(i, 0));
+                }
+                form->setRowVisible(box, i <= n && i < box->count() - 1);
+                qobject_cast<QLabel*>(form->labelForField(box))->setText(n > 1 || i > 0 ? QString("Reference %1:").arg(i + 1) : QString("Reference layer:"));
+                const Layer* l = d->findLayer(box->currentData().toULongLong());
+                shown += l && shownInPicture(l);
+            }
+            hideReference->setText(shown > 1 ? "Hide the reference layers" : "Hide the reference layer");
+            hideReference->setToolTip(QString("%1 left out of the picture that is changed, and hidden afterwards.\nTurn this off when %2 part of the picture.")
+                                          .arg(shown > 1 ? "The layers are" : "The layer is", shown > 1 ? "they are" : "it is"));
+            form->setRowVisible(hideReference, shown > 0);
+            wish->setPlaceholderText(n > 1    ? "Say what to do with the references, e.g.\n\"Give the man the jacket from reference 1\nand the hat from reference 2\""
+                                     : n == 1 ? "Say what to do with the reference, e.g.\n\"Give the man the jacket from the reference\",\n\"Put the pattern of the reference on the sofa\""
+                                              : "Say what should change, e.g.\n\"Make the car dark green\", \"Turn the summer scene into winter\",\n\"Give the man a red scarf\"");
+            dlg.adjustSize();
         };
-        connect(reference, &QComboBox::currentIndexChanged, &dlg, chosen);
+        for (QComboBox* box : references)
+            connect(box, &QComboBox::currentIndexChanged, &dlg, chosen);
         chosen();
     }
     QCheckBox* inside = nullptr;
@@ -223,19 +248,23 @@ void MainWindow::aiDescribeChange(bool reflections)
     if (inside && inside->isChecked())
         w.limit = d->selection().convertToFormat(QImage::Format_Grayscale8);
     QImage picture = d->composite8();
-    const quint64 referenceId = reference ? reference->currentData().toULongLong() : 0;
-    bool hide = false;
-    if (const Layer* l = referenceId ? d->findLayer(referenceId) : nullptr) {
-        w.reference = AiMake::wholeLayer(d, l);
-        if (w.reference.isNull()) {
-            sayWhy(this, title, "The reference layer is empty. Choose another one.");
+    QList<quint64> hide; // the references that show in the picture now
+    for (const QComboBox* box : std::as_const(references)) {
+        const Layer* l = box->currentIndex() > 0 ? d->findLayer(box->currentData().toULongLong()) : nullptr;
+        if (!l)
+            continue;
+        w.references << AiMake::wholeLayer(d, l);
+        if (w.references.last().isNull()) {
+            sayWhy(this, title, QString("The reference layer \"%1\" is empty. Choose another one.").arg(l->name));
             return;
         }
-        hide = hideReference->isChecked() && shownInPicture(l);
-        if (hide)
-            picture = AiMake::pictureWithout(d, l);
-        if (hide && emptyPicture(picture)) {
-            sayWhy(this, title, "Without the reference layer there's no picture left to change. Turn off \"Hide the reference layer\", or choose another layer.");
+        if (hideReference->isChecked() && shownInPicture(l))
+            hide << l->id();
+    }
+    if (!hide.isEmpty()) {
+        picture = AiMake::pictureWithout(d, hide);
+        if (emptyPicture(picture)) {
+            sayWhy(this, title, QString("Without the reference there's no picture left to change. Turn off \"%1\", or choose another layer.").arg(hideReference->text()));
             return;
         }
     }
@@ -254,14 +283,14 @@ void MainWindow::aiDescribeChange(bool reflections)
     }
     if (made.isEmpty())
         return;
-    if (hide)
-        d->findLayer(referenceId)->visible = false;
+    for (const quint64 id : std::as_const(hide))
+        d->findLayer(id)->visible = false;
     const QString base = reflections ? QString("No Reflections") : "Change: " + w.prompt.left(40);
     for (int i = int(made.size()) - 1; i >= 0; --i) {
         LayerPtr layer = Layer::createPixelLayer(made.size() > 1 ? QString("%1 (%2)").arg(base).arg(i + 1) : base, made[i].image, made[i].rect.topLeft());
         layer->visible = i == 0;
         Layer* unseen = nullptr; // the outermost hidden layer around the active one, such as the reference's group
-        for (Layer* a = referenceId ? d->activeLayer() : nullptr; a; a = a->parent)
+        for (Layer* a = w.references.isEmpty() ? nullptr : d->activeLayer(); a; a = a->parent)
             if (!a->visible)
                 unseen = a;
         if (unseen && unseen->parent) { // above it: inside, nobody would see the result
@@ -274,7 +303,7 @@ void MainWindow::aiDescribeChange(bool reflections)
             d->insertLayer(layer);
         }
     }
-    if (referenceId)
+    if (!w.references.isEmpty())
         d->refresh();
     d->commit(title);
 }

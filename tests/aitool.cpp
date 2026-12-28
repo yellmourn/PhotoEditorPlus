@@ -61,8 +61,8 @@ int main(int argc, char* argv[])
                                     QString(AiCatalog::kScene), QString(AiCatalog::kDenoise), QString(AiCatalog::kHarmonize), QString(AiCatalog::kFaces),
                                     QString(AiCatalog::kColorize), QString(AiCatalog::kJpeg), QString(AiCatalog::kStyle), QString(AiCatalog::kNames),
                                     QString(AiCatalog::kRestoreFace), QString(AiCatalog::kObject), QString(AiCatalog::kGenerate), QString(AiCatalog::kEdit),
-                                    QString("reference")}) { // the last one = Describe a Change with a reference picture
-            const bool withReference = name == "reference";
+                                    QString("reference"), QString("references")}) { // the last two = Describe a Change with one and with three reference pictures
+            const bool withReference = name.startsWith("reference");
             const QString task = withReference ? QString(AiCatalog::kEdit) : name;
             if (!AiCatalog::bestModel(task, 3))
                 continue;
@@ -79,7 +79,7 @@ int main(int argc, char* argv[])
             else if (task == AiCatalog::kGenerate || task == AiCatalog::kEdit)
                 params = {{"prompt", "abc def"}};
             const AiResult r = AiClient::runWithProgress(nullptr, task, task, img, wantsHole ? hole : QImage(), params, QString(),
-                                                         task == AiCatalog::kStyle || withReference ? img : QImage());
+                                                         name == "references" ? QList<QImage>{img, img, img} : task == AiCatalog::kStyle || withReference ? QList<QImage>{img} : QList<QImage>());
             ++ran;
             const bool moved = r.info.value("ranOnProcessor").toBool(); // the card failed and the processor took over
             fails += !r.ok || moved || (r.image.isNull() && r.info.isEmpty());
@@ -101,7 +101,7 @@ int main(int argc, char* argv[])
     const QString model = a.size() > 6 ? a[6] : QString();
     QElapsedTimer t;
     t.start();
-    const AiResult r = AiClient::runWithProgress(nullptr, a[1], a[1], img, mask, params, model, a.size() > 7 ? QImage(a[7]) : QImage());
+    const AiResult r = AiClient::runWithProgress(nullptr, a[1], a[1], img, mask, params, model, a.size() > 7 ? QList<QImage>{QImage(a[7])} : QList<QImage>());
     out << (r.ok ? "ok" : "error: " + r.error) << " in " << t.elapsed() << " ms, engine " << AiClient::instance()->engineInUse()
         << ", rect " << r.rect.x() << "," << r.rect.y() << " " << r.rect.width() << "x" << r.rect.height() << "\n";
     if (!r.info.isEmpty())

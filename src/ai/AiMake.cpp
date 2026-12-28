@@ -144,18 +144,18 @@ const char* const kNoAnswer = "The AI gave no usable picture. Try it once more."
 
 Runner withProgress(QWidget* parent, const QString& title)
 {
-    return [parent, title](const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QImage& extra) {
-        return AiClient::runWithProgress(parent, title, task, image, mask, params, QString(), extra);
+    return [parent, title](const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras) {
+        return AiClient::runWithProgress(parent, title, task, image, mask, params, QString(), extras);
     };
 }
 
-AiResult Quiet::run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QImage& extra)
+AiResult Quiet::run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras)
 {
     QCryptographicHash h(QCryptographicHash::Md5);
     h.addData(task.toUtf8() + QJsonDocument(params).toJson(QJsonDocument::Compact));
-    for (const QImage* i : {&image, &mask, &extra})
-        if (!i->isNull())
-            h.addData(QByteArray::fromRawData(reinterpret_cast<const char*>(i->constBits()), i->sizeInBytes()));
+    for (const QImage& i : QList<QImage>{image, mask} + extras)
+        if (!i.isNull())
+            h.addData(QByteArray::fromRawData(reinterpret_cast<const char*>(i.constBits()), i.sizeInBytes()));
     const QByteArray key = h.result();
     for (const Kept& k : std::as_const(m_kept))
         if (k.key == key)
@@ -172,7 +172,7 @@ AiResult Quiet::run(const QString& task, const QImage& image, const QImage& mask
         result = r;
         finished = true;
         loop.quit();
-    }, QString(), extra);
+    }, QString(), extras);
     m_job = id;
     const auto watch = connect(c, &AiClient::progress, this, [this, id](int job, double v) {
         if (job == id)
@@ -192,8 +192,8 @@ AiResult Quiet::run(const QString& task, const QImage& image, const QImage& mask
 
 Runner Quiet::runner()
 {
-    return [this](const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QImage& extra) {
-        return run(task, image, mask, params, extra);
+    return [this](const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras) {
+        return run(task, image, mask, params, extras);
     };
 }
 
@@ -245,12 +245,12 @@ QImage wholeLayer(const Document* d, const Layer* l)
     return used.isEmpty() ? QImage() : all.copy(used);
 }
 
-QImage pictureWithout(const Document* d, const Layer* l)
+QImage pictureWithout(const Document* d, const QList<quint64>& ids)
 {
     const LayerPtr root = d->root()->shallowClone();
     std::function<void(Layer*)> hide = [&](Layer* g) {
         for (const LayerPtr& c : g->children) {
-            if (c->id() == l->id())
+            if (ids.contains(c->id()))
                 c->visible = false;
             hide(c.get());
         }
@@ -320,10 +320,14 @@ QImage changedArea(const QImage& beforeIn, const QImage& afterIn, double* share,
     return m;
 }
 
-QString referencePrompt(const QString& prompt)
+QString referencePrompt(const QString& prompt, int references)
 {
-    return prompt + (prompt.endsWith('.') || prompt.endsWith('!') ? " " : ". ")
-           + "Image 1 is the picture to change. Image 2 is the reference: only take from it what is asked for.";
+    QString out = prompt + (prompt.endsWith('.') || prompt.endsWith('!') ? " " : ". ") + "Image 1 is the picture to change. ";
+    if (references < 2)
+        return out + "Image 2 is the reference: only take from it what is asked for.";
+    for (int i = 1; i <= references; ++i)
+        out += QString("Image %1 is reference %2. ").arg(i + 1).arg(i);
+    return out + "Only take from the references what is asked for.";
 }
 
 AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Runner& run, QString* why)
@@ -340,13 +344,15 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
         area = in.adjusted(-more, -more, more, more) & pictureIn.rect();
     }
     const QImage picture = pictureIn.copy(area);
-    QImage reference = wish.reference;
-    if (std::max(reference.width(), reference.height()) > 2048) // the model looks at a smaller one anyway
-        reference = reference.scaled(2048, 2048, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    const QString prompt = reference.isNull() ? wish.prompt : referencePrompt(wish.prompt);
+    QList<QImage> references;
+    for (QImage r : wish.references) {
+        if (std::max(r.width(), r.height()) > 2048) // the model looks at a smaller one anyway
+            r = r.scaled(2048, 2048, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        references << r.convertToFormat(QImage::Format_RGBA8888);
+    }
+    const QString prompt = references.isEmpty() ? wish.prompt : referencePrompt(wish.prompt, int(references.size()));
     const AiResult r = run(AiCatalog::kEdit, picture.convertToFormat(QImage::Format_RGBA8888), QImage(),
-                           {{"prompt", prompt}, {"size", wish.size}, {"seed", double(wish.seed)}},
-                           reference.isNull() ? QImage() : reference.convertToFormat(QImage::Format_RGBA8888));
+                           {{"prompt", prompt}, {"size", wish.size}, {"seed", double(wish.seed)}}, references);
     if (!r.ok) {
         *why = r.error;
         return {};
@@ -375,7 +381,7 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
     // Back to the picture's size; much bigger pictures get their detail from the upscaler.
     if (picture.width() > after.width() * 1.4 && AiClient::hasTask(AiCatalog::kUpscale)) {
         const AiResult up = run(AiCatalog::kUpscale, after.convertToFormat(QImage::Format_RGBA8888), QImage(),
-                                {{"scale", picture.width() > after.width() * 2.2 ? 4 : 2}}, QImage());
+                                {{"scale", picture.width() > after.width() * 2.2 ? 4 : 2}}, {});
         if (up.ok && !up.image.isNull())
             after = up.image;
         else if (up.error == "Cancelled.") {
@@ -436,7 +442,7 @@ AiEdit::Patch harmonize(const Document* d, const Layer* l, const Runner& run, QS
         QPainter p(&scene); // the thing as it is, also when it is hidden or see-through at the moment
         p.drawImage(0, 0, alone);
     }
-    const AiResult r = run(AiCatalog::kHarmonize, scene.convertToFormat(QImage::Format_RGBA8888), mask, {}, alone.convertToFormat(QImage::Format_RGBA8888));
+    const AiResult r = run(AiCatalog::kHarmonize, scene.convertToFormat(QImage::Format_RGBA8888), mask, {}, {alone.convertToFormat(QImage::Format_RGBA8888)});
     if (!r.ok || r.image.isNull()) {
         *why = r.ok ? QString(kNoAnswer) : r.error;
         return {};
@@ -466,7 +472,7 @@ QJsonArray Face::json() const
 QList<Face> findFaces(const QImage& picture, const Runner& run, QString* why, bool outlines)
 {
     const AiResult r = run(AiCatalog::kFaces, picture.convertToFormat(QImage::Format_RGBA8888), QImage(),
-                           outlines ? QJsonObject{{"mesh", true}} : QJsonObject(), QImage());
+                           outlines ? QJsonObject{{"mesh", true}} : QJsonObject(), {});
     if (!r.ok) {
         *why = r.error;
         return {};
@@ -669,8 +675,8 @@ QImage neural(const QImage& picture, const Neural& s, const QList<Face>& faces, 
     QImage now = opaque(picture);
     auto finish = [&](const QImage& i) { return clear ? withAlpha(i, own) : pre(i); };
     // One job on `in`; a patch is drawn over it, a whole picture mixed in.
-    auto step = [&](const QString& task, const QImage& in, const QJsonObject& params, double amount, const QImage& extra = QImage()) {
-        const AiResult r = run(task, in.convertToFormat(QImage::Format_RGBA8888), QImage(), params, extra);
+    auto step = [&](const QString& task, const QImage& in, const QJsonObject& params, double amount, const QList<QImage>& extras = {}) {
+        const AiResult r = run(task, in.convertToFormat(QImage::Format_RGBA8888), QImage(), params, extras);
         if (!r.ok || r.image.isNull()) {
             *why = r.ok ? QString(kNoAnswer) : r.error;
             return false;
@@ -706,7 +712,7 @@ QImage neural(const QImage& picture, const Neural& s, const QList<Face>& faces, 
         return finish(now);
     }
     case Neural::Colorize: {
-        const AiResult r = run(AiCatalog::kColorize, now.convertToFormat(QImage::Format_RGBA8888), QImage(), {}, QImage());
+        const AiResult r = run(AiCatalog::kColorize, now.convertToFormat(QImage::Format_RGBA8888), QImage(), {}, {});
         if (!r.ok || r.image.isNull()) {
             *why = r.ok ? QString(kNoAnswer) : r.error;
             return QImage();
@@ -718,7 +724,7 @@ QImage neural(const QImage& picture, const Neural& s, const QList<Face>& faces, 
         const int longest = std::max(now.width(), now.height());
         const int work = std::clamp(int(std::lround(1600 * std::pow(0.2, s.strokes / 100.0))), 256, std::max(256, longest));
         const AiResult r = run(AiCatalog::kStyle, now.convertToFormat(QImage::Format_RGBA8888), QImage(), {{"strokes", work}},
-                               s.look.convertToFormat(QImage::Format_RGBA8888));
+                               {s.look.convertToFormat(QImage::Format_RGBA8888)});
         if (!r.ok || r.image.isNull()) {
             *why = r.ok ? QString(kNoAnswer) : r.error;
             return QImage();
@@ -780,7 +786,7 @@ static QJsonObject turnParams(const Turn& t, int size)
 
 bool prepare(Solid* s, const Runner& run, QString* why)
 {
-    const AiResult r = run(AiCatalog::kObject3d, s->square.convertToFormat(QImage::Format_RGBA8888), QImage(), turnParams({}, 512), QImage());
+    const AiResult r = run(AiCatalog::kObject3d, s->square.convertToFormat(QImage::Format_RGBA8888), QImage(), turnParams({}, 512), {});
     if (!r.ok || r.image.isNull()) {
         *why = r.ok ? QString(kNoAnswer) : r.error;
         return false;
@@ -797,7 +803,7 @@ bool prepare(Solid* s, const Runner& run, QString* why)
 
 QImage turned(const Solid& s, const Turn& t, int size, const Runner& run, QRectF* place, QString* why)
 {
-    const AiResult r = run(AiCatalog::kObject3d, s.square.convertToFormat(QImage::Format_RGBA8888), QImage(), turnParams(t, size), QImage());
+    const AiResult r = run(AiCatalog::kObject3d, s.square.convertToFormat(QImage::Format_RGBA8888), QImage(), turnParams(t, size), {});
     if (!r.ok || r.image.isNull()) {
         *why = r.ok ? QString(kNoAnswer) : r.error;
         return QImage();
@@ -823,7 +829,7 @@ QImage redrawn(const Solid& s, const QImage& rough, int size, quint32 seed, cons
                            {{"prompt", "Redraw the object in image 1 as a clean sharp photo on a plain white background. Keep its exact position, size and "
                                        "viewing angle from image 1, and take its design, colors and details from image 2."},
                             {"size", size}, {"seed", double(seed)}},
-                           onWhite(s.square));
+                           {onWhite(s.square)});
     if (!r.ok || r.image.isNull()) {
         *why = r.ok ? QString(kNoAnswer) : r.error;
         return QImage();

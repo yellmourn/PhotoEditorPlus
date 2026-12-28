@@ -233,7 +233,7 @@ Some tools use AI. It runs on your own computer, and your pictures are not sent 
 - {menu:Edit/Preferences/Local Models} shows which AI packs you have. You can download, add or remove them there.
 - The commands are together in the AI menu. It appears once the offline AI tools are installed.
 - {menu:Edit/Generative Fill} paints something new into a selected place.
-- {menu:Edit/Describe a Change} changes the picture the way you write it. It can use another layer as a **reference**, for example "Give the man the jacket from the reference".
+- {menu:Edit/Describe a Change} changes the picture the way you write it. It can use another layer as a **reference**, for example "Give the man the jacket from the reference". Up to three layers work: call them "reference 1", "reference 2" and "reference 3". A group counts as one picture.
 - {menu:Filter/Neural Filters} has skin smoothing, coloring old photos and more.
 A command that needs a pack you don't have offers to get it. The bigger ones are slow without a good graphics card.
 

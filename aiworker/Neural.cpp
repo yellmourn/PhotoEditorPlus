@@ -210,7 +210,7 @@ Result Worker::harmonize(Job& job)
     const float* plane = out[0].f.data();
     const size_t step = size_t(pw) * ph;
     // The thing's own colours when given (its soft edges have none of the background in them).
-    const QImage own = (job.extra.size() == job.image.size() ? job.extra : job.image).convertToFormat(QImage::Format_RGBA8888);
+    const QImage own = (job.extras.value(0).size() == job.image.size() ? job.extras[0] : job.image).convertToFormat(QImage::Format_RGBA8888);
     r.rect = thing;
     r.image = QImage(thing.size(), QImage::Format_RGBA8888);
     for (int y = 0; y < thing.height(); ++y) {
@@ -719,12 +719,13 @@ Result Worker::restoreFace(Job& job)
     return r;
 }
 
-// The look of job.extra on the picture. params: "strokes" = working size in pixels (bigger = finer strokes).
+// The look of the extra picture on the picture. params: "strokes" = working size in pixels (bigger = finer strokes).
 Result Worker::style(Job& job)
 {
     Result r;
     const AiCatalog::Model* m = AiCatalog::findModel(job.modelId);
-    if (!m || job.extra.isNull()) {
+    const QImage extra = job.extras.value(0);
+    if (!m || extra.isNull()) {
         r.error = m ? "Pick a style picture first." : "The selected model isn't in the catalog.";
         return r;
     }
@@ -735,8 +736,8 @@ Result Worker::style(Job& job)
     const QJsonObject nhwc{{"layout", "nhwc"}};
     const int tile = m->spec.value("tile").toInt(256);
     // The style picture's middle square.
-    const int cut = std::min(job.extra.width(), job.extra.height());
-    const QImage look = onColor(job.extra.copy((job.extra.width() - cut) / 2, (job.extra.height() - cut) / 2, cut, cut), Qt::white)
+    const int cut = std::min(extra.width(), extra.height());
+    const QImage look = onColor(extra.copy((extra.width() - cut) / 2, (extra.height() - cut) / 2, cut, cut), Qt::white)
                             .scaled(tile, tile, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     const Tensor styleIn = toTensor(look, nhwc);
     const int longest = std::clamp(job.params.value("strokes").toInt(768), tile, 2048);
