@@ -1,3 +1,7 @@
+**New: many more help pages** (F1)
+- 14 new pages: portraits and light, combining photos, sorting photos, more with layers and text, comics and drawing aids, templates and mockups, pixel art, web designs, colors for print shops, rulers and notes, cloud storage, AI models, and what every panel is for
+- The other pages now name the newer tools and commands too
+
 **New: About window and a new icon**
 - The program, the installer and the shortcuts have a new icon
 - Help > About PhotoEditorPlus shows who made the program, and has the licenses of everything used in it

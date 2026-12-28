@@ -1297,16 +1297,28 @@ void StudioChecks::help()
         if (h->html(t.id).contains('{') || h->html(t.id).contains("**"))
             complain("leftover marks", t.id);
     }
-    CHECK(ids.size() >= 25);
+    CHECK(ids.size() >= 45);
+    for (const QString& name : w.m_panelArea->panelNames() + QStringList{"Timeline"}) // a new panel needs a line on the page about panels
+        if (!QStringList{"Tools", "Tool Options", "Images", "Document History"}.contains(name) // (only other workspace styles have these)
+            && (!Help::find("panels") || !Help::find("panels")->body.contains("{panel:" + name + "}")))
+            complain("not on the page about panels: " + name, "panels");
     for (const QString& id : h->results()) // (without a search: every page there is)
         if (h->html(id).size() < 80 || h->html(id).contains("doesn't exist"))
             complain("empty page", id);
     CHECK(bad == 0);
+    if (!qEnvironmentVariable("PEP_STUDIO_SHOTS").isEmpty())
+        for (const Help::Topic& t : Help::topics()) {
+            h->openPage(t.id);
+            s_shot(h->grab().toImage(), qPrintable("help-page-" + t.id));
+        }
     CHECK(h->html("keys:Edit").contains("Free Transform") && h->html("keys:Tools").contains("Lasso Tool") && h->html("keys:Other").contains("Command Search"));
 
     // What people type leads to the right page.
     const QList<std::pair<const char*, const char*>> asks = {{"crop", "crop"}, {"remove background", "cutout"}, {"resize", "size"}, {"undo", "undo"},
-                                                             {"can't paint", "trouble"}, {"print", "pages"}, {"autosave", "crash"}, {"jpg", "save"}};
+                                                             {"can't paint", "trouble"}, {"print", "pages"}, {"autosave", "crash"}, {"jpg", "save"},
+                                                             {"cuda", "aimodels"}, {"reference", "ai"}, {"panorama", "combine"}, {"pixel art", "games"},
+                                                             {"mockup", "designs"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
+                                                             {"speech bubble", "drawing"}, {"smart object", "layerplus"}, {"stars", "combine"}};
     for (const auto& [words, page] : asks) {
         h->search(words);
         if (h->page() != page)
