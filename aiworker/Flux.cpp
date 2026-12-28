@@ -286,14 +286,16 @@ static int sideThatFits(int side, int otherTokens, Engine engine, int careful)
 {
     if (careful) // the card stopped responding before
         side = std::min(side, careful == 1 ? 768 : 512);
-    if (engine != Engine::DirectML)
+    if (engine == Engine::Cpu)
         return side;
     // A reference picture makes every step longer. It never becomes more work than the biggest picture without one,
-    // or a card that manages that size would stop responding only because of the reference.
+    // or a card that manages that size would stop responding only because of the reference. (Nor does it need more memory: a full card is many times slower.)
     const double most = 2.0 * (careful ? 768 * 768 : 1024 * 1024) / 256.0;
     if (otherTokens > 0)
         while (side > 512 && 2.0 * side * side / 256.0 + otherTokens > most)
             side -= 16;
+    if (engine != Engine::DirectML)
+        return side;
     auto block = [&](int s) {
         const double tokens = 2.0 * s * s / 256.0 + kText + otherTokens; // the new picture, the old one, the sentence
         return tokens * tokens * 24 * 4 / 8;                              // 24 heads, 4 bytes, 8 parts
@@ -308,8 +310,8 @@ static bool ranOutOfMemory(const QString& why)
     return why.contains("8007000E", Qt::CaseInsensitive) || why.contains("memory", Qt::CaseInsensitive);
 }
 
-// "edit": the whole picture (or the area in params "rect") changed as the prompt says. A second picture
-// (job.extra) can be mentioned as "image 2".
+// "edit": the whole picture (or the area in params "rect") changed as the prompt says. More pictures
+// (job.extras) can be mentioned as "image 2", "image 3"...
 Result Worker::edit(Job& job)
 {
     Result r;
@@ -319,21 +321,27 @@ Result Worker::edit(Job& job)
         return r;
     }
     const int side = std::clamp(job.params.value("size").toInt(m->spec.value("size").toInt(1024)), 256, 1536);
-    // The second picture is never blown up, and gets smaller along with the work.
-    auto extraSize = [&job](int now) {
-        if (job.extra.isNull())
-            return QSize();
-        const int natural = int(std::sqrt(double(job.extra.width()) * job.extra.height()));
-        return workSize(job.extra.size(), std::clamp(natural, 256, std::max(256, std::min(now, job.careful ? 512 : 768))));
+    // The other pictures are never blown up, and get smaller along with the work. Several share the room that one
+    // has, roughly: the picture that is changed stays as big as with one.
+    QList<QImage> others;
+    for (const QImage& e : std::as_const(job.extras))
+        if (!e.isNull())
+            others << e;
+    const int room = int((job.careful ? 512 : 768) / std::sqrt(0.6 + 0.4 * std::max<qsizetype>(1, others.size())));
+    auto extraSize = [room](const QImage& e, int now) {
+        const int natural = int(std::sqrt(double(e.width()) * e.height()));
+        return workSize(e.size(), std::clamp(natural, 256, std::max(256, std::min(now, room))));
     };
-    const QSize first = extraSize(side);
-    const int extraTokens = first.isValid() ? first.width() * first.height() / 256 : 0;
+    int extraTokens = 0;
+    for (const QImage& e : std::as_const(others)) {
+        const QSize s = extraSize(e, side);
+        extraTokens += s.width() * s.height() / 256;
+    }
     for (int now = sideThatFits(side, extraTokens, m_rt->engine(), job.careful);; now = std::max(512, now * 3 / 4)) {
-        const QSize extra = extraSize(now);
         const QSize work = workSize(job.image.size(), now);
         QList<QImage> refs{flat(job.image, Qt::white).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
-        if (extra.isValid())
-            refs << flat(job.extra, Qt::white).scaled(extra, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        for (const QImage& e : std::as_const(others))
+            refs << flat(e, Qt::white).scaled(extraSize(e, now), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         r.error.clear();
         r.image = fluxRun(job, *m, job.params.value("prompt").toString(), work, refs, QImage(), QImage(), &r.error);
         if (!r.image.isNull() || now <= 512 || !ranOutOfMemory(r.error))

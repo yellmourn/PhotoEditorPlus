@@ -213,7 +213,7 @@ bool AiClient::retryAnotherWay(bool cardLost)
 }
 
 int AiClient::run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, Callback done,
-                  const QString& modelId, const QImage& extra)
+                  const QString& modelId, const QList<QImage>& extras)
 {
     const int id = m_nextId++;
     QString model = modelId;
@@ -243,12 +243,14 @@ int AiClient::run(const QString& task, const QImage& image, const QImage& mask, 
         blobs << AiProtocol::imageBlob(mask.convertToFormat(QImage::Format_Grayscale8).scaled(image.size()), &why);
     QJsonObject msg{{"cmd", "run"}, {"id", id}, {"task", task}, {"model", model}, {"params", params},
                     {"w", image.width()}, {"h", image.height()}, {"fmt", fmt}, {"mask", !mask.isNull()}};
-    if (!extra.isNull()) {
+    QJsonArray sizes;
+    for (const QImage& extra : extras) {
         QString extraFmt;
         blobs << AiProtocol::imageBlob(extra.convertToFormat(QImage::Format_RGBA8888), &extraFmt);
-        msg["extraW"] = extra.width();
-        msg["extraH"] = extra.height();
+        sizes << QJsonArray{extra.width(), extra.height()};
     }
+    if (!sizes.isEmpty())
+        msg["extras"] = sizes;
     if (processorModels().contains(model))
         msg["cpu"] = true;
     if (const int times = int(carefulModels().count(model)))
@@ -382,7 +384,7 @@ void AiClient::onData()
 }
 
 AiResult AiClient::runWithProgress(QWidget* parent, const QString& title, const QString& task, const QImage& image,
-                                   const QImage& mask, const QJsonObject& params, const QString& modelId, const QImage& extra)
+                                   const QImage& mask, const QJsonObject& params, const QString& modelId, const QList<QImage>& extras)
 {
     AiClient* c = instance();
     AiResult result;
@@ -392,7 +394,7 @@ AiResult AiClient::runWithProgress(QWidget* parent, const QString& title, const 
         result = r;
         finished = true;
         loop.quit();
-    }, modelId, extra);
+    }, modelId, extras);
     QProgressDialog dlg(title + "…", "Cancel", 0, 1000, parent);
     dlg.setWindowTitle(title);
     dlg.setWindowModality(Qt::WindowModal);

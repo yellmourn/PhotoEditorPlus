@@ -5,6 +5,7 @@
 
 #include <QImage>
 #include <QJsonObject>
+#include <QList>
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
@@ -38,9 +39,10 @@ public:
     static bool hasTask(const QString& task);   // an installed model can do this task
 
     using Callback = std::function<void(const AiResult&)>;
+    // extras: more pictures for tasks that look at some (a style, references), each at its own size.
     // Starts a job; the callback runs on the main thread. Returns a job id.
     int run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, Callback done,
-            const QString& modelId = QString(), const QImage& extra = QImage());
+            const QString& modelId = QString(), const QList<QImage>& extras = {});
     void cancel(int id);
     void stop();                                // ends the worker (it restarts on the next job)
     QString engineInUse() const { return m_engine; }
@@ -49,7 +51,7 @@ public:
     // ok=false and error "Cancelled.".
     static AiResult runWithProgress(QWidget* parent, const QString& title, const QString& task, const QImage& image,
                                     const QImage& mask = QImage(), const QJsonObject& params = {},
-                                    const QString& modelId = QString(), const QImage& extra = QImage());
+                                    const QString& modelId = QString(), const QList<QImage>& extras = {});
 
 signals:
     void progress(int id, double value);
