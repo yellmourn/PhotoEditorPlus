@@ -286,7 +286,8 @@
   Both run with stable-diffusion.cpp through Vulkan (`aiworker/ImageEngine`, spec "engine": "sdcpp"), loaded at run time from `ai/sdcpp`. CI bundles a
   pinned version: its functions and option names change often, so header (`third_party/stable-diffusion`), download and code go up together.
   vulkan-1.dll comes with the graphics driver, vcomp140.dll with us. Checks: `PEP_AI_SDCPP=<build>/fakesd` = a stand-in library (`tests/ai/fake_sd.cpp`),
-  used by `aitool --selftest` and `PEP_AI_TEST=1 PEP_ONLY_AI=1 layerops`. Never tried on a real graphics card yet.
+  used by `aitool --selftest` and `PEP_AI_TEST=1 PEP_ONLY_AI=1 layerops`. Tried for real only on the processor of a cloud machine (2026-12: Z-Image Q8, Qwen as Q3_K_S; fill and change both good), not yet on a graphics card.
+  Z-Image fills with strength 0.8 from the surrounding colors: from pure noise the new part came out paler. `PEP_AI_MAX_RAM=<GB>` for small machines.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
   their own in `dialogs/CloudDialog` (set-up steps there), kept in QSettings `cloud/<id>/*`, tokens locked with DPAPI (`Vault`).
