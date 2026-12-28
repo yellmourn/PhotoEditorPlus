@@ -22,6 +22,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QJsonArray>
+#include <QLabel>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -65,7 +66,7 @@ void change()
     const QImage pic = scene({400, 300});
     // An "AI" that works at half size, drifts a little in colour and paints a red square.
     QSize seen;
-    AiMake::Runner fake = [&seen](const QString& task, const QImage& in, const QImage&, const QJsonObject&, const QImage&) {
+    AiMake::Runner fake = [&seen](const QString& task, const QImage& in, const QImage&, const QJsonObject&, const QList<QImage>&) {
         AiResult r;
         if (task != AiCatalog::kEdit) {
             r.error = "unexpected";
@@ -117,7 +118,7 @@ void change()
     // Nothing changed: says so instead of adding an empty layer.
     w.limit = QImage();
     why.clear();
-    p = AiMake::describeChange(pic, w, [](const QString&, const QImage& in, const QImage&, const QJsonObject&, const QImage&) {
+    p = AiMake::describeChange(pic, w, [](const QString&, const QImage& in, const QImage&, const QJsonObject&, const QList<QImage>&) {
         AiResult r;
         r.ok = true;
         r.image = in;
@@ -125,7 +126,7 @@ void change()
     }, &why);
     CHECK(p.image.isNull() && !why.isEmpty());
     // Everything changed: all of it comes along.
-    p = AiMake::describeChange(pic, w, [](const QString&, const QImage& in, const QImage&, const QJsonObject&, const QImage&) {
+    p = AiMake::describeChange(pic, w, [](const QString&, const QImage& in, const QImage&, const QJsonObject&, const QList<QImage>&) {
         AiResult r;
         r.ok = true;
         r.image = QImage(in.size(), QImage::Format_RGBA8888);
@@ -150,15 +151,17 @@ void reference()
     CHECK(whole.size() == QSize(120, 90) && whole.pixelColor(110, 80) == QColor(Qt::red));
     CHECK(AiMake::wholeLayer(d.get(), group.get()).size() == QSize(100, 60));
     CHECK(AiMake::wholeLayer(d.get(), add(d.get(), "Nothing", plain({40, 40}, Qt::transparent)).get()).isNull());
-    const QImage without = AiMake::pictureWithout(d.get(), jacket.get());
+    const QImage without = AiMake::pictureWithout(d.get(), {jacket->id()});
     CHECK(d->composite8().pixelColor(180, 120) != QColor(Qt::white) && without.pixelColor(180, 120) == QColor(Qt::white));
     CHECK(without.pixelColor(70, 50) == QColor(Qt::green) && jacket->visible);
-    CHECK(AiMake::pictureWithout(d.get(), group->children.back().get()).pixelColor(70, 50) == QColor(Qt::white)); // inside a group
+    CHECK(AiMake::pictureWithout(d.get(), {group->children.back()->id()}).pixelColor(70, 50) == QColor(Qt::white)); // inside a group
 
     QSize sent;
+    int many = 0;
     QString prompt, why;
-    const AiMake::Runner look = [&](const QString&, const QImage&, const QImage&, const QJsonObject& params, const QImage& extra) {
-        sent = extra.size();
+    const AiMake::Runner look = [&](const QString&, const QImage&, const QImage&, const QJsonObject& params, const QList<QImage>& extras) {
+        sent = extras.value(0).size();
+        many = int(extras.size());
         prompt = params.value("prompt").toString();
         return AiResult();
     };
@@ -166,12 +169,17 @@ void reference()
     w.prompt = "Give the man the jacket from the reference";
     AiMake::describeChange(without, w, look, &why);
     CHECK(sent.isEmpty() && prompt == w.prompt);
-    w.reference = whole;
+    w.references = {whole};
     AiMake::describeChange(without, w, look, &why);
     CHECK(sent == whole.size() && prompt.startsWith(w.prompt) && prompt.contains("Image 2 is the reference"));
-    w.reference = plain({5000, 100}, Qt::red);
+    w.references = {plain({5000, 100}, Qt::red)};
     AiMake::describeChange(without, w, look, &why);
-    CHECK(sent.width() == 2048 && std::abs(sent.height() - 41) <= 1);
+    CHECK(sent.width() == 2048 && std::abs(sent.height() - 41) <= 1 && many == 1);
+    w.references = {whole, plain({10, 10}, Qt::blue), plain({10, 10}, Qt::green)};
+    AiMake::describeChange(without, w, look, &why);
+    CHECK(sent == whole.size() && many == 3 && prompt.startsWith(w.prompt) && prompt.contains("Image 2 is reference 1.") && prompt.contains("Image 4 is reference 3."));
+    const QImage bare = AiMake::pictureWithout(d.get(), {jacket->id(), group->id()});
+    CHECK(bare.pixelColor(180, 120) == QColor(Qt::white) && bare.pixelColor(70, 50) == QColor(Qt::white));
 }
 
 void harmony()
@@ -182,7 +190,8 @@ void harmony()
     l->visible = false; // what counts is the layer itself
     bool blue = false;
     QString why;
-    const AiEdit::Patch p = AiMake::harmonize(d.get(), l.get(), [&blue](const QString&, const QImage& in, const QImage& mask, const QJsonObject&, const QImage& own) {
+    const AiEdit::Patch p = AiMake::harmonize(d.get(), l.get(), [&blue](const QString&, const QImage& in, const QImage& mask, const QJsonObject&, const QList<QImage>& extras) {
+        const QImage own = extras.value(0);
         blue = in.pixelColor(50, 40).blue() == 255 && in.pixelColor(50, 40).red() == 0 && mask.pixel(50, 40) == qRgb(255, 255, 255) && own.size() == in.size();
         AiResult r;
         r.ok = true;
@@ -230,7 +239,7 @@ void neural()
         for (int y = 0; y < 60; ++y)
             pic.setPixel(x, y, 0); // see-through on the left
     QStringList asked;
-    const AiMake::Runner fake = [&asked](const QString& task, const QImage& in, const QImage&, const QJsonObject&, const QImage&) {
+    const AiMake::Runner fake = [&asked](const QString& task, const QImage& in, const QImage&, const QJsonObject&, const QList<QImage>&) {
         asked << task;
         AiResult r;
         r.ok = true;
@@ -283,7 +292,7 @@ void solid()
     CHECK(s.box == QRect(100, 60, 80, 40) && s.square.width() == s.square.height());
     CHECK(std::abs(s.place.width() - 80 / 0.85) < 1 && std::abs(s.place.center().x() - s.box.center().x()) < 1.5);
     // The model draws it at 70 % and to the left: turned by nothing, it must land where it was.
-    const AiMake::Runner fake = [](const QString&, const QImage&, const QImage&, const QJsonObject& params, const QImage&) {
+    const AiMake::Runner fake = [](const QString&, const QImage&, const QImage&, const QJsonObject& params, const QList<QImage>&) {
         const int n = params.value("size").toInt();
         AiResult r;
         r.ok = true;
@@ -620,6 +629,57 @@ void inApp(const QString& shots)
             d->undo();
             d->undo();
         }
+        // Several: two more layers on top, all three hidden afterwards, in one step.
+        QList<quint64> ids;
+        const QStringList files{"reference2.png", "reference3.png"};
+        for (int i = 0; i < 2; ++i) {
+            const QImage more(shots.isEmpty() ? QString() : shots + "/" + files[i]);
+            d->insertLayer(Layer::createPixelLayer(QString("More %1").arg(i + 1), more.isNull() ? plain({40, 30}, i ? Qt::green : Qt::blue)
+                                                                                                 : more.convertToFormat(QImage::Format_ARGB32_Premultiplied), {10, 10}));
+            ids << d->activeLayer()->id();
+        }
+        ids << id;
+        d->commit("Paste");
+        const int several = d->historyIndex(), layers = d->layerCount();
+        answer = [](QDialog* dlg) { // the list: None, More 2, More 1, Pattern, the picture
+            auto* one = dlg->findChild<QComboBox*>("reference");
+            auto* two = dlg->findChild<QComboBox*>("reference2");
+            auto* three = dlg->findChild<QComboBox*>("reference3");
+            auto* hide = dlg->findChild<QCheckBox*>("hideReference");
+            CHECK(one && two && three && hide);
+            if (!one || !two || !three || !hide)
+                return;
+            CHECK(one->isVisible() && !two->isVisible() && !three->isVisible());
+            one->setCurrentIndex(1);
+            CHECK(two->isVisible() && !three->isVisible() && !dlg->findChild<QLabel*>("referenceTip")->isVisible() && hide->text() == "Hide the reference layer");
+            two->setCurrentIndex(1); // the same once more: doesn't count
+            CHECK(two->currentIndex() == 0 && !three->isVisible());
+            two->setCurrentIndex(2);
+            three->setCurrentIndex(3);
+            CHECK(three->isVisible() && hide->text() == "Hide the reference layers" && dlg->findChild<QLabel*>("referenceTip")->isVisible());
+            one->setCurrentIndex(0); // the others move up
+            CHECK(one->currentText() == "More 1" && two->currentText() == "Pattern" && three->currentIndex() == 0 && three->isVisible());
+            one->setCurrentIndex(0);
+            CHECK(one->currentText() == "Pattern" && two->isVisible() && !three->isVisible());
+            two->setCurrentIndex(2);
+            three->setCurrentIndex(1);
+            for (QComboBox* q : dlg->findChildren<QComboBox*>())
+                if (!q->objectName().startsWith("reference"))
+                    q->setCurrentIndex(0);
+            dlg->findChild<QPlainTextEdit*>()->setPlainText(qEnvironmentVariable("PEP_AI_WISH3", "Mix reference 1, reference 2 and reference 3"));
+            QCoreApplication::processEvents();
+        };
+        run("Describe a Change…");
+        CHECK(d->historyIndex() == several + 1 && d->layerCount() == layers + 1 && d->activeLayer()->name.startsWith("Change: "));
+        CHECK(d->activeLayer()->visible && d->activeLayer()->parent == d->root());
+        for (const quint64 i : ids)
+            CHECK(d->findLayer(i) && !d->findLayer(i)->visible);
+        if (!shots.isEmpty())
+            d->composite8().save(shots + "/app_references.png");
+        d->undo();
+        for (const quint64 i : ids)
+            CHECK(d->findLayer(i)->visible);
+        d->undo();
         d->undo();
         lap("reference");
     }

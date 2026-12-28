@@ -113,8 +113,10 @@ private:
         int next = 1;
         if (j.value("mask").toBool() && msg.blobs.size() > next)
             job->mask = AiProtocol::blobImage(msg.blobs[next++], w, h, "gray8");
-        if (j.contains("extraW") && msg.blobs.size() > next)
-            job->extra = AiProtocol::blobImage(msg.blobs[next], j.value("extraW").toInt(), j.value("extraH").toInt(), "rgba8");
+        const QJsonArray extras = j.value("extras").toArray();
+        for (const QJsonValue& s : extras)
+            if (msg.blobs.size() > next)
+                job->extras << AiProtocol::blobImage(msg.blobs[next++], s[0].toInt(), s[1].toInt(), "rgba8");
         m_busy = true;
         m_running = id;
         m_cancel = false;
@@ -167,7 +169,8 @@ private:
 };
 
 // Runs one image model on a picture and says how it went, for finding out what a graphics card can do.
-int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, const QString& outFile, int size, int steps, bool processor, QTextStream& out)
+int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, const QString& outFile, int size, int steps, bool processor, const QString& prompt,
+             const QStringList& references, QTextStream& out)
 {
     const AiCatalog::Model* m = AiCatalog::findModel(model);
     if (!m) {
@@ -190,7 +193,9 @@ int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, cons
     for (int y = 0; y < img.height(); ++y)
         for (int x = 0; x < img.width(); ++x)
             job.mask.scanLine(y)[x] = x > img.width() * 3 / 4 ? 255 : 0;
-    job.params = {{"size", size}, {"steps", steps}, {"seed", 7}, {"prompt", m->task == "edit" ? "Make it sunset." : ""}};
+    job.params = {{"size", size}, {"steps", steps}, {"seed", 7}, {"prompt", !prompt.isEmpty() ? prompt : QString(m->task == "edit" ? "Make it sunset." : "")}};
+    for (const QString& r : references)
+        job.extras << QImage(r).convertToFormat(QImage::Format_RGBA8888);
     QElapsedTimer t;
     t.start();
     Ai::Worker worker(&rt);
@@ -239,7 +244,8 @@ int main(int argc, char* argv[])
     else if (!loaded && wanted != Ai::Engine::Auto)
         loaded = rt.load(Ai::Engine::Auto, engineSearchDirs(), &why); // the chosen engine is missing: use what's there
     if (const QString model = arg("--try", QString()); !model.isEmpty())
-        return loaded ? tryModel(rt, model, arg("--picture", QString()), arg("--out", QString()), arg("--size", "768").toInt(), arg("--steps", "4").toInt(), args.contains("--processor"), out)
+        return loaded ? tryModel(rt, model, arg("--picture", QString()), arg("--out", QString()), arg("--size", "768").toInt(), arg("--steps", "4").toInt(), args.contains("--processor"),
+                                 arg("--prompt", QString()), arg("--references", QString()).split(',', Qt::SkipEmptyParts), out)
                       : (out << why << "\n", 2);
     Server server(&rt, std::max(30, arg("--idle", "180").toInt()));
     const QString name = arg("--connect", QString());

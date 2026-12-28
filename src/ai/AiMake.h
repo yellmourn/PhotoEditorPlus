@@ -22,7 +22,7 @@ class Layer;
 namespace AiMake {
 
 // How a job is run: with a progress window, or quietly for a preview.
-using Runner = std::function<AiResult(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QImage& extra)>;
+using Runner = std::function<AiResult(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras)>;
 Runner withProgress(QWidget* parent, const QString& title);
 
 // Runs jobs for a preview without a window. The caller waits, but its window stays alive; cancel() (from that
@@ -32,7 +32,7 @@ class Quiet : public QObject
     Q_OBJECT
 public:
     using QObject::QObject;
-    AiResult run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QImage& extra);
+    AiResult run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras);
     Runner runner();
     void cancel();
     bool busy() const { return m_job >= 0; }
@@ -51,8 +51,8 @@ private:
 QImage layerAlone(const Document* d, const Layer* l);
 // The same at its own size: all of it, also what lies beyond the canvas. Null when there's nothing in it.
 QImage wholeLayer(const Document* d, const Layer* l);
-// The picture as it is with this layer (or group) hidden.
-QImage pictureWithout(const Document* d, const Layer* l);
+// The picture as it is with these layers (or groups) hidden.
+QImage pictureWithout(const Document* d, const QList<quint64>& ids);
 
 // ---- Describe a Change
 struct Wish {
@@ -61,9 +61,11 @@ struct Wish {
     quint32 seed = 1;
     QImage limit;        // Grayscale8, picture-sized: only here (null = anywhere)
     bool everywhere = false; // take the whole new picture, not just what changed
-    QImage reference;    // a second picture the sentence can speak of as "the reference" (null = none)
+    // Pictures the sentence can speak of: "the reference", or with several "reference 1", "reference 2"...
+    QList<QImage> references;
 };
-QString referencePrompt(const QString& prompt); // tells the model which picture is which
+constexpr int kMostReferences = 3;
+QString referencePrompt(const QString& prompt, int references); // tells the model which picture is which
 AiEdit::Patch describeChange(const QImage& picture, const Wish& wish, const Runner& run, QString* why);
 // Where `after` really differs from `before` (same size), soft and a little wide; Grayscale8. The AI redraws the
 // whole picture; what it left alone keeps the original pixels. *shift: its overall colour drift, to take off.

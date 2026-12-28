@@ -259,7 +259,7 @@
   Checks: `tests/WebChecks.cpp` (`PEP_ONLY_WEB=1`), `tests/AutomationChecks.cpp` (`PEP_ONLY_AUTO=1`).
 - Batch V (more offline AI): worker tasks "edit" + "generate" with spec engine "flux2" (`aiworker/Flux.cpp`, FLUX.2 klein 4B, 4 steps, Qwen tokenizer),
   harmonize/colorize/faces/face/restoreface/style/names (`aiworker/Neural.cpp`), object3d (`aiworker/Object3d.cpp`, TripoSR + own mesh drawing);
-  a job can carry a second picture (`AiClient::run(..., extra)`). `src/ai/AiMake` = everything between helper and document, always through a `Runner`
+  a job can carry more pictures (`AiClient::run(..., extras)`; Describe a Change sends up to three references). `src/ai/AiMake` = everything between helper and document, always through a `Runner`
   (`withProgress` = window, `Quiet` = previews that keep the dialog alive), so checks can pass a stand-in. Windows: `dialogs/NeuralDialog`,
   `dialogs/RotateObjectDialog`, the rest in `MainWindowNeural.cpp`; `LayerCleanup` = Layer > Clean Up Layers. AI menu entries with data "runtime" show
   whenever the helper is installed and offer Local Models when their pack is missing (`wantsAiPack`).
