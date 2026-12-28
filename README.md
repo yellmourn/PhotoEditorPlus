@@ -17,6 +17,14 @@ Requires Windows 10 (version 1809 or newer) or Windows 11, 64-bit.
 3. **Core editing** – selections, move, crop, brush, eraser, fill, gradient, undo/history, adjustments, image size. *(done)*
 4. **Feature growth** – masks, text, filters, transforms and more, one at a time.
 
+## Credits and license
+
+Created by Jason P. Coding by Claude AI by Anthropic.
+
+PhotoEditorPlus is free software under the [GNU General Public License, version 3](LICENSE). The licenses of the
+libraries, AI models, fonts and data in it are listed in the program under Help > About PhotoEditorPlus
+(`resources/licenses/licenses.json`).
+
 ## Building from source
 
 Needs Qt 6.8 (Widgets, Svg, and the Image Formats add-on), CMake 3.21+ and MSVC 2022.

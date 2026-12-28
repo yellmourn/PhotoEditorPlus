@@ -1,3 +1,7 @@
+**New: About window and a new icon**
+- The program, the installer and the shortcuts have a new icon
+- Help > About PhotoEditorPlus shows who made the program, and has the licenses of everything used in it
+
 **New: send a crash report**
 - After a crash, the program shows a report at the next start and asks whether to send it. Nothing is sent unless you press Send Report
 - You see the whole text before. Names of files and folders and your user name are taken out, and pictures and AI prompts are never in it

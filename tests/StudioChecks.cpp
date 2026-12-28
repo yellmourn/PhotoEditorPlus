@@ -39,6 +39,8 @@
 #include "OptionsBar.h"
 #include "PanelArea.h"
 #include "Shortcuts.h"
+#include "Licenses.h"
+#include "dialogs/AboutDialog.h"
 #include "dialogs/HelpWindow.h"
 #include "dialogs/LessonsDialog.h"
 #include <QStackedWidget>
@@ -75,6 +77,8 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QLabel>
+#include <QJsonDocument>
+#include <QPlainTextEdit>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
 #include <QSettings>
@@ -152,6 +156,7 @@ public:
     static void pdf();
     static void lessons();
     static void help();
+    static void about();
     static void trace();
 };
 
@@ -1118,6 +1123,98 @@ void StudioChecks::lessons()
 }
 
 // F1: general help for the whole program. Every page must be complete, and every link must lead somewhere.
+// The About window, and that everything by others in the program is in its list of licenses.
+void StudioChecks::about()
+{
+    const std::vector<Licenses::Item>& all = Licenses::items();
+    CHECK(all.size() > 40);
+    if (all.empty())
+        return;
+    CHECK(all[0].name == "PhotoEditorPlus" && Licenses::text(all[0]).trimmed().startsWith("GNU GENERAL PUBLIC LICENSE"));
+    QStringList folders, packs, models;
+    for (const Licenses::Item& i : all) {
+        const bool ok = !i.group.isEmpty() && !i.what.isEmpty() && !i.license.isEmpty() && i.url.startsWith("https://");
+        bool texts = !i.texts.isEmpty() || i.license.startsWith("Microsoft");
+        for (const QString& t : i.texts)
+            texts = texts && QFileInfo(":/licenses/" + t).size() > 300;
+        if (!ok || !texts || Licenses::text(i).contains(QChar::ReplacementCharacter))
+            qWarning("license entry: %s", qPrintable(i.name));
+        CHECK(ok && texts && !Licenses::text(i).contains(QChar::ReplacementCharacter));
+        folders << i.folders;
+        packs << i.packs;
+        models << i.models;
+    }
+    for (const QString& dir : QDir(QString(PEP_FIXTURES) + "/../../third_party").entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (!folders.contains(dir))
+            qWarning("no license entry for third_party/%s", qPrintable(dir));
+        CHECK(folders.contains(dir));
+    }
+    QFile catalog(":/ai/models.json");
+    CHECK(catalog.open(QIODevice::ReadOnly));
+    const QJsonObject ai = QJsonDocument::fromJson(catalog.readAll()).object();
+    CHECK(ai["models"].toArray().size() > 20 && packs.contains("cuda"));
+    for (const QJsonValue& m : ai["models"].toArray()) {
+        const QString id = m.toObject()["id"].toString();
+        const bool found = std::any_of(models.begin(), models.end(), [&](const QString& s) { return id.startsWith(s); });
+        if (!found)
+            qWarning("no license entry for the AI model %s", qPrintable(id));
+        CHECK(found);
+    }
+
+    Theme::apply(*qApp);
+    const int before = Preferences::get().uiStyle;
+    for (int style = 0; style < UiStyle::kCount; ++style) {
+        MainWindow w;
+        Prefs p = Preferences::get();
+        p.uiStyle = style;
+        Preferences::instance()->set(p);
+        w.applyUiStyle(style, true);
+        QAction* a = Shortcuts::findCommand("Help/About PhotoEditorPlus");
+        CHECK(a);
+        bool seen = false;
+        QTimer::singleShot(100, [&] {
+            auto* about = qobject_cast<AboutDialog*>(QApplication::activeModalWidget());
+            CHECK(about);
+            if (!about)
+                return;
+            QString said;
+            QLabel* others = nullptr;
+            for (QLabel* l : about->findChildren<QLabel*>()) {
+                said += l->text();
+                if (l->text().contains("href=\"others\""))
+                    others = l;
+            }
+            CHECK(said.contains("Created by <b>Jason P</b>") && said.contains("Coding by <b>Claude AI</b> by Anthropic") && said.contains("GPL 3.0") && said.contains(APP_VERSION) && others);
+            s_shot(about->grab().toImage(), qPrintable(QString("about-%1").arg(style)));
+            QTimer::singleShot(100, [&] {
+                auto* l = qobject_cast<LicensesDialog*>(QApplication::activeModalWidget());
+                CHECK(l);
+                if (!l)
+                    return;
+                for (int i = 0; i < int(all.size()); ++i) {
+                    l->showItem(i);
+                    CHECK(l->findChild<QLabel*>()->text().contains(all[size_t(i)].name.toHtmlEscaped()));
+                }
+                l->showItem(1);
+                CHECK(l->findChild<QPlainTextEdit*>()->toPlainText().contains("LESSER GENERAL PUBLIC LICENSE"));
+                s_shot(l->grab().toImage(), qPrintable(QString("licenses-%1").arg(style)));
+                seen = true;
+                l->reject();
+            });
+            if (others)
+                emit others->linkActivated("others");
+            about->accept();
+        });
+        if (a)
+            a->trigger();
+        CHECK(seen);
+    }
+    Prefs p = Preferences::get();
+    p.uiStyle = before;
+    Preferences::instance()->set(p);
+    Shortcuts::setStyle(before);
+}
+
 void StudioChecks::help()
 {
     Theme::apply(*qApp);
@@ -1661,6 +1758,7 @@ int runStudioChecks()
     part("trace", StudioChecks::trace);
     part("lessons", StudioChecks::lessons);
     part("help", StudioChecks::help);
+    part("about", StudioChecks::about);
     part("comic", comicChecks);
     part("guides", guideChecks);
     return s_failed;

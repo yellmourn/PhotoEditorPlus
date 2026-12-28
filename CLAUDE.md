@@ -458,6 +458,9 @@
   Filters are ordinary `Filters::Def`s with ids "py:<file>/<name>" (`Filters::find`); commands and tools reach the document through `Script::Bridge` (the functions of `ScriptHost`, by name).
   `Document::holdHistory`/`releaseHistory` = everything in between is one step or is taken back. Menu actions of plug-ins are never deleted, only hidden (`m_pluginActions`).
   The rules about internet, files and programs in host.py (`needs`) are a safety net for honest plug-ins, no wall: what protects the person is the question before the first run.
+- About window (`dialogs/AboutDialog`) + `Licenses`: resources/licenses/licenses.json lists every piece by others with its license text. A new library,
+  AI model, font or data file needs an entry there (and its text in licenses.qrc). Checks: `PEP_ONLY_STUDIO=1 PEP_STUDIO=about layerops` (compares with
+  third_party/ and models.json). The icon: resources/icons/app.png (512) and resources/app.ico (16 to 256), used by the program, setup and shortcuts.
 - Crash reports: `CrashHandler` (Qt Core only; catches the crash, writes `<prefix>-<time>.txt` with stack + program files) is used by the editor (through `CrashLog`) and by the
   AI helper (`--reports <folder>`, prefix "helper", never a .dmp: it would hold prompts); when the helper dies without a word `CrashLog::writeHelperReport` writes one.
   `CrashSend::shareable` = what may leave the PC: only lines it knows, without names of files, folders and people; Sentry's event is built from that shown text and

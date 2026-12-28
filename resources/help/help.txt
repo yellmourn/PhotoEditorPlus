@@ -302,4 +302,4 @@ You are painting on a mask, or the picture is in grayscale. {menu:Image/Mode/RGB
 
 ## updates | Updates and version | new version download about
 - {menu:Help/Check for Updates} looks for a new version and installs it.
-- {menu:Help/About PhotoEditorPlus} tells you which version you have.
+- {menu:Help/About PhotoEditorPlus} tells you which version you have and who made it. The licenses of the program and of everything used in it are there too.
