@@ -381,6 +381,29 @@ jobs:
           .\build\aitool.exe --selftest | Tee-Object -Variable said | Out-Host
           if ($LASTEXITCODE -ne 0 -or -not ($said -match "DirectML")) { Write-Host "::error::the AI didn't go on with DirectML"; exit 1 }
 
+      - name: TEMPORARY real CUDA files on Windows
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "RealCuda\cuda"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $pack = (Get-Content resources\ai\models.json -Raw | ConvertFrom-Json).packs | Where-Object { $_.id -eq "cuda" }
+          foreach ($f in $pack.files) {
+            curl.exe -sSL -o dl.zip $f.url
+            if ((Get-FileHash dl.zip).Hash.ToLower() -ne $f.sha256) { Write-Host "BAD HASH $($f.name)"; exit 1 }
+            New-Item -ItemType Directory -Force -Path dl.x | Out-Null
+            & "$env:SystemRoot\System32\tar.exe" -xf dl.zip -C dl.x
+            foreach ($k in $f.keep) { Get-ChildItem dl.x -Recurse -File -Filter $k | Copy-Item -Destination $dir }
+            Remove-Item -Recurse -Force dl.x, dl.zip
+          }
+          Get-ChildItem $dir | Format-Table Name, Length | Out-Host
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:PEP_AI_ENGINES = Split-Path $dir
+          Write-Host "== all parts"
+          & dist\PhotoEditorPlus\PhotoEditorPlus.AIWorker.exe --probe | Out-Host
+          Write-Host "== only ONNX Runtime, as before"
+          Get-ChildItem $dir | Where-Object { $_.Name -notlike "onnxruntime*" } | Remove-Item
+          & dist\PhotoEditorPlus\PhotoEditorPlus.AIWorker.exe --probe | Out-Host
+
       - name: Installer check (install, find, uninstall)
         shell: pwsh
         run: |
