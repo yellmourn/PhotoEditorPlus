@@ -177,9 +177,10 @@ add_custom_target(pyhost ALL DEPENDS ${CMAKE_BINARY_DIR}/python/copied.txt)
 # Offline AI worker: runs ONNX Runtime models in their own process. ONNX Runtime itself is loaded at run
 # time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it.
 add_executable(PEPAIWorker aiworker/main.cpp aiworker/OrtRuntime.cpp aiworker/Tasks.cpp aiworker/Diffusion.cpp
-               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp src/ai/AiCatalog.cpp resources/ai.qrc aiworker/graphs.qrc)
+               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp src/ai/AiCatalog.cpp src/CrashHandler.cpp resources/ai.qrc aiworker/graphs.qrc)
 set_target_properties(PEPAIWorker PROPERTIES OUTPUT_NAME "PhotoEditorPlus.AIWorker")
 target_include_directories(PEPAIWorker PRIVATE third_party/onnxruntime/include src)
+target_compile_definitions(PEPAIWorker PRIVATE APP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(PEPAIWorker PRIVATE Qt6::Gui Qt6::Network)
 if(NOT WIN32)
     target_link_libraries(PEPAIWorker PRIVATE ${CMAKE_DL_LIBS})
@@ -188,6 +189,17 @@ if(MSVC)
     target_compile_options(PEPAIWorker PRIVATE /W4 /permissive- /utf-8)
 else()
     target_compile_options(PEPAIWorker PRIVATE -Wall -Wextra)
+endif()
+
+# Crash reports hold addresses; the .pdb files made here turn them into names of functions. They aren't shipped: the build
+# machine hands them to Sentry (step "Names for crash reports").
+if(MSVC)
+    foreach(target pepcore PhotoEditorPlus PEPAIWorker)
+        target_compile_options(${target} PRIVATE /Z7)
+    endforeach()
+    foreach(target PhotoEditorPlus PEPAIWorker)
+        target_link_options(${target} PRIVATE /DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO /PDBALTPATH:%_PDB%)
+    endforeach()
 endif()
 
 # The small models that come with the program sit beside it (the build machine copies the same folder).
@@ -221,7 +233,7 @@ endif()
 option(PEP_BUILD_LOOKSCHECK "Build the lookscheck tool" OFF)
 if(PEP_BUILD_TOOLS OR PEP_BUILD_LOOKSCHECK)
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp tests/PluginChecks.cpp)
+    add_executable(lookscheck resources/resources.qrc tests/lookscheck.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp tests/PluginChecks.cpp tests/CrashChecks.cpp)
     target_link_libraries(lookscheck PRIVATE pepcore Qt6::Test)
     target_compile_definitions(lookscheck PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 endif()
@@ -231,7 +243,7 @@ option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
     add_executable(psdtool tests/psdtool.cpp)
     target_link_libraries(psdtool PRIVATE pepcore)
-    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/GmicChecks.cpp tests/MakerChecks.cpp tests/MotionChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp tests/PluginChecks.cpp)
+    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/GmicChecks.cpp tests/MakerChecks.cpp tests/MotionChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp tests/PluginChecks.cpp tests/CrashChecks.cpp)
     find_package(Qt6 REQUIRED COMPONENTS Test) # simulated fingers
     target_link_libraries(layerops PRIVATE pepcore Qt6::Test)
     target_compile_definitions(layerops PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

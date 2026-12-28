@@ -1,3 +1,9 @@
+**New: send a crash report**
+- After a crash, the program shows a report at the next start and asks whether to send it. Nothing is sent unless you press Send Report
+- You see the whole text before. Names of files and folders and your user name are taken out, and pictures and AI prompts are never in it
+- Crashes of the AI helper now leave a report too
+- Help > Send Crash Report shows earlier reports. The question can be switched off in Preferences > Interface
+
 **Changed: AI prompts are cleared after every use**
 - The text boxes in Generative Fill, Generative Expand, Describe a Change and Remove Reflections start empty every time
 - The program no longer saves what you type there, and deletes the last text an earlier version saved

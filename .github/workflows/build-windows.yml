@@ -170,6 +170,28 @@ jobs:
           name: workspace-styles
           path: looks
 
+      - name: Crash reports check
+        shell: pwsh
+        run: |
+          $env:QT_PLUGIN_PATH = "$env:QT_ROOT_DIR\plugins"
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $p = Start-Process .\build\lookscheck.exe -ArgumentList "--crash" -NoNewWindow -PassThru -RedirectStandardOutput crash-out.txt
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host "::error::the crash reports check took too long"; exit 1 }
+          Get-Content crash-out.txt | Out-Host
+          if ($p.ExitCode -ne 0) { Write-Host "::error::crash reports check failed"; exit 1 }
+          # The program itself: its report must name the file with the function names (.pdb) and, with that file beside it, the functions.
+          $env:PEP_TEST_CRASH = "crash"
+          $p = Start-Process .\build\PhotoEditorPlus.exe -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "::error::the program didn't crash on request"; exit 1 }
+          $env:PEP_TEST_CRASH = ""
+          $report = Get-ChildItem "$env:LOCALAPPDATA\PhotoEditorPlus\PhotoEditorPlus\CrashReports\crash-*.txt" | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not $report) { Write-Host "::error::the program left no crash report"; exit 1 }
+          $text = Get-Content $report -Raw
+          Write-Host $text
+          if ($text -notmatch "PhotoEditorPlus\.exe  base 0x.* debug .* PhotoEditorPlus\.pdb") { Write-Host "::error::the crash report can't be traced to function names"; exit 1 }
+          Remove-Item -Recurse "$env:LOCALAPPDATA\PhotoEditorPlus\PhotoEditorPlus\CrashReports"
+
       - name: Gather files
         shell: pwsh
         run: |
@@ -422,6 +444,20 @@ jobs:
           path: |
             dist/*.exe
             dist/*.zip
+
+      - name: Names for crash reports
+        # Gives Sentry the .pdb files of this version, so that reports show functions instead of addresses. Needs the secret
+        # SENTRY_AUTH_TOKEN (an organization token of Sentry); without it this is skipped. A problem here never stops the release.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          if (-not $env:SENTRY_AUTH_TOKEN) { Write-Host "::notice::no SENTRY_AUTH_TOKEN: crash reports of this version show addresses only"; exit 0 }
+          $project = [regex]::Match((Get-Content src\CrashSend.cpp -Raw), 'kInbox = "https://[^"/]+/(\d+)"').Groups[1].Value
+          npx --yes "@sentry/cli@2" debug-files upload --project $project build\PhotoEditorPlus.exe build\PhotoEditorPlus.pdb build\PhotoEditorPlus.AIWorker.exe build\PhotoEditorPlus.AIWorker.pdb
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::the function names could not be handed to Sentry"; exit 1 }
 
       - name: What's new
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

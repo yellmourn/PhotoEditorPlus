@@ -7,8 +7,10 @@
 
 #include "../src/ai/AiCatalog.h"
 #include "../src/ai/AiProtocol.h"
+#include "../src/CrashHandler.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QJsonArray>
@@ -117,6 +119,9 @@ private:
         for (const QJsonValue& s : extras)
             if (msg.blobs.size() > next)
                 job->extras << AiProtocol::blobImage(msg.blobs[next++], s[0].toInt(), s[1].toInt(), "rgba8");
+        // (Only what kind of job: never the text typed for it.)
+        CrashHandler::push((QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz") + "  did  AI job " + job->task + " (" + job->modelId + ") with "
+                            + Ai::engineName(m_rt->engine()) + (job->onProcessor ? ", on the processor" : "")).toUtf8());
         m_busy = true;
         m_running = id;
         m_cancel = false;
@@ -220,6 +225,9 @@ int main(int argc, char* argv[])
         const int i = args.indexOf(name);
         return i >= 0 && i + 1 < args.size() ? args[i + 1] : def;
     };
+    // A crash leaves a report beside the editor's own. No memory file: it would hold bits of pictures and prompts.
+    if (const QString reports = arg("--reports", QString()); !reports.isEmpty())
+        CrashHandler::install({reports, "helper", "AI helper", false});
     QTextStream out(stdout);
     if (args.contains("--probe")) {
         // Which engines load on this PC (used by Local Models > Re-detect Hardware).
