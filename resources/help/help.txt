@@ -304,4 +304,4 @@ You are painting on a mask, or the picture is in grayscale. {menu:Image/Mode/RGB
 - {menu:Help/Check for Updates} looks for a new version and installs it.
 - An update keeps your settings, AI tools and workspace style, and asks nothing.
 - Run the installer of the version you have again to repair the program, change its AI tools and options, or uninstall it.
-- {menu:Help/About PhotoEditorPlus} tells you which version you have.
+- {menu:Help/About PhotoEditorPlus} tells you which version you have and who made it. The licenses of the program and of everything used in it are there too.
