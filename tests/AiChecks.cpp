@@ -7,6 +7,7 @@
 #include "Layer.h"
 #include "LayerCleanup.h"
 #include "MainWindow.h"
+#include "Preferences.h"
 #include "SystemCheck.h"
 #include "TextEngine.h"
 #include "ai/AiCatalog.h"
@@ -825,6 +826,54 @@ static void cardLost()
     AiClient::instance()->stop();
 }
 
+// Another engine in Preferences counts from the next job on, without restarting the program.
+static void engineChange()
+{
+    AiClient* c = AiClient::instance();
+    const Prefs before = Preferences::get();
+    const QByteArray forced = qgetenv("PEP_AI_ENGINE");
+    qunsetenv("PEP_AI_ENGINE");
+    auto choose = [](int engine) {
+        Prefs p = Preferences::get();
+        p.aiEngine = engine;
+        Preferences::instance()->set(p);
+    };
+    QImage img(100, 70, QImage::Format_RGBA8888);
+    img.fill(Qt::white);
+    auto job = [&] {
+        CHECK(AiClient::runWithProgress(nullptr, "Select Subject", AiCatalog::kSubject, img).ok);
+        return c->workerPid();
+    };
+    c->stop();
+    choose(0);
+    const qint64 first = job();
+    CHECK(first != 0 && job() == first); // nothing changed: the same helper
+    choose(3);
+    const qint64 second = job();
+    CHECK(second != 0 && second != first && c->engineInUse() == "CPU");
+    CHECK(job() == second);
+    // Changed while a job runs: that job isn't lost, the one after it gets the new engine.
+    int answers = 0;
+    QEventLoop loop;
+    auto count = [&](const AiResult& r) {
+        CHECK(r.ok);
+        if (++answers == 2)
+            loop.quit();
+    };
+    c->run(AiCatalog::kSubject, img, QImage(), {}, count);
+    choose(0);
+    c->run(AiCatalog::kSubject, img, QImage(), {}, count);
+    CHECK(c->workerPid() == second);
+    QTimer::singleShot(60000, &loop, &QEventLoop::quit);
+    loop.exec();
+    CHECK(answers == 2);
+    CHECK(job() != second);
+    c->stop();
+    Preferences::instance()->set(before);
+    if (!forced.isEmpty())
+        qputenv("PEP_AI_ENGINE", forced);
+}
+
 int runAiChecks()
 {
     change();
@@ -836,6 +885,7 @@ int runAiChecks()
     cleanup();
     packs();
     if (qEnvironmentVariableIsSet("PEP_AI_TEST")) {
+        engineChange();
         crashRetry();
         cardLost();
     }

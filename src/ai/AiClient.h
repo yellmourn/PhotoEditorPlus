@@ -47,6 +47,7 @@ public:
     void stop();                                // ends the worker (it restarts on the next job)
     QString engineInUse() const { return m_engine; }
     QString cudaProblem() const { return m_cudaProblem; } // why the helper couldn't use CUDA (empty = it could, or wasn't asked to)
+    qint64 workerPid() const;                              // the running helper (0 = none), for the checks
 
     // Runs a job with a progress window (Cancel works). Returns the result; a cancelled job has
     // ok=false and error "Cancelled.".
@@ -67,6 +68,7 @@ private:
     void send(int id);
     bool retryAnotherWay(bool cardLost); // after the helper crashed or the graphics card stopped responding
     void resendAll();        // to a new helper
+    void workerGone();       // forgets the connection to a helper that has ended
     void endWorker();        // stops the helper without giving up its jobs
 
     struct Pending {
@@ -84,6 +86,7 @@ private:
     QList<int> m_queue;   // waiting for the connection
     bool m_ready = false;
     bool m_cardLost = false; // the graphics card stopped responding in this helper
+    QStringList m_workerSettings; // what the running helper was started with
     QString m_engine;
     QString m_cudaProblem;
     int m_nextId = 1;

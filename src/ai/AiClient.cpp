@@ -45,10 +45,46 @@ bool AiClient::hasTask(const QString& task)
     return AiCatalog::runtimeInstalled() && AiCatalog::bestModel(task, Preferences::get().aiMaxTier) != nullptr;
 }
 
+// What the helper is told when it starts; it can't change its engine afterwards.
+static QStringList workerSettings()
+{
+    static const char* engines[] = {"auto", "dml", "cuda", "cpu"};
+    const Prefs& p = Preferences::get();
+    return {"--engine", qEnvironmentVariable("PEP_AI_ENGINE", engines[std::clamp(p.aiEngine, 0, 3)]),
+            "--device", QString::number(p.aiDevice), "--idle", QString::number(std::max(1, p.aiIdleMinutes) * 60)};
+}
+
+qint64 AiClient::workerPid() const
+{
+    return m_proc ? m_proc->processId() : 0;
+}
+
+void AiClient::workerGone()
+{
+    m_ready = false;
+    m_engine.clear();
+    m_cudaProblem.clear();
+    delete m_reader; // half a message may be left in it
+    m_reader = new AiProtocol::Reader;
+    if (m_sock) {
+        m_sock->deleteLater();
+        m_sock = nullptr;
+    }
+    emit workerChanged();
+}
+
 bool AiClient::ensureWorker(QString* why)
 {
-    if (m_proc && m_proc->state() != QProcess::NotRunning)
-        return true;
+    if (m_proc && m_proc->state() != QProcess::NotRunning) {
+        // "Run AI with" was changed in Preferences: a new helper, unless this one still has work to do.
+        if (!m_pending.empty() || m_workerSettings == workerSettings())
+            return true;
+        CrashLog::note("AI helper starts again: its settings were changed");
+        m_proc->disconnect(this); // stopped on purpose, and its end must not touch the jobs of the new one
+        stop();
+        m_proc->waitForFinished(3000);
+        workerGone();
+    }
     const QString exe = AiCatalog::workerPath();
     if (!QFileInfo::exists(exe)) {
         *why = "The offline AI add-on isn't installed.";
@@ -98,21 +134,10 @@ bool AiClient::ensureWorker(QString* why)
                     "try again, or pick a smaller tier or the Processor engine in Preferences > Local Models.");
             });
         }
-        m_ready = false;
-        m_engine.clear();
-        m_cudaProblem.clear();
-        delete m_reader; // half a message may be left in it
-        m_reader = new AiProtocol::Reader;
-        if (m_sock) {
-            m_sock->deleteLater();
-            m_sock = nullptr;
-        }
-        emit workerChanged();
+        workerGone();
     });
-    static const char* engines[] = {"auto", "dml", "cuda", "cpu"};
-    const Prefs& p = Preferences::get();
-    const QStringList args = {"--connect", m_server->fullServerName(), "--engine", qEnvironmentVariable("PEP_AI_ENGINE", engines[std::clamp(p.aiEngine, 0, 3)]),
-                              "--device", QString::number(p.aiDevice), "--idle", QString::number(std::max(1, p.aiIdleMinutes) * 60)};
+    m_workerSettings = workerSettings();
+    const QStringList args = QStringList{"--connect", m_server->fullServerName()} + m_workerSettings;
     m_ready = false;
     m_proc->start(exe, args);
     if (!m_proc->waitForStarted(10000)) {
@@ -340,6 +365,7 @@ void AiClient::onData()
             m_cudaProblem = msg.json.value("cudaProblem").toString();
             if (!m_cudaProblem.isEmpty())
                 CrashLog::note(QString("CUDA can't be used, %1 is: %2").arg(m_engine, m_cudaProblem.left(300)));
+            CrashLog::note("AI runs with: " + m_engine);
             m_ready = true;
             for (int id : std::as_const(m_queue))
                 send(id);
