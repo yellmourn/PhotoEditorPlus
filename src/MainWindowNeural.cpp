@@ -8,6 +8,7 @@
 #include "Layer.h"
 #include "LayerCleanup.h"
 #include "Matting.h"
+#include "QuickThumb.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiEdit.h"
@@ -82,6 +83,47 @@ static QDialogButtonBox* okCancel(QDialog* d, const QString& ok)
     return b;
 }
 
+// The layers Describe a Change can take as a reference, the topmost first, with a small picture of each.
+static void addReferenceLayers(QComboBox* box, const Layer* group, int depth)
+{
+    for (auto it = group->children.rbegin(); it != group->children.rend(); ++it) {
+        const Layer* l = it->get();
+        if (l->isSpecial() || (l->isGroup ? l->children.empty() : l->image.isNull()))
+            continue;
+        QPixmap icon(24, 24);
+        icon.fill(Qt::transparent);
+        if (!l->isGroup) {
+            const QSize s = l->image.size().scaled(24, 24, Qt::KeepAspectRatio).expandedTo({1, 1});
+            QPainter p(&icon);
+            p.drawImage((24 - s.width()) / 2, (24 - s.height()) / 2, quickThumb(l->image, s));
+        }
+        box->addItem(icon, QString(depth * 4, ' ') + l->name, l->id());
+        if (l->isGroup)
+            addReferenceLayers(box, l, depth + 1);
+    }
+}
+
+static bool emptyPicture(const QImage& img)
+{
+    if (!img.hasAlphaChannel())
+        return false;
+    const QImage a = img.convertToFormat(QImage::Format_Alpha8);
+    for (int y = 0; y < a.height(); ++y) {
+        const uchar* p = a.constScanLine(y);
+        if (std::any_of(p, p + a.width(), [](uchar v) { return v > 0; }))
+            return false;
+    }
+    return true;
+}
+
+static bool shownInPicture(const Layer* l)
+{
+    for (; l; l = l->parent)
+        if (!l->visible)
+            return false;
+    return true;
+}
+
 // AI > Describe a Change, and Remove Reflections (the same model with a fixed sentence).
 void MainWindow::aiDescribeChange(bool reflections)
 {
@@ -106,12 +148,39 @@ void MainWindow::aiDescribeChange(bool reflections)
         form->addRow("Reflections on:", glass);
     } else {
         wish = new QPlainTextEdit(st.value("ai/lastChange").toString(), &dlg);
-        wish->setPlaceholderText("Say what should change, e.g.\n\"Make the car dark green\", \"Turn the summer scene into winter\",\n\"Give the man a red scarf\"");
         wish->setFixedHeight(84);
         wish->setMinimumWidth(420);
         wish->setTabChangesFocus(true);
         wish->selectAll();
         form->addRow("Change:", wish);
+    }
+    QComboBox* reference = nullptr;
+    QCheckBox* hideReference = nullptr;
+    if (wish) {
+        reference = new QComboBox(&dlg);
+        reference->setObjectName("reference");
+        reference->setIconSize({24, 24});
+        reference->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        reference->setMinimumContentsLength(20);
+        reference->addItem("None", 0);
+        addReferenceLayers(reference, d->root(), 0);
+        reference->setToolTip("A layer with something the AI should use, such as a jacket, a pattern or a person.\n"
+                              "Speak of it as \"the reference\". It takes longer with one.");
+        form->addRow("Reference layer:", reference);
+        hideReference = new QCheckBox("Hide the reference layer", &dlg);
+        hideReference->setObjectName("hideReference");
+        hideReference->setChecked(true);
+        hideReference->setToolTip("The layer is left out of the picture that is changed, and is hidden afterwards.\n"
+                                  "Turn this off when it is part of the picture.");
+        form->addRow(QString(), hideReference);
+        auto chosen = [=] {
+            const Layer* l = d->findLayer(reference->currentData().toULongLong());
+            hideReference->setVisible(l && shownInPicture(l));
+            wish->setPlaceholderText(l ? "Say what to do with the reference, e.g.\n\"Give the man the jacket from the reference\",\n\"Put the pattern of the reference on the sofa\""
+                                       : "Say what should change, e.g.\n\"Make the car dark green\", \"Turn the summer scene into winter\",\n\"Give the man a red scarf\"");
+        };
+        connect(reference, &QComboBox::currentIndexChanged, &dlg, chosen);
+        chosen();
     }
     QCheckBox* inside = nullptr;
     if (d->hasSelection()) {
@@ -153,7 +222,23 @@ void MainWindow::aiDescribeChange(bool reflections)
     w.size = quality->currentData().toInt();
     if (inside && inside->isChecked())
         w.limit = d->selection().convertToFormat(QImage::Format_Grayscale8);
-    const QImage picture = d->composite8();
+    QImage picture = d->composite8();
+    const quint64 referenceId = reference ? reference->currentData().toULongLong() : 0;
+    bool hide = false;
+    if (const Layer* l = referenceId ? d->findLayer(referenceId) : nullptr) {
+        w.reference = AiMake::wholeLayer(d, l);
+        if (w.reference.isNull()) {
+            sayWhy(this, title, "The reference layer is empty. Choose another one.");
+            return;
+        }
+        hide = hideReference->isChecked() && shownInPicture(l);
+        if (hide)
+            picture = AiMake::pictureWithout(d, l);
+        if (hide && emptyPicture(picture)) {
+            sayWhy(this, title, "Without the reference layer there's no picture left to change. Turn off \"Hide the reference layer\", or choose another layer.");
+            return;
+        }
+    }
     QList<AiEdit::Patch> made;
     QString why;
     for (int i = 0; i < count->value(); ++i) {
@@ -169,12 +254,28 @@ void MainWindow::aiDescribeChange(bool reflections)
     }
     if (made.isEmpty())
         return;
+    if (hide)
+        d->findLayer(referenceId)->visible = false;
     const QString base = reflections ? QString("No Reflections") : "Change: " + w.prompt.left(40);
     for (int i = int(made.size()) - 1; i >= 0; --i) {
         LayerPtr layer = Layer::createPixelLayer(made.size() > 1 ? QString("%1 (%2)").arg(base).arg(i + 1) : base, made[i].image, made[i].rect.topLeft());
         layer->visible = i == 0;
-        d->insertLayer(layer);
+        Layer* unseen = nullptr; // the outermost hidden layer around the active one, such as the reference's group
+        for (Layer* a = referenceId ? d->activeLayer() : nullptr; a; a = a->parent)
+            if (!a->visible)
+                unseen = a;
+        if (unseen && unseen->parent) { // above it: inside, nobody would see the result
+            size_t at = size_t(unseen->indexInParent()) + 1;
+            while (at < unseen->parent->children.size() && unseen->parent->children[at]->clipped) // these stay with it
+                ++at;
+            unseen->parent->addChild(layer, int(at));
+            d->setActiveLayer(layer.get());
+        } else {
+            d->insertLayer(layer);
+        }
     }
+    if (referenceId)
+        d->refresh();
     d->commit(title);
 }
 

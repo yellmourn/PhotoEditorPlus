@@ -1,6 +1,7 @@
 #include "AiMake.h"
 
 #include "AiCatalog.h"
+#include "Channels.h"
 #include "Compositor.h"
 #include "Document.h"
 #include "Layer.h"
@@ -202,10 +203,10 @@ void Quiet::cancel()
         AiClient::instance()->cancel(m_job);
 }
 
-QImage layerAlone(const Document* d, const Layer* l)
+// A tree with just this layer in it, plain: shown, solid, without effects.
+static LayerPtr treeOf(const Layer* l)
 {
-    Layer root;
-    root.isGroup = true;
+    LayerPtr root = Layer::createGroup("Alone");
     LayerPtr c = l->shallowClone();
     c->visible = true;
     c->opacity = 255;
@@ -213,8 +214,52 @@ QImage layerAlone(const Document* d, const Layer* l)
     c->blend = BlendMode::Normal;
     c->clipped = false;
     c->style.reset();
-    root.addChild(c);
-    return Compositor::render(root, d->size());
+    root->addChild(c);
+    return root;
+}
+
+QImage layerAlone(const Document* d, const Layer* l)
+{
+    return Compositor::render(*treeOf(l), d->size());
+}
+
+// Everything the pixels of a layer or group can reach. Fills have no pixels of their own: they cover the canvas.
+static QRect reach(const Layer* l, const QRect& canvas)
+{
+    if (l->fill)
+        return canvas;
+    QRect r = l->isGroup ? QRect() : l->bounds();
+    for (const LayerPtr& c : l->children)
+        if (c->visible)
+            r |= reach(c.get(), canvas);
+    return r;
+}
+
+QImage wholeLayer(const Document* d, const Layer* l)
+{
+    const QRect area = reach(l, QRect(QPoint(), d->size()));
+    if (area.isEmpty())
+        return {};
+    const QImage all = Compositor::renderArea(*treeOf(l), area);
+    const QRect used = boundsOf(alphaOf(all));
+    return used.isEmpty() ? QImage() : all.copy(used);
+}
+
+QImage pictureWithout(const Document* d, const Layer* l)
+{
+    const LayerPtr root = d->root()->shallowClone();
+    std::function<void(Layer*)> hide = [&](Layer* g) {
+        for (const LayerPtr& c : g->children) {
+            if (c->id() == l->id())
+                c->visible = false;
+            hide(c.get());
+        }
+    };
+    hide(root.get());
+    QImage out = Compositor::render(*root, d->size());
+    if (root->colorSetup)
+        Channels::applyModeLook(*root->colorSetup, out, out.rect());
+    return out;
 }
 
 // ================================================================== Describe a Change
@@ -275,6 +320,12 @@ QImage changedArea(const QImage& beforeIn, const QImage& afterIn, double* share,
     return m;
 }
 
+QString referencePrompt(const QString& prompt)
+{
+    return prompt + (prompt.endsWith('.') || prompt.endsWith('!') ? " " : ". ")
+           + "Image 1 is the picture to change. Image 2 is the reference: only take from it what is asked for.";
+}
+
 AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Runner& run, QString* why)
 {
     QRect area = pictureIn.rect();
@@ -289,8 +340,13 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
         area = in.adjusted(-more, -more, more, more) & pictureIn.rect();
     }
     const QImage picture = pictureIn.copy(area);
+    QImage reference = wish.reference;
+    if (std::max(reference.width(), reference.height()) > 2048) // the model looks at a smaller one anyway
+        reference = reference.scaled(2048, 2048, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    const QString prompt = reference.isNull() ? wish.prompt : referencePrompt(wish.prompt);
     const AiResult r = run(AiCatalog::kEdit, picture.convertToFormat(QImage::Format_RGBA8888), QImage(),
-                           {{"prompt", wish.prompt}, {"size", wish.size}, {"seed", double(wish.seed)}}, QImage());
+                           {{"prompt", prompt}, {"size", wish.size}, {"seed", double(wish.seed)}},
+                           reference.isNull() ? QImage() : reference.convertToFormat(QImage::Format_RGBA8888));
     if (!r.ok) {
         *why = r.error;
         return {};
