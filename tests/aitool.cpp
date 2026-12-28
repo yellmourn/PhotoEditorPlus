@@ -57,10 +57,13 @@ int main(int argc, char* argv[])
             for (int x = 5; x < 15; ++x)
                 hole.setPixel(x, y, 255);
         int fails = 0, ran = 0;
-        for (const QString& task : {QString(AiCatalog::kSubject), QString(AiCatalog::kUpscale), QString(AiCatalog::kInpaint), QString(AiCatalog::kDepth),
+        for (const QString& name : {QString(AiCatalog::kSubject), QString(AiCatalog::kUpscale), QString(AiCatalog::kInpaint), QString(AiCatalog::kDepth),
                                     QString(AiCatalog::kScene), QString(AiCatalog::kDenoise), QString(AiCatalog::kHarmonize), QString(AiCatalog::kFaces),
                                     QString(AiCatalog::kColorize), QString(AiCatalog::kJpeg), QString(AiCatalog::kStyle), QString(AiCatalog::kNames),
-                                    QString(AiCatalog::kRestoreFace), QString(AiCatalog::kObject), QString(AiCatalog::kGenerate), QString(AiCatalog::kEdit)}) {
+                                    QString(AiCatalog::kRestoreFace), QString(AiCatalog::kObject), QString(AiCatalog::kGenerate), QString(AiCatalog::kEdit),
+                                    QString("reference")}) { // the last one = Describe a Change with a reference picture
+            const bool withReference = name == "reference";
+            const QString task = withReference ? QString(AiCatalog::kEdit) : name;
             if (!AiCatalog::bestModel(task, 3))
                 continue;
             QElapsedTimer t;
@@ -76,11 +79,11 @@ int main(int argc, char* argv[])
             else if (task == AiCatalog::kGenerate || task == AiCatalog::kEdit)
                 params = {{"prompt", "abc def"}};
             const AiResult r = AiClient::runWithProgress(nullptr, task, task, img, wantsHole ? hole : QImage(), params, QString(),
-                                                         task == AiCatalog::kStyle ? img : QImage());
+                                                         task == AiCatalog::kStyle || withReference ? img : QImage());
             ++ran;
             const bool moved = r.info.value("ranOnProcessor").toBool(); // the card failed and the processor took over
             fails += !r.ok || moved || (r.image.isNull() && r.info.isEmpty());
-            out << (r.ok ? "ok   " : "FAIL ") << task << " in " << t.elapsed() << " ms, engine " << AiClient::instance()->engineInUse()
+            out << (r.ok ? "ok   " : "FAIL ") << name << " in " << t.elapsed() << " ms, engine " << AiClient::instance()->engineInUse()
                 << (r.ok ? QString(moved ? " (the graphics card failed, done on the processor)" : "") : " (" + r.error + ")") << "\n";
             out.flush();
         }

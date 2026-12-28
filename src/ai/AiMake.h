@@ -49,6 +49,10 @@ private:
 
 // A layer (or group) by itself at the document's size: with its mask, without its effects, opacity and blend mode.
 QImage layerAlone(const Document* d, const Layer* l);
+// The same at its own size: all of it, also what lies beyond the canvas. Null when there's nothing in it.
+QImage wholeLayer(const Document* d, const Layer* l);
+// The picture as it is with this layer (or group) hidden.
+QImage pictureWithout(const Document* d, const Layer* l);
 
 // ---- Describe a Change
 struct Wish {
@@ -57,7 +61,9 @@ struct Wish {
     quint32 seed = 1;
     QImage limit;        // Grayscale8, picture-sized: only here (null = anywhere)
     bool everywhere = false; // take the whole new picture, not just what changed
+    QImage reference;    // a second picture the sentence can speak of as "the reference" (null = none)
 };
+QString referencePrompt(const QString& prompt); // tells the model which picture is which
 AiEdit::Patch describeChange(const QImage& picture, const Wish& wish, const Runner& run, QString* why);
 // Where `after` really differs from `before` (same size), soft and a little wide; Grayscale8. The AI redraws the
 // whole picture; what it left alone keeps the original pixels. *shift: its overall colour drift, to take off.
