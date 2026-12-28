@@ -53,6 +53,7 @@ public:
     Engine engine() const { return m_engine; }
     QString runtimeVersion() const { return m_version; }
     QString libraryPath() const { return m_libPath; }
+    QString cudaProblem() const { return m_cudaProblem; } // CUDA was wanted but can't start here: why (another engine is used)
     int deviceId = 0;
     int threads = 0;
 
@@ -64,11 +65,12 @@ public:
 
 private:
     bool tryLoad(const QString& lib, Engine e, QString* why);
+    QString startCuda() const; // empty = it works
     void* m_lib = nullptr;
     const OrtApi* m_api = nullptr;
     OrtEnv* m_env = nullptr;
     Engine m_engine = Engine::Cpu;
-    QString m_version, m_libPath;
+    QString m_version, m_libPath, m_cudaProblem;
 };
 
 class Session {

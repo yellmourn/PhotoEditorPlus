@@ -69,7 +69,7 @@ private:
         const QString cmd = msg.json.value("cmd").toString();
         if (cmd == "hello") {
             QJsonObject o{{"type", "hello"}, {"engine", Ai::engineName(m_rt->engine())}, {"version", m_rt->runtimeVersion()},
-                          {"library", m_rt->libraryPath()}};
+                          {"library", m_rt->libraryPath()}, {"cudaProblem", m_rt->cudaProblem()}};
             send(o);
         } else if (cmd == "cancel") {
             const int id = msg.json.value("id").toInt();
@@ -239,7 +239,9 @@ int main(int argc, char* argv[])
     QString why;
     const Ai::Engine wanted = Ai::engineFromName(arg("--engine", "auto"));
     bool loaded = rt.load(wanted, engineSearchDirs(), &why);
-    if (!loaded && wanted != Ai::Engine::Auto)
+    if (!loaded && wanted == Ai::Engine::Cuda) // the card can do it with DirectML too, much faster than the processor
+        loaded = rt.load(Ai::Engine::DirectML, engineSearchDirs(), &why) || rt.load(Ai::Engine::Cpu, engineSearchDirs(), &why);
+    else if (!loaded && wanted != Ai::Engine::Auto)
         loaded = rt.load(Ai::Engine::Auto, engineSearchDirs(), &why); // the chosen engine is missing: use what's there
     if (const QString model = arg("--try", QString()); !model.isEmpty())
         return loaded ? tryModel(rt, model, arg("--picture", QString()), arg("--out", QString()), arg("--size", "768").toInt(), arg("--steps", "4").toInt(), args.contains("--processor"),

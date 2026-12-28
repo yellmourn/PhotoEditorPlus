@@ -275,6 +275,9 @@
   the processor, big ones at 768 then 512 (QSettings ai/processorModels, ai/carefulModels). Measured on an RTX 4070 Ti (12 GB): 768 = 47 s with
   opening the models. To try a model on a PC: `PhotoEditorPlus.AIWorker --try <model id> --size N` with PEP_AI_TIMING=1.
   A DirectML check without a graphics card silently runs on the processor: set `PEP_AI_SOFTWARE=1` (WARP; real models take minutes there).
+  CUDA pack = several archives (ONNX Runtime + NVIDIA's libraries): an engine counts as installed only with every "keep" file of its pack
+  (`engineInstalled`/`engineIncomplete`), so the catalog names each DLL. onnxruntime.dll loads without them and then runs everything on the processor
+  without a word: `Runtime::startCuda` opens a one-step model first, and the helper goes on with DirectML when that fails (`cudaProblem`).
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters

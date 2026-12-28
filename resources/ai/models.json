@@ -514,6 +514,16 @@
      ]
     },
     {
+     "name": "cuda_nvrtc-windows-x86_64-12.9.86-archive.zip",
+     "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/windows-x86_64/cuda_nvrtc-windows-x86_64-12.9.86-archive.zip",
+     "size": 314608748,
+     "sha256": "1aa0644fa53c8ca34cdc73db17bcc73530557bdd3f582c7bfdbd7916c8b48f65",
+     "keep": [
+      "nvrtc64_120_0.dll",
+      "nvrtc-builtins64_129.dll"
+     ]
+    },
+    {
      "name": "libcublas-windows-x86_64-12.9.1.4-archive.zip",
      "url": "https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.1.4-archive.zip",
      "size": 549755186,
@@ -538,7 +548,14 @@
      "size": 624633536,
      "sha256": "27db1cf50f830a1335de991cf1edde43afb4fc65c365dbf013245f1364ec2b12",
      "keep": [
-      "cudnn*.dll"
+      "cudnn64_9.dll",
+      "cudnn_adv64_9.dll",
+      "cudnn_cnn64_9.dll",
+      "cudnn_engines_precompiled64_9.dll",
+      "cudnn_engines_runtime_compiled64_9.dll",
+      "cudnn_graph64_9.dll",
+      "cudnn_heuristic64_9.dll",
+      "cudnn_ops64_9.dll"
      ]
     }
    ]

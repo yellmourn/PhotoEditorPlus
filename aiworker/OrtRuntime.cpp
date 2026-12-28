@@ -227,6 +227,25 @@ QByteArray cardGraph(const QString& modelPath)
     return graph.open(QIODevice::ReadOnly) ? graph.readAll() : QByteArray();
 }
 
+// Puts a model on the NVIDIA card. Fails when one of NVIDIA's libraries is missing.
+OrtStatus* appendCuda(const OrtApi* api, OrtSessionOptions* opts, int deviceId)
+{
+    OrtCUDAProviderOptionsV2* cuda = nullptr;
+    OrtStatus* st = api->CreateCUDAProviderOptions(&cuda);
+    if (st)
+        return st;
+    // Memory is taken as needed instead of in blocks that double: when the card is full, Windows quietly moves
+    // the rest to main memory and everything becomes many times slower.
+    const std::string dev = std::to_string(deviceId);
+    const char* keys[] = {"device_id", "cudnn_conv_algo_search", "arena_extend_strategy"};
+    const char* vals[] = {dev.c_str(), "HEURISTIC", "kSameAsRequested"};
+    st = api->UpdateCUDAProviderOptions(cuda, keys, vals, 3);
+    if (!st)
+        st = api->SessionOptionsAppendExecutionProvider_CUDA_V2(opts, cuda);
+    api->ReleaseCUDAProviderOptions(cuda);
+    return st;
+}
+
 } // namespace
 
 Engine engineFromName(const QString& s)
@@ -289,6 +308,8 @@ bool Runtime::tryLoad(const QString& lib, Engine e, QString* why)
     if (!QFileInfo::exists(lib))
         return false;
 #ifdef _WIN32
+    // NVIDIA's libraries load each other by name while they work: Windows has to look in their folder too.
+    SetDllDirectoryW(e == Engine::Cuda ? reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(QFileInfo(lib).absolutePath()).utf16()) : nullptr);
     HMODULE h = LoadLibraryExW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(lib).utf16()), nullptr,
                                LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!h) {
@@ -332,7 +353,45 @@ bool Runtime::tryLoad(const QString& lib, Engine e, QString* why)
     m_engine = e;
     m_version = QString::fromUtf8(base->GetVersionString());
     m_libPath = lib;
+    if (e == Engine::Cuda) {
+        // The library itself always loads; whether NVIDIA's part and the card work shows only with a model. Without
+        // this check every model would quietly run on the processor.
+        const QString problem = startCuda();
+        if (!problem.isEmpty()) {
+            if (why)
+                *why = problem;
+            api->ReleaseEnv(env);
+            m_lib = nullptr;
+            m_api = nullptr;
+            m_env = nullptr;
+            m_engine = Engine::Cpu;
+            m_version.clear();
+            m_libPath.clear();
+            return false;
+        }
+    }
     return true;
+}
+
+QString Runtime::startCuda() const
+{
+    // The smallest model there is: one step that hands on one number.
+    static const QByteArray tiny = QByteArray::fromHex("08083a370a100a016112016222084964656e746974791201675a0f0a0161120a0a08080112040a0208"
+                                                       "01620f0a0162120a0a08080112040a02080142040a001011");
+    OrtSessionOptions* opts = nullptr;
+    if (OrtStatus* st = m_api->CreateSessionOptions(&opts))
+        return takeStatus(m_api, st);
+    OrtSession* s = nullptr;
+    OrtStatus* st = appendCuda(m_api, opts, deviceId);
+    if (!st)
+        st = m_api->CreateSessionFromArray(m_env, tiny.constData(), size_t(tiny.size()), opts, &s);
+    m_api->ReleaseSessionOptions(opts);
+    if (s)
+        m_api->ReleaseSession(s);
+    if (!st)
+        return QString();
+    const QString why = takeStatus(m_api, st);
+    return why.isEmpty() ? QString("CUDA didn't start.") : why;
 }
 
 bool Runtime::load(Engine wanted, const QStringList& searchDirs, QString* why)
@@ -352,12 +411,19 @@ bool Runtime::load(Engine wanted, const QStringList& searchDirs, QString* why)
     default: order = {{Engine::Cuda, "cuda"}, {Engine::DirectML, "dml"}, {Engine::Cpu, "cpu"}, {Engine::Cpu, ""}}; break;
     }
     QString lastWhy;
+    if (wanted == Engine::Cuda)
+        m_cudaProblem = "The AI engine (CUDA) isn't installed.";
     for (const Cand& c : order)
         for (const QString& d : searchDirs) {
             const QString path = QString(c.sub).isEmpty() ? QDir(d).filePath(libName) : QDir(d).filePath(QString(c.sub) + "/" + libName);
             QString w;
-            if (tryLoad(path, c.e, &w))
+            if (tryLoad(path, c.e, &w)) {
+                if (c.e == Engine::Cuda)
+                    m_cudaProblem.clear();
                 return true;
+            }
+            if (c.e == Engine::Cuda && !w.isEmpty())
+                m_cudaProblem = w;
             if (!w.isEmpty())
                 lastWhy = w;
         }
@@ -400,18 +466,7 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, b
             epWhy = st ? takeStatus(api, st) : QString("DirectML isn't available.");
         }
     } else if (m_engine == Engine::Cuda) {
-        OrtCUDAProviderOptionsV2* cuda = nullptr;
-        OrtStatus* st = api->CreateCUDAProviderOptions(&cuda);
-        if (!st) {
-            const std::string dev = std::to_string(deviceId);
-            const char* keys[] = {"device_id", "cudnn_conv_algo_search"};
-            const char* vals[] = {dev.c_str(), "HEURISTIC"};
-            st = api->UpdateCUDAProviderOptions(cuda, keys, vals, 2);
-            if (!st)
-                st = api->SessionOptionsAppendExecutionProvider_CUDA_V2(opts, cuda);
-            api->ReleaseCUDAProviderOptions(cuda);
-        }
-        epWhy = takeStatus(api, st);
+        epWhy = takeStatus(api, appendCuda(api, opts, deviceId));
     }
     if (softwareCard() && !epWhy.isEmpty()) { // a check that quietly ran on the processor would prove nothing
         api->ReleaseSessionOptions(opts);
@@ -421,9 +476,11 @@ std::unique_ptr<Session> Runtime::open(const QString& modelPath, QString* why, b
     }
     OrtSession* s = nullptr;
     OrtStatus* st = nullptr;
-    // PEP_AI_CARD_GRAPHS=1 tries the graphics card's graphs on any engine.
+    // The graphics card's graphs do the big comparisons in parts, which also saves CUDA several GB of memory.
+    // PEP_AI_CARD_GRAPHS=1 tries them on any engine.
     const bool forCard = !onProcessor && m_engine == Engine::DirectML;
-    const QByteArray graph = forCard || qEnvironmentVariableIsSet("PEP_AI_CARD_GRAPHS") ? cardGraph(modelPath) : QByteArray();
+    const bool partsFirst = forCard || (!onProcessor && m_engine == Engine::Cuda);
+    const QByteArray graph = partsFirst || qEnvironmentVariableIsSet("PEP_AI_CARD_GRAPHS") ? cardGraph(modelPath) : QByteArray();
     QFile file(modelPath);
     const uchar* patched = nullptr;
     size_t bytes = 0;

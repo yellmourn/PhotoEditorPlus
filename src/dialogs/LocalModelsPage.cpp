@@ -88,7 +88,7 @@ LocalModelsPage::LocalModelsPage(Prefs* prefs, QWidget* parent) : QWidget(parent
     };
     connect(engine, &QComboBox::currentIndexChanged, this, [this](int i) {
         m_prefs->aiEngine = i;
-        if (i == 2 && !AiCatalog::engineInstalled("cuda"))
+        if (i == 2 && !AiCatalog::engineInstalled("cuda") && !AiCatalog::engineIncomplete("cuda")) // (refreshStatus() tells about that one)
             m_status->setText(m_status->text() + "<br><b>The CUDA engine isn't installed yet:</b> tick \"CUDA engine\" below and press "
                                                  "Download. Until then DirectML is used.");
     });
@@ -198,6 +198,11 @@ void LocalModelsPage::refreshStatus()
         const QString inUse = AiClient::instance()->engineInUse();
         if (!inUse.isEmpty())
             s += QString(" In use now: %1.").arg(inUse);
+        if (AiCatalog::engineIncomplete("cuda"))
+            s += "<br><b>Parts of the CUDA engine are missing,</b> so it can't be used. Tick \"CUDA engine\" below and press Download: "
+                 "only the missing parts are downloaded.";
+        else if (AiCatalog::engineInstalled("cuda") && !AiClient::instance()->cudaProblem().isEmpty())
+            s += QString("<br><b>CUDA couldn't start on this PC,</b> so %1 is used instead. A newer NVIDIA driver often helps.").arg(inUse);
     }
     m_status->setText(s);
 
@@ -244,7 +249,8 @@ void LocalModelsPage::refreshPacks()
         it->setToolTip(2, p.license);
         it->setData(0, Qt::UserRole, p.id);
         const bool installed = AiCatalog::packInstalled(p.id);
-        QString status = installed ? "Installed" : "Not installed";
+        const bool partly = p.isEngine() && AiCatalog::engineIncomplete(p.target.mid(7));
+        QString status = installed ? "Installed" : partly ? "Parts are missing: download again" : "Not installed";
         const bool tooBig = vram >= 0 && ((p.minVramMB > 0 && vram < p.minVramMB - 256) || (ram >= 0 && ram < p.minRamMB - 512));
         if (!installed && tooBig)
             status += " · more than this PC has";

@@ -61,6 +61,7 @@ private:
     void downloadAi(const Options& o); // after the files are in: AI packs + hardware profile
     void showDone(bool ok, const QString& error, const QString& aiNote = QString());
     Options options() const;
+    bool wantsCuda() const;
 
     Mode m_mode;
     Existing m_existing;

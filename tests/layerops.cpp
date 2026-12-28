@@ -3872,6 +3872,9 @@ int main(int argc, char* argv[])
         tar.setWorkingDirectory(src);
         tar.start("tar", {"-cf", src + "/engine.tar", "lib"});
         CHECK(tar.waitForFinished(30000) && tar.exitCode() == 0);
+        CHECK(QDir().mkpath(src + "/more") && write(src + "/more/part.dll", QByteArray(500, 'p')));
+        tar.start("tar", {"-cf", src + "/more.tar", "more"});
+        CHECK(tar.waitForFinished(30000) && tar.exitCode() == 0);
         auto fileEntry = [](const QString& name, const QString& path, const QJsonArray& keep = {}) {
             QFile f(path);
             f.open(QIODevice::ReadOnly);
@@ -3888,7 +3891,12 @@ int main(int argc, char* argv[])
                               {"packs", QJsonArray{QJsonObject{{"id", "ok"}, {"tier", 0}, {"files", QJsonArray{fileEntry("sub/model.onnx", src + "/model.onnx")}}},
                                                    QJsonObject{{"id", "bad"}, {"tier", 1}, {"files", QJsonArray{bad}}},
                                                    QJsonObject{{"id", "eng"}, {"tier", -1}, {"target", "engine:testeng"},
-                                                               {"files", QJsonArray{fileEntry("engine.tar", src + "/engine.tar", {lib})}}}}},
+                                                               {"files", QJsonArray{fileEntry("engine.tar", src + "/engine.tar", {lib})}}},
+                                                   QJsonObject{{"id", "two"}, {"tier", -1}, {"target", "engine:testtwo"},
+                                                               {"files", QJsonArray{fileEntry("engine.tar", src + "/engine.tar", {lib}),
+                                                                                    fileEntry("more.tar", src + "/more.tar", {"part.dll"})}}},
+                                                   QJsonObject{{"id", "short"}, {"tier", -1}, {"target", "engine:testshort"},
+                                                               {"files", QJsonArray{fileEntry("more.tar", src + "/more.tar", {"part.dll", "absent.dll"})}}}}},
                               {"models", QJsonArray{}}};
         QDir().mkpath(models);
         CHECK(write(models + "/models.json", QJsonDocument(cat).toJson()));
@@ -3915,6 +3923,20 @@ int main(int argc, char* argv[])
         CHECK(AiCatalog::packInstalled("ok") && AiCatalog::packInstalled("eng"));
         CHECK(QFileInfo(AiCatalog::engineUserDir("testeng") + "/" + lib).size() == 1000);
         CHECK(!QFileInfo::exists(AiCatalog::engineUserDir("testeng") + "/other.txt"));
+        // An engine in two archives: the first one alone isn't an engine, and the next download fetches only the second.
+        const QString twoDir = AiCatalog::engineUserDir("testtwo");
+        QDir(twoDir).removeRecursively();
+        QDir().mkpath(twoDir);
+        CHECK(!AiCatalog::engineIncomplete("testtwo"));
+        CHECK(QFile::copy(AiCatalog::engineUserDir("testeng") + "/" + lib, twoDir + "/" + lib));
+        CHECK(!AiCatalog::engineInstalled("testtwo") && AiCatalog::engineIncomplete("testtwo") && !AiCatalog::packInstalled("two"));
+        CHECK(AiPackInstaller().bytesToDownload({"two"}) == QFileInfo(src + "/more.tar").size());
+        CHECK(runInstall({"two"}, &err) && AiCatalog::packInstalled("two") && !AiCatalog::engineIncomplete("testtwo"));
+        CHECK(QFileInfo(twoDir + "/part.dll").size() == 500 && AiPackInstaller().bytesToDownload({"two"}) == 0);
+        CHECK(AiPackInstaller::removePack("two", &err) && runInstall({"two"}, &err) && AiCatalog::packInstalled("two")); // both, from nothing
+        CHECK(AiPackInstaller::removePack("two", &err) && !runInstall({"short"}, &err) && err.contains("absent.dll")); // an archive without a wanted file
+        for (const char* e : {"testtwo", "testshort"})
+            QDir(AiCatalog::engineUserDir(e)).removeRecursively();
         CHECK(!runInstall({"bad"}, &err) && err.contains("checksum") && !AiCatalog::packInstalled("bad"));
         CHECK(!QFileInfo::exists(AiCatalog::packDir("bad") + "/sub/bad.onnx"));
         // Import from a folder: a good copy goes in; removing a pack deletes its folder.

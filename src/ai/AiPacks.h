@@ -35,7 +35,7 @@ public:
     // after checking it. Returns the packs that are now complete; *why lists problems.
     static QStringList importFolder(const QString& folder, QString* why);
     static bool removePack(const QString& id, QString* why);
-    // A file already in place with the right size + checksum.
+    // A file already in place with the right size + checksum; for an archive: everything wanted from it is unpacked.
     static bool fileReady(const AiCatalog::Pack& p, const AiCatalog::PackFile& f);
 
 signals:
