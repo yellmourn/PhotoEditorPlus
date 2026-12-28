@@ -290,6 +290,8 @@ QImage Worker::picture(Job& job, const AiCatalog::Model& m, const QString& promp
     shot.refs = refs;
     shot.keep = keep;
     shot.hole = hole;
+    if (!keep.isNull())
+        shot.strength = m.spec.value("strength").toDouble(1);
     shot.seed = qint64(job.params.value("seed").toDouble(1234));
     shot.steps = job.params.value("steps").toInt();
     shot.progress = job.progress;

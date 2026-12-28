@@ -243,7 +243,8 @@ models += [
     {"id": "generate-zimage", "pack": "t2z", "task": "generate", "engine": "sdcpp", "label": "Z-Image Turbo", "quality": 35, "vramMB": 7500,
      "hint": "Strong at realistic photos and people. Describe what the area should show.",
      "files": {"diffusion": "zimage/z_image_turbo-Q8_0.gguf", "text": "zimage/Qwen3-4B-Q6_K.gguf", "vae": "zimage/ae.safetensors"},
-     "size": 1024, "multiple": 16, "steps": 8, "fill": "picture"},
+     "size": 1024, "multiple": 16, "steps": 8, "fill": "picture",
+     "strength": 0.8}, # = 7 of the 8 steps: from pure noise the new part came out paler than the photo around it
     depthModel("t2z", 19)]
 pack("t2q", 2, "Image model - Qwen Image Edit (8 GB graphics card, 32 GB memory)",
      "Describe a Change, Remove Reflections, Generative Fill and Expand. Follows long sentences closely, also with text in the picture. "

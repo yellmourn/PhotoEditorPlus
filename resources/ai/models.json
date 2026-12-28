@@ -1328,7 +1328,8 @@
    "size": 1024,
    "multiple": 16,
    "steps": 8,
-   "fill": "picture"
+   "fill": "picture",
+   "strength": 0.8
   },
   {
    "id": "depth-anything-small-t2z",

@@ -320,6 +320,8 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
         o.set("diffusion_flash_attn", true);
         if (!processor)
             o.set("max_vram", QString("-1")); // all that is free but 1 GB; the rest of the model waits in main memory
+        if (const QString cap = qEnvironmentVariable("PEP_AI_MAX_RAM"); !cap.isEmpty())
+            o.set("max_ram", cap); // GB of main memory for the model, to try it on a small machine (otherwise it asks Windows)
         sd_ctx_t* made = nullptr;
         if (!o.problem.isEmpty()) {
             *why = "The image model's settings weren't accepted (" + o.problem + ").";
@@ -370,7 +372,7 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
         const TensorPtr hole = tensorOf(shot.hole.convertToFormat(QImage::Format_Grayscale8));
         o.check(a.sd_opt_set_tensor(o.o, "init_image", keep.get()), "init_image");
         o.check(a.sd_opt_set_tensor(o.o, "mask_image", hole.get()), "mask_image");
-        o.set("strength", 1.0);
+        o.set("strength", shot.strength);
     }
     if (!o.problem.isEmpty()) {
         *why = "The image model's settings weren't accepted (" + o.problem + ").";

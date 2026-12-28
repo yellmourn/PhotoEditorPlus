@@ -50,7 +50,7 @@ sd_status_t fail(sd_status_t s, const std::string& why)
 sd_status_t known(const sd_opt_t* o, const char* key)
 {
     static const std::set<std::string> model = {"diffusion_model_path", "llm_path", "llm_vision_path", "vae_path", "model_args", "backend", "n_threads",
-                                                "max_vram", "diffusion_flash_attn"};
+                                                "max_vram", "max_ram", "diffusion_flash_attn"};
     static const std::set<std::string> image = {"prompt", "width", "height", "seed", "strength", "sample.steps", "sample.method", "sample.sigmas",
                                                 "sample.guidance.txt_cfg", "ref_images", "init_image", "mask_image", "loras"};
     if (!(o->image ? image : model).count(key))

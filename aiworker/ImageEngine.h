@@ -26,6 +26,7 @@ public:
         QSize size;            // sides are multiples of the model's "multiple"
         QList<QImage> refs;    // RGB888: pictures the sentence is about
         QImage keep, hole;     // RGB888 + Grayscale8 (white = new): the rest of `keep` stays. Both of `size`, or null
+        double strength = 1;   // below 1 the hole starts from what `keep` has there, so its colors carry over
         qint64 seed = 0;
         int steps = 0;         // 0 = as the catalog says
         std::function<void(double)> progress;
