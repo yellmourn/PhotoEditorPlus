@@ -369,6 +369,17 @@ jobs:
           $env:PEP_AI_SOFTWARE = "1"
           .\build\aitool.exe --selftest | Out-Host
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::offline AI check on DirectML (software graphics card) failed"; exit 1 }
+          # A CUDA engine that can't start (here: NVIDIA's parts and the card are missing) must say so and leave the work to DirectML.
+          $engines = Join-Path $env:RUNNER_TEMP "PEPEngines"
+          Copy-Item -Recurse dist\PhotoEditorPlus\ai $engines
+          Copy-Item -Recurse dist\PhotoEditorPlus\ai\dml "$engines\cuda"
+          $env:PEP_AI_ENGINES = $engines
+          $env:PEP_AI_ENGINE = "cuda"
+          $probe = & dist\PhotoEditorPlus\PhotoEditorPlus.AIWorker.exe --probe
+          $probe | Out-Host
+          if (($probe | ConvertFrom-Json).cuda.ok) { Write-Host "::error::a CUDA engine that can't start counts as working"; exit 1 }
+          .\build\aitool.exe --selftest | Tee-Object -Variable said | Out-Host
+          if ($LASTEXITCODE -ne 0 -or -not ($said -match "DirectML")) { Write-Host "::error::the AI didn't go on with DirectML"; exit 1 }
 
       - name: Installer check (install, find, uninstall)
         shell: pwsh

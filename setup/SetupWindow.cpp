@@ -505,6 +505,12 @@ QWidget* SetupWindow::pageOptions()
     return w;
 }
 
+// The CUDA engine's download, without the parts that are here already.
+static qint64 cudaMB()
+{
+    return AiPackInstaller().bytesToDownload({"cuda"}) / (1024 * 1024);
+}
+
 QWidget* SetupWindow::pageAi()
 {
     QVBoxLayout* v;
@@ -545,8 +551,10 @@ QWidget* SetupWindow::pageAi()
         m_aiTouched = true;
         updateAiCards();
     });
-    m_aiCuda = new QCheckBox("Also download the CUDA engine for NVIDIA cards (about 1.5 GB, often faster)");
+    m_aiCuda = new QCheckBox(QString("Also install the CUDA engine for NVIDIA cards (%1)")
+                                   .arg(cudaMB() > 0 ? mb(cudaMB()) + " download" : QString("already on this PC")));
     m_aiCuda->setVisible(false);
+    connect(m_aiCuda, &QCheckBox::toggled, this, [this] { updateAiCards(); });
     v->addWidget(m_aiCuda);
     m_aiShowAll = new QCheckBox("Show tiers this PC isn't strong enough for");
     v->addWidget(m_aiShowAll);
@@ -772,6 +780,9 @@ void SetupWindow::runCheck()
     const int savedAi = savedSetting("setup/aiTier");
     if (!m_aiTouched && savedAi > 0 && m_aiGroup->button(savedAi))
         m_aiGroup->button(savedAi)->setChecked(true);
+    // Updating a PC that has CUDA, also one that has only some of its parts: setup then completes it.
+    if (!m_aiTouched && m_existing.found && (AiCatalog::engineInstalled("cuda") || AiCatalog::engineIncomplete("cuda")))
+        m_aiCuda->setChecked(true);
     updateAiCards();
     updateDiskRow();
 }
@@ -874,7 +885,7 @@ void SetupWindow::updateAiCards()
     QString note;
     if (pick > 0) {
         const AiTier& t = tiers[pick - 1];
-        note = QString("Setup will download %1 after installing.").arg(mb(t.downloadMB + (m_aiCuda->isVisible() && m_aiCuda->isChecked() ? 1550 : 0)));
+        note = QString("Setup will download %1 after installing.").arg(mb(t.downloadMB + (wantsCuda() ? cudaMB() : 0)));
         if (m_existing.found && aiDataSize() > 0)
             note += " Packs already on this PC are kept and not downloaded again.";
         if (m_checked && !tierFits(m_info, t))
@@ -913,11 +924,20 @@ QString SetupWindow::layoutProblem()
             problems << QString("AI choice %1 needs %2 of %3 px").arg(m_aiGroup->id(b)).arg(need).arg(height());
         shoot(QString("ai-%1").arg(m_aiGroup->id(b)));
     }
+    m_aiCuda->setChecked(true);
     for (int i = PCheck; i <= PDone; ++i) {
         go(i);
+        if (!options().aiCuda)
+            problems << QString("the CUDA choice is lost on page %1").arg(i);
         shoot(QString("page-%1").arg(i));
     }
     return problems.join("; ");
+}
+
+// Not isVisible(): that is false as soon as another page is shown, and the choice was lost when the installing began.
+bool SetupWindow::wantsCuda() const
+{
+    return !m_aiCuda->isHidden() && m_aiCuda->isChecked();
 }
 
 Options SetupWindow::options() const
@@ -930,7 +950,7 @@ Options SetupWindow::options() const
         o.graphics = m_graphics->currentIndex();
         o.memoryPercent = m_memory->value();
         o.aiTier = m_aiGroup->checkedId();
-        o.aiCuda = o.aiTier > 0 && m_aiCuda->isVisible() && m_aiCuda->isChecked();
+        o.aiCuda = o.aiTier > 0 && wantsCuda();
         o.uiStyle = m_styleGroup->checkedId();
         // When updating, the app's settings stay unless something was changed here.
         o.writeSettings = !m_existing.found || m_settingsTouched || savedSetting("prefs/gpuApi") < 0;
@@ -999,14 +1019,16 @@ void SetupWindow::downloadAi(const Options& o)
     m_progressTitle->setText("Checking the AI engines…");
     m_bar->setValue(0);
     m_progressFile->clear();
-    QJsonObject engines;
-    {
+    auto probe = [this, dir = o.dir] {
+        QJsonObject engines;
         QProcess p;
-        p.start(o.dir + "/PhotoEditorPlus.AIWorker.exe", {"--probe"});
+        p.start(dir + "/PhotoEditorPlus.AIWorker.exe", {"--probe"});
         if (p.waitForFinished(60000))
             engines = QJsonDocument::fromJson(p.readAllStandardOutput().trimmed()).object();
-    }
-    AiCatalog::writeHardwareProfile(hardwareProfile(m_info, engines));
+        AiCatalog::writeHardwareProfile(hardwareProfile(m_info, engines));
+        return engines;
+    };
+    probe();
     QStringList ids = aiTiers()[std::clamp(o.aiTier - 1, 0, int(aiTiers().size()) - 1)].packs;
     if (o.aiCuda)
         ids << "cuda";
@@ -1019,13 +1041,20 @@ void SetupWindow::downloadAi(const Options& o)
         m_bar->setValue(total > 0 ? int(done * 100 / total) : 0);
         m_progressFile->setText(QString("%1 of %2  ·  %3").arg(mb(done / (1024 * 1024)), mb(total / (1024 * 1024)), file));
     });
-    connect(inst, &AiPackInstaller::finished, this, [this, inst](bool ok, const QString& error) {
+    connect(inst, &AiPackInstaller::finished, this, [this, inst, probe, cuda = o.aiCuda](bool ok, const QString& error) {
         inst->deleteLater();
+        bool cudaStarts = true;
+        if (ok && cuda) { // now that it's there: does it work with this card and driver?
+            m_progressTitle->setText("Checking the CUDA engine…");
+            m_progressTitle->repaint();
+            cudaStarts = probe().value("cuda").toObject().value("ok").toBool();
+        }
         m_cancel->setText("Cancel");
         QString note;
         if (ok)
             note = "The offline AI tools are ready. Find them in the AI menu and in the Object Selection and Remove tools. "
-                   "Manage them in Edit > Preferences > Local Models.";
+                   "Manage them in Edit > Preferences > Local Models."
+                   + QString(cudaStarts ? "" : " CUDA was downloaded but couldn't start on this PC, so DirectML is used. A newer NVIDIA driver often helps.");
         else if (error == "Cancelled.")
             note = "The AI downloads were skipped. Add the packs later in Edit > Preferences > Local Models.";
         else

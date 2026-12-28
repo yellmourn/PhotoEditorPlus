@@ -23,14 +23,25 @@ QString stagingDir()
     return userModelsDir() + "/.staging";
 }
 
-bool matchesKeep(const QString& fileName, const QStringList& keep)
+// Which of the wanted names (wildcards) a file is, -1 = none.
+int matchesKeep(const QString& fileName, const QStringList& keep)
 {
-    for (const QString& k : keep) {
-        const QRegularExpression re(QRegularExpression::wildcardToRegularExpression(k), QRegularExpression::CaseInsensitiveOption);
+    for (int i = 0; i < keep.size(); ++i) {
+        const QRegularExpression re(QRegularExpression::wildcardToRegularExpression(keep[i]), QRegularExpression::CaseInsensitiveOption);
         if (re.match(fileName).hasMatch())
-            return true;
+            return i;
     }
-    return false;
+    return -1;
+}
+
+// A file of the pack that needs no download: in place already, or part of an engine that came with the program.
+// (An engine's archives are looked at one by one: the first one alone doesn't make it complete.)
+bool inPlace(const Pack& p, const PackFile& f)
+{
+    if (!f.keep.isEmpty())
+        return packInstalled(p.id) || archiveUnpacked(packTargetDir(p), f);
+    const QFileInfo fi(packTargetDir(p) + "/" + f.name);
+    return fi.exists() && (f.size <= 0 || fi.size() == f.size);
 }
 
 // Unpacks the wanted files of a zip / nupkg into `dest` (flat). Windows 10 1803+ ships tar.exe, which reads zip.
@@ -62,24 +73,28 @@ bool unpack(const QString& archive, const QStringList& keep, const QString& dest
         }
     }
     QDir().mkpath(dest);
-    int found = 0;
+    QStringList missing = keep;
     QDirIterator it(tmp, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QString f = it.next();
         const QString name = QFileInfo(f).fileName();
-        if (!matchesKeep(name, keep))
+        const int which = matchesKeep(name, keep);
+        if (which < 0)
             continue;
-        QFile::remove(dest + "/" + name);
-        if (!QFile::rename(f, dest + "/" + name) && !QFile::copy(f, dest + "/" + name)) {
+        const QString to = dest + "/" + name, part = to + ".part"; // (a copy that is cut short must not look like the file)
+        QFile::remove(to);
+        QFile::remove(part);
+        if (!QFile::rename(f, to) && !(QFile::copy(f, part) && QFile::rename(part, to))) {
+            QFile::remove(part);
             *why = "Couldn't write " + name + ".";
             QDir(tmp).removeRecursively();
             return false;
         }
-        ++found;
+        missing.removeAll(keep[which]);
     }
     QDir(tmp).removeRecursively();
-    if (!found) {
-        *why = QFileInfo(archive).fileName() + " didn't have the expected files.";
+    if (!missing.isEmpty()) {
+        *why = QFileInfo(archive).fileName() + " didn't have the expected files (" + missing.join(", ") + ").";
         return false;
     }
     return true;
@@ -101,13 +116,8 @@ AiPackInstaller::~AiPackInstaller()
 
 bool AiPackInstaller::fileReady(const Pack& p, const PackFile& f)
 {
-    if (!f.keep.isEmpty())
-        return packInstalled(p.id); // archives aren't kept; the engine folder tells
-    const QString path = packTargetDir(p) + "/" + f.name;
-    const QFileInfo fi(path);
-    if (!fi.exists() || (f.size > 0 && fi.size() != f.size))
-        return false;
-    return checkFile(path, f).isEmpty();
+    // Archives aren't kept, so there is no checksum to compare: the unpacked files tell.
+    return inPlace(p, f) && (!f.keep.isEmpty() || checkFile(packTargetDir(p) + "/" + f.name, f).isEmpty());
 }
 
 qint64 AiPackInstaller::bytesToDownload(const QStringList& ids) const
@@ -115,14 +125,9 @@ qint64 AiPackInstaller::bytesToDownload(const QStringList& ids) const
     qint64 n = 0;
     for (const QString& id : ids)
         if (const Pack* p = findPack(id)) {
-            const bool engineReady = p->isEngine() && packInstalled(p->id);
-            for (const PackFile& f : p->files) {
-                if (engineReady)
-                    continue;
-                const QFileInfo fi(packTargetDir(*p) + "/" + f.name);
-                if (!f.keep.isEmpty() || !fi.exists() || fi.size() != f.size)
+            for (const PackFile& f : p->files)
+                if (!inPlace(*p, f))
                     n += f.size;
-            }
         }
     return n;
 }
@@ -179,11 +184,7 @@ void AiPackInstaller::next()
         const Pack* p = m_pack.isEmpty() ? nullptr : findPack(m_pack);
         if (p) {
             while (++m_fileIndex < p->files.size()) {
-                const PackFile& f = p->files[m_fileIndex];
-                if (p->isEngine() && packInstalled(p->id))
-                    continue;
-                const QFileInfo fi(packTargetDir(*p) + "/" + f.name);
-                if (f.keep.isEmpty() && fi.exists() && fi.size() == f.size && checkFile(fi.filePath(), f).isEmpty())
+                if (fileReady(*p, p->files[m_fileIndex]))
                     continue; // already here
                 startFile();
                 return;

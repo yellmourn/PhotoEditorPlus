@@ -82,7 +82,9 @@ const Model* bestModel(const QString& task, int maxTier = 3); // installed, high
 // The worker program and the engine folders (each holds onnxruntime + its helpers).
 QString workerPath();
 QStringList engineDirs(); // folders that may contain dml/, cuda/, cpu/
-bool engineInstalled(const QString& engine); // "dml", "cuda", "cpu"
+bool engineInstalled(const QString& engine); // "dml", "cuda", "cpu": complete, with every file its pack in the catalog names
+bool engineIncomplete(const QString& engine); // some of its files are there, others missing: it can't start, a download completes it
+bool archiveUnpacked(const QString& dir, const PackFile& f); // every file wanted from the archive is in `dir`
 QString engineUserDir(const QString& engine); // <AppLocalData>/AI/<engine> (downloaded engines go there)
 QString packTargetDir(const Pack& p);         // where install/import puts a pack's files
 bool runtimeInstalled(); // worker + at least one engine

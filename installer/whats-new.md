@@ -1,8 +1,6 @@
-**New: plug-ins**
-- New Plug-ins menu. Plug-ins are small text files that add filters, commands and tools. Nothing extra to install, no coding needed
-- Make a Plug-in: say what you want in your own words, copy the request into a chat with Claude, and paste the answer back
-- Drop a plug-in file on the window to add it. New ones only run after you say yes
-- Plug-in filters have a preview, work inside a selection and as smart filters. Each run is one step you can undo
-- If a plug-in fails or takes too long, your picture stays as it was
-- Eight are ready to use: Pixel Sort, Retro Dither, ASCII Art, Color Palette from Picture, Rename Layers, Arrange Layers in a Grid, Lightning and Confetti Brush
-- F1 has a page about plug-ins
+**Fixed: CUDA for the offline AI**
+- The CUDA engine now downloads completely. Before, most of its parts were skipped and the AI ran on the processor, which is very slow
+- Setup really installs CUDA when you tick it, and checks that it starts on your PC
+- If only some parts are there, setup and Preferences > Local Models download just the missing ones
+- If CUDA can't start, the AI uses DirectML on your graphics card instead, and Local Models tells you
+- CUDA needs less graphics memory for Describe a Change and Generative Fill

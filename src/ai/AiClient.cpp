@@ -100,6 +100,7 @@ bool AiClient::ensureWorker(QString* why)
         }
         m_ready = false;
         m_engine.clear();
+        m_cudaProblem.clear();
         delete m_reader; // half a message may be left in it
         m_reader = new AiProtocol::Reader;
         if (m_sock) {
@@ -334,6 +335,9 @@ void AiClient::onData()
                 continue;
             }
             m_engine = msg.json.value("engine").toString();
+            m_cudaProblem = msg.json.value("cudaProblem").toString();
+            if (!m_cudaProblem.isEmpty())
+                CrashLog::note(QString("CUDA can't be used, %1 is: %2").arg(m_engine, m_cudaProblem.left(300)));
             m_ready = true;
             for (int id : std::as_const(m_queue))
                 send(id);

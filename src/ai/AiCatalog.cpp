@@ -255,17 +255,52 @@ QStringList engineDirs()
     return dirs;
 }
 
-bool engineInstalled(const QString& engine)
+bool archiveUnpacked(const QString& dir, const PackFile& f)
+{
+    for (const QString& k : f.keep) {
+        const QFileInfoList found = QDir(dir).entryInfoList({k}, QDir::Files);
+        if (found.isEmpty() || found.first().size() == 0)
+            return false;
+    }
+    return true;
+}
+
+// 0 = not there, 1 = some files are missing, 2 = complete.
+static int engineState(const QString& engine)
 {
 #ifdef Q_OS_WIN
     const QString lib = "onnxruntime.dll";
 #else
     const QString lib = "libonnxruntime.so";
 #endif
-    for (const QString& d : engineDirs())
-        if (QFileInfo::exists(d + "/" + engine + "/" + lib) || (engine == "cpu" && QFileInfo::exists(d + "/" + lib)))
-            return true;
-    return false;
+    // An engine that is downloaded comes in several archives: one of them having arrived isn't enough.
+    const Pack* pack = nullptr;
+    for (const Pack& p : packs())
+        if (p.target == "engine:" + engine && p.forThisOs())
+            pack = &p;
+    int state = 0;
+    for (const QString& d : engineDirs()) {
+        if (engine == "cpu" && QFileInfo::exists(d + "/" + lib))
+            return 2;
+        const QString dir = d + "/" + engine;
+        const bool all = QFileInfo::exists(dir + "/" + lib)
+                         && (!pack || std::all_of(pack->files.begin(), pack->files.end(), [&](const PackFile& f) { return archiveUnpacked(dir, f); }));
+        if (all)
+            return 2;
+        if (!QDir(dir).isEmpty(QDir::Files))
+            state = 1;
+    }
+    return state;
+}
+
+bool engineInstalled(const QString& engine)
+{
+    return engineState(engine) == 2;
+}
+
+bool engineIncomplete(const QString& engine)
+{
+    return engineState(engine) == 1;
 }
 
 QString engineUserDir(const QString& engine)

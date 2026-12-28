@@ -44,6 +44,7 @@ public:
     void cancel(int id);
     void stop();                                // ends the worker (it restarts on the next job)
     QString engineInUse() const { return m_engine; }
+    QString cudaProblem() const { return m_cudaProblem; } // why the helper couldn't use CUDA (empty = it could, or wasn't asked to)
 
     // Runs a job with a progress window (Cancel works). Returns the result; a cancelled job has
     // ok=false and error "Cancelled.".
@@ -82,5 +83,6 @@ private:
     bool m_ready = false;
     bool m_cardLost = false; // the graphics card stopped responding in this helper
     QString m_engine;
+    QString m_cudaProblem;
     int m_nextId = 1;
 };

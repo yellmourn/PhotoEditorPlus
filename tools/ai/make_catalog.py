@@ -239,7 +239,7 @@ models += [
      "files": {"model": "triposr/triplane.onnx", "field": "triposr/nerf.onnx"}, "size": 512, "level": 25},
 ]
 
-# CUDA engine (NVIDIA only, Windows): ONNX Runtime's CUDA build plus NVIDIA's CUDA 12 / cuDNN 9 libraries.
+# CUDA engine (NVIDIA only, Windows). The program checks that every "keep" file is there, so name them all. ONNX Runtime's CUDA build plus NVIDIA's CUDA 12 / cuDNN 9 libraries.
 def nv(kind, path, keep):
     base = "https://developer.download.nvidia.com/compute/" + kind + "/redist/"
     info = json.load(urllib.request.urlopen(base + ("redistrib_12.9.1.json" if kind == "cuda" else "redistrib_9.14.0.json"), timeout=60))
@@ -258,9 +258,11 @@ packs.append({"id": "cuda", "tier": -1, "name": "CUDA engine (NVIDIA graphics ca
      "sha256": "e897a13d318483e71e1eef91005634846201ab50bc6a582ae913dc5a6ccc0240",
      "keep": ["onnxruntime.dll", "onnxruntime_providers_cuda.dll", "onnxruntime_providers_shared.dll"]},
     nv("cuda", "cuda_cudart", ["cudart64_12.dll"]),
+    nv("cuda", "cuda_nvrtc", ["nvrtc64_120_0.dll", "nvrtc-builtins64_129.dll"]), # cuDNN compiles some steps while running
     nv("cuda", "libcublas", ["cublas64_12.dll", "cublasLt64_12.dll"]),
     nv("cuda", "libcufft", ["cufft64_11.dll"]),
-    nv("cudnn", "cudnn", ["cudnn*.dll"]),
+    nv("cudnn", "cudnn", ["cudnn64_9.dll"] + ["cudnn_%s64_9.dll" % part for part in
+        ("adv", "cnn", "engines_precompiled", "engines_runtime_compiled", "graph", "heuristic", "ops")]),
 ]})
 
 json.dump({"version": 1, "packs": packs, "models": models}, sys.stdout, indent=1, ensure_ascii=False)

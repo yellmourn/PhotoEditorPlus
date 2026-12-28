@@ -259,7 +259,7 @@ QImage Worker::fluxRun(Job& job, const AiCatalog::Model& m, const QString& promp
     pin(0);
 
     // 4. Tokens to pixels. Large pictures need the memory the image model takes up.
-    if (m_rt->engine() == Engine::DirectML && int(n) > 768 * 768 / 256)
+    if (m_rt->engine() != Engine::Cpu && int(n) > 768 * 768 / 256)
         dropSession(AiCatalog::modelFile(m, "transformer"));
     Tensor px;
     if (!one("vaeDecoder", {{"", fromTokens(x, h, w)}}, &px))
