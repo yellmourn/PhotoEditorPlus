@@ -9,4 +9,5 @@
 - Setup really installs CUDA when you tick it, and checks that it starts on your PC
 - If only some parts are there, setup and Preferences > Local Models download just the missing ones
 - If CUDA can't start, the AI uses DirectML on your graphics card instead, and Local Models tells you
+- Changing "Run AI with" in Preferences > Local Models counts from the next AI job on. Before, it did nothing until the program was restarted
 - CUDA needs less graphics memory for Describe a Change and Generative Fill
