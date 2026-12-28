@@ -1,6 +1,7 @@
 #include "AiMake.h"
 
 #include "AiCatalog.h"
+#include "Channels.h"
 #include "Compositor.h"
 #include "Document.h"
 #include "Layer.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 namespace AiMake {
@@ -202,10 +204,9 @@ void Quiet::cancel()
         AiClient::instance()->cancel(m_job);
 }
 
-QImage layerAlone(const Document* d, const Layer* l)
+// The layer as it is, without what it does to the layers around it.
+static LayerPtr bare(const Layer* l)
 {
-    Layer root;
-    root.isGroup = true;
     LayerPtr c = l->shallowClone();
     c->visible = true;
     c->opacity = 255;
@@ -213,7 +214,14 @@ QImage layerAlone(const Document* d, const Layer* l)
     c->blend = BlendMode::Normal;
     c->clipped = false;
     c->style.reset();
-    root.addChild(c);
+    return c;
+}
+
+QImage layerAlone(const Document* d, const Layer* l)
+{
+    Layer root;
+    root.isGroup = true;
+    root.addChild(bare(l));
     return Compositor::render(root, d->size());
 }
 
@@ -275,6 +283,58 @@ QImage changedArea(const QImage& beforeIn, const QImage& afterIn, double* share,
     return m;
 }
 
+QImage referenceOf(const Document* d, const Layer* l)
+{
+    const QRect canvas(QPoint(), d->size());
+    QRect area = l->contentBounds();
+    if (area.isEmpty()) // fill layers cover the canvas
+        area = canvas;
+    // Far more than the canvas isn't worth the memory.
+    area &= canvas.adjusted(-2 * canvas.width(), -2 * canvas.height(), 2 * canvas.width(), 2 * canvas.height());
+    if (area.isEmpty())
+        return {};
+    Layer root;
+    root.isGroup = true;
+    root.addChild(bare(l));
+    const QImage all = Compositor::renderArea(root, area);
+    const QRect used = boundsOf(alphaOf(all).convertToFormat(QImage::Format_Grayscale8));
+    if (used.isEmpty())
+        return {};
+    QImage cut = all.copy(used);
+    if (std::max(cut.width(), cut.height()) > 1024)
+        cut = cut.scaled(1024, 1024, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QImage out(cut.size(), QImage::Format_RGB32);
+    out.fill(Qt::white);
+    QPainter p(&out);
+    p.drawImage(0, 0, cut);
+    return out;
+}
+
+QImage pictureWithout(const Document* d, const Layer* l)
+{
+    const LayerPtr root = d->root()->shallowClone(); // its layers keep their ids, their pixels are shared
+    std::function<bool(Layer*)> hide = [&](Layer* g) {
+        for (const auto& c : g->children)
+            if (c->id() == l->id()) {
+                c->visible = false;
+                return true;
+            } else if (hide(c.get())) {
+                return true;
+            }
+        return false;
+    };
+    hide(root.get());
+    QImage img = Compositor::render(*root, d->size());
+    if (root->colorSetup)
+        Channels::applyModeLook(*root->colorSetup, img, img.rect());
+    return img;
+}
+
+QString referencePrompt(const QString& prompt)
+{
+    return "Image 1 is the picture to change. Image 2 is the reference. " + prompt;
+}
+
 AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Runner& run, QString* why)
 {
     QRect area = pictureIn.rect();
@@ -290,7 +350,8 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
     }
     const QImage picture = pictureIn.copy(area);
     const AiResult r = run(AiCatalog::kEdit, picture.convertToFormat(QImage::Format_RGBA8888), QImage(),
-                           {{"prompt", wish.prompt}, {"size", wish.size}, {"seed", double(wish.seed)}}, QImage());
+                           {{"prompt", wish.reference.isNull() ? wish.prompt : referencePrompt(wish.prompt)}, {"size", wish.size}, {"seed", double(wish.seed)}},
+                           wish.reference.isNull() ? QImage() : wish.reference.convertToFormat(QImage::Format_RGBA8888));
     if (!r.ok) {
         *why = r.error;
         return {};

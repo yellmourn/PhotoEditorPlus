@@ -313,7 +313,8 @@ Result Worker::edit(Job& job)
         return r;
     }
     const int side = std::clamp(job.params.value("size").toInt(m->spec.value("size").toInt(1024)), 256, 1536);
-    const QSize extra = job.extra.isNull() ? QSize() : workSize(job.extra.size(), std::min(side, 768));
+    const int extraMost = job.careful > 1 ? 512 : 768; // the second picture counts like the first: smaller for careful cards too
+    const QSize extra = job.extra.isNull() ? QSize() : workSize(job.extra.size(), std::min(side, extraMost));
     const int extraTokens = extra.isValid() ? extra.width() * extra.height() / 256 : 0;
     for (int now = sideThatFits(side, extraTokens, m_rt->engine(), job.careful);; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(job.image.size(), now);

@@ -23,6 +23,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -41,6 +42,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 // Asks to add the pack a command needs. True when it is there already.
 bool MainWindow::wantsAiPack(const QString& task, const QString& title, const QString& pack)
@@ -113,6 +115,63 @@ void MainWindow::aiDescribeChange(bool reflections)
         wish->selectAll();
         form->addRow("Change:", wish);
     }
+    // Another layer the sentence can speak of.
+    QComboBox* from = nullptr;
+    QCheckBox* leaveOut = nullptr;
+    QImage reference;
+    if (wish) {
+        from = new QComboBox(&dlg);
+        from->setObjectName("aiReference");
+        from->setToolTip("A layer the AI looks at while it makes the change: a thing to add, a pattern, a face, a style.\nHidden layers work too.");
+        from->addItem("None", QVariant::fromValue<quint64>(0));
+        std::function<void(const Layer*, int)> list = [&](const Layer* g, int depth) {
+            for (auto it = g->children.rbegin(); it != g->children.rend(); ++it) {
+                const Layer* l = it->get();
+                if (!l->isAdjustment())
+                    from->addItem(QString(depth * 4, ' ') + l->name, QVariant::fromValue<quint64>(l->id()));
+                list(l, depth + 1);
+            }
+        };
+        list(d->root(), 0);
+        from->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        from->setMinimumContentsLength(24);
+        form->addRow("Reference layer:", from);
+        auto* row = new QWidget(&dlg);
+        auto* cols = new QHBoxLayout(row);
+        cols->setContentsMargins(0, 0, 0, 0);
+        auto* thumb = new QLabel(row);
+        thumb->setFixedSize(96, 96);
+        thumb->setAlignment(Qt::AlignCenter);
+        cols->addWidget(thumb);
+        auto* side = new QVBoxLayout;
+        auto* hint = new QLabel(row);
+        hint->setWordWrap(true);
+        side->addWidget(hint);
+        leaveOut = new QCheckBox("Hide this layer and leave it out of the picture", row);
+        leaveOut->setObjectName("aiLeaveOut");
+        leaveOut->setToolTip("On: the layer is only something to look at, and is hidden when the change is made.\nOff: it is also a part of the picture that is changed.");
+        side->addWidget(leaveOut);
+        cols->addLayout(side, 1);
+        form->addRow(QString(), row);
+        row->hide();
+        connect(from, &QComboBox::currentIndexChanged, &dlg, [=, &dlg, &reference] {
+            const Layer* l = d->findLayer(from->currentData().toULongLong());
+            reference = l ? AiMake::referenceOf(d, l) : QImage();
+            row->setVisible(l);
+            if (l) {
+                thumb->setPixmap(reference.isNull() ? QPixmap() : QPixmap::fromImage(reference.scaled(thumb->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+                hint->setText(reference.isNull() ? "This layer is empty."
+                                                 : "Call it \"the reference\" in your sentence, e.g. \"Give the man the hat from the reference\".");
+                bool shown = true;
+                for (const Layer* g = l; g && g != d->root(); g = g->parent)
+                    shown = shown && g->visible;
+                leaveOut->setVisible(shown && !reference.isNull());
+                // The bottom layer usually is the picture itself.
+                leaveOut->setChecked(shown && l != d->root()->children.front().get());
+            }
+            dlg.adjustSize();
+        });
+    }
     QCheckBox* inside = nullptr;
     if (d->hasSelection()) {
         inside = new QCheckBox("Only inside the selection", &dlg);
@@ -134,8 +193,11 @@ void MainWindow::aiDescribeChange(bool reflections)
     auto* buttons = okCancel(&dlg, reflections ? "Remove" : "Make the Change");
     form->addRow(buttons);
     if (wish) {
-        auto check = [wish, buttons] { buttons->button(QDialogButtonBox::Ok)->setEnabled(!wish->toPlainText().trimmed().isEmpty()); };
+        auto check = [wish, from, buttons, &reference] {
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(!wish->toPlainText().trimmed().isEmpty() && (from->currentIndex() < 1 || !reference.isNull()));
+        };
         connect(wish, &QPlainTextEdit::textChanged, &dlg, check);
+        connect(from, &QComboBox::currentIndexChanged, &dlg, check); // (after the one above, which gets the picture)
         check();
     }
     if (dlg.exec() != QDialog::Accepted)
@@ -153,7 +215,9 @@ void MainWindow::aiDescribeChange(bool reflections)
     w.size = quality->currentData().toInt();
     if (inside && inside->isChecked())
         w.limit = d->selection().convertToFormat(QImage::Format_Grayscale8);
-    const QImage picture = d->composite8();
+    w.reference = reference;
+    Layer* only = !reference.isNull() && leaveOut->isChecked() ? d->findLayer(from->currentData().toULongLong()) : nullptr; // only to look at
+    const QImage picture = only ? AiMake::pictureWithout(d, only) : d->composite8();
     QList<AiEdit::Patch> made;
     QString why;
     for (int i = 0; i < count->value(); ++i) {
@@ -169,12 +233,25 @@ void MainWindow::aiDescribeChange(bool reflections)
     }
     if (made.isEmpty())
         return;
+    // Not into a group that is about to be hidden: right above it.
+    const bool open = only && only->expanded;
+    if (only) {
+        for (const Layer* a = d->activeLayer(); a; a = a->parent)
+            if (a == only) {
+                d->setActiveLayer(only);
+                break;
+            }
+        only->expanded = false;
+        only->visible = false;
+    }
     const QString base = reflections ? QString("No Reflections") : "Change: " + w.prompt.left(40);
     for (int i = int(made.size()) - 1; i >= 0; --i) {
         LayerPtr layer = Layer::createPixelLayer(made.size() > 1 ? QString("%1 (%2)").arg(base).arg(i + 1) : base, made[i].image, made[i].rect.topLeft());
         layer->visible = i == 0;
         d->insertLayer(layer);
     }
+    if (only)
+        only->expanded = open;
     d->commit(title);
 }
 

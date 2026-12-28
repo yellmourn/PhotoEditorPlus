@@ -57,7 +57,14 @@ struct Wish {
     quint32 seed = 1;
     QImage limit;        // Grayscale8, picture-sized: only here (null = anywhere)
     bool everywhere = false; // take the whole new picture, not just what changed
+    QImage reference;    // a second picture the sentence can speak of ("the reference"); null = none
 };
+// What a layer (or group) shows, as a reference: cut to its content, also past the canvas edges, on white, at most
+// 1024 pixels long. With its mask, without its effects, opacity and blend mode. Null when it shows nothing.
+QImage referenceOf(const Document* d, const Layer* l);
+// The document as it looks without this layer.
+QImage pictureWithout(const Document* d, const Layer* l);
+QString referencePrompt(const QString& prompt); // the sentence, with a word on which picture is which
 AiEdit::Patch describeChange(const QImage& picture, const Wish& wish, const Runner& run, QString* why);
 // Where `after` really differs from `before` (same size), soft and a little wide; Grayscale8. The AI redraws the
 // whole picture; what it left alone keeps the original pixels. *shift: its overall colour drift, to take off.
