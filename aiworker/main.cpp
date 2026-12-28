@@ -167,8 +167,7 @@ private:
 };
 
 // Runs one image model on a picture and says how it went, for finding out what a graphics card can do.
-int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, const QString& outFile, int size, int steps, bool processor, const QString& prompt,
-             const QString& reference, QTextStream& out)
+int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, const QString& outFile, int size, int steps, bool processor, QTextStream& out)
 {
     const AiCatalog::Model* m = AiCatalog::findModel(model);
     if (!m) {
@@ -191,9 +190,7 @@ int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, cons
     for (int y = 0; y < img.height(); ++y)
         for (int x = 0; x < img.width(); ++x)
             job.mask.scanLine(y)[x] = x > img.width() * 3 / 4 ? 255 : 0;
-    job.params = {{"size", size}, {"steps", steps}, {"seed", 7}, {"prompt", !prompt.isEmpty() ? prompt : QString(m->task == "edit" ? "Make it sunset." : "")}};
-    if (!reference.isEmpty())
-        job.extra = QImage(reference).convertToFormat(QImage::Format_RGBA8888);
+    job.params = {{"size", size}, {"steps", steps}, {"seed", 7}, {"prompt", m->task == "edit" ? "Make it sunset." : ""}};
     QElapsedTimer t;
     t.start();
     Ai::Worker worker(&rt);
@@ -240,8 +237,7 @@ int main(int argc, char* argv[])
     if (!loaded && wanted != Ai::Engine::Auto)
         loaded = rt.load(Ai::Engine::Auto, engineSearchDirs(), &why); // the chosen engine is missing: use what's there
     if (const QString model = arg("--try", QString()); !model.isEmpty())
-        return loaded ? tryModel(rt, model, arg("--picture", QString()), arg("--out", QString()), arg("--size", "768").toInt(), arg("--steps", "4").toInt(), args.contains("--processor"),
-                                 arg("--prompt", QString()), arg("--reference", QString()), out)
+        return loaded ? tryModel(rt, model, arg("--picture", QString()), arg("--out", QString()), arg("--size", "768").toInt(), arg("--steps", "4").toInt(), args.contains("--processor"), out)
                       : (out << why << "\n", 2);
     Server server(&rt, std::max(30, arg("--idle", "180").toInt()));
     const QString name = arg("--connect", QString());

@@ -24,7 +24,6 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
-#include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -43,7 +42,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 
 // Asks to add the pack a command needs. True when it is there already.
 bool MainWindow::wantsAiPack(const QString& task, const QString& title, const QString& pack)
@@ -205,11 +203,8 @@ void MainWindow::aiDescribeChange(bool reflections)
     auto* buttons = okCancel(&dlg, reflections ? "Remove" : "Make the Change");
     form->addRow(buttons);
     if (wish) {
-        auto check = [wish, from, buttons, &reference] {
-            buttons->button(QDialogButtonBox::Ok)->setEnabled(!wish->toPlainText().trimmed().isEmpty() && (from->currentIndex() < 1 || !reference.isNull()));
-        };
+        auto check = [wish, buttons] { buttons->button(QDialogButtonBox::Ok)->setEnabled(!wish->toPlainText().trimmed().isEmpty()); };
         connect(wish, &QPlainTextEdit::textChanged, &dlg, check);
-        connect(from, &QComboBox::currentIndexChanged, &dlg, check); // (after the one above, which gets the picture)
         check();
     }
     if (dlg.exec() != QDialog::Accepted)

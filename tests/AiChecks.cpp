@@ -571,32 +571,6 @@ void inApp(const QString& shots)
             d->composite8().save(shots + "/app_change.png");
         d->undo();
         CHECK(d->layerCount() == n);
-        // With a layer on top as the reference: it is hidden, and the result lands above it. One step to undo.
-        LayerPtr ref = Layer::createPixelLayer("Pattern", plain({90, 70}, QColor(230, 40, 40)), {40, 50});
-        d->insertLayer(ref);
-        d->commit("Paste");
-        const int before = d->historyIndex();
-        answer = [](QDialog* dlg) {
-            dlg->findChild<QPlainTextEdit*>()->setPlainText("Give the cup the color of the reference");
-            auto* from = dlg->findChild<QComboBox*>("aiReference");
-            auto* out = dlg->findChild<QCheckBox*>("aiLeaveOut");
-            CHECK(from && out && from->currentIndex() == 0 && !out->isVisible());
-            for (QComboBox* q : dlg->findChildren<QComboBox*>())
-                q->setCurrentIndex(0);
-            from->setCurrentIndex(from->count() - 1); // the picture itself: stays in
-            CHECK(out->isVisible() && !out->isChecked());
-            from->setCurrentIndex(1);
-            CHECK(from->currentText() == "Pattern" && out->isVisible() && out->isChecked());
-        };
-        run("Describe a Change…");
-        CHECK(d->historyIndex() == before + 1 && d->layerCount() == n + 2);
-        CHECK(d->activeLayer()->name.startsWith("Change: ") && d->activeLayer()->indexInParent() == 2);
-        CHECK(!d->root()->children[1]->visible);
-        if (!shots.isEmpty())
-            d->composite8().save(shots + "/app_change_reference.png");
-        d->undo();
-        CHECK(d->layerCount() == n + 1 && d->root()->children[1]->visible);
-        d->undo();
         lap("change");
     }
     if (wanted("app-reference") && AiClient::hasTask(AiCatalog::kEdit)) {
