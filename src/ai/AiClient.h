@@ -18,6 +18,9 @@ class QLocalServer;
 class QLocalSocket;
 class QWidget;
 
+namespace AiCatalog {
+struct Model;
+}
 namespace AiProtocol {
 class Reader;
 }
@@ -37,6 +40,10 @@ public:
     static AiClient* instance();
     static bool available();                    // worker + engine + at least one model installed
     static bool hasTask(const QString& task);   // an installed model can do this task
+    // The model a task uses when nothing else is asked for: the one the person chose last, or the best one.
+    static const AiCatalog::Model* chosenModel(const QString& task);
+    static QList<const AiCatalog::Model*> modelChoices(const QString& task);
+    static void chooseModel(const QString& task, const QString& modelId);
 
     using Callback = std::function<void(const AiResult&)>;
     // extras: more pictures for tasks that look at some (a style, references), each at its own size.

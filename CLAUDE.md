@@ -279,6 +279,15 @@
   (`engineInstalled`/`engineIncomplete`), so the catalog names each DLL. onnxruntime.dll loads without them and then runs everything on the processor
   without a word: `Runtime::startCuda` opens a one-step model first, and the helper goes on with DirectML when that fails (`cudaProblem`).
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
+- Choice of image models: packs with a `choice` name (FLUX.2 = t2e/t3e, Z-Image = t2z, Qwen Image Edit 2511 = t2q; the last two are `extra`, so the
+  tier setting doesn't hide them). `AiClient::chosenModel(task)` = what every job of that task uses (QSettings ai/model/<task>, by name; the best one
+  when nothing was chosen), `dialogs/AiModelBox` = the list in the windows, setup's `aiPacks()` = tier packs with the ticked image models.
+  Z-Image can't edit (its makers never released that version; look again some day); Qwen Image 2.1 is for non-commercial use only, so 2511 it is.
+  Both run with stable-diffusion.cpp through Vulkan (`aiworker/ImageEngine`, spec "engine": "sdcpp"), loaded at run time from `ai/sdcpp`. CI bundles a
+  pinned version: its functions and option names change often, so header (`third_party/stable-diffusion`), download and code go up together.
+  vulkan-1.dll comes with the graphics driver, vcomp140.dll with us. Checks: `PEP_AI_SDCPP=<build>/fakesd` = a stand-in library (`tests/ai/fake_sd.cpp`),
+  used by `aitool --selftest` and `PEP_AI_TEST=1 PEP_ONLY_AI=1 layerops`. Tried for real only on the processor of a cloud machine (2026-12: Z-Image Q8, Qwen as Q3_K_S; fill and change both good), not yet on a graphics card.
+  Z-Image fills with strength 0.8 from the surrounding colors: from pure noise the new part came out paler. `PEP_AI_MAX_RAM=<GB>` for small machines.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
   their own in `dialogs/CloudDialog` (set-up steps there), kept in QSettings `cloud/<id>/*`, tokens locked with DPAPI (`Vault`).

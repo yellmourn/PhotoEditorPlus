@@ -153,6 +153,8 @@ AiResult Quiet::run(const QString& task, const QImage& image, const QImage& mask
 {
     QCryptographicHash h(QCryptographicHash::Md5);
     h.addData(task.toUtf8() + QJsonDocument(params).toJson(QJsonDocument::Compact));
+    if (const AiCatalog::Model* m = AiClient::chosenModel(task))
+        h.addData(m->id.toUtf8());
     for (const QImage& i : QList<QImage>{image, mask} + extras)
         if (!i.isNull())
             h.addData(QByteArray::fromRawData(reinterpret_cast<const char*>(i.constBits()), i.sizeInBytes()));

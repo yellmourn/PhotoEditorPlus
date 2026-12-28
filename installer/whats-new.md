@@ -4,6 +4,14 @@
 - Crashes of the AI helper now leave a report too
 - Help > Send Crash Report shows earlier reports. The question can be switched off in Preferences > Interface
 
+**New: choose your AI image model**
+- Next to FLUX.2 you can now install Z-Image Turbo and Qwen Image Edit. Take one, two or all three
+- Setup asks which ones you want. Add or remove them later in Edit > Preferences > Local Models
+- Describe a Change, Remove Reflections, Generative Fill and Generative Expand have an "AI model" list, and remember what you chose for each job
+- Z-Image can fill and expand, but not Describe a Change: its makers haven't released the version that edits pictures yet
+- Qwen is a big download (about 19 GB) and works best with 32 GB of memory
+- Both run on NVIDIA, AMD and Intel cards with a current graphics driver
+
 **Changed: AI prompts are cleared after every use**
 - The text boxes in Generative Fill, Generative Expand, Describe a Change and Remove Reflections start empty every time
 - The program no longer saves what you type there, and deletes the last text an earlier version saved

@@ -14,6 +14,7 @@
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiMake.h"
+#include "dialogs/AiModelBox.h"
 #include "dialogs/NeuralDialog.h"
 #include "dialogs/RotateObjectDialog.h"
 
@@ -385,6 +386,122 @@ void packs()
     CHECK(t3.contains("t3e") && !t3.contains("t2e") && !t3.contains("t3")); // the better version replaces the other
     CHECK(AiCatalog::recommendedTier(12 * 1024, 32 * 1024, true) == 3 && AiCatalog::recommendedTier(8 * 1024, 16 * 1024, true) == 2);
     CHECK(AiCatalog::packInstalled("builtin")); // beside the program
+    // The image models: the tier's own version of FLUX.2, and the ones that can be added to it or taken instead.
+    CHECK(AiCatalog::imageModelPacks(1).isEmpty());
+    CHECK(AiCatalog::imageModelPacks(2) == QStringList({"t2e", "t2z", "t2q"}) && AiCatalog::imageModelPacks(3) == QStringList({"t3e", "t2z", "t2q"}));
+    CHECK(!t3.contains("t2z") && !t3.contains("t2q"));
+    auto does = [](const char* pack, const char* task) {
+        return std::any_of(AiCatalog::models().begin(), AiCatalog::models().end(), [&](const AiCatalog::Model& m) { return m.pack == pack && m.task == task; });
+    };
+    CHECK(does("t2z", AiCatalog::kGenerate) && !does("t2z", AiCatalog::kEdit)); // Z-Image only makes pictures
+    CHECK(does("t2q", AiCatalog::kGenerate) && does("t2q", AiCatalog::kEdit));
+    CHECK(AiCatalog::findPack("t2e")->choice == AiCatalog::findPack("t3e")->choice); // two versions, one choice
+}
+
+// Choosing between image models, with a stand-in for the second engine (PEP_AI_SDCPP).
+void imageModels()
+{
+    using AiCatalog::kEdit;
+    using AiCatalog::kGenerate;
+    auto forget = [] {
+        for (const char* key : {"ai/model/generate", "ai/model/edit", "ai/carefulModels"})
+            QSettings().remove(key);
+    };
+    forget();
+    const Prefs before = Preferences::get();
+    auto names = [](const char* task) {
+        QStringList out;
+        for (const AiCatalog::Model* m : AiClient::modelChoices(task))
+            out << AiCatalog::modelName(*m);
+        return out;
+    };
+    CHECK(names(kGenerate) == QStringList({"FLUX test", "Stand-in Pictures", "Stand-in Editor"}));
+    CHECK(names(kEdit) == QStringList({"FLUX test", "Stand-in Editor"}));
+    CHECK(AiClient::chosenModel(kEdit)->id == "t-edit"); // nothing chosen yet: the best one
+    Prefs low = before;
+    low.aiMaxTier = 0; // what was added by itself counts anyway
+    Preferences::instance()->set(low);
+    CHECK(names(kEdit).contains("Stand-in Editor"));
+    Preferences::instance()->set(before);
+    {
+        AiModelBox box(kGenerate, nullptr);
+        CHECK(box.count() == 3 && box.model() && box.model()->id == "t-generate");
+        box.setCurrentIndex(box.findText("Stand-in Pictures"));
+        CHECK(AiClient::chosenModel(kGenerate)->id == "t-generate"); // only looking
+        box.remember();
+        CHECK(AiClient::chosenModel(kGenerate)->id == "pictures-generate" && AiClient::chosenModel(kEdit)->id == "t-edit");
+        CHECK(AiModelBox(kGenerate, nullptr).currentText() == "Stand-in Pictures");
+    }
+    QSettings().setValue("ai/model/generate", "Not here any more");
+    CHECK(AiClient::chosenModel(kGenerate)->id == "t-generate");
+
+    // The jobs. The stand-in paints what is new green, a changed picture gets a red square, a picture from nothing is blue.
+    QImage img(320, 200, QImage::Format_RGBA8888);
+    img.fill(QColor(200, 180, 90));
+    QImage hole(img.size(), QImage::Format_Grayscale8);
+    hole.fill(0);
+    for (int y = 60; y < 140; ++y)
+        memset(hole.scanLine(y) + 100, 255, 90);
+    for (const char* id : {"pictures-generate", "editor-generate"}) {
+        AiClient::chooseModel(kGenerate, id);
+        const AiResult r = AiClient::runWithProgress(nullptr, "Generative Fill", kGenerate, img, hole, {{"prompt", "a bench"}});
+        CHECK(r.ok && r.rect.contains(QRect(100, 60, 90, 80)) && r.image.size() == r.rect.size());
+        if (!r.ok) {
+            QTextStream(stdout) << id << ": " << r.error << "\n";
+            continue;
+        }
+        const QColor in = r.image.pixelColor(QPoint(145, 100) - r.rect.topLeft()), out = r.image.pixelColor(0, 0);
+        CHECK(in.green() > 180 && in.red() < 60 && in.alpha() == 255 && out.alpha() == 0);
+    }
+    QImage empty = img;
+    empty.fill(Qt::transparent);
+    QImage all = hole;
+    all.fill(255);
+    AiClient::chooseModel(kGenerate, "pictures-generate");
+    AiResult r = AiClient::runWithProgress(nullptr, "Generative Fill", kGenerate, empty, all, {{"prompt", "a bench"}});
+    CHECK(r.ok && r.image.pixelColor(50, 50).blue() > 200);
+    // Too big for the card: once more at a smaller size.
+    QImage large(1100, 1000, QImage::Format_RGBA8888);
+    large.fill(QColor(200, 180, 90));
+    AiClient::chooseModel(kEdit, "editor-edit");
+    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "run out"}, {"size", 1024}});
+    CHECK(r.ok && r.image.width() <= 640 && r.image.width() % 32 == 0);
+    // Describe a Change brings only what changed.
+    AiMake::Wish w;
+    w.prompt = "a red square";
+    QString why;
+    const AiEdit::Patch p = AiMake::describeChange(large.convertToFormat(QImage::Format_ARGB32_Premultiplied), w, AiMake::withProgress(nullptr, "Describe a Change"), &why);
+    CHECK(!p.image.isNull() && p.rect.width() < 700 && p.rect.contains(550, 500));
+    if (!p.image.isNull())
+        CHECK(p.image.pixelColor(QPoint(550, 500) - p.rect.topLeft()).red() > 200);
+    // Cancel in the middle, and the next job works.
+    {
+        AiClient* c = AiClient::instance();
+        QEventLoop loop;
+        AiResult ended;
+        const int id = c->run(kEdit, img, QImage(), {{"prompt", "slowly"}}, [&](const AiResult& a) {
+            ended = a;
+            loop.quit();
+        });
+        const auto started = QObject::connect(c, &AiClient::progress, &loop, [c, id](int job, double v) {
+            if (job == id && v > 0.3)
+                c->cancel(id);
+        });
+        QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+        loop.exec();
+        QObject::disconnect(started);
+        CHECK(!ended.ok && ended.error == "Cancelled.");
+        CHECK(AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, img, QImage(), {{"prompt", "x"}}).ok);
+    }
+    // The engine isn't there: a sentence a person understands.
+    AiClient::instance()->stop();
+    const QByteArray engine = qgetenv("PEP_AI_SDCPP");
+    qputenv("PEP_AI_SDCPP", "/nothing/here");
+    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, img, QImage(), {{"prompt", "x"}});
+    CHECK(!r.ok && r.error.contains("engine for this image model"));
+    AiClient::instance()->stop();
+    qputenv("PEP_AI_SDCPP", engine);
+    forget();
 }
 
 // ---- with the real models
@@ -947,6 +1064,8 @@ int runAiChecks()
         engineChange();
         crashRetry();
         cardLost();
+        if (qEnvironmentVariableIsSet("PEP_AI_SDCPP"))
+            imageModels();
     }
     if (qEnvironmentVariableIsSet("PEP_AI_REAL"))
         real(qEnvironmentVariable("PEP_AI_REAL"));

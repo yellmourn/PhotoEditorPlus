@@ -556,6 +556,27 @@ QWidget* SetupWindow::pageAi()
     m_aiCuda->setVisible(false);
     connect(m_aiCuda, &QCheckBox::toggled, this, [this] { updateAiCards(); });
     v->addWidget(m_aiCuda);
+    // One or several image models; the editor then lets the person choose for each job.
+    m_aiImages = new QWidget;
+    auto* images = new QHBoxLayout(m_aiImages);
+    images->setContentsMargins(0, 0, 0, 0);
+    images->setSpacing(18);
+    images->addWidget(label("Image models:", 13));
+    for (const AiCatalog::Pack& p : AiCatalog::packs()) {
+        if (p.choice.isEmpty() || std::any_of(m_aiImageBoxes.begin(), m_aiImageBoxes.end(), [&p](QCheckBox* b) { return b->property("choice") == p.choice; }))
+            continue;
+        auto* box = new QCheckBox(p.choice);
+        box->setProperty("choice", p.choice);
+        box->setToolTip(p.description);
+        box->setChecked(!p.extra);
+        connect(box, &QCheckBox::toggled, this, [this] { updateAiCards(); });
+        connect(box, &QCheckBox::clicked, this, [this] { m_aiImagesTouched = true; });
+        images->addWidget(box);
+        m_aiImageBoxes << box;
+    }
+    images->addStretch();
+    m_aiImages->setVisible(false);
+    v->addWidget(m_aiImages);
     m_aiShowAll = new QCheckBox("Show tiers this PC isn't strong enough for");
     v->addWidget(m_aiShowAll);
     m_aiNote = label("", 12, false, kDim);
@@ -783,6 +804,14 @@ void SetupWindow::runCheck()
     // Updating a PC that has CUDA, also one that has only some of its parts: setup then completes it.
     if (!m_aiTouched && m_existing.found && (AiCatalog::engineInstalled("cuda") || AiCatalog::engineIncomplete("cuda")))
         m_aiCuda->setChecked(true);
+    // An update starts from the image models that are on this PC.
+    QStringList have;
+    for (const AiCatalog::Pack& p : AiCatalog::packs())
+        if (!p.choice.isEmpty() && AiCatalog::packInstalled(p.id))
+            have << p.choice;
+    if (!m_aiImagesTouched && m_existing.found && !have.isEmpty())
+        for (QCheckBox* b : std::as_const(m_aiImageBoxes))
+            b->setChecked(have.contains(b->property("choice").toString()));
     updateAiCards();
     updateDiskRow();
 }
@@ -853,7 +882,25 @@ static QString aiDetail(const AiTier* t)
         return section("What you get", {"Just the editor: no AI helper, no AI engine and no models",
                                         "You can add AI tools later by running setup again"});
     const QString gap = "<p style='margin:0; font-size:6px'>&nbsp;</p>";
-    return section("What you get", t->tools) + gap + section("What it needs", t->needs + QStringList{mb(t->downloadMB) + " download"});
+    return section("What you get", t->tools) + gap + section("What it needs", t->needs);
+}
+
+QStringList SetupWindow::aiPacks() const
+{
+    const int pick = m_aiGroup->checkedId();
+    if (pick <= 0)
+        return {};
+    QStringList ids = AiCatalog::tierPacks(pick - 1);
+    for (const QString& id : AiCatalog::imageModelPacks(pick - 1)) {
+        const QString name = AiCatalog::findPack(id)->choice;
+        for (const QCheckBox* b : m_aiImageBoxes)
+            if (b->property("choice") == name) {
+                ids.removeAll(id);
+                if (b->isChecked())
+                    ids << id;
+            }
+    }
+    return ids;
 }
 
 void SetupWindow::updateAiCards()
@@ -882,10 +929,32 @@ void SetupWindow::updateAiCards()
     m_aiDetail->setFixedHeight(high);
     const bool nvidia = m_checked && isNvidia(m_info) && !m_info.softwareGpu;
     m_aiCuda->setVisible(nvidia && pick >= 2); // GPU tiers only
+    const QStringList images = pick > 0 ? AiCatalog::imageModelPacks(pick - 1) : QStringList();
+    m_aiImages->setVisible(!images.isEmpty());
+    for (QCheckBox* b : std::as_const(m_aiImageBoxes))
+        for (const QString& id : images)
+            if (const AiCatalog::Pack* p = AiCatalog::findPack(id); b->property("choice") == p->choice)
+                b->setText(QString("%1 (%2)").arg(p->choice, mb(p->totalSize() / (1024 * 1024))));
     QString note;
     if (pick > 0) {
         const AiTier& t = tiers[pick - 1];
-        note = QString("Setup will download %1 after installing.").arg(mb(t.downloadMB + (wantsCuda() ? cudaMB() : 0)));
+        const QStringList ids = aiPacks();
+        qint64 size = 0;
+        bool edits = false;
+        QStringList big;
+        for (const QString& id : ids) {
+            const AiCatalog::Pack* p = AiCatalog::findPack(id);
+            size += p->totalSize();
+            if (images.contains(id) && m_checked && (m_info.ramMB < p->minRamMB - 512 || m_info.vramMB < p->minVramMB - 512))
+                big << p->choice;
+            for (const AiCatalog::Model& m : AiCatalog::models())
+                edits = edits || (m.pack == id && m.task == AiCatalog::kEdit);
+        }
+        note = QString("Setup will download %1 after installing.").arg(mb(size / (1024 * 1024) + (wantsCuda() ? cudaMB() : 0)));
+        if (!images.isEmpty() && !edits)
+            note += " Describe a Change needs FLUX.2 or Qwen.";
+        if (!big.isEmpty() && tierFits(m_info, t))
+            note += QString(" %1 needs more memory than this PC has.").arg(big.join(" and "));
         if (m_existing.found && aiDataSize() > 0)
             note += " Packs already on this PC are kept and not downloaded again.";
         if (m_checked && !tierFits(m_info, t))
@@ -909,6 +978,7 @@ QString SetupWindow::layoutProblem()
     go(PAi);
     const QString shots = qEnvironmentVariable("PEP_SETUP_SHOTS"); // folder for a picture of every state
     auto shoot = [&](const QString& name) {
+        QApplication::processEvents(); // new texts change the layout
         if (!shots.isEmpty() && QDir().mkpath(shots))
             grab().save(shots + "/" + name + ".png");
     };
@@ -920,11 +990,24 @@ QString SetupWindow::layoutProblem()
         const int need = std::max(layout()->totalMinimumSize().height(), layout()->totalMinimumHeightForWidth(width()));
         if (m_aiDetail->heightForWidth(m_aiDetail->width()) > m_aiDetail->height())
             problems << QString("AI choice %1 is cut off").arg(m_aiGroup->id(b));
+        if (m_aiImages->isVisible() && m_aiImages->sizeHint().width() > m_aiImages->width())
+            problems << QString("the image models need %1 of %2 px").arg(m_aiImages->sizeHint().width()).arg(m_aiImages->width());
         if (need > height())
             problems << QString("AI choice %1 needs %2 of %3 px").arg(m_aiGroup->id(b)).arg(need).arg(height());
         shoot(QString("ai-%1").arg(m_aiGroup->id(b)));
     }
     m_aiCuda->setChecked(true);
+    m_aiGroup->button(int(aiTiers().size()))->setChecked(true);
+    for (QCheckBox* b : std::as_const(m_aiImageBoxes)) // each choice counts, alone and with the others
+        for (const bool on : {false, true}) {
+            b->setChecked(on);
+            const QStringList ids = options().aiPacks;
+            const bool there = std::any_of(ids.begin(), ids.end(), [b](const QString& id) { return AiCatalog::findPack(id)->choice == b->property("choice"); });
+            if (there != on)
+                problems << b->property("choice").toString() + " can't be chosen by itself";
+        }
+    updateAiCards();
+    shoot("ai-all-images");
     for (int i = PCheck; i <= PDone; ++i) {
         go(i);
         if (!options().aiCuda)
@@ -950,6 +1033,7 @@ Options SetupWindow::options() const
         o.graphics = m_graphics->currentIndex();
         o.memoryPercent = m_memory->value();
         o.aiTier = m_aiGroup->checkedId();
+        o.aiPacks = aiPacks();
         o.aiCuda = o.aiTier > 0 && wantsCuda();
         o.uiStyle = m_styleGroup->checkedId();
         // When updating, the app's settings stay unless something was changed here.
@@ -1029,7 +1113,7 @@ void SetupWindow::downloadAi(const Options& o)
         return engines;
     };
     probe();
-    QStringList ids = aiTiers()[std::clamp(o.aiTier - 1, 0, int(aiTiers().size()) - 1)].packs;
+    QStringList ids = o.aiPacks;
     if (o.aiCuda)
         ids << "cuda";
     auto* inst = new AiPackInstaller(this);

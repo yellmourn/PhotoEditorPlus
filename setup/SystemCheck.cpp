@@ -254,7 +254,7 @@ const QList<AiTier>& aiTiers()
         {"Everything in Basic", "Finer edges and hair in selections", "A stronger Object Selection", "Sharper AI Upscale"},
         {"Everything in Standard", "Describe a Change", "Generative Fill and Generative Expand", "Remove Reflections",
          "Relight that understands depth"},
-        {"Everything in Advanced", "A finer version of the generative model"}};
+        {"Everything in Advanced", "A finer version of FLUX.2"}};
     for (int tier = 0; tier < 4; ++tier) {
         AiTier a;
         a.packs = AiCatalog::tierPacks(tier);

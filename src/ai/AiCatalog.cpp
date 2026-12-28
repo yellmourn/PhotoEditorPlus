@@ -74,6 +74,7 @@ void load()
         p.bundled = o.value("bundled").toBool();
         p.old = o.value("old").toBool();
         p.extra = o.value("extra").toBool();
+        p.choice = o.value("choice").toString();
         p.replaces = o.value("replaces").toString();
         if (!p.id.isEmpty())
             d.packs.push_back(p);
@@ -218,19 +219,42 @@ bool modelInstalled(const Model& m)
     return true;
 }
 
-const Model* bestModel(const QString& task, int maxTier)
+QList<const Model*> installedModels(const QString& task, int maxTier)
 {
-    const Model* best = nullptr;
+    QList<const Model*> out;
     for (const Model& m : models()) {
         if (m.task != task)
             continue;
         const Pack* p = findPack(m.pack);
-        if (!p || p->tier > maxTier || !modelInstalled(m))
-            continue;
-        if (!best || m.quality > best->quality)
-            best = &m;
+        if (p && (p->tier <= maxTier || p->extra) && modelInstalled(m))
+            out << &m;
     }
-    return best;
+    std::stable_sort(out.begin(), out.end(), [](const Model* a, const Model* b) { return a->quality > b->quality; });
+    return out;
+}
+
+const Model* bestModel(const QString& task, int maxTier)
+{
+    return installedModels(task, maxTier).value(0);
+}
+
+QString modelName(const Model& m)
+{
+    const Pack* p = findPack(m.pack);
+    return p && !p->choice.isEmpty() ? p->choice : m.label.isEmpty() ? m.id : m.label;
+}
+
+QList<const Model*> modelChoices(const QString& task, int maxTier)
+{
+    QList<const Model*> out;
+    QStringList names;
+    for (const Model* m : installedModels(task, maxTier)) {
+        if (names.contains(modelName(*m)))
+            continue;
+        names << modelName(*m);
+        out << m;
+    }
+    return out;
 }
 
 QString workerPath()
@@ -360,6 +384,20 @@ QStringList tierPacks(int tier)
         }
     ids.removeIf([&replaced](const QString& id) { return replaced.contains(id); });
     return ids;
+}
+
+QStringList imageModelPacks(int tier)
+{
+    QStringList own, others;
+    const QStringList all = tierPacks(tier);
+    for (const Pack& p : packs())
+        if (!p.choice.isEmpty() && p.tier <= tier) {
+            if (p.extra)
+                others << p.id;
+            else if (all.contains(p.id))
+                own << p.id;
+        }
+    return own + others;
 }
 
 int recommendedTier(int vramMB, int ramMB, bool dx12)
