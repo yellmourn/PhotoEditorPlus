@@ -658,6 +658,9 @@ void MainWindow::updateDockTitles()
 void MainWindow::restoreSettings()
 {
     QSettings s;
+    // Earlier versions kept the last text typed in the AI windows.
+    for (const char* key : {"ai/lastPrompt", "ai/lastNegative", "ai/lastChange", "ai/lastGlass"})
+        s.remove(key);
     if (!restoreGeometry(s.value("window/geometry").toByteArray()))
         resize(1400, 860);
     // For a window that will open filling the screen, Qt (6.5 and later) keeps a copy of the saved layout and puts it back

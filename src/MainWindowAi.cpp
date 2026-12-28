@@ -211,11 +211,11 @@ void MainWindow::aiGenerate(bool expand)
     QDialog dlg(this);
     dlg.setWindowTitle(title);
     auto* form = new QFormLayout(&dlg);
-    auto* prompt = new QLineEdit(st.value("ai/lastPrompt").toString(), &dlg);
+    auto* prompt = new QLineEdit(&dlg); // always starts empty: what was typed is not kept
     prompt->setPlaceholderText(expand ? "Optional: what the new area shows (empty = continue the picture)"
                                       : "What to add, e.g. \"a wooden bench\" (empty = fill in the background)");
     prompt->setMinimumWidth(420);
-    auto* negative = new QLineEdit(st.value("ai/lastNegative").toString(), &dlg);
+    auto* negative = new QLineEdit(&dlg);
     negative->setPlaceholderText("Optional: what to avoid");
     form->addRow("Prompt:", prompt);
     form->addRow("Avoid:", negative);
@@ -254,8 +254,6 @@ void MainWindow::aiGenerate(bool expand)
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     if (dlg.exec() != QDialog::Accepted)
         return;
-    st.setValue("ai/lastPrompt", prompt->text());
-    st.setValue("ai/lastNegative", negative->text());
     st.setValue("ai/variations", count->value());
     st.setValue("ai/quality", quality->currentIndex());
 
