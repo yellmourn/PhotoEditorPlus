@@ -167,6 +167,9 @@
   runs against ~/.local/share/PhotoEditorPlus-test-install for screenshots. Every page must fit the fixed 980x640 window (a page that
   needs more height gets squashed and can make the window grow on Windows): `SetupWindow::layoutProblem()`, checked by `PEPSetup --selftest`,
   which also runs the installed uninstaller for real (`--uninstall --check <report>`, no Qt on the PATH).
+  With a copy on the PC the first page is `pageInstalled` (`Setup::compare`: older = update, same = repair, both + change options + uninstall; newer = only
+  Finish). Update and repair (`startDirect`) skip every page and keep what is installed (`installedAiTier`, shortcut, "Open with", no settings written); only
+  half-present AI packs are downloaded. The editor's update window starts the installer with `/PEPUPDATE` (-> `PEPSetup --update` = no first page).
 - Batch L (high bit depth): `Layer::hi` is RGBA64 in 16-bit docs and Format_RGBA32FPx4_Premultiplied (gamma-encoded floats,
   may exceed 1.0) in 32-bit docs (`HighBit::setHi/mergedHi/mergedFloat/pixelF`, `HighBit::fromLinear/toLinear` = gamma 2.2;
   HDR files store linear light). `Compositor::render32`, `renderView` (32-bit preview exposure, status bar slider,

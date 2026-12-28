@@ -261,5 +261,5 @@ void Updates::finishDownload()
 
 bool Updates::startInstaller()
 {
-    return m_state == Ready && QFile::exists(m_path) && QProcess::startDetached(m_path, {});
+    return m_state == Ready && QFile::exists(m_path) && QProcess::startDetached(m_path, {"/PEPUPDATE"});
 }

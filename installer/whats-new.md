@@ -1,3 +1,8 @@
+**Changed: simpler updates, and a repair option**
+- Updating goes straight to work: no more system check, options, AI tools and workspace style pages. Everything stays as you set it up
+- Run the installer again to repair the program or uninstall it. "Change AI tools and options" brings the setup pages back
+- An installer that is older than the version on your PC says so and changes nothing
+
 **New: send a crash report**
 - After a crash, the program shows a report at the next start and asks whether to send it. Nothing is sent unless you press Send Report
 - You see the whole text before. Names of files and folders and your user name are taken out, and pictures and AI prompts are never in it

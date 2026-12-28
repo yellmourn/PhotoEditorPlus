@@ -17,6 +17,15 @@ struct Existing {
 };
 Existing findExisting();
 
+// How the copy on this PC compares with the version this setup installs.
+enum class Found { Nothing, Older, Same, Newer };
+Found compare(const Existing& e, const QString& setupVersion);
+
+// What an installed copy was set up with; updates and repairs keep it.
+bool hasDesktopShortcut();
+bool hasOpenWith();
+int installedAiTier(const QString& dir); // Options::aiTier (0 = without the AI files)
+
 QString defaultInstallDir();
 // The version this setup installs (from version.txt beside it, or the build number).
 QString setupVersion();
@@ -33,8 +42,9 @@ struct Options {
     QString dir;
     bool desktopShortcut = true;
     bool openWith = true;
-    // Settings for the app (written only when `writeSettings`).
+    // Settings for the app (written only when `writeSettings`; the AI ones also need `writeAiSettings`).
     bool writeSettings = true;
+    bool writeAiSettings = true;
     int graphics = 0;
     int memoryPercent = 70;
     int aiTier = 0;   // 0 = No Offline AI (Core-Only: no AI helper, engine or models), 1..4 = tiers T0..T3

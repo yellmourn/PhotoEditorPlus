@@ -1,7 +1,8 @@
 #pragma once
 
 // The installer window: dark, frameless, a step list on the left and one page per step.
-// Modes: install (new), update (a copy is already installed) and uninstall.
+// Modes: install and uninstall. When a copy is already on the PC, the first page asks what to do with it: an older one
+// is updated or removed, the same version repaired or removed (both without the other pages), a newer one is left alone.
 
 #include "Installer.h"
 #include "SystemCheck.h"
@@ -26,10 +27,18 @@ class SetupWindow : public QWidget
     Q_OBJECT
 public:
     enum class Mode { Install, Uninstall };
-    SetupWindow(Mode mode, const QString& uninstallDir = {}, QWidget* parent = nullptr);
+    enum class Action { None, Update, Repair, Change, Remove }; // what to do with an installed copy (Change = all the pages again)
+    // `existing` = the copy on this PC (findExisting()); for Uninstall the one to remove.
+    SetupWindow(Mode mode, const Existing& existing, QWidget* parent = nullptr);
+    // The editor's own update window started this: no first page, an older copy is updated right away.
+    void updateNow();
     // Self-check: what doesn't fit in the window (empty = all fits). Pages that need more height than the
     // window has get squashed, and on Windows the window can grow and show its bottom row twice.
     QString layoutProblem();
+    // Self-check: the first page for this installed copy (its buttons and whether it fits); `shot` = file for a picture.
+    QString installedProblem(const QString& shot);
+    // Self-check: does `a` as if it was picked and started, waits for the end. Returns what went wrong.
+    QString tryAction(Action a, const QString& shot);
 
 protected:
     void mousePressEvent(QMouseEvent* e) override;
@@ -42,6 +51,7 @@ private:
     QWidget* titleBar();
     QWidget* sidebar();
     QWidget* pageWelcome();
+    QWidget* pageInstalled();
     QWidget* pageCheck();
     QWidget* pageOptions();
     QWidget* pageAi();
@@ -51,6 +61,10 @@ private:
     QWidget* pageUninstall();
     void go(int page);
     void next();
+    void pick(Action a);
+    void startDirect(Action a);
+    void startRemove();
+    bool folderFine(const QString& dir);
     void back();
     void runCheck();
     void showCheck();
@@ -65,6 +79,12 @@ private:
 
     Mode m_mode;
     Existing m_existing;
+    Found m_found = Found::Nothing;
+    Action m_action = Action::None;
+    Options m_direct;                // Update and Repair: what the installed copy was set up with
+    QList<int> m_visited;            // the pages shown so far (self-check)
+    int m_waitForApp = 0;            // seconds to wait for the editor to close before asking about it
+    bool m_ok = false;
     QString m_allUsersCopy;
     SystemInfo m_info;
     bool m_checked = false;
@@ -75,6 +95,9 @@ private:
 
     QStackedWidget* m_stack = nullptr;
     QList<QLabel*> m_steps;
+    QStringList m_stepNames;
+    QButtonGroup* m_actionGroup = nullptr;
+    QLabel* m_progressHead = nullptr;
     QPushButton* m_back = nullptr;
     QPushButton* m_next = nullptr;
     QPushButton* m_cancel = nullptr;
@@ -102,7 +125,7 @@ private:
     QList<QCheckBox*> m_aiImageBoxes;      // "choice" property = the model's name in the catalog
     QLabel* m_aiDetail = nullptr;
     QLabel* m_aiNote = nullptr;
-    bool m_aiTouched = false, m_aiImagesTouched = false;
+    bool m_aiTouched = false, m_aiImagesTouched = false, m_styleTouched = false;
     QStringList aiPacks() const; // what the choices on the AI page add up to (without CUDA)
     QButtonGroup* m_styleGroup = nullptr;
 
