@@ -288,6 +288,12 @@ static int sideThatFits(int side, int otherTokens, Engine engine, int careful)
         side = std::min(side, careful == 1 ? 768 : 512);
     if (engine != Engine::DirectML)
         return side;
+    // A reference picture makes every step longer. It never becomes more work than the biggest picture without one,
+    // or a card that manages that size would stop responding only because of the reference.
+    const double most = 2.0 * (careful ? 768 * 768 : 1024 * 1024) / 256.0;
+    if (otherTokens > 0)
+        while (side > 512 && 2.0 * side * side / 256.0 + otherTokens > most)
+            side -= 16;
     auto block = [&](int s) {
         const double tokens = 2.0 * s * s / 256.0 + kText + otherTokens; // the new picture, the old one, the sentence
         return tokens * tokens * 24 * 4 / 8;                              // 24 heads, 4 bytes, 8 parts
@@ -303,7 +309,7 @@ static bool ranOutOfMemory(const QString& why)
 }
 
 // "edit": the whole picture (or the area in params "rect") changed as the prompt says. A second picture
-// (job.extra) can be mentioned as "the second image".
+// (job.extra) can be mentioned as "image 2".
 Result Worker::edit(Job& job)
 {
     Result r;
@@ -313,10 +319,17 @@ Result Worker::edit(Job& job)
         return r;
     }
     const int side = std::clamp(job.params.value("size").toInt(m->spec.value("size").toInt(1024)), 256, 1536);
-    const int extraMost = job.careful > 1 ? 512 : 768; // the second picture counts like the first: smaller for careful cards too
-    const QSize extra = job.extra.isNull() ? QSize() : workSize(job.extra.size(), std::min(side, extraMost));
-    const int extraTokens = extra.isValid() ? extra.width() * extra.height() / 256 : 0;
+    // The second picture is never blown up, and gets smaller along with the work.
+    auto extraSize = [&job](int now) {
+        if (job.extra.isNull())
+            return QSize();
+        const int natural = int(std::sqrt(double(job.extra.width()) * job.extra.height()));
+        return workSize(job.extra.size(), std::clamp(natural, 256, std::max(256, std::min(now, job.careful ? 512 : 768))));
+    };
+    const QSize first = extraSize(side);
+    const int extraTokens = first.isValid() ? first.width() * first.height() / 256 : 0;
     for (int now = sideThatFits(side, extraTokens, m_rt->engine(), job.careful);; now = std::max(512, now * 3 / 4)) {
+        const QSize extra = extraSize(now);
         const QSize work = workSize(job.image.size(), now);
         QList<QImage> refs{flat(job.image, Qt::white).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
         if (extra.isValid())

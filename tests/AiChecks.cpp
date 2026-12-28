@@ -135,61 +135,43 @@ void change()
     CHECK(p.rect == pic.rect() && qAlpha(p.image.pixel(3, 3)) == 255);
 }
 
-// Describe a Change with another layer as the reference.
+// A layer as a reference: sent whole and by itself, and left out of the picture that is changed.
 void reference()
 {
     std::unique_ptr<Document> d(Document::createBlank(200, 150, Qt::white, 72, "r"));
-    const QRgb below = d->composite8().pixel(100, 75);
-    // Half of it lies outside the canvas, it is hidden and see-through: the AI still gets all of it, on white.
-    QImage hat = plain({80, 60}, Qt::transparent);
-    {
-        QPainter q(&hat);
-        q.fillRect(QRect(10, 10, 60, 40), Qt::blue);
-        q.fillRect(QRect(20, 20, 10, 10), Qt::red);
-        q.setCompositionMode(QPainter::CompositionMode_Clear);
-        q.fillRect(QRect(50, 20, 10, 10), Qt::black);
-    }
-    LayerPtr l = add(d.get(), "Hat", hat, {160, 40});
-    l->visible = false;
-    l->opacity = 40;
+    LayerPtr jacket = add(d.get(), "Jacket", plain({120, 90}, Qt::red), {150, 100}); // half of it beyond the canvas
+    jacket->opacity = 100;
+    LayerPtr group = Layer::createGroup("Clothes");
+    d->root()->addChild(group);
+    group->addChild(Layer::createPixelLayer("Hat", plain({30, 20}, Qt::blue), {-10, 5}));
+    group->addChild(Layer::createPixelLayer("Shoes", plain({30, 20}, Qt::green), {60, 45}));
     d->refresh();
-    QImage r = AiMake::referenceOf(d.get(), l.get());
-    CHECK(r.size() == QSize(60, 40) && r.pixel(2, 2) == qRgb(0, 0, 255) && r.pixel(15, 15) == qRgb(255, 0, 0) && r.pixel(45, 15) == qRgb(255, 255, 255));
-    // Big ones are made smaller, empty ones are refused.
-    LayerPtr big = add(d.get(), "Big", plain({500, 400}, Qt::green), {-100, -100});
-    CHECK(AiMake::referenceOf(d.get(), big.get()).size() == QSize(500, 400));
-    LayerPtr none = add(d.get(), "Empty", plain({50, 50}, Qt::transparent));
-    CHECK(AiMake::referenceOf(d.get(), none.get()).isNull());
-    // The picture without it: also from inside a group, and the document stays as it is.
-    LayerPtr g = Layer::createGroup("G");
-    d->root()->addChild(g);
-    g->addChild(d->root()->takeChild(big.get()));
-    d->refresh();
-    CHECK(d->composite8().pixel(100, 75) == qRgb(0, 255, 0));
-    CHECK(AiMake::pictureWithout(d.get(), big.get()).pixel(100, 75) == below);
-    CHECK(AiMake::pictureWithout(d.get(), g.get()).pixel(100, 75) == below);
-    CHECK(big->visible && g->visible && d->composite8().pixel(100, 75) == qRgb(0, 255, 0));
-    CHECK(AiMake::referenceOf(d.get(), g.get()).pixel(9, 9) == qRgb(0, 255, 0));
+    const QImage whole = AiMake::wholeLayer(d.get(), jacket.get());
+    CHECK(whole.size() == QSize(120, 90) && whole.pixelColor(110, 80) == QColor(Qt::red));
+    CHECK(AiMake::wholeLayer(d.get(), group.get()).size() == QSize(100, 60));
+    CHECK(AiMake::wholeLayer(d.get(), add(d.get(), "Nothing", plain({40, 40}, Qt::transparent)).get()).isNull());
+    const QImage without = AiMake::pictureWithout(d.get(), jacket.get());
+    CHECK(d->composite8().pixelColor(180, 120) != QColor(Qt::white) && without.pixelColor(180, 120) == QColor(Qt::white));
+    CHECK(without.pixelColor(70, 50) == QColor(Qt::green) && jacket->visible);
+    CHECK(AiMake::pictureWithout(d.get(), group->children.back().get()).pixelColor(70, 50) == QColor(Qt::white)); // inside a group
 
-    // It goes to the AI as the second picture, and the sentence says which is which.
-    QImage sent;
-    QString said;
-    AiMake::Runner fake = [&](const QString&, const QImage& in, const QImage&, const QJsonObject& params, const QImage& extra) {
-        AiResult a;
-        a.ok = true;
-        a.image = in;
-        sent = extra;
-        said = params.value("prompt").toString();
-        return a;
+    QSize sent;
+    QString prompt, why;
+    const AiMake::Runner look = [&](const QString&, const QImage&, const QImage&, const QJsonObject& params, const QImage& extra) {
+        sent = extra.size();
+        prompt = params.value("prompt").toString();
+        return AiResult();
     };
     AiMake::Wish w;
-    w.prompt = "Give the man the hat from the reference";
-    QString why;
-    AiMake::describeChange(scene({400, 300}), w, fake, &why);
-    CHECK(sent.isNull() && said == w.prompt);
-    w.reference = r;
-    AiMake::describeChange(scene({400, 300}), w, fake, &why);
-    CHECK(sent.size() == r.size() && said.contains(w.prompt) && said.contains("reference", Qt::CaseInsensitive) && said != w.prompt);
+    w.prompt = "Give the man the jacket from the reference";
+    AiMake::describeChange(without, w, look, &why);
+    CHECK(sent.isEmpty() && prompt == w.prompt);
+    w.reference = whole;
+    AiMake::describeChange(without, w, look, &why);
+    CHECK(sent == whole.size() && prompt.startsWith(w.prompt) && prompt.contains("Image 2 is the reference"));
+    w.reference = plain({5000, 100}, Qt::red);
+    AiMake::describeChange(without, w, look, &why);
+    CHECK(sent.width() == 2048 && std::abs(sent.height() - 41) <= 1);
 }
 
 void harmony()
@@ -616,6 +598,56 @@ void inApp(const QString& shots)
         CHECK(d->layerCount() == n + 1 && d->root()->children[1]->visible);
         d->undo();
         lap("change");
+    }
+    if (wanted("app-reference") && AiClient::hasTask(AiCatalog::kEdit)) {
+        const QImage own(shots.isEmpty() ? QString() : shots + "/reference.png");
+        d->insertLayer(Layer::createPixelLayer("Pattern", own.isNull() ? plain({90, 70}, QColor(220, 60, 60)) : own.convertToFormat(QImage::Format_ARGB32_Premultiplied), {40, 50}));
+        d->commit("Paste");
+        const quint64 id = d->activeLayer()->id();
+        const int step = d->historyIndex(), n = d->layerCount();
+        answer = [](QDialog* dlg) {
+            auto* box = dlg->findChild<QComboBox*>("reference");
+            auto* hide = dlg->findChild<QCheckBox*>("hideReference");
+            CHECK(box && hide && !hide->isVisible() && box->currentText() == "None" && box->itemText(1) == "Pattern");
+            if (!box || !hide)
+                return;
+            box->setCurrentIndex(1);
+            CHECK(hide->isVisible() && hide->isChecked());
+            for (QComboBox* q : dlg->findChildren<QComboBox*>())
+                if (q != box)
+                    q->setCurrentIndex(0);
+            dlg->findChild<QPlainTextEdit*>()->setPlainText(qEnvironmentVariable("PEP_AI_WISH", "Give the cup the pattern of the reference"));
+            QCoreApplication::processEvents();
+        };
+        run("Describe a Change…");
+        CHECK(d->historyIndex() == step + 1 && d->layerCount() == n + 1 && d->activeLayer()->name.startsWith("Change: "));
+        Layer* ref = d->findLayer(id);
+        CHECK(ref && !ref->visible && d->activeLayer()->parent == ref->parent && d->activeLayer()->indexInParent() == ref->indexInParent() + 1);
+        if (!shots.isEmpty())
+            d->composite8().save(shots + "/app_reference.png");
+        d->undo(); // the reference is back as well
+        CHECK(d->layerCount() == n && d->findLayer(id)->visible);
+        if (shots.isEmpty()) { // a reference in a hidden group, chosen while it is the active layer
+            LayerPtr group = Layer::createGroup("References");
+            group->visible = false;
+            d->root()->addChild(group);
+            LayerPtr in = Layer::createPixelLayer("Pattern", plain({20, 20}, Qt::red));
+            group->addChild(in);
+            d->setActiveLayer(in.get());
+            d->commit("Group");
+            answer = [](QDialog* dlg) {
+                auto* box = dlg->findChild<QComboBox*>("reference");
+                CHECK(box && box->itemText(2).trimmed() == "Pattern");
+                box->setCurrentIndex(2);
+                CHECK(!dlg->findChild<QCheckBox*>("hideReference")->isVisible());
+            };
+            run("Describe a Change…");
+            CHECK(d->activeLayer()->name.startsWith("Change: ") && d->activeLayer()->parent == d->root());
+            d->undo();
+            d->undo();
+        }
+        d->undo();
+        lap("reference");
     }
     if (wanted("app-harmonize") && AiClient::hasTask(AiCatalog::kHarmonize)) {
         d->insertLayer(Layer::createPixelLayer("Layer 1", plain({90, 70}, QColor(60, 90, 220)), {40, 50}));
