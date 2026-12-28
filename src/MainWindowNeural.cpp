@@ -175,6 +175,11 @@ void MainWindow::aiDescribeChange(bool reflections)
         hideReference->setObjectName("hideReference");
         hideReference->setChecked(true);
         form->addRow(QString(), hideReference);
+        // (tried with the real model: with only "the pattern of reference 1" it swapped two patterns)
+        auto* tip = new QLabel("Say what is in each one, so the AI doesn't mix them up:\n\"the polka dots of reference 1\", \"the cat from reference 2\".", &dlg);
+        tip->setObjectName("referenceTip");
+        tip->setStyleSheet("color: #9a9a9a;");
+        form->addRow(QString(), tip);
         auto chosen = [=, &dlg] {
             // No gaps and no layer twice, so that the numbers are the ones the AI gets.
             QList<int> rows;
@@ -198,7 +203,8 @@ void MainWindow::aiDescribeChange(bool reflections)
             hideReference->setToolTip(QString("%1 left out of the picture that is changed, and hidden afterwards.\nTurn this off when %2 part of the picture.")
                                           .arg(shown > 1 ? "The layers are" : "The layer is", shown > 1 ? "they are" : "it is"));
             form->setRowVisible(hideReference, shown > 0);
-            wish->setPlaceholderText(n > 1    ? "Say what to do with the references, e.g.\n\"Give the man the jacket from reference 1\nand the hat from reference 2\""
+            form->setRowVisible(tip, n > 1);
+            wish->setPlaceholderText(n > 1    ? "Say what to do with the references, e.g.\n\"Give the man the leather jacket from reference 1\nand the straw hat from reference 2\""
                                      : n == 1 ? "Say what to do with the reference, e.g.\n\"Give the man the jacket from the reference\",\n\"Put the pattern of the reference on the sofa\""
                                               : "Say what should change, e.g.\n\"Make the car dark green\", \"Turn the summer scene into winter\",\n\"Give the man a red scarf\"");
             dlg.adjustSize();

@@ -22,6 +22,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QJsonArray>
+#include <QLabel>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -650,12 +651,12 @@ void inApp(const QString& shots)
                 return;
             CHECK(one->isVisible() && !two->isVisible() && !three->isVisible());
             one->setCurrentIndex(1);
-            CHECK(two->isVisible() && !three->isVisible() && hide->text() == "Hide the reference layer");
+            CHECK(two->isVisible() && !three->isVisible() && !dlg->findChild<QLabel*>("referenceTip")->isVisible() && hide->text() == "Hide the reference layer");
             two->setCurrentIndex(1); // the same once more: doesn't count
             CHECK(two->currentIndex() == 0 && !three->isVisible());
             two->setCurrentIndex(2);
             three->setCurrentIndex(3);
-            CHECK(three->isVisible() && hide->text() == "Hide the reference layers");
+            CHECK(three->isVisible() && hide->text() == "Hide the reference layers" && dlg->findChild<QLabel*>("referenceTip")->isVisible());
             one->setCurrentIndex(0); // the others move up
             CHECK(one->currentText() == "More 1" && two->currentText() == "Pattern" && three->currentIndex() == 0 && three->isVisible());
             one->setCurrentIndex(0);
