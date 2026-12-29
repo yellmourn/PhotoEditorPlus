@@ -501,7 +501,7 @@
     },
     {
      "name": "FLUX.2 klein 9B",
-     "what": "Describe a Change, Generative Fill and Expand. Only on your PC if you installed it, and for non-commercial use only. Made smaller by Unsloth, comes with the Qwen3 language model (Apache 2.0).",
+     "what": "Describe a Change, Generative Fill and Expand. Only on your PC if you installed it. The model may be used for non-commercial purposes only. Finished pictures have a rule of their own: see sections 2d and 4a of the license. Made smaller by Unsloth, comes with the Qwen3 language model (Apache 2.0).",
      "license": "FLUX Non-Commercial License v2.1",
      "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B",
      "text": [
