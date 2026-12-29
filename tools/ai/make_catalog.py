@@ -277,7 +277,13 @@ pack("t3k", 3, "Image model - FLUX.2 klein 9B (12 GB graphics card, non-commerci
 models += [{"id": task + "-flux2-9b", "pack": "t3k", "task": task, "engine": "sdcpp", "label": "FLUX.2 klein 9B", "quality": 33, "vramMB": 11000,
             "hint": "The bigger FLUX.2, for non-commercial use only. Takes longer than FLUX.2 klein.",
             "files": {"diffusion": "klein9/flux-2-klein-9b-Q6_K.gguf", "text": "klein9/Qwen3-8B-Q4_K_M.gguf", "vae": "klein9/flux2-vae.safetensors"},
-            "size": 1024, "multiple": 16, "steps": 4, "fill": "reference"} for task in ("generate", "edit")] + [depthModel("t3k", 17)]
+            "size": 1024, "multiple": 16, "steps": 4, "fill": "reference",
+            # Shown a gray area it often leaves it gray (tried on real pictures); green can't be mistaken for part of the photo.
+            "gapColor": "#00ff00",
+            "fillPlain": "Replace the solid green area by continuing the surrounding scene naturally, with nothing new in it. No green remains.",
+            "fillWith": "Replace the solid green area with %1, shown whole and entirely inside that area, with some space around it. Behind it the "
+                        "surrounding scene continues, with the same light, perspective and style as the photo. Everything outside the green area stays unchanged. No green remains."}
+           for task in ("generate", "edit")] + [depthModel("t3k", 17)]
 
 # On its own, because it is big: a flat object as a 3D model.
 pack("t0o", 0, "Extra - Rotate Object (processor)",

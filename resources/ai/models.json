@@ -1502,7 +1502,10 @@
    "size": 1024,
    "multiple": 16,
    "steps": 4,
-   "fill": "reference"
+   "fill": "reference",
+   "gapColor": "#00ff00",
+   "fillPlain": "Replace the solid green area by continuing the surrounding scene naturally, with nothing new in it. No green remains.",
+   "fillWith": "Replace the solid green area with %1, shown whole and entirely inside that area, with some space around it. Behind it the surrounding scene continues, with the same light, perspective and style as the photo. Everything outside the green area stays unchanged. No green remains."
   },
   {
    "id": "edit-flux2-9b",
@@ -1521,7 +1524,10 @@
    "size": 1024,
    "multiple": 16,
    "steps": 4,
-   "fill": "reference"
+   "fill": "reference",
+   "gapColor": "#00ff00",
+   "fillPlain": "Replace the solid green area by continuing the surrounding scene naturally, with nothing new in it. No green remains.",
+   "fillWith": "Replace the solid green area with %1, shown whole and entirely inside that area, with some space around it. Behind it the surrounding scene continues, with the same light, perspective and style as the photo. Everything outside the green area stays unchanged. No green remains."
   },
   {
    "id": "depth-anything-small-t3k",

@@ -676,7 +676,7 @@ QWidget* SetupWindow::pageAi()
     images->setSpacing(18);
     images->addWidget(label("Image models:", 13));
     for (const AiCatalog::Pack& p : AiCatalog::packs()) {
-        if (p.choice.isEmpty() || std::any_of(m_aiImageBoxes.begin(), m_aiImageBoxes.end(), [&p](QCheckBox* b) { return b->property("choice") == p.choice; }))
+        if (p.choice.isEmpty() || !p.terms.isEmpty() || std::any_of(m_aiImageBoxes.begin(), m_aiImageBoxes.end(), [&p](QCheckBox* b) { return b->property("choice") == p.choice; }))
             continue;
         auto* box = new QCheckBox(p.choice);
         box->setProperty("choice", p.choice);
