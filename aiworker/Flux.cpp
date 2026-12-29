@@ -9,6 +9,8 @@
 
 #include <QCryptographicHash>
 #include <QElapsedTimer>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QPainter>
 #include <QRegularExpression>
 
@@ -297,15 +299,40 @@ QImage Worker::picture(Job& job, const AiCatalog::Model& m, const QString& promp
     shot.steps = job.params.value("steps").toInt();
     shot.progress = job.progress;
     shot.cancelled = job.cancelled;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_images)
-            m_images = std::make_unique<ImageEngine>();
-        // These models want all the memory the card has.
-        m_sessions.clear();
-        m_activeModel.clear();
-    }
+    openImages();
     return m_images->run(m, shot, job.onProcessor || m_rt->engine() == Engine::Cpu, m_rt->deviceId, m_rt->threads, why);
+}
+
+void Worker::openImages()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_images)
+        m_images = std::make_unique<ImageEngine>();
+    // These models want all the memory the card has.
+    m_sessions.clear();
+    m_activeModel.clear();
+}
+
+// When model and working memory don't fit on the card together, the engine works in pieces from main memory, which is about
+// 20 times slower (measured on a card with 12 GB: 166 s instead of 9). A somewhat smaller picture is the better deal.
+int Worker::sideOnCard(const AiCatalog::Model& m, int side, int otherTokens)
+{
+    const QJsonArray work = m.spec.value("workMB").toArray(); // [always, for each token], measured
+    const bool onCard = (!m_onProcessor && m_rt->engine() != Engine::Cpu) || qEnvironmentVariableIsSet("PEP_AI_TEST_CARD"); // (checks: as if there was one)
+    if (!usesSdcpp(m) || work.size() != 2 || !onCard)
+        return side;
+    openImages();
+    QString why;
+    const qint64 free = m_images->load(&why) ? m_images->freeMemoryMB(m_rt->deviceId) : 0;
+    if (free <= 0)
+        return side;
+    // The engine leaves 1 GB to other programs and keeps 1 GB for itself.
+    const double room = double(free) - 2048 - 100 - double(QFileInfo(AiCatalog::modelFile(m, "diffusion")).size()) / (1024 * 1024);
+    auto needs = [&](int s) { return work[0].toDouble() + work[1].toDouble() * (2.0 * s * s / 256.0 + kText + otherTokens); };
+    int fits = side;
+    while (fits > 768 && needs(fits) > room)
+        fits -= 32;
+    return needs(fits) <= room ? fits : side; // a small card works from main memory at any size: then size decides
 }
 
 void Worker::makeRoom(const AiCatalog::Model& m)
@@ -386,7 +413,7 @@ Result Worker::edit(Job& job)
         const QSize s = extraSize(e, side);
         extraTokens += s.width() * s.height() / 256;
     }
-    for (int now = sideThatFits(*m, side, extraTokens, m_rt->engine(), job.careful);; now = std::max(512, now * 3 / 4)) {
+    for (int now = sideOnCard(*m, sideThatFits(*m, side, extraTokens, m_rt->engine(), job.careful), extraTokens);; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(job.image.size(), now, step);
         QList<QImage> refs{flat(job.image, Qt::white).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
         for (const QImage& e : std::as_const(others))
@@ -489,7 +516,7 @@ Result Worker::fill(Job& job, const AiCatalog::Model& m)
     const QString avoid = job.params.value("negative").toString().trimmed();
     if (!avoid.isEmpty())
         prompt += (describes ? " Without " : " Do not include ") + avoid + ".";
-    const int first = sideThatFits(m, std::clamp(natural, std::min(512, side), side), 0, m_rt->engine(), job.careful);
+    const int first = sideOnCard(m, sideThatFits(m, std::clamp(natural, std::min(512, side), side), 0, m_rt->engine(), job.careful), 0);
     QImage made;
     for (int now = first;; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(area.size(), now, std::max(8, m.spec.value("multiple").toInt(16)));

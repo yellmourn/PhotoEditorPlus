@@ -515,6 +515,19 @@ void imageModels()
     AiClient::chooseModel(kEdit, "editor-edit");
     r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "run out"}, {"size", 1024}});
     CHECK(r.ok && r.image.width() <= 640 && r.image.width() % 32 == 0);
+    // The driver resets the card: a new helper does it again, more carefully (768), and remembers that.
+    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "reset the driver"}, {"size", 1024}});
+    CHECK(r.ok && r.image.width() > 700 && r.image.width() < 900);
+    QSettings().remove("ai/carefulModels");
+    // A size that doesn't fit on the card together with the model comes down until it does (11 GB free in the stand-in).
+    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "a red square"}, {"size", 1024}});
+    CHECK(r.ok && r.image.width() > 1024); // on the processor everything fits
+    AiClient::instance()->stop();
+    qputenv("PEP_AI_TEST_CARD", "1");
+    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "a red square"}, {"size", 1024}});
+    CHECK(r.ok && r.image.width() > 800 && r.image.width() < 1024);
+    qunsetenv("PEP_AI_TEST_CARD");
+    AiClient::instance()->stop();
     // Describe a Change brings only what changed.
     AiMake::Wish w;
     w.prompt = "a red square";

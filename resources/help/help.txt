@@ -438,7 +438,7 @@ With more than one installed, choose under **AI model** in {menu:Edit/Generative
 - **DirectML** works with every graphics card.
 - **CUDA** is only for NVIDIA cards and needs its own pack, the CUDA engine. If it can't start, DirectML is used, and Local Models tells you.
 - **Processor only** always works, but it is slow.
-Z-Image, Qwen and FLUX.2 klein 9B have an engine of their own. They run on NVIDIA, AMD and Intel cards with a current driver.
+Z-Image, Qwen and FLUX.2 klein 9B have an engine of their own, whichever of DirectML and CUDA you choose. They run on NVIDIA, AMD and Intel cards with a current driver.
 ### When it is slow or fails
 - The image models are slow without a good graphics card. A smaller selection is quicker.
 - Got a new card or driver? Press **Re-detect Hardware**.

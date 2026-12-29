@@ -33,7 +33,7 @@ namespace {
     X(sd_opt_set_int) X(sd_opt_set_float) X(sd_opt_set_string) X(sd_opt_set_tensor) X(sd_opt_set_tensors) X(sd_opt_set_floats) \
     X(sd_opt_set_loras) X(sd_ctx_create) X(sd_ctx_free) X(sd_generate_image) X(sd_cancel_generation)                          \
     X(sd_result_get_image_count) X(sd_result_get_image) X(sd_result_free) X(sd_ctx_set_progress_callback)                     \
-    X(sd_set_log_callback) X(sd_list_devices) X(sd_version)
+    X(sd_set_log_callback) X(sd_list_devices) X(sd_device_memory) X(sd_version)
 
 struct Api {
 #define X(name) decltype(&::name) name = nullptr;
@@ -77,6 +77,7 @@ const char* const kEngine = "libstable-diffusion.so";
 
 std::mutex g_logMutex;
 QString g_lastProblem; // what the library complained about last
+bool g_cardLost = false; // the driver reset the card: the library says so in the middle, and ends with another message
 
 void logged(sd_log_level_t level, const char* text, void*)
 {
@@ -87,6 +88,7 @@ void logged(sd_log_level_t level, const char* text, void*)
         return;
     std::lock_guard<std::mutex> lock(g_logMutex);
     g_lastProblem = QString::fromUtf8(text).trimmed();
+    g_cardLost = g_cardLost || g_lastProblem.contains("DeviceLost", Qt::CaseInsensitive) || g_lastProblem.contains("device lost", Qt::CaseInsensitive);
 }
 
 Api& api()
@@ -207,6 +209,7 @@ struct ImageEngine::Private {
     std::mutex mutex; // guards ctx against cancel() while it is made or freed
     sd_ctx_t* ctx = nullptr;
     QString key;      // the model and the place it runs on
+    qint64 freeMB = 0; // what the card had free before the model went there
 
     void drop()
     {
@@ -253,6 +256,20 @@ QStringList ImageEngine::cards() const
     return out;
 }
 
+qint64 ImageEngine::freeMemoryMB(int card) const
+{
+    if (d->ctx)
+        return d->freeMB;
+    const QStringList all = cards();
+    qint64 most = 0;
+    for (int i = 0; i < all.size(); ++i) { // card 0 = "the best one", as in run()
+        size_t free = 0, total = 0;
+        if ((card <= 0 || card >= all.size() || i == card) && api().sd_device_memory(all[i].toUtf8().constData(), &free, &total))
+            most = std::max(most, qint64(free / (1024 * 1024)));
+    }
+    return most;
+}
+
 void ImageEngine::cancel()
 {
     std::lock_guard<std::mutex> lock(d->mutex);
@@ -289,6 +306,7 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
     {
         std::lock_guard<std::mutex> lock(g_logMutex);
         g_lastProblem.clear();
+        g_cardLost = false;
     }
     auto failed = [&](const QString& what) {
         QString text = QString::fromUtf8(a.sd_get_last_error());
@@ -296,6 +314,8 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
         if (text.isEmpty())
             text = g_lastProblem;
         *why = text.isEmpty() ? what : what + " " + text;
+        if (g_cardLost && !why->contains("device lost", Qt::CaseInsensitive))
+            *why += " (device lost)"; // Worker::run looks for these words: a new helper is needed
     };
 
     const QString key = m.id + "|" + m.spec.value("files").toObject().value("diffusion").toString() + "|" + place;
@@ -322,6 +342,7 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
             o.set("max_vram", QString("-1")); // all that is free but 1 GB; the rest of the model waits in main memory
         if (const QString cap = qEnvironmentVariable("PEP_AI_MAX_RAM"); !cap.isEmpty())
             o.set("max_ram", cap); // GB of main memory for the model, to try it on a small machine (otherwise it asks Windows)
+        const qint64 freeMB = processor ? 0 : freeMemoryMB(card);
         sd_ctx_t* made = nullptr;
         if (!o.problem.isEmpty()) {
             *why = "The image model's settings weren't accepted (" + o.problem + ").";
@@ -334,6 +355,7 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
         std::lock_guard<std::mutex> lock(d->mutex);
         d->ctx = made;
         d->key = key;
+        d->freeMB = freeMB;
     }
 
     Options o(a.sd_img_gen_opt_create());
@@ -373,6 +395,15 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
         o.check(a.sd_opt_set_tensor(o.o, "init_image", keep.get()), "init_image");
         o.check(a.sd_opt_set_tensor(o.o, "mask_image", hole.get()), "mask_image");
         o.set("strength", shot.strength);
+    }
+    // From pixels to the model's numbers and back takes about 4 GB for a picture of 1024 x 1024, beside the model that is still on the
+    // card. Windows doesn't refuse that: it puts the memory outside the card, one job then takes over 2 seconds, and Windows resets the
+    // card (seen on an RTX 4070 Ti, also at 768). In pieces it needs far less, and every job is short.
+    if ((!processor || qEnvironmentVariableIsSet("PEP_AI_PIECES")) && qint64(shot.size.width()) * shot.size.height() > 640 * 640) {
+        o.set("vae_tiling.enabled", true);
+        o.set("vae_tiling.tile_size_w", qint64(512));
+        o.set("vae_tiling.tile_size_h", qint64(512));
+        o.set("vae_tiling.target_overlap", 0.25);
     }
     if (!o.problem.isEmpty()) {
         *why = "The image model's settings weren't accepted (" + o.problem + ").";

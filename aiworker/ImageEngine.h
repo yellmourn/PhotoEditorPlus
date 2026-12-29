@@ -40,6 +40,8 @@ public:
     bool load(QString* why);
     QString version() const;
     QStringList cards() const; // names of the graphics cards it can use
+    // What the card has free, not counting the model that is open. 0 = not known.
+    qint64 freeMemoryMB(int card) const;
     // Null + *why when it fails. The model stays open for the next picture.
     QImage run(const AiCatalog::Model& m, const Shot& shot, bool processor, int card, int threads, QString* why);
     void cancel();   // from another thread

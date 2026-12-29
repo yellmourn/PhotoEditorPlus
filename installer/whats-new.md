@@ -1,6 +1,6 @@
 **New: FLUX.2 klein 9B, on trial**
 - The bigger version of FLUX.2 klein can be added in Edit > Preferences > Local Models. Then choose it under "AI model" in Describe a Change, Remove Reflections, Generative Fill and Generative Expand
-- It is a download of about 13 GB, made for graphics cards with 12 GB of memory, and slower than the version you have
+- It is a download of about 11 GB, made for graphics cards with 12 GB of memory, and slower than the version you have
 - Its makers allow using the model for non-commercial purposes only, so not for paid work. Finished pictures have a rule of their own, with exceptions. The program explains both, shows the license and asks before the download
 
 **New: user agreement in the installer**

@@ -30,6 +30,7 @@ struct Pack {
     bool old = false;     // a better pack took its place: setup doesn't install it any more
     bool extra = false;   // offered by itself (one tool only, or another image model), not part of a tier
     QString choice;       // an image model people choose between ("Z-Image Turbo"); versions of one model share the name
+    QStringList outdated; // files of an earlier version of this pack: deleted when it is installed
     QString terms;        // a license that has to be agreed to before the download: its text in :/licenses. Such a pack is only in Local Models, not in setup
     QString replaces;     // setup leaves this lower-tier pack out when this one is installed
     qint64 totalSize() const;

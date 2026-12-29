@@ -76,6 +76,8 @@ void load()
         p.extra = o.value("extra").toBool();
         p.choice = o.value("choice").toString();
         p.terms = o.value("terms").toString();
+        for (const QJsonValue& f : o.value("outdated").toArray())
+            p.outdated << f.toString();
         p.replaces = o.value("replaces").toString();
         if (!p.id.isEmpty())
             d.packs.push_back(p);

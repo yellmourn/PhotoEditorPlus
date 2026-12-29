@@ -70,7 +70,7 @@ def sdcpp(pid,task,quality,**kw):
     return dict({"id":pid+"-"+task,"pack":pid,"task":task,"engine":"sdcpp","quality":quality,"vramMB":10000,"size":256,
       "files":{f["name"][:-5]:f["name"] for f in names}},**kw)
 more_models=[sdcpp("pictures","generate",-1,steps=8,multiple=16,fill="picture")]+[
-  sdcpp("editor",t,-2,multiple=32,sigmas=[1,0.9,0.75,0.5,0],modelArgs="a=b",fill="reference",pictureWord="Picture") for t in ("generate","edit")]
+  sdcpp("editor",t,-2,multiple=32,sigmas=[1,0.9,0.75,0.5,0],modelArgs="a=b",fill="reference",pictureWord="Picture",workMB=[100,1.2]) for t in ("generate","edit")]
 # The real small models that come with the program.
 import shutil
 here=os.path.dirname(os.path.abspath(__file__)); shutil.copytree(os.path.join(here,'../../aimodels/builtin'),os.path.join(root,'packs','builtin'),dirs_exist_ok=True)

@@ -296,6 +296,10 @@
   pinned version: its functions and option names change often, so header (`third_party/stable-diffusion`), download and code go up together.
   vulkan-1.dll comes with the graphics driver, vcomp140.dll with us. Checks: `PEP_AI_SDCPP=<build>/fakesd` = a stand-in library (`tests/ai/fake_sd.cpp`),
   used by `aitool --selftest` and `PEP_AI_TEST=1 PEP_ONLY_AI=1 layerops`. Tried for real only on the processor of a cloud machine (2026-12: Z-Image Q8, Qwen as Q3_K_S; fill and change both good), not yet on a graphics card.
+  On a graphics card (klein 9B, RTX 4070 Ti, 12 GB): Windows never refuses memory, it puts what doesn't fit outside the card. 9B as Q6_K missed by 500 MB at 1024 and took
+  188 s instead of about 20, and turning the numbers into pixels at the end (4 GB) reset the driver even at 768. So: a file that fits (Q4_K_M), `Worker::sideOnCard`
+  (spec `workMB` = [MB always, MB per token], measured) makes the picture smaller before it spills, the VAE works in tiles on the card (`PEP_AI_PIECES=1` = also on the
+  processor), and a "DeviceLost" in the engine's log counts as a lost card. Pack `outdated` = files of its earlier version, deleted after an install.
   Z-Image fills with strength 0.8 from the surrounding colors: from pure noise the new part came out paler. `PEP_AI_MAX_RAM=<GB>` for small machines.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters

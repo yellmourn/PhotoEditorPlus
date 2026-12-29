@@ -3894,7 +3894,7 @@ int main(int argc, char* argv[])
         QJsonObject bad = fileEntry("sub/bad.onnx", src + "/model.onnx");
         bad["sha256"] = QString(64, '0');
         const QJsonObject cat{{"version", 1},
-                              {"packs", QJsonArray{QJsonObject{{"id", "ok"}, {"tier", 0}, {"files", QJsonArray{fileEntry("sub/model.onnx", src + "/model.onnx")}}},
+                              {"packs", QJsonArray{QJsonObject{{"id", "ok"}, {"tier", 0}, {"outdated", QJsonArray{"sub/before.onnx"}}, {"files", QJsonArray{fileEntry("sub/model.onnx", src + "/model.onnx")}}},
                                                    QJsonObject{{"id", "bad"}, {"tier", 1}, {"files", QJsonArray{bad}}},
                                                    QJsonObject{{"id", "eng"}, {"tier", -1}, {"target", "engine:testeng"},
                                                                {"files", QJsonArray{fileEntry("engine.tar", src + "/engine.tar", {lib})}}},
@@ -3923,7 +3923,11 @@ int main(int argc, char* argv[])
             return ok;
         };
         QString err;
+        const QString before = models + "/packs/ok/sub/before.onnx"; // from an earlier version of the pack
+        QDir().mkpath(QFileInfo(before).path());
+        CHECK(write(before, "old"));
         CHECK(runInstall({"ok", "eng"}, &err));
+        CHECK(AiCatalog::packDir("ok") == models + "/packs/ok" && !QFileInfo::exists(before));
         if (!err.isEmpty())
             QTextStream(stdout) << "install: " << err << "\n";
         CHECK(AiCatalog::packInstalled("ok") && AiCatalog::packInstalled("eng"));

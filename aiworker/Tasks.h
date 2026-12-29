@@ -76,7 +76,9 @@ private:
     // One picture from the model's own engine: FLUX.2 here, the others with stable-diffusion.cpp.
     QImage picture(Job& job, const AiCatalog::Model& m, const QString& prompt, const QSize& size, const QList<QImage>& refs,
                    const QImage& keep, const QImage& hole, QString* why);
+    void openImages();
     void makeRoom(const AiCatalog::Model& m); // after it ran out of memory
+    int sideOnCard(const AiCatalog::Model& m, int side, int otherTokens); // second engine: the biggest size at which all of the model stays on the card
     QImage fluxRun(Job& job, const AiCatalog::Model& m, const QString& prompt, const QSize& size, const QList<QImage>& refs,
                    const QImage& keep, const QImage& hole, QString* why);
     // Neural.cpp
