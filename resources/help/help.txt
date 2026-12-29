@@ -80,7 +80,7 @@ Adjustment layers change the look and leave the photo itself alone. You can chan
 ### Everything in one window
 {menu:Filter/Camera Raw Filter} has light, color, detail, lens and masks together. RAW files from a camera open there by themselves.
 There is more for portraits, light and blur in {topic:retouch}.
-Try it: {lesson:pop}
+Try it: {lesson:pop} or {lesson:develop}
 
 ## crop | Crop and straighten | cut trim edges rotate crooked horizon turn
 1. Pick the {tool:Crop Tool}{key:Crop Tool}.
@@ -123,6 +123,7 @@ Try it: {lesson:remove}
 - {menu:Edit/Sky Replacement} changes just the sky.
 - Does the edge still have a rim of the old background? {menu:Layer/Matting/Color Decontaminate} takes it away.
 A checkerboard means that this part is empty. It isn't saved or printed.
+Try it: {lesson:cutout} or {lesson:sky}
 
 ## repair | Old photos and portraits | scratches restore colorize black white skin faces blemish negative scan
 - {menu:Filter/Repair Old Photo} takes out scratches, dust and faded colors.
@@ -131,6 +132,7 @@ A checkerboard means that this part is empty. It isn't saved or printed.
 - The {tool:Red Eye Tool} fixes red eyes from a flash.
 - {menu:Filter/Neural Filters} colors black and white photos and clears up blurred faces. It needs the offline AI tools, see {topic:ai}.
 For more ways to work on skin, see {topic:retouch}.
+Try it: {lesson:oldphoto}
 
 ## retouch | Portraits, light and blur | retouch skin teeth eyes frequency separation dodge burn relight fog bokeh depth lens blur background sharpen
 ### Skin and faces
@@ -147,6 +149,7 @@ For more ways to work on skin, see {topic:retouch}.
 - {menu:Filter/Sharpen/Smart Sharpen} makes a photo crisper. Do this last.
 - {menu:Filter/Lens Correction} straightens lines that the lens bent.
 Some of these find out what is near and far by themselves. That needs the offline AI tools, see {topic:ai}.
+Try it: {lesson:portrait}
 
 ## combine | Combine several photos | panorama stitch photomerge hdr focus stack stars night sky milky way 360 align blend average
 - **Panorama**: {menu:File/Automate/Photomerge} joins photos that overlap into one wide picture.
@@ -193,6 +196,7 @@ A smart object keeps its original, however often you resize it or change its fil
 - The {panel:Layer Comps} remembers several versions of a design, with other layers showing in each.
 - {menu:Layer/Clean Up Layers} gives layers names and removes empty ones.
 - {menu:Select/Isolate Layers} shows only the layers you work on in the list.
+Try it: {lesson:blend} or {lesson:smart}
 
 ## selections | Change just one part | select marquee lasso wand deselect feather marching ants area
 Select something first. After that, everything you do only changes the inside.
@@ -205,7 +209,7 @@ Select something first. After that, everything you do only changes the inside.
 - The {tool:Selection Brush Tool} paints a selection. {keys:Select/Edit in Quick Mask Mode} does the same with any brush: what is red isn't selected.
 - {menu:Select/Transform Selection} resizes the outline itself.
 - {menu:Select/Save Selection} keeps a selection for later, and {menu:Select/Load Selection} brings it back.
-Try it: {lesson:select}
+Try it: {lesson:select} or {lesson:onecolor}
 
 ## masks | Hide parts without deleting | mask layer mask black white reveal hide
 A mask belongs to a layer. Where it is white you see the layer, where it is black the layer is hidden.
@@ -241,7 +245,7 @@ A photo that you make small and then large again gets blurry. Choose {menu:Layer
 - {menu:Type/Warp Text} bends it, and {menu:Layer/Layer Style/Drop Shadow} makes it stand out from a photo.
 - {menu:Edit/Check Spelling} looks for mistakes.
 Curved text, finding fonts and more: {topic:textplus}
-Try it: {lesson:type}
+Try it: {lesson:type}, {lesson:phototext} or {lesson:badge}
 
 ## textplus | More with text | font finder match curve circle path shape vertical spelling replace emoji symbol glyph style dynamic date page number missing
 ### Give it a shape
@@ -286,7 +290,7 @@ Try it: {lesson:paint}, {lesson:color} or {lesson:comic}
 - {menu:View/Pattern Preview} repeats the picture around itself while you paint, for patterns without seams.
 ### Show how you did it
 {menu:File/Time-Lapse/Record While I Paint} keeps a small picture after every step. {menu:File/Time-Lapse/Save as Video} makes a film of them.
-Try it: {lesson:comic} or {lesson:pose}
+Try it: {lesson:comic}, {lesson:pose} or {lesson:pattern}
 
 ## shapes | Shapes, logos and paths | vector rectangle circle line arrow pen svg trace outline
 - {tool:Rectangle Tool}, {tool:Ellipse Tool}, {tool:Line Tool} and {tool:Custom Shape Tool} draw shapes that stay sharp at any size. Hold Shift for a perfect square, circle or straight line.
@@ -296,7 +300,7 @@ Try it: {lesson:comic} or {lesson:pose}
 - The {tool:Gradient Mesh Tool} makes soft, bent color changes, for example for a shiny apple.
 - {menu:Edit/Define Custom Shape} keeps a shape for later. You find it in the {panel:Shapes}.
 - {menu:Layer/New Fill Layer/Gradient} and {menu:Layer/New Fill Layer/Pattern} fill the whole picture, and you can change them at any time.
-Try it: {lesson:trace}
+Try it: {lesson:trace} or {lesson:pen}
 
 ## designs | Templates, mockups and collages | template card poster flyer mockup shirt mug collage qr code watermark contact sheet id passport photo print layout
 ### Start from a design
@@ -361,7 +365,7 @@ The {panel:Timeline} at the bottom is the place for animations and videos. It ha
 - {menu:File/Export/Render Video} saves a video.
 - {menu:File/Export/Save for Web (Legacy)} saves an animation as a GIF.
 - {menu:File/Import/Video Frames to Layers} takes single pictures out of a video.
-Try it: {lesson:motion}
+Try it: {lesson:motion} or {lesson:gif}
 
 ## games | Pixel art and games | sprite sheet tile map tileset palette retro 8-bit texture normal map roughness seamless game maker
 - The {panel:Pixel Art} holds a fixed set of colors. While the colors are locked, whatever you paint takes the nearest one.
@@ -370,6 +374,7 @@ Try it: {lesson:motion}
 - {menu:File/Automate/Sprite Sheet} puts many pictures or the frames of an animation on one sheet, and {menu:File/Automate/Split Sprite Sheet} takes a sheet apart.
 - {menu:Filter/3D/Texture Set} makes all the maps for a 3D surface out of one photo: color, height, normal, roughness, metal and shade. It can also hide the seams.
 To paint on the 3D model itself, see {topic:models}.
+Try it: {lesson:pixels}
 
 ## web | Designs for websites and apps | artboard slice html assets icon banner screen mobile social media export web page
 - The {tool:Artboard Tool} puts several screens side by side in one document, for example a phone and a tablet. {menu:File/Export/Artboards to Files} saves a picture of each.
@@ -519,6 +524,7 @@ The unit (centimeters, inches or pixels) is in **Edit > Preferences > Units & Ru
 {menu:Image/Variables/Data Sets} fills a design from a table, for example name tags. Save the table as a .csv file. Its first row has the names of the layers to change.
 ### Scripts
 {menu:File/Scripts/Browse (run a script file)} runs Photoshop scripts (.jsx). Scripts that open windows of their own don't work. For new commands, a plug-in is easier, see {topic:plugins}.
+Try it: {lesson:actions}
 
 ## cloud | Files in the cloud | google drive dropbox onedrive icloud online sync account sign in connect
 - {menu:File/Open from Cloud} opens a file from Google Drive, Dropbox, OneDrive or iCloud, and {menu:File/Save to Cloud} puts one there.
@@ -577,9 +583,11 @@ You are painting on a mask, or the picture is in grayscale. {menu:Image/Mode/RGB
 - Filters on smart objects are worked out again after every change. Hide them while you work.
 - Are only the AI tools slow? See {topic:aimodels}.
 
-## updates | Updates and version | new version download about
+## updates | Updates, repair and uninstall | new version download about installer setup reinstall license agreement older downgrade
 - {menu:Help/Check for Updates} looks for a new version and installs it.
 - An update keeps your settings, AI tools and workspace style. It asks nothing, except to agree to the user agreement if you haven't yet or if it changed.
 - The user agreement is in the file "User Agreement.txt" in the program's folder.
 - Run the installer of the version you have again to repair the program, change its AI tools and options, or uninstall it.
+- Uninstalling keeps your settings and presets for a later install, unless you tick the box to remove them too.
+- An installer that is older than your version changes nothing. To go back to an older version, uninstall this one first.
 - {menu:Help/About PhotoEditorPlus} tells you which version you have and who made it. The licenses of the program and of everything used in it are there too.
