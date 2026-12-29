@@ -24,12 +24,12 @@
 #include <QPainterPath>
 #include <QProcess>
 #include <QProgressBar>
-#include <QRegularExpression>
 #include <QPushButton>
 #include <QScreen>
 #include <QSettings>
 #include <QSlider>
 #include <QStackedWidget>
+#include <QTextBrowser>
 #include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -260,10 +260,16 @@ QMessageBox::StandardButton ask(QWidget* parent, const QString& title, const QSt
 
 } // namespace
 
-SetupWindow::SetupWindow(Mode mode, const QString& uninstallDir, QWidget* parent)
+// Is this setup the one inside the install folder? It can remove that copy, but has no fresh files to put there.
+static bool runsFrom(const QString& dir)
+{
+    return QDir(sourceDir()) == QDir(dir);
+}
+
+SetupWindow::SetupWindow(Mode mode, const Existing& existing, QWidget* parent)
     : QWidget(parent)
     , m_mode(mode)
-    , m_uninstallDir(uninstallDir)
+    , m_uninstallDir(mode == Mode::Uninstall ? existing.dir : QString())
 {
     setWindowFlags(Qt::FramelessWindowHint | Qt::Window);
     setWindowTitle(mode == Mode::Install ? "PhotoEditorPlus Setup" : "Remove PhotoEditorPlus");
@@ -272,12 +278,14 @@ SetupWindow::SetupWindow(Mode mode, const QString& uninstallDir, QWidget* parent
     setStyleSheet(setupStyle());
     setFixedSize(980, 640);
     if (mode == Mode::Install) {
-        m_existing = findExisting();
-        if (m_existing.found && !writable(m_existing.dir)) {
+        m_existing = existing;
+        m_found = compare(m_existing, setupVersion());
+        if (m_existing.found && m_found != Found::Newer && !writable(m_existing.dir)) {
             // Installed for all users (Program Files): this setup works without administrator rights,
             // so it installs a new copy in your own folder instead.
             m_allUsersCopy = m_existing.dir;
             m_existing = {};
+            m_found = Found::Nothing;
         }
     }
 
@@ -293,7 +301,8 @@ SetupWindow::SetupWindow(Mode mode, const QString& uninstallDir, QWidget* parent
     right->setContentsMargins(0, 0, 0, 0);
     m_stack = new QStackedWidget;
     if (mode == Mode::Install) {
-        m_stack->addWidget(pageWelcome());
+        m_stack->addWidget(m_existing.found ? pageInstalled() : pageWelcome());
+        m_stack->addWidget(pageAgreement());
         m_stack->addWidget(pageCheck());
         m_stack->addWidget(pageOptions());
         m_stack->addWidget(pageAi());
@@ -325,6 +334,8 @@ SetupWindow::SetupWindow(Mode mode, const QString& uninstallDir, QWidget* parent
     connect(m_cancel, &QPushButton::clicked, this, &QWidget::close);
     connect(m_back, &QPushButton::clicked, this, [this] { back(); });
     connect(m_next, &QPushButton::clicked, this, [this] { next(); });
+    if (m_existing.found && m_found != Found::Newer)
+        pick(m_found == Found::Older ? Action::Update : runsFrom(m_existing.dir) ? Action::Remove : Action::Repair);
     go(0);
     if (QScreen* s = QGuiApplication::primaryScreen())
         move(s->availableGeometry().center() - rect().center());
@@ -378,11 +389,10 @@ QWidget* SetupWindow::sidebar()
     v->addWidget(label("PhotoEditorPlus", 17, true));
     v->addWidget(label("Version " + setupVersion(), 12, false, kDim));
     v->addSpacing(26);
-    const QStringList names = m_mode == Mode::Install
-                                  ? QStringList{"Welcome", "System check", "Options", "AI tools", "Workspace style",
-                                                m_existing.found ? "Updating" : "Installing", "Finish"}
-                                  : QStringList{"Remove", "Removing", "Finish"};
-    for (const QString& n : names) {
+    m_stepNames = m_mode == Mode::Install
+                      ? QStringList{"Welcome", "Agreement", "System check", "Options", "AI tools", "Workspace style", "Installing", "Finish"}
+                      : QStringList{"Remove", "Removing", "Finish"};
+    for (const QString& n : std::as_const(m_stepNames)) {
         auto* l = label(n, 13);
         l->setWordWrap(false);
         l->setFixedHeight(28);
@@ -397,30 +407,132 @@ QWidget* SetupWindow::sidebar()
 QWidget* SetupWindow::pageWelcome()
 {
     QVBoxLayout* v;
-    const bool upd = m_existing.found;
-    QWidget* w = page(upd ? "Update PhotoEditorPlus" : "Welcome to PhotoEditorPlus",
-                      upd ? QString() : "A photo and image editor with layers, brushes, filters, Camera Raw and more.", &v);
-    if (upd) {
-        const QString from = m_existing.version.isEmpty() ? QString("An earlier version") : "Version " + m_existing.version;
-        v->addWidget(label(QString("%1 is installed in %2.").arg(from, QDir::toNativeSeparators(m_existing.dir)), 14));
-        v->addWidget(label("Setup updates it to version " + setupVersion() +
-                               ". Your settings, brushes, presets and workspaces are kept.",
-                           13, false, kDim));
-        if (m_existing.oldInstaller)
-            v->addWidget(label("It was installed by the previous installer; this one takes over its uninstall entry.", 12,
-                               false, kDim));
-    }
+    QWidget* w = page("Welcome to PhotoEditorPlus",
+                      "A photo and image editor with layers, brushes, filters, Camera Raw and more.", &v);
     if (!m_allUsersCopy.isEmpty())
         v->addWidget(label("A copy installed for all users is in " + QDir::toNativeSeparators(m_allUsersCopy) +
                                ". Setup installs a new copy for you; remove the old one in Windows Settings > Apps.",
                            13, false, kWarn));
     v->addSpacing(12);
     v->addWidget(label("Setup will:", 13, true));
-    for (const QString& s : {QString("Check your PC and recommend settings for it"),
+    for (const QString& s : {QString("Show you the user agreement (for adults, 18 or older)"),
+                             QString("Check your PC and recommend settings for it"),
                              QString("Let you pick the graphics card option, AI tools and workspace style"),
-                             QString(upd ? "Update the program files" : "Install the program and add shortcuts")})
+                             QString("Install the program and add shortcuts")})
         v->addWidget(row(Mark::Ok, "", s));
     v->addStretch();
+    return w;
+}
+
+// The first page when a copy is already on this PC.
+QWidget* SetupWindow::pageInstalled()
+{
+    QVBoxLayout* v;
+    const QString mine = setupVersion(), theirs = m_existing.version.isEmpty() ? QString("An earlier version") : "Version " + m_existing.version;
+    QWidget* w = page(m_found == Found::Newer ? "A newer version is already installed"
+                      : m_found == Found::Same ? "PhotoEditorPlus is already installed" : "Update PhotoEditorPlus", QString(), &v);
+    v->addWidget(label(QString("%1 is installed in %2.").arg(theirs, QDir::toNativeSeparators(m_existing.dir)), 14));
+    if (m_found == Found::Newer) {
+        v->addWidget(label(QString("This installer has version %1, which is older, so nothing is changed.").arg(mine), 14));
+        v->addSpacing(8);
+        v->addWidget(label("To go back to the older version, first remove PhotoEditorPlus in Windows Settings > Apps, then run this installer again.",
+                           13, false, kDim));
+        v->addStretch();
+        return w;
+    }
+    v->addWidget(label(m_found == Found::Same ? QString("This installer has the same version. What would you like to do?")
+                                              : QString("This installer has version %1. What would you like to do?").arg(mine), 14));
+    v->addSpacing(12);
+    m_actionGroup = new QButtonGroup(this);
+    auto add = [&](Action a, const QString& title, const QString& text) {
+        auto* c = new Card(title, text);
+        c->setMinimumHeight(84);
+        m_actionGroup->addButton(c, int(a));
+        v->addWidget(c);
+        v->addSpacing(2);
+        return c;
+    };
+    if (m_found == Found::Older)
+        add(Action::Update, "Update to version " + mine, "Starts right away. Your settings, AI tools, brushes, presets and workspace style stay as they are.");
+    else
+        add(Action::Repair, "Repair", "Installs all program files again. Your settings, AI tools, brushes, presets and workspace style stay as they are.");
+    add(Action::Change, "Change AI tools and options", QString("Goes through the setup pages again, with your current choices filled in%1.")
+                                                           .arg(m_found == Found::Older ? ", and updates the program" : ""));
+    add(Action::Remove, "Uninstall", "Removes PhotoEditorPlus from this PC. The next page asks what to do with your settings.");
+    if (runsFrom(m_existing.dir)) {
+        for (Action a : {Action::Update, Action::Repair, Action::Change})
+            if (QAbstractButton* c = m_actionGroup->button(int(a)))
+                c->setEnabled(false);
+        v->addWidget(label("To repair or change it, run the installer you downloaded.", 12, false, kDim));
+    }
+    connect(m_actionGroup, &QButtonGroup::idClicked, this, [this](int id) {
+        pick(Action(id));
+        go(0);
+    });
+    v->addStretch();
+    return w;
+}
+
+// Which steps the list on the left shows, and what the working step is called.
+void SetupWindow::pick(Action a)
+{
+    m_action = a;
+    if (m_actionGroup && m_actionGroup->button(int(a)))
+        m_actionGroup->button(int(a))->setChecked(true);
+    const bool update = m_found == Found::Older;
+    m_stepNames[PProgress] = a == Action::Remove ? "Removing" : a == Action::Repair ? "Repairing" : update ? "Updating" : "Installing";
+    m_progressHead->setText(m_stepNames[PProgress] + " PhotoEditorPlus");
+    for (int i = PCheck; i <= PStyle; ++i)
+        m_steps[i]->setVisible(a == Action::Change);
+    m_steps[PAgreement]->setVisible(a != Action::Remove && needsAgreement());
+}
+
+// A new install always asks. A copy on this PC whose owner agreed already is updated or repaired without asking again.
+bool SetupWindow::needsAgreement() const
+{
+    return !m_existing.found || !agreedBefore();
+}
+
+bool SetupWindow::agreed() const
+{
+    return m_agree->isChecked() && m_adult->isChecked();
+}
+
+QWidget* SetupWindow::pageAgreement()
+{
+    QVBoxLayout* v;
+    QWidget* w = page("User agreement", "Please read this. Setup installs nothing until you have agreed.", &v);
+    // The first line is the title (the page has its own), lines like "1. ..." are headings, lines with "- " a list.
+    QString html;
+    for (const QString& line : agreementText().split('\n', Qt::SkipEmptyParts).mid(1)) {
+        const QString t = line.toHtmlEscaped();
+        if (line[0].isDigit() && line.mid(1, 2) == ". ")
+            html += "<p style='margin:12px 0 3px 0; font-weight:600'>" + t + "</p>";
+        else if (line.startsWith("- "))
+            html += "<p style='margin:0 0 3px 14px'>&bull; " + t.mid(2) + "</p>";
+        else
+            html += "<p style='margin:0 0 6px 0'>" + t + "</p>";
+    }
+    auto* text = new QTextBrowser;
+    text->setStyleSheet(QString("QTextBrowser { background:%1; border:1px solid %2; border-radius:6px; padding:4px 2px 4px 10px; }"
+                                "QScrollBar:vertical { background:transparent; width:12px; margin:0; }"
+                                "QScrollBar::handle:vertical { background:%3; border-radius:4px; min-height:30px; margin:2px; }"
+                                "QScrollBar::handle:vertical:hover { background:%4; }"
+                                "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }"
+                                "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:none; }")
+                            .arg(kCard.name(), kBorder.name(), kDim.darker(150).name(), kDim.name()));
+    text->setHtml(html);
+    v->addWidget(text, 1);
+    v->addSpacing(4);
+    m_agree = new QCheckBox("I have read this agreement and I agree to it. I am responsible for how I use the program.");
+    m_adult = new QCheckBox("I am at least 18 years old.");
+    for (QCheckBox* b : {m_agree, m_adult}) {
+        v->addWidget(b);
+        connect(b, &QCheckBox::toggled, this, [this] {
+            if (m_stack->currentIndex() == PAgreement)
+                m_next->setEnabled(agreed());
+        });
+    }
     return w;
 }
 
@@ -468,9 +580,9 @@ QWidget* SetupWindow::pageOptions()
     }
 
     m_desktop = new QCheckBox("Add a desktop shortcut");
-    m_desktop->setChecked(true);
+    m_desktop->setChecked(!m_existing.found || hasDesktopShortcut());
     m_openWith = new QCheckBox("Add PhotoEditorPlus to \"Open with\" for pictures (PNG, JPEG, PSD, TIFF…)");
-    m_openWith->setChecked(true);
+    m_openWith->setChecked(!m_existing.found || hasOpenWith());
     v->addSpacing(6);
     v->addWidget(m_desktop);
     v->addWidget(m_openWith);
@@ -555,6 +667,7 @@ QWidget* SetupWindow::pageAi()
                                    .arg(cudaMB() > 0 ? mb(cudaMB()) + " download" : QString("already on this PC")));
     m_aiCuda->setVisible(false);
     connect(m_aiCuda, &QCheckBox::toggled, this, [this] { updateAiCards(); });
+    connect(m_aiCuda, &QCheckBox::clicked, this, [this] { m_aiTouched = true; });
     v->addWidget(m_aiCuda);
     // One or several image models; the editor then lets the person choose for each job.
     m_aiImages = new QWidget;
@@ -624,6 +737,7 @@ QWidget* SetupWindow::pageStyle()
         m_styleGroup->addButton(c, i);
         grid->addWidget(c, i / 2, i % 2);
     }
+    connect(m_styleGroup, &QButtonGroup::idClicked, this, [this] { m_styleTouched = true; });
     v->addLayout(grid);
     v->addStretch();
     return w;
@@ -632,9 +746,8 @@ QWidget* SetupWindow::pageStyle()
 QWidget* SetupWindow::pageProgress()
 {
     QVBoxLayout* v;
-    QWidget* w = page(m_mode == Mode::Uninstall ? "Removing PhotoEditorPlus"
-                                                : (m_existing.found ? "Updating PhotoEditorPlus" : "Installing PhotoEditorPlus"),
-                      "", &v);
+    QWidget* w = page(m_mode == Mode::Uninstall ? "Removing PhotoEditorPlus" : "Installing PhotoEditorPlus", "", &v);
+    m_progressHead = qobject_cast<QLabel*>(v->itemAt(0)->widget());
     m_progressTitle = label("Preparing…", 13, false, kDim);
     m_bar = new QProgressBar;
     m_bar->setTextVisible(false);
@@ -692,10 +805,11 @@ QWidget* SetupWindow::pageUninstall()
 void SetupWindow::go(int index)
 {
     m_stack->setCurrentIndex(index);
+    m_visited << index;
     for (int i = 0; i < m_steps.size(); ++i) {
         const bool cur = i == index, past = i < index;
         m_steps[i]->setText((past ? QString::fromUtf8("\u2713  ") : cur ? QString::fromUtf8("\u25CF  ") : QString("     ")) +
-                            m_steps[i]->text().mid(m_steps[i]->text().indexOf(QRegularExpression("[A-Z]"))));
+                            m_stepNames[i]);
         m_steps[i]->setStyleSheet(QString("color:%1; font-size:13px; %2 background:transparent;")
                                       .arg((cur ? kText : past ? kOk : kDim).name(), cur ? "font-weight:600;" : ""));
     }
@@ -710,8 +824,24 @@ void SetupWindow::go(int index)
         return;
     }
     switch (index) {
-    case PWelcome: m_next->setText(m_existing.found ? "Start update" : "Start"); break;
-    case PStyle: m_next->setText(m_existing.found ? "Update" : "Install"); break;
+    case PWelcome:
+        m_next->setText(!m_existing.found             ? "Start"
+                        : m_found == Found::Newer     ? "Finish"
+                        : m_action == Action::Update  ? "Update"
+                        : m_action == Action::Repair  ? "Repair"
+                        : m_action == Action::Remove  ? "Uninstall"
+                                                      : "Next");
+        if (m_found == Found::Newer) { // nothing to do but close
+            m_cancel->setVisible(false);
+            for (int i = PAgreement; i < m_steps.size(); ++i)
+                m_steps[i]->setVisible(false);
+        }
+        break;
+    case PAgreement:
+        m_next->setText(m_action == Action::Update ? "Agree and Update" : m_action == Action::Repair ? "Agree and Repair" : "Agree and Continue");
+        m_next->setEnabled(agreed());
+        break;
+    case PStyle: m_next->setText(m_found == Found::Older ? "Update" : "Install"); break;
     case PDone: m_next->setText("Finish"); break;
     default: m_next->setText("Next"); break;
     }
@@ -733,6 +863,33 @@ void SetupWindow::next()
         startUninstall();
         return;
     }
+    if (i == PWelcome && m_existing.found) {
+        if (m_found == Found::Newer) {
+            m_finished = true;
+            close();
+            return;
+        }
+        if (m_action == Action::Remove) {
+            startRemove();
+            return;
+        }
+        if (m_action != Action::Change) {
+            startDirect(m_action);
+            return;
+        }
+        if (!needsAgreement()) {
+            go(PCheck);
+            return;
+        }
+    }
+    if (i == PAgreement) {
+        if (!agreed())
+            return;
+        if (m_action == Action::Update || m_action == Action::Repair) {
+            startDirect(m_action);
+            return;
+        }
+    }
     if (i == PCheck && !m_checked)
         return;
     if (i == POptions) {
@@ -741,20 +898,8 @@ void SetupWindow::next()
             ask(this, "Install folder", "Please choose a full folder path.", QMessageBox::Ok, QMessageBox::Warning);
             return;
         }
-        if (!writable(dir)) {
-            ask(this, "Install folder",
-                "Setup can't write to " + m_dir->text() +
-                    " without administrator rights. Please pick a folder in your own user folder (the suggested one works).",
-                QMessageBox::Ok, QMessageBox::Warning);
+        if (!folderFine(dir))
             return;
-        }
-        const qint64 need = sourceSize() / (1024 * 1024) + 50, free = diskFreeMB(dir);
-        if (free >= 0 && free < need) {
-            ask(this, "Not enough space",
-                QString("This needs %1 and the drive has %2 free.").arg(mb(need), mb(free)), QMessageBox::Ok,
-                QMessageBox::Warning);
-            return;
-        }
     }
     if (i == PStyle) {
         startInstall();
@@ -763,10 +908,90 @@ void SetupWindow::next()
     go(i + 1);
 }
 
+// Can setup write to this folder, and does everything fit on its drive? (Says what's wrong.)
+bool SetupWindow::folderFine(const QString& dir)
+{
+    if (!writable(dir)) {
+        ask(this, "Install folder",
+            "Setup can't write to " + QDir::toNativeSeparators(dir) +
+                " without administrator rights. Please pick a folder in your own user folder (the suggested one works).",
+            QMessageBox::Ok, QMessageBox::Warning);
+        return false;
+    }
+    const qint64 need = sourceSize() / (1024 * 1024) + 50, free = diskFreeMB(dir);
+    if (free >= 0 && free < need) {
+        ask(this, "Not enough space",
+            QString("This needs %1 and the drive has %2 free.").arg(mb(need), mb(free)), QMessageBox::Ok,
+            QMessageBox::Warning);
+        return false;
+    }
+    return true;
+}
+
+// Update or repair without questions: everything stays the way this copy was set up.
+void SetupWindow::startDirect(Action a)
+{
+    if (needsAgreement() && !agreed()) {
+        pick(a);
+        go(PAgreement);
+        return;
+    }
+    if (!folderFine(m_existing.dir))
+        return;
+    pick(a);
+    Options o;
+    o.dir = m_existing.dir;
+    o.desktopShortcut = hasDesktopShortcut();
+    o.openWith = hasOpenWith();
+    o.writeSettings = false;
+    o.aiTier = installedAiTier(o.dir);
+    if (o.aiTier > 0) {
+        // No new downloads, only what the AI tools on this PC need to go on working: packs with some of their files
+        // missing (a new version can need another file).
+        for (const AiCatalog::Pack& p : AiCatalog::packs()) {
+            if (p.isEngine() || p.bundled || p.old || AiCatalog::packInstalled(p.id))
+                continue;
+            const QString dir = AiCatalog::packDir(p.id);
+            if (std::any_of(p.files.begin(), p.files.end(), [&dir](const AiCatalog::PackFile& f) { return QFile::exists(dir + "/" + f.name); }))
+                o.aiPacks << p.id;
+        }
+        o.aiCuda = AiCatalog::engineIncomplete("cuda");
+    }
+    m_direct = o;
+    startInstall();
+}
+
+void SetupWindow::updateNow()
+{
+    if (m_found != Found::Older || runsFrom(m_existing.dir))
+        return;
+    m_waitForApp = 15; // the editor is closing right now
+    startDirect(Action::Update);
+}
+
+void SetupWindow::startRemove()
+{
+    if (runsFrom(m_existing.dir)) {
+        // A program can't delete its own folder: go on from a temporary one.
+        if (!relaunchForUninstall(m_existing.dir)) {
+            ask(this, "Remove PhotoEditorPlus", "Setup couldn't prepare the uninstall (temporary folder).", QMessageBox::Ok, QMessageBox::Warning);
+            return;
+        }
+    } else {
+        auto* w = new SetupWindow(Mode::Uninstall, m_existing);
+        w->setAttribute(Qt::WA_DeleteOnClose);
+        w->move(pos());
+        w->show();
+    }
+    m_finished = true;
+    close();
+}
+
 void SetupWindow::back()
 {
-    if (m_stack->currentIndex() > 0)
-        go(m_stack->currentIndex() - 1);
+    const int i = m_stack->currentIndex();
+    if (i > 0)
+        go(i == PCheck && !needsAgreement() ? int(PWelcome) : i - 1);
 }
 
 void SetupWindow::runCheck()
@@ -798,7 +1023,7 @@ void SetupWindow::runCheck()
         if (!ok[i] && i != m_graphics->currentIndex())
             model->setItemData(i, 0, Qt::UserRole - 1); // (greyed out: not available on this PC)
 #endif
-    const int savedAi = savedSetting("setup/aiTier");
+    const int savedAi = m_existing.found ? installedAiTier(m_existing.dir) : savedSetting("setup/aiTier");
     if (!m_aiTouched && savedAi > 0 && m_aiGroup->button(savedAi))
         m_aiGroup->button(savedAi)->setChecked(true);
     // Updating a PC that has CUDA, also one that has only some of its parts: setup then completes it.
@@ -880,7 +1105,7 @@ static QString aiDetail(const AiTier* t)
     };
     if (!t)
         return section("What you get", {"Just the editor: no AI helper, no AI engine and no models",
-                                        "You can add AI tools later by running setup again"});
+                                        "You can add AI tools later: run setup again and pick \"Change AI tools and options\""});
     const QString gap = "<p style='margin:0; font-size:6px'>&nbsp;</p>";
     return section("What you get", t->tools) + gap + section("What it needs", t->needs);
 }
@@ -1008,13 +1233,105 @@ QString SetupWindow::layoutProblem()
         }
     updateAiCards();
     shoot("ai-all-images");
-    for (int i = PCheck; i <= PDone; ++i) {
+    for (int i = PAgreement; i <= PDone; ++i) {
         go(i);
         if (!options().aiCuda)
             problems << QString("the CUDA choice is lost on page %1").arg(i);
         shoot(QString("page-%1").arg(i));
     }
     return problems.join("; ");
+}
+
+QString SetupWindow::installedProblem(const QString& shot)
+{
+    QStringList problems;
+    QApplication::processEvents();
+    if (!shot.isEmpty())
+        grab().save(shot);
+    layout()->activate();
+    const int need = std::max(layout()->totalMinimumSize().height(), layout()->totalMinimumHeightForWidth(width()));
+    if (need > height())
+        problems << QString("needs %1 of %2 px").arg(need).arg(height());
+    auto offers = [this](Action a) { return m_actionGroup && m_actionGroup->button(int(a)); };
+    const bool open = m_found == Found::Older || m_found == Found::Same;
+    if (offers(Action::Update) != (m_found == Found::Older) || offers(Action::Repair) != (m_found == Found::Same) || offers(Action::Remove) != open)
+        problems << "offers the wrong things";
+    if (m_next->text() != (m_found == Found::Older ? "Update" : m_found == Found::Same ? "Repair" : "Finish"))
+        problems << "the button says " + m_next->text();
+    if (m_cancel->isVisible() != open)
+        problems << "Cancel is wrong";
+    return problems.join("; ");
+}
+
+QString SetupWindow::agreementProblem(const QString& shot)
+{
+    QStringList problems;
+    if (agreementText().size() < 1000)
+        problems << "the text is missing";
+    if (m_existing.found) {
+        next(); // Update or Repair
+    } else {
+        go(PWelcome);
+        next();
+    }
+    QApplication::processEvents();
+    if (!shot.isEmpty())
+        grab().save(shot);
+    auto held = [&](const QString& when) {
+        if (m_stack->currentIndex() != PAgreement || m_next->isEnabled())
+            problems << "it can be passed with " + when;
+        next();
+        startInstall();
+        if (m_stack->currentIndex() != PAgreement || m_busy || agreedBefore())
+            problems << "setup went on with " + when;
+    };
+    if (m_agree->isChecked() || m_adult->isChecked())
+        problems << "a box is ticked from the start";
+    held("no box ticked");
+    m_agree->setChecked(true);
+    held("only the agreement ticked");
+    m_agree->setChecked(false);
+    m_adult->setChecked(true);
+    held("only the age ticked");
+    m_agree->setChecked(true);
+    if (!m_next->isEnabled())
+        problems << "it can't be passed with both ticked";
+    if (!shot.isEmpty())
+        grab().save(QString(shot).replace(".png", "-ticked.png"));
+    if (!m_existing.found) {
+        next();
+        if (m_stack->currentIndex() != PCheck)
+            problems << "it doesn't lead to the system check";
+    }
+    return problems.join("; ");
+}
+
+bool SetupWindow::waitsForAgreement() const
+{
+    return m_stack->currentIndex() == PAgreement && !m_busy;
+}
+
+QString SetupWindow::tryAction(Action a, const QString& shot)
+{
+    const bool ask = needsAgreement();
+    m_visited.clear();
+    pick(a);
+    next();
+    if (ask) {
+        m_agree->setChecked(true);
+        m_adult->setChecked(true);
+        next();
+    }
+    for (int i = 0; i < 3000 && m_stack->currentIndex() != PDone; ++i) { // (5 minutes)
+        QApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(50);
+    }
+    QApplication::processEvents();
+    if (!shot.isEmpty())
+        grab().save(shot);
+    if (m_visited != (ask ? QList<int>{PAgreement, PProgress, PDone} : QList<int>{PProgress, PDone}))
+        return "went through other pages";
+    return m_ok ? QString() : m_doneText->text();
 }
 
 // Not isVisible(): that is false as soon as another page is shown, and the choice was lost when the installing began.
@@ -1025,6 +1342,8 @@ bool SetupWindow::wantsCuda() const
 
 Options SetupWindow::options() const
 {
+    if (!m_direct.dir.isEmpty())
+        return m_direct;
     Options o;
     o.dir = m_dir ? QDir::fromNativeSeparators(m_dir->text().trimmed()) : m_uninstallDir;
     if (m_mode == Mode::Install) {
@@ -1037,20 +1356,35 @@ Options SetupWindow::options() const
         o.aiCuda = o.aiTier > 0 && wantsCuda();
         o.uiStyle = m_styleGroup->checkedId();
         // When updating, the app's settings stay unless something was changed here.
-        o.writeSettings = !m_existing.found || m_settingsTouched || savedSetting("prefs/gpuApi") < 0;
+        o.writeSettings = !m_existing.found || m_settingsTouched || m_aiTouched || m_styleTouched || savedSetting("prefs/gpuApi") < 0;
+        o.writeAiSettings = !m_existing.found || m_aiTouched;
     }
     return o;
 }
 
 void SetupWindow::startInstall()
 {
+    if (needsAgreement() && !agreed()) { // whatever led here: nothing is installed without it
+        m_direct = {};
+        go(PAgreement);
+        return;
+    }
     const Options o = options();
+    if (m_waitForApp > 0 && appRunning(o.dir)) {
+        --m_waitForApp;
+        QTimer::singleShot(1000, this, [this] { startInstall(); });
+        return;
+    }
     while (appRunning(o.dir)) {
         if (ask(this, "PhotoEditorPlus is open",
                 "Please close PhotoEditorPlus (save your work first), then press Retry.",
-                QMessageBox::Retry | QMessageBox::Cancel, QMessageBox::Warning) != QMessageBox::Retry)
+                QMessageBox::Retry | QMessageBox::Cancel, QMessageBox::Warning) != QMessageBox::Retry) {
+            m_direct = {};
             return;
+        }
     }
+    if (agreed())
+        rememberAgreed();
     go(PProgress);
     m_busy = true;
     m_progressTitle->setText("Copying files…");
@@ -1072,12 +1406,15 @@ void SetupWindow::startInstall()
         }
         job->deleteLater();
         thread->deleteLater();
-        if (ok && options().aiTier > 0) {
-            downloadAi(options());
+        const Options o = options();
+        const bool direct = !m_direct.dir.isEmpty();
+        if (ok && o.aiTier > 0 && (!direct || !o.aiPacks.isEmpty() || o.aiCuda)) {
+            downloadAi(o);
             return;
         }
         m_busy = false;
-        showDone(ok, err);
+        showDone(ok, err, direct && o.aiTier > 0 ? QString("Your AI tools are kept. Look for more AI models in Edit > Preferences > Local Models.")
+                                                 : QString());
     });
     connect(thread, &QThread::started, job, &InstallJob::copyFiles);
     thread->start();
@@ -1086,7 +1423,10 @@ void SetupWindow::startInstall()
 void SetupWindow::showDone(bool ok, const QString& err, const QString& aiNote)
 {
     m_busy = false;
-    m_doneTitle->setText(ok ? (m_existing.found ? "PhotoEditorPlus is up to date" : "PhotoEditorPlus is ready")
+    m_ok = ok;
+    m_doneTitle->setText(ok ? (m_action == Action::Repair ? "PhotoEditorPlus was repaired"
+                               : m_found == Found::Older  ? "PhotoEditorPlus is up to date"
+                                                          : "PhotoEditorPlus is ready")
                             : "Setup couldn't finish");
     m_doneText->setText(ok ? QString("Version %1 is installed in %2. You'll find it in the Start menu%3.%4")
                                  .arg(setupVersion(), QDir::toNativeSeparators(options().dir),
@@ -1101,6 +1441,11 @@ void SetupWindow::showDone(bool ok, const QString& err, const QString& aiNote)
 void SetupWindow::downloadAi(const Options& o)
 {
     m_progressTitle->setText("Checking the AI engines…");
+    m_progressTitle->repaint();
+    if (!m_checked) { // (an update or repair skips the system check)
+        m_info = check();
+        m_checked = true;
+    }
     m_bar->setValue(0);
     m_progressFile->clear();
     auto probe = [this, dir = o.dir] {
@@ -1186,8 +1531,9 @@ void SetupWindow::closeEvent(QCloseEvent* e)
         e->ignore();
         return;
     }
-    const bool done = m_finished || m_stack->currentIndex() == m_stack->count() - 1;
-    if (!done && ask(this, "Cancel", m_mode == Mode::Install ? "Stop setup? Nothing has been installed yet."
+    const bool done = m_finished || m_stack->currentIndex() == m_stack->count() - 1
+                      || (m_existing.found && m_stack->currentIndex() == PWelcome); // (nothing started yet)
+    if (!done && ask(this, "Cancel", m_mode == Mode::Install ? (m_existing.found ? "Stop setup? Nothing has been changed yet." : "Stop setup? Nothing has been installed yet.")
                                                             : "Keep PhotoEditorPlus installed?",
                      QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) {
         e->ignore();

@@ -1,3 +1,32 @@
+**New: user agreement in the installer**
+- Before it installs anything, the installer shows a user agreement. You confirm that you are responsible for how you use the program, and that you are at least 18 years old
+- Updating from an earlier version asks once. After that, updates go straight to work again
+- The text is installed with the program, in the file "User Agreement.txt"
+
+**Changed: simpler updates, and a repair option**
+- Updating goes straight to work: no more system check, options, AI tools and workspace style pages. Everything stays as you set it up
+- Run the installer again to repair the program or uninstall it. "Change AI tools and options" brings the setup pages back
+- An installer that is older than the version on your PC says so and changes nothing
+
+**New: many more help pages** (F1)
+- 14 new pages: portraits and light, combining photos, sorting photos, more with layers and text, comics and drawing aids, templates and mockups, pixel art, web designs, colors for print shops, rulers and notes, cloud storage, AI models, and what every panel is for
+- The other pages now name the newer tools and commands too
+
+**New: 15 more lessons (Help > Lessons)**
+- Photos: cut something out, black and white with one color, a new sky, edit a photo in Camera Raw, touch up a portrait, save an old photo, blend modes, smart objects
+- Text, shapes and design: letters filled with a photo, a round badge, cut along an edge with the Pen, a pattern without seams
+- Also: color pixel art, make an animated GIF, and do the same to many photos with Actions
+- The list of lessons is sorted by topic now
+
+**Fixed: switches in the View menu**
+- Rulers, Snap, Extras, Lock Guides, Pattern Preview and the switches under Show and Snap To got their check mark but did nothing. They work again
+
+**Fixed: Camera Raw as a smart filter**
+- Edit Settings in the Smart Filter Inspector opens the real Camera Raw window. Before, it opened a plain list of sliders, and masks and curves got lost
+
+**Fixed: the update window fits on the screen**
+- When you skipped a few versions, the list of what's new could push the Download button off the screen. Now the list scrolls inside the window, and the buttons always stay in view
+
 **New: About window and a new icon**
 - The program, the installer and the shortcuts have a new icon
 - Help > About PhotoEditorPlus shows who made the program, and has the licenses of everything used in it

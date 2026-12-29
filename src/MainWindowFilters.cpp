@@ -1298,6 +1298,25 @@ void MainWindow::manageSmartFilters()
             }
             return;
         }
+        if (def->id == "cameraRaw") {
+            // Its own window (the plain one knows neither masks nor curves and would drop them), with the picture as it
+            // comes out of the filters below this one.
+            auto below = std::make_shared<SmartObjectData>(*work);
+            while (below->filters.size() > i)
+                below->filters.removeLast();
+            Layer tmp;
+            tmp.smart = below;
+            SmartObjects::apply(&tmp, below, d->size());
+            CameraRawDialog cr(tmp.image, tmp.offset, d->size(), oldParams, d->displayName(), &dlg);
+            cr.setShot(LensProfiles::fromFile(d->filePath()));
+            cr.setAiDenoiseAllowed(false);
+            if (cr.exec() == QDialog::Accepted) {
+                const QJsonObject np = cr.params();
+                changeFilter(row, [&np](QJsonObject& ff) { ff["params"] = np; });
+                refreshLayer();
+            }
+            return;
+        }
         if (def->id.startsWith("gmic:")) {
             GmicDialog gd(def->id, oldParams, [&](int) {
                 // The picture as it comes out of the filters below this one.

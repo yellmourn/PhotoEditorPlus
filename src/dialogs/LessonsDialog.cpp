@@ -63,9 +63,12 @@ LessonsDialog::LessonsDialog(bool canUseOwn, const QString& select, QWidget* par
         auto* i = new QListWidgetItem(iconOf(l), Lessons::isDone(l.id) ? l.title + "   ✓" : l.title, m_list);
         i->setData(Qt::UserRole, l.id);
     };
-    header("Lessons");
-    for (const Lesson& l : Lessons::lessons())
+    QString group;
+    for (const Lesson& l : Lessons::lessons()) {
+        if (l.group != group)
+            header(group = l.group);
         add(l);
+    }
     header("One tool at a time");
     for (const Lesson& l : Lessons::tools())
         add(l);
@@ -178,6 +181,7 @@ void LessonsDialog::showCurrent()
                                                              Lessons::isDone(l->id) ? ". Done before." : "."));
     static QHash<QString, QPixmap> previews;
     if (!previews.contains(l->picture))
-        previews.insert(l->picture, QPixmap::fromImage(Lessons::practice(l->picture)->composite8().scaled(420, 280, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        previews.insert(l->picture, QPixmap::fromImage(Lessons::practice(l->picture)->composite8().scaled(420, 280, Qt::KeepAspectRatio,
+            l->picture == "pixels" ? Qt::FastTransformation : Qt::SmoothTransformation)));
     m_picture->setPixmap(previews.value(l->picture));
 }

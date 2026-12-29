@@ -167,6 +167,12 @@
   runs against ~/.local/share/PhotoEditorPlus-test-install for screenshots. Every page must fit the fixed 980x640 window (a page that
   needs more height gets squashed and can make the window grow on Windows): `SetupWindow::layoutProblem()`, checked by `PEPSetup --selftest`,
   which also runs the installed uninstaller for real (`--uninstall --check <report>`, no Qt on the PATH).
+  With a copy on the PC the first page is `pageInstalled` (`Setup::compare`: older = update, same = repair, both + change options + uninstall; newer = only
+  Finish). Update and repair (`startDirect`) skip every page and keep what is installed (`installedAiTier`, shortcut, "Open with", no settings written); only
+  half-present AI packs are downloaded. The editor's update window starts the installer with `/PEPUPDATE` (-> `PEPSetup --update` = no first page).
+- User agreement: installer/agreement.txt (ASCII; shown by both installers, copied to "User Agreement.txt"). Nothing installs before both boxes (agree, 18+)
+  are ticked: `SetupWindow::startInstall` holds the line. Remembered in QSettings `setup/agreementVersion`, so updates ask only once; raise `kAgreementVersion`
+  when the meaning changes. It must never limit what the GPL allows (section 6 of the text): no rules about who may run, change or share the program.
 - Batch L (high bit depth): `Layer::hi` is RGBA64 in 16-bit docs and Format_RGBA32FPx4_Premultiplied (gamma-encoded floats,
   may exceed 1.0) in 32-bit docs (`HighBit::setHi/mergedHi/mergedFloat/pixelF`, `HighBit::fromLinear/toLinear` = gamma 2.2;
   HDR files store linear light). `Compositor::render32`, `renderView` (32-bit preview exposure, status bar slider,
@@ -347,10 +353,11 @@
   `third_party/libmypaint`; CC0 brushes packed by `tools/mypaint/pack_brushes.py`), `TimeLapse` (pictures in AppLocalData/TimeLapse/<id>, meta
   "timeLapse"), commands in `MainWindowDraw.cpp`.
   `Lessons` (resources/lessons/lessons.json, format in Lessons.h; practice pictures drawn in Lessons.cpp) + `LessonCoach` (card + ring, windows of their
-  own because of the GPU canvas) + `MainWindowLessons.cpp`. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
+  own because of the GPU canvas) + `MainWindowLessons.cpp`. Every lesson has a "group" (its heading in the list).
+  `PEP_STUDIO=play` plays the lessons in `StudioChecks::playLessons` for real (one with `PEP_LESSON=<id>`): add a new lesson there, that finds wrong words. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
   text names a menu, panel or option that doesn't exist.
 - Help (F1): `Help` (pages in resources/help/help.txt, format in Help.h) + `dialogs/HelpWindow` (pages for tools, keys and single commands are made from
-  `Lessons`, `Shortcuts` and the menus, so they follow the workspace style), opened by `MainWindow::showHelp`. New features: add them to a page there.
+  `Lessons`, `Shortcuts` and the menus, so they follow the workspace style), opened by `MainWindow::showHelp`. New features: add them to a page there (a new panel: page "panels").
   Checks: `PEP_ONLY_STUDIO=1 PEP_STUDIO=help layerops` (fails when a page names a menu, panel or tool that doesn't exist).
 - Workspace looks (each non-Standard style looks like the program it is named after; Standard must stay pixel for pixel as it is):
   `src/looks/`: `Look` (write every widget in Standard's greys: `Look::ui(QColor)` and Theme's event filter translate colors and style sheets

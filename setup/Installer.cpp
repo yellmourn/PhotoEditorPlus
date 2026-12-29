@@ -1,6 +1,7 @@
 #include "Installer.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -10,6 +11,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUuid>
+#include <QVersionNumber>
 
 #include <algorithm>
 #include <vector>
@@ -101,6 +103,46 @@ QStringList listFiles(const QString& dir)
 }
 } // namespace
 
+// A copy is there when its program is, or at least the list of what was installed (a damaged copy can be repaired).
+static bool copyIn(const QString& dir)
+{
+    return !dir.isEmpty() && (QFile::exists(dir + "/" + kExe) || QFile::exists(dir + "/install-files.txt"));
+}
+
+Found compare(const Existing& e, const QString& setupVersion)
+{
+    if (!e.found)
+        return Found::Nothing;
+    const int c = QVersionNumber::compare(QVersionNumber::fromString(e.version).normalized(),
+                                          QVersionNumber::fromString(setupVersion).normalized());
+    return c < 0 ? Found::Older : c > 0 ? Found::Newer : Found::Same;
+}
+
+bool hasDesktopShortcut()
+{
+    return QFile::exists(shortcutPath(true));
+}
+
+bool hasOpenWith()
+{
+#ifdef Q_OS_WIN
+    const QSettings cls("HKEY_CURRENT_USER\\Software\\Classes", QSettings::NativeFormat);
+    return cls.contains("Applications/PhotoEditorPlus.exe/FriendlyAppName");
+#else
+    return true;
+#endif
+}
+
+int installedAiTier(const QString& dir)
+{
+    const int saved = std::max(0, savedSetting("setup/aiTier"));
+    // The list of installed files knows it best, also when the files themselves are damaged or gone.
+    QFile list(dir + "/install-files.txt");
+    if (list.open(QIODevice::ReadOnly))
+        return list.readAll().contains("PhotoEditorPlus.AIWorker") ? std::max(1, saved) : 0;
+    return QFile::exists(dir + "/PhotoEditorPlus.AIWorker.exe") ? std::max(1, saved) : 0;
+}
+
 Existing findExisting()
 {
     Existing e;
@@ -108,7 +150,7 @@ Existing findExisting()
     {
         QSettings ours(kUninstallKey, QSettings::NativeFormat);
         const QString dir = ours.value("InstallLocation").toString();
-        if (!dir.isEmpty() && QFile::exists(dir + "/" + kExe)) {
+        if (copyIn(dir)) {
             e.found = true;
             e.dir = cleanDir(dir);
             e.version = ours.value("DisplayVersion").toString();
@@ -209,6 +251,31 @@ int savedSetting(const QString& key)
 {
     QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
     return s.contains(key) ? s.value(key).toInt() : -1;
+}
+
+QString agreementText()
+{
+    QFile f(":/setup/agreement.txt");
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).remove('\r') : QString();
+}
+
+bool agreedBefore()
+{
+    return savedSetting("setup/agreementVersion") >= kAgreementVersion;
+}
+
+void rememberAgreed()
+{
+    QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
+    s.setValue("setup/agreementVersion", kAgreementVersion);
+    s.setValue("setup/agreementDate", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+}
+
+void forgetAgreed()
+{
+    QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
+    s.remove("setup/agreementVersion");
+    s.remove("setup/agreementDate");
 }
 
 bool isAiFile(const QString& rel)
@@ -359,8 +426,9 @@ bool InstallJob::finish(QString* error)
         QSettings s(QSettings::NativeFormat, QSettings::UserScope, "PhotoEditorPlus", "PhotoEditorPlus");
         s.setValue("prefs/gpuApi", m_o.graphics);
         s.setValue("prefs/memoryPercent", m_o.memoryPercent);
-        s.setValue("setup/aiTier", m_o.aiTier);
-        if (m_o.aiTier > 0) {
+        if (m_o.writeAiSettings)
+            s.setValue("setup/aiTier", m_o.aiTier);
+        if (m_o.writeAiSettings && m_o.aiTier > 0) {
             s.setValue("prefs/aiMaxTier", m_o.aiTier - 1);
             s.setValue("prefs/aiEngine", m_o.aiCuda ? 2 : 0);
         }
@@ -395,7 +463,7 @@ UninstallJob::UninstallJob(const QString& dir, bool removeSettings, bool removeM
 
 void UninstallJob::run()
 {
-    if (m_dir.isEmpty() || !QFile::exists(m_dir + "/" + kExe)) {
+    if (!copyIn(m_dir)) {
         emit done(false, "PhotoEditorPlus wasn't found in " + QDir::toNativeSeparators(m_dir) + ".");
         return;
     }
@@ -443,6 +511,10 @@ void UninstallJob::run()
     {
         QSettings u(kUninstallKey, QSettings::NativeFormat);
         u.remove("");
+        // (Setup can also remove a copy that the previous installer made.)
+        QSettings old(QString("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%1").arg(kOldKeyName),
+                      QSettings::NativeFormat);
+        old.remove("");
     }
     {
         QSettings cls("HKEY_CURRENT_USER\\Software\\Classes", QSettings::NativeFormat);

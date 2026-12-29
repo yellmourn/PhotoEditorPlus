@@ -42,12 +42,18 @@ Source: "{#SourceDir}\*"; DestDir: "{tmp}\pep"; Flags: ignoreversion recursesubd
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  rc: Integer;
+  rc, i: Integer;
+  params: String;
 begin
   if CurStep = ssPostInstall then
   begin
     WizardForm.Hide;
-    if not Exec(ExpandConstant('{tmp}\pep\PEPSetup.exe'), '', ExpandConstant('{tmp}\pep'), SW_SHOW,
+    { The editor's update window starts this file with /PEPUPDATE: then the update begins right away. }
+    params := '';
+    for i := 1 to ParamCount do
+      if CompareText(ParamStr(i), '/PEPUPDATE') = 0 then
+        params := '--update';
+    if not Exec(ExpandConstant('{tmp}\pep\PEPSetup.exe'), params, ExpandConstant('{tmp}\pep'), SW_SHOW,
                 ewWaitUntilTerminated, rc) then
       MsgBox('The setup window could not be started (' + SysErrorMessage(rc) + ').', mbError, MB_OK);
   end;

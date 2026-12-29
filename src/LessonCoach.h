@@ -67,6 +67,7 @@ protected:
     bool eventFilter(QObject* o, QEvent* e) override;
 
 private:
+    friend class StudioChecks; // tests/StudioChecks.cpp
     void place();
     void placeRing();
 

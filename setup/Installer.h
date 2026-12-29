@@ -17,6 +17,15 @@ struct Existing {
 };
 Existing findExisting();
 
+// How the copy on this PC compares with the version this setup installs.
+enum class Found { Nothing, Older, Same, Newer };
+Found compare(const Existing& e, const QString& setupVersion);
+
+// What an installed copy was set up with; updates and repairs keep it.
+bool hasDesktopShortcut();
+bool hasOpenWith();
+int installedAiTier(const QString& dir); // Options::aiTier (0 = without the AI files)
+
 QString defaultInstallDir();
 // The version this setup installs (from version.txt beside it, or the build number).
 QString setupVersion();
@@ -33,8 +42,9 @@ struct Options {
     QString dir;
     bool desktopShortcut = true;
     bool openWith = true;
-    // Settings for the app (written only when `writeSettings`).
+    // Settings for the app (written only when `writeSettings`; the AI ones also need `writeAiSettings`).
     bool writeSettings = true;
+    bool writeAiSettings = true;
     int graphics = 0;
     int memoryPercent = 70;
     int aiTier = 0;   // 0 = No Offline AI (Core-Only: no AI helper, engine or models), 1..4 = tiers T0..T3
@@ -45,6 +55,14 @@ struct Options {
 
 // Settings already saved by the app (to prefill the choices when updating); -1 when missing.
 int savedSetting(const QString& key);
+
+// The agreement every install needs (installer/agreement.txt). Raise the number when its meaning changes:
+// then people who update are asked again.
+constexpr int kAgreementVersion = 1;
+QString agreementText();
+bool agreedBefore();   // this version of it, on this PC
+void rememberAgreed();
+void forgetAgreed();   // (self-check)
 
 class InstallJob : public QObject
 {

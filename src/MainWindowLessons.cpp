@@ -210,9 +210,13 @@ LessonCoach::Host MainWindow::lessonHost()
         if (kind == "keys" && a && !a->shortcut().isEmpty())
             return a->shortcut().toString(QKeySequence::NativeText);
         QStringList names;
+        auto shown = [](QString t) { // (ids leave out every "&", people read the one in "Black & White")
+            const QChar mark(0x01);
+            return Shortcuts::cleanText(t.replace("&&", mark)).replace(mark, QChar('&'));
+        };
         for (const QMenu* m : menusOf(a, menuBar()))
-            names << Shortcuts::cleanText(m->title());
-        names << (a ? Shortcuts::cleanText(a->text()) : what.section('/', -1));
+            names << shown(m->title());
+        names << (a ? shown(a->text()) : what.section('/', -1));
         return names.join(" > ");
     };
     h.canvas = [this] { return currentView() ? onScreen(currentView()->viewport()) : onScreen(this); };

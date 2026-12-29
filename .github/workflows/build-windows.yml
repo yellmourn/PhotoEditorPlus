@@ -205,6 +205,7 @@ jobs:
           # The small AI models that come with the program (Harmonize, finding faces).
           New-Item -ItemType Directory -Force -Path "$out\Models\packs" | Out-Null
           Copy-Item -Recurse aimodels\builtin "$out\Models\packs\builtin"
+          Copy-Item installer\agreement.txt "$out\User Agreement.txt"
           Set-Content -Path "$out\version.txt" -Value $env:APP_VERSION -NoNewline
           New-Item -ItemType Directory -Force -Path "$out\Plug-ins" | Out-Null
           Copy-Item -Recurse codecs "$out\codecs"
@@ -464,6 +465,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           # The classic installer stays available as a fallback for now.
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=$env:APP_VERSION installer\PhotoEditorPlus.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Without windows nobody could agree to the user agreement: then it must not install.
+          $quiet = Join-Path $env:RUNNER_TEMP "PEPQuiet"
+          $p = Start-Process "dist\PhotoEditorPlus-Setup-Classic-$env:APP_VERSION.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/DIR=$quiet" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "::error::the classic installer hangs"; exit 1 }
+          if ($p.ExitCode -eq 0 -or (Test-Path $quiet)) { Write-Host "::error::the classic installer went past the user agreement"; exit 1 }
 
       - name: Portable zip
         shell: pwsh

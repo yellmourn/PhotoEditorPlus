@@ -188,8 +188,8 @@ void LocalModelsPage::refreshStatus()
     AiCatalog::reload();
     QString s;
     if (!AiCatalog::runtimeInstalled())
-        s = "<b>Offline AI isn't installed</b> (this is a Core-Only install). To add the AI tools, run setup again and pick "
-            "an AI tier. Nothing AI-related runs or is downloaded until then.";
+        s = "<b>Offline AI isn't installed</b> (this is a Core-Only install). To add the AI tools, run setup again, pick "
+            "\"Change AI tools and options\" and then an AI tier. Nothing AI-related runs or is downloaded until then.";
     else if (!AiCatalog::aiAvailable())
         s = "<b>The offline AI helper is installed, but no model packs are.</b> Tick a pack below and press Download, or add "
             "packs from a folder.";
@@ -316,7 +316,7 @@ void LocalModelsPage::download()
     if (!AiCatalog::runtimeInstalled()
         && QMessageBox::question(this, "Local Models",
                                  "The offline AI helper isn't installed (Core-Only install), so the packs can't be used until "
-                                 "you run setup again and pick an AI tier. Download them anyway?") != QMessageBox::Yes)
+                                 "you run setup again, pick \"Change AI tools and options\" and then an AI tier. Download them anyway?") != QMessageBox::Yes)
         return;
     if (!warn.isEmpty()
         && QMessageBox::warning(this, "Local Models",

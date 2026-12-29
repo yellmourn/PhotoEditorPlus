@@ -3,6 +3,7 @@
   {
    "id": "first",
    "title": "Find your way around",
+   "group": "First steps",
    "minutes": 3,
    "about": "Look closer, move around, and take back a mistake.",
    "picture": "scene",
@@ -57,6 +58,7 @@
   {
    "id": "layers",
    "title": "Work with layers",
+   "group": "First steps",
    "minutes": 4,
    "about": "Layers are like sheets of glass on top of each other. Almost everything else builds on them.",
    "picture": "layers",
@@ -99,8 +101,119 @@
    ]
   },
   {
+   "id": "select",
+   "title": "Change just one thing",
+   "group": "First steps",
+   "minutes": 4,
+   "about": "Select the balloon and give it another color.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Pick the {tool:Quick Selection Tool}{key:Quick Selection Tool}.",
+     "tool:Quick Selection Tool",
+     "tool:Quick Selection Tool"
+    ],
+    [
+     "Paint over the balloon until the dotted line goes around it. Alt takes away what is too much.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Choose {menu:Layer/New Adjustment Layer/Hue/Saturation}.",
+     "menu:Layer/New Adjustment Layer/Hue/Saturation",
+     "history"
+    ],
+    [
+     "Drag Hue in Properties. Only the balloon changes, because the selection became a mask.",
+     "panel:Properties",
+     "history"
+    ],
+    [
+     "The black and white picture next to the layer is the mask. White shows the change, black hides it.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "mask",
+   "title": "Hide without deleting",
+   "group": "First steps",
+   "minutes": 4,
+   "about": "A mask hides parts of a layer, and you can always bring them back.",
+   "picture": "layers",
+   "steps": [
+    [
+     "The balloon's layer is active. Choose {menu:Layer/Layer Mask/Reveal All}.",
+     "menu:Layer/Layer Mask/Reveal All",
+     "history"
+    ],
+    [
+     "Pick the {tool:Brush Tool}{key:Brush Tool}.",
+     "tool:Brush Tool",
+     "tool:Brush Tool"
+    ],
+    [
+     "Press D and make sure black is in front. Then paint over the balloon: it disappears.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Press X to switch to white, and paint again. It comes back.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Paint with gray to make something half visible.",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "crop",
+   "title": "Crop and save a picture",
+   "group": "First steps",
+   "minutes": 3,
+   "about": "Cut a photo to size and save it to share.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Pick the {tool:Crop Tool}{key:Crop Tool}.",
+     "tool:Crop Tool",
+     "tool:Crop Tool"
+    ],
+    [
+     "Drag a frame around what you want to keep. Its edges can be moved afterwards, and dragging inside moves all of it.",
+     "canvas",
+     ""
+    ],
+    [
+     "Press Enter.",
+     "option:✓ Crop",
+     "history"
+    ],
+    [
+     "{menu:Image/Image Size} shows how big the picture is, and changes it.",
+     "menu:Image/Image Size",
+     ""
+    ],
+    [
+     "{menu:File/Save As} as a .psd file keeps all your layers. That is the one to go on working with.",
+     "menu:File/Save As",
+     ""
+    ],
+    [
+     "{menu:File/Export/Export As} makes a JPEG or PNG to send or post.",
+     "menu:File/Export/Export As",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "pop",
    "title": "Make a dull photo shine",
+   "group": "Photos",
    "minutes": 4,
    "about": "Better light and color, without changing the original.",
    "picture": "dull",
@@ -135,6 +248,7 @@
   {
    "id": "remove",
    "title": "Remove what doesn't belong",
+   "group": "Photos",
    "minutes": 4,
    "about": "Specks, a power line and a whole balloon.",
    "picture": "scene",
@@ -172,49 +286,21 @@
    ]
   },
   {
-   "id": "select",
-   "title": "Change just one thing",
-   "minutes": 4,
-   "about": "Select the balloon and give it another color.",
+   "id": "onecolor",
+   "title": "Black and white with one color",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Everything turns gray, only the balloon stays red.",
    "picture": "scene",
    "steps": [
     [
-     "Pick the {tool:Quick Selection Tool}{key:Quick Selection Tool}.",
-     "tool:Quick Selection Tool",
-     "tool:Quick Selection Tool"
-    ],
-    [
-     "Paint over the balloon until the dotted line goes around it. Alt takes away what is too much.",
-     "canvas",
-     "selection"
-    ],
-    [
-     "Choose {menu:Layer/New Adjustment Layer/Hue/Saturation}.",
-     "menu:Layer/New Adjustment Layer/Hue/Saturation",
+     "Choose {menu:Layer/New Adjustment Layer/Black  White}. The picture turns gray, and the photo itself stays as it was.",
+     "menu:Layer/New Adjustment Layer/Black  White",
      "history"
     ],
     [
-     "Drag Hue in Properties. Only the balloon changes, because the selection became a mask.",
+     "Each slider in Properties makes one color lighter or darker. Drag Blues to the left: the sky gets dark and the clouds stand out.",
      "panel:Properties",
-     "history"
-    ],
-    [
-     "The black and white picture next to the layer is the mask. White shows the change, black hides it.",
-     "panel:Layers",
-     ""
-    ]
-   ]
-  },
-  {
-   "id": "mask",
-   "title": "Hide without deleting",
-   "minutes": 4,
-   "about": "A mask hides parts of a layer, and you can always bring them back.",
-   "picture": "layers",
-   "steps": [
-    [
-     "The balloon's layer is active. Choose {menu:Layer/Layer Mask/Reveal All}.",
-     "menu:Layer/Layer Mask/Reveal All",
      "history"
     ],
     [
@@ -223,57 +309,353 @@
      "tool:Brush Tool"
     ],
     [
-     "Press D and make sure black is in front. Then paint over the balloon: it disappears.",
+     "Press D and make sure black is in front. Paint over the balloon: its color comes back, because black on the mask hides the gray.",
      "canvas",
      "history"
     ],
     [
-     "Press X to switch to white, and paint again. It comes back.",
+     "Went too far? Press X for white and paint there again.",
      "canvas",
-     "history"
+     ""
     ],
     [
-     "Paint with gray to make something half visible.",
-     "canvas",
+     "Tick Tint in Properties for an old brown look. Double-click the layer's small picture whenever you want to come back to these settings.",
+     "panel:Properties",
      ""
     ]
    ]
   },
   {
-   "id": "crop",
-   "title": "Crop and save a picture",
-   "minutes": 3,
-   "about": "Cut a photo to size and save it to share.",
-   "picture": "scene",
+   "id": "develop",
+   "title": "Edit a photo in one window",
+   "group": "Photos",
+   "minutes": 5,
+   "about": "Light, color and a darker sky with Camera Raw, and you can change it all later.",
+   "picture": "dull",
    "steps": [
     [
-     "Pick the {tool:Crop Tool}{key:Crop Tool}.",
-     "tool:Crop Tool",
-     "tool:Crop Tool"
-    ],
-    [
-     "Drag the edges of the frame to what you want to keep. Drag inside to move the picture.",
-     "canvas",
-     ""
-    ],
-    [
-     "Press Enter.",
-     "option:✓ Crop",
+     "First choose {menu:Filter/Convert for Smart Filters}. Filters now stay changeable, and the photo is never touched.",
+     "menu:Filter/Convert for Smart Filters",
      "history"
     ],
     [
-     "{menu:Image/Image Size} shows how big the picture is, and changes it.",
-     "menu:Image/Image Size",
+     "Choose {menu:Filter/Camera Raw Filter}. Drag Exposure a little to the right, Contrast and Vibrance some more, and Temperature for warmer light. Before / After compares. Press OK.",
+     "menu:Filter/Camera Raw Filter",
+     "history"
+    ],
+    [
+     "Now a darker sky. {menu:Filter/Smart Filters/Smart Filter Inspector} lists the filters of the layer. Click Camera Raw Filter, then Edit Settings: the window opens again, with your sliders where you left them. Click Mask at the side, then Create New Mask and Linear Gradient. Drag from the top of the picture to the hills and lower Exposure: only the sky changes. Close both windows with OK.",
+     "menu:Filter/Smart Filters/Smart Filter Inspector",
+     "history"
+    ],
+    [
+     "{menu:Filter/Smart Filters/Disable / Enable Smart Filters} shows the photo without your changes. Choose it again to bring them back. RAW photos from a camera open in Camera Raw by themselves.",
+     "menu:Filter/Smart Filters/Disable / Enable Smart Filters",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "cutout",
+   "title": "Cut something out",
+   "group": "Photos",
+   "minutes": 5,
+   "about": "Take the balloon out of its picture and put it on a new background.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Pick the {tool:Quick Selection Tool}{key:Quick Selection Tool}.",
+     "tool:Quick Selection Tool",
+     "tool:Quick Selection Tool"
+    ],
+    [
+     "Paint over the balloon until the dotted line goes around it, with the basket. Alt takes away what is too much.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Choose {menu:Layer/Layer Mask/Reveal Selection}. Everything around the balloon is hidden now, not deleted. The checkerboard means that nothing is there. (In your own photo, double-click the layer first if it is called Background. Nothing can shine through a Background.)",
+     "menu:Layer/Layer Mask/Reveal Selection",
+     "history"
+    ],
+    [
+     "Is an edge not right? Pick the {tool:Brush Tool}{key:Brush Tool} and paint over it: black hides, white brings back. For hair and fur there is {menu:Select/Select and Mask}.",
+     "tool:Brush Tool",
      ""
     ],
     [
-     "{menu:File/Save As} as a .psd file keeps all your layers. That is the one to go on working with.",
-     "menu:File/Save As",
-     ""
+     "Now a new background. Choose {menu:Layer/New Fill Layer/Gradient}. It covers the balloon, because it lies on top.",
+     "menu:Layer/New Fill Layer/Gradient",
+     "history"
     ],
     [
-     "{menu:File/Export/Export As} makes a JPEG or PNG to send or post.",
+     "Put it behind the balloon with {menu:Layer/Arrange/Send to Back}. You can choose its colors in Properties.",
+     "menu:Layer/Arrange/Send to Back",
+     "history"
+    ],
+    [
+     "Want just the balloon, with nothing around it? Hide the gradient with its eye and save a PNG with {menu:File/Export/Export As}. A JPEG can't be see-through.",
      "menu:File/Export/Export As",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "sky",
+   "title": "Give a photo a new sky",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Swap the gray sky, and let the land take on its light.",
+   "picture": "overcast",
+   "steps": [
+    [
+     "Pick the {tool:Magic Wand Tool}{key:Magic Wand Tool}.",
+     "tool:Magic Wand Tool",
+     "tool:Magic Wand Tool"
+    ],
+    [
+     "Click the middle of the sky. Is a piece missing? Hold Shift and click that too. With the offline AI tools you can skip this: they find the sky by themselves.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Choose {menu:Edit/Sky Replacement} and click one of the skies. Drag on the picture to move it. Light and Color decide how much the land changes with it. Press OK.",
+     "menu:Edit/Sky Replacement",
+     "history"
+    ],
+    [
+     "Look at the Layers panel: the new sky is a group of its own, and your photo is still below it. Click the eye of the group to compare.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Is the edge not right? Click the mask in the group and paint on it with the {tool:Brush Tool}: white shows the new sky, black the old one.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "portrait",
+   "title": "Touch up a portrait",
+   "group": "Photos",
+   "minutes": 4,
+   "about": "Red eyes, pimples and a natural finish.",
+   "picture": "face",
+   "steps": [
+    [
+     "Pick the {tool:Red Eye Tool}{key:Red Eye Tool}.",
+     "tool:Red Eye Tool",
+     "tool:Red Eye Tool"
+    ],
+    [
+     "Click the middle of a red eye, then the other one.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Pick the {tool:Spot Healing Brush Tool}{key:Spot Healing Brush Tool}.",
+     "tool:Spot Healing Brush Tool",
+     "tool:Spot Healing Brush Tool"
+    ],
+    [
+     "Click the pimples on the forehead and the cheek. Make the brush a little bigger than the spot with [ and ].",
+     "canvas",
+     "history"
+    ],
+    [
+     "Choose {menu:Filter/Portrait Touch-Up}. It whitens teeth, brightens eyes and calms the skin. If it doesn't find the face by itself, drag the five blue points onto the eyes, the nose and the corners of the mouth. Press OK.",
+     "menu:Filter/Portrait Touch-Up",
+     "history"
+    ],
+    [
+     "The result is a layer of its own. Lower its Opacity in the Layers panel until it looks natural: less is more with faces.",
+     "panel:Layers",
+     "history"
+    ]
+   ]
+  },
+  {
+   "id": "oldphoto",
+   "title": "Save an old photo",
+   "group": "Photos",
+   "minutes": 4,
+   "about": "Scratches, dust and faded colors.",
+   "picture": "old",
+   "steps": [
+    [
+     "Choose {menu:Filter/Repair Old Photo}. What it wants to repair is red. Raise Sensitivity until the scratches are red, and drag Faded Colors to the right. Then press Repair.",
+     "menu:Filter/Repair Old Photo",
+     "history"
+    ],
+    [
+     "The repaired photo is a layer of its own, above the old one. Click its eye to compare.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Pick the {tool:Remove Tool}{key:Remove Tool}.",
+     "tool:Remove Tool",
+     "tool:Remove Tool"
+    ],
+    [
+     "Paint over the brown stain that is left, a little past its edge, and let go.",
+     "canvas",
+     "history"
+    ],
+    [
+     "The brown tone can go too: choose {menu:Layer/New Adjustment Layer/Black  White}.",
+     "menu:Layer/New Adjustment Layer/Black  White",
+     "history"
+    ],
+    [
+     "Cut off the worn edge with the {tool:Crop Tool}{key:Crop Tool}: drag a frame around what you want to keep and press Enter.",
+     "tool:Crop Tool",
+     "history"
+    ],
+    [
+     "For many photos on one scan, {menu:File/Automate/Crop and Straighten Photos} cuts them apart. With the offline AI tools, {menu:Filter/Neural Filters} can add colors.",
+     "menu:File/Automate/Crop and Straighten Photos",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "blend",
+   "title": "Mix colors with blend modes",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Turn a plain day into a warm evening.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Choose {menu:Layer/New Fill Layer/Solid Color}, take a strong orange and press OK. It covers everything.",
+     "menu:Layer/New Fill Layer/Solid Color",
+     "history"
+    ],
+    [
+     "The list at the top of the Layers panel says Normal. Choose Soft Light there: the orange now mixes with what is below.",
+     "panel:Layers",
+     "history"
+    ],
+    [
+     "Try others too. Multiply makes darker, Screen makes lighter, Overlay makes both stronger.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Too much? Lower Opacity, next to the list.",
+     "panel:Layers",
+     "history"
+    ],
+    [
+     "Choose {menu:Layer/Create/Release Clipping Mask}. Now the color only counts for the layer right below, the balloon.",
+     "menu:Layer/Create/Release Clipping Mask",
+     "history"
+    ],
+    [
+     "Double-click the small picture of the color layer to try another color.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "smart",
+   "title": "Resize without losing quality",
+   "group": "Photos",
+   "minutes": 4,
+   "about": "Smart objects remember the original, however often you change them.",
+   "picture": "layers",
+   "steps": [
+    [
+     "The balloon's layer is active. Choose {menu:Layer/Smart Objects/Convert to Smart Object}. A small sign on its picture in the Layers panel shows it.",
+     "menu:Layer/Smart Objects/Convert to Smart Object",
+     "history"
+    ],
+    [
+     "Choose {menu:Edit/Free Transform}, drag a corner until the balloon is tiny and press Enter.",
+     "menu:Edit/Free Transform",
+     "history"
+    ],
+    [
+     "Do it again and make it big. It is as sharp as before. A normal layer would be blurry now.",
+     "menu:Edit/Free Transform",
+     "history"
+    ],
+    [
+     "Filters stay changeable as well. Choose {menu:Filter/Blur/Gaussian Blur} and press OK.",
+     "menu:Filter/Blur/Gaussian Blur",
+     "history"
+    ],
+    [
+     "{menu:Filter/Smart Filters/Smart Filter Inspector} lists the blur. Click it there to change it, switch it off or delete it.",
+     "menu:Filter/Smart Filters/Smart Filter Inspector",
+     ""
+    ],
+    [
+     "{menu:Layer/Smart Objects/Edit Contents} opens the balloon by itself in a new tab. Paint on it and save: the picture follows.",
+     "menu:Layer/Smart Objects/Edit Contents",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "live",
+   "title": "Filters you can change later",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Blur and sharpen without touching the photo.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Choose {menu:Layer/New Live Filter Layer/Gaussian Blur}.",
+     "menu:Layer/New Live Filter Layer/Gaussian Blur",
+     "history"
+    ],
+    [
+     "Everything below the new layer is blurred. Change the strength in Properties.",
+     "panel:Properties",
+     "history"
+    ],
+    [
+     "The layer has a mask. Pick the {tool:Brush Tool}, press D so that black is in front, and paint over the house. It becomes sharp again.",
+     "tool:Brush Tool",
+     "history"
+    ],
+    [
+     "Click the eye to switch the blur off and on.",
+     "panel:Layers",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "gmic",
+   "title": "Hundreds of extra filters",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Find your way in G'MIC, a free collection of filters.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Choose {menu:Filter/G'MIC/All G'MIC Filters}. Type \"paint\" in the search field and click a few of the names: the preview shows each one on your picture. Press OK when you like what you see.",
+     "menu:Filter/G'MIC/All G'MIC Filters",
+     "history"
+    ],
+    [
+     "The settings of a filter are next to the preview. {menu:Edit/Undo} takes a filter back, so just try things.",
+     "",
+     ""
+    ],
+    [
+     "The filters are also in the menu by theme. Look around under {menu:Filter/G'MIC/All G'MIC Filters}: patterns, frames, old photo looks, repairs.",
+     "menu:Filter/G'MIC/All G'MIC Filters",
+     ""
+    ],
+    [
+     "A star next to a filter keeps it under Favorites at the top of the list, so you find it again next time.",
+     "",
      ""
     ]
    ]
@@ -281,6 +663,7 @@
   {
    "id": "type",
    "title": "Put words on a picture",
+   "group": "Text, shapes and design",
    "minutes": 4,
    "about": "A title that is easy to read on any photo.",
    "picture": "scene",
@@ -318,167 +701,96 @@
    ]
   },
   {
-   "id": "paint",
-   "title": "Paint your first strokes",
-   "minutes": 4,
-   "about": "Brushes, sizes, colors and layers for painting.",
-   "picture": "blank",
+   "id": "phototext",
+   "title": "Letters filled with a photo",
+   "group": "Text, shapes and design",
+   "minutes": 5,
+   "about": "A big word with the landscape inside.",
+   "picture": "scene",
    "steps": [
     [
-     "Add a layer for your drawing with {menu:Layer/New/Layer}.",
-     "menu:Layer/New/Layer",
-     "history"
+     "Pick the {tool:Horizontal Type Tool}{key:Horizontal Type Tool}.",
+     "tool:Horizontal Type Tool",
+     "tool:Horizontal Type Tool"
     ],
     [
-     "Pick the {tool:Brush Tool}{key:Brush Tool}.",
-     "tool:Brush Tool",
-     "tool:Brush Tool"
-    ],
-    [
-     "Click the front color square and choose a color you like.",
-     "swatches",
-     "color"
-    ],
-    [
-     "Paint. [ and ] change the size of the brush.",
-     "canvas",
-     "history"
-    ],
-    [
-     "Hold Alt and click the canvas to pick up a color you already used.",
-     "canvas",
-     ""
-    ],
-    [
-     "For pencils, ink and watercolors, pick the {tool:MyPaint Brush Tool}.",
-     "tool:MyPaint Brush Tool",
-     "tool:MyPaint Brush Tool"
-    ],
-    [
-     "Click the picture of the brush to choose one, then paint.",
+     "Choose a thick font and a very large size, such as 300.",
      "option:0",
-     "history"
-    ],
-    [
-     "Do you want a film of your painting? Switch on {menu:File/Time-Lapse/Record While I Paint} before you start.",
-     "menu:File/Time-Lapse/Record While I Paint",
-     ""
-    ]
-   ]
-  },
-  {
-   "id": "color",
-   "title": "Color a line drawing",
-   "minutes": 4,
-   "about": "From black lines to a finished picture in a minute.",
-   "picture": "lines",
-   "steps": [
-    [
-     "Pick the {tool:Auto Color Tool}.",
-     "tool:Auto Color Tool",
-     "tool:Auto Color Tool"
-    ],
-    [
-     "Choose orange at the bottom of the tool bar.",
-     "swatches",
-     "color"
-    ],
-    [
-     "Scribble inside the fish.",
-     "canvas",
-     "history"
-    ],
-    [
-     "Choose blue.",
-     "swatches",
-     "color"
-    ],
-    [
-     "Scribble in the water. Small gaps in the lines don't matter.",
-     "canvas",
-     "history"
-    ],
-    [
-     "If a color runs through a gap, raise Close Gaps.",
-     "option:Close Gaps:",
      ""
     ],
     [
-     "Press Finish. The colors are on their own layer, under your lines.",
-     "option:Finish",
-     "history"
-    ]
-   ]
-  },
-  {
-   "id": "comic",
-   "title": "Make a comic page",
-   "minutes": 4,
-   "about": "Panels that keep your drawing inside.",
-   "picture": "blank",
-   "steps": [
-    [
-     "Pick the {tool:Comic Panel Tool}.",
-     "tool:Comic Panel Tool",
-     "tool:Comic Panel Tool"
-    ],
-    [
-     "Choose a layout and press Make Page.",
-     "option:Make Page",
-     "history"
-    ],
-    [
-     "Drag a slanted line across one of the panels to cut it.",
+     "Click the left side of the picture, type a short word and press Ctrl+Enter.",
      "canvas",
      "history"
     ],
     [
-     "Drag the edge between two panels to make one bigger.",
-     "canvas",
+     "Put the word under the photo with {menu:Layer/Arrange/Send to Back}. It is hidden for a moment. (In your own photo, double-click the layer first if it is called Background.)",
+     "menu:Layer/Arrange/Send to Back",
      "history"
     ],
     [
-     "Click the \"Drawing\" layer of a panel in the Layers panel.",
+     "Click the photo in the Layers panel.",
      "panel:Layers",
      "layer"
     ],
     [
-     "Pick the {tool:Brush Tool} and paint past the edge of the panel. The paint stays inside.",
-     "tool:Brush Tool",
+     "Choose {menu:Layer/Create/Release Clipping Mask}. The photo only shows where the letters are.",
+     "menu:Layer/Create/Release Clipping Mask",
      "history"
     ],
     [
-     "Need a speech bubble? The {tool:Custom Shape Tool} has one.",
-     "tool:Custom Shape Tool",
-     ""
+     "Pick the {tool:Move Tool}{key:Move Tool} and drag: the photo slides around inside the word.",
+     "tool:Move Tool",
+     "history"
+    ],
+    [
+     "Now a background: choose {menu:Layer/New Fill Layer/Solid Color}, take a color you like and put it at the bottom with {menu:Layer/Arrange/Send to Back}. The word is still text, so you can change it at any time.",
+     "menu:Layer/New Fill Layer/Solid Color",
+     "history"
     ]
    ]
   },
   {
-   "id": "live",
-   "title": "Filters you can change later",
-   "minutes": 3,
-   "about": "Blur and sharpen without touching the photo.",
-   "picture": "scene",
+   "id": "badge",
+   "title": "Draw a round badge",
+   "group": "Text, shapes and design",
+   "minutes": 5,
+   "about": "Shapes, a cut-out star and text that runs around a circle.",
+   "picture": "blank",
    "steps": [
     [
-     "Choose {menu:Layer/New Live Filter Layer/Gaussian Blur}.",
-     "menu:Layer/New Live Filter Layer/Gaussian Blur",
+     "Pick the {tool:Ellipse Tool}{key:Ellipse Tool}.",
+     "tool:Ellipse Tool",
+     "tool:Ellipse Tool"
+    ],
+    [
+     "Hold Shift and drag a big circle in the middle.",
+     "canvas",
      "history"
     ],
     [
-     "Everything below the new layer is blurred. Change the strength in Properties.",
+     "Give it a color with Fill in Properties. Shapes stay sharp at any size, and you can change them later.",
      "panel:Properties",
      "history"
     ],
     [
-     "The layer has a mask. Pick the {tool:Brush Tool}, press D so that black is in front, and paint over the house. It becomes sharp again.",
-     "tool:Brush Tool",
+     "Pick the {tool:Polygon Tool}. Set Star to about 50% and choose Subtract Front Shape in the options bar.",
+     "tool:Polygon Tool",
+     "tool:Polygon Tool"
+    ],
+    [
+     "Hold Shift and drag inside the circle. The star is cut out of it.",
+     "canvas",
      "history"
     ],
     [
-     "Click the eye to switch the blur off and on.",
-     "panel:Layers",
+     "Pick the {tool:Horizontal Type Tool}{key:Horizontal Type Tool} and move it to the edge of the circle until a wavy line crosses the pointer. Click, type a few words and press Ctrl+Enter: they follow the edge.",
+     "tool:Horizontal Type Tool",
+     "history"
+    ],
+    [
+     "{menu:File/Export/Save as SVG} saves the badge for print shops, cutting machines and web pages.",
+     "menu:File/Export/Save as SVG",
      ""
     ]
    ]
@@ -486,6 +798,7 @@
   {
    "id": "trace",
    "title": "Turn a logo into sharp shapes",
+   "group": "Text, shapes and design",
    "minutes": 3,
    "about": "Make a small, blurry logo sharp at any size.",
    "picture": "logo",
@@ -523,8 +836,104 @@
    ]
   },
   {
+   "id": "pen",
+   "title": "Cut along an edge with the Pen",
+   "group": "Text, shapes and design",
+   "minutes": 5,
+   "about": "The cleanest way to cut out houses, boxes and signs.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Hold Ctrl and turn the mouse wheel over the house to look closer.",
+     "canvas",
+     "zoom"
+    ],
+    [
+     "Pick the {tool:Pen Tool}{key:Pen Tool}.",
+     "tool:Pen Tool",
+     "tool:Pen Tool"
+    ],
+    [
+     "Choose Path in the first list, so that you get a line and not a colored shape.",
+     "option:0",
+     ""
+    ],
+    [
+     "Click the corners of the house one after the other, along the roof and down the walls. Finish with a click on the first point.",
+     "canvas",
+     "paths"
+    ],
+    [
+     "A point in the wrong place? Pick the {tool:Direct Selection Tool} and drag it.",
+     "tool:Direct Selection Tool",
+     ""
+    ],
+    [
+     "The line is kept in the Paths panel. Press the dotted square (⬚) at the bottom of the panel: the path becomes a selection.",
+     "panel:Paths",
+     "selection"
+    ],
+    [
+     "Choose {menu:Layer/New/Layer via Copy}. The house is on its own layer now, with clean edges.",
+     "menu:Layer/New/Layer via Copy",
+     "history"
+    ],
+    [
+     "Pick the {tool:Move Tool}{key:Move Tool} and drag: a second house.",
+     "tool:Move Tool",
+     "history"
+    ]
+   ]
+  },
+  {
+   "id": "pattern",
+   "title": "Make a pattern without seams",
+   "group": "Text, shapes and design",
+   "minutes": 4,
+   "about": "For wrapping paper, cloth and backgrounds.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Switch on {menu:View/Pattern Preview}. The picture now repeats around itself, the way a pattern does.",
+     "menu:View/Pattern Preview",
+     ""
+    ],
+    [
+     "Pick the {tool:Brush Tool}{key:Brush Tool}.",
+     "tool:Brush Tool",
+     "tool:Brush Tool"
+    ],
+    [
+     "Choose a color and paint a few shapes. Go over the edge of the picture: the line comes back in on the other side.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Fill the gaps until you can't tell where one tile ends.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Choose {menu:Edit/Define Pattern} and give it a name. Then switch {menu:View/Pattern Preview} off again.",
+     "menu:Edit/Define Pattern",
+     ""
+    ],
+    [
+     "Try it: choose {menu:Layer/New Fill Layer/Pattern}.",
+     "menu:Layer/New Fill Layer/Pattern",
+     "history"
+    ],
+    [
+     "Pick your pattern in Properties and make it smaller with Scale. It fills a page of any size.",
+     "panel:Properties",
+     "history"
+    ]
+   ]
+  },
+  {
    "id": "booklet",
    "title": "Make a booklet",
+   "group": "Text, shapes and design",
    "minutes": 5,
    "about": "Several pages in one file, ready to print, fold and staple.",
    "picture": "blank",
@@ -577,69 +986,166 @@
    ]
   },
   {
-   "id": "gmic",
-   "title": "Hundreds of extra filters",
+   "id": "mockup",
+   "title": "Put your design on a shirt",
+   "group": "Text, shapes and design",
    "minutes": 3,
-   "about": "Find your way in G'MIC, a free collection of filters.",
-   "picture": "scene",
+   "about": "Show a picture on a shirt, a mug or a phone.",
+   "picture": "logo",
    "steps": [
     [
-     "Choose {menu:Filter/G'MIC/All G'MIC Filters}. Type \"paint\" in the search field and click a few of the names: the preview shows each one on your picture. Press OK when you like what you see.",
-     "menu:Filter/G'MIC/All G'MIC Filters",
-     "history"
+     "Choose {menu:File/Automate/Mockup}. Pick a thing, its color and how it stands. Press Make Mockup and you get a new document.",
+     "menu:File/Automate/Mockup",
+     ""
     ],
     [
-     "The settings of a filter are next to the preview. {menu:Edit/Undo} takes a filter back, so just try things.",
+     "Your design stays as it was. Come back to it with its tab at the top and try another thing.",
      "",
      ""
     ],
     [
-     "The filters are also in the menu by theme. Look around under {menu:Filter/G'MIC/All G'MIC Filters}: patterns, frames, old photo looks, repairs.",
-     "menu:Filter/G'MIC/All G'MIC Filters",
-     ""
-    ],
-    [
-     "A star next to a filter keeps it under Favorites at the top of the list, so you find it again next time.",
-     "",
+     "{menu:File/Print Layout} puts several copies on one sheet of paper, for example ID photos.",
+     "menu:File/Print Layout",
      ""
     ]
    ]
   },
   {
-   "id": "motion",
-   "title": "Make a picture move",
+   "id": "paint",
+   "title": "Paint your first strokes",
+   "group": "Painting and drawing",
    "minutes": 4,
-   "about": "Let a layer slide, grow and fade over time.",
-   "picture": "layers",
+   "about": "Brushes, sizes, colors and layers for painting.",
+   "picture": "blank",
    "steps": [
     [
-     "Open the Timeline panel and choose Create Video Timeline. Every layer gets a bar that shows when it is there.",
-     "panel:Timeline",
+     "Add a layer for your drawing with {menu:Layer/New/Layer}.",
+     "menu:Layer/New/Layer",
      "history"
     ],
     [
-     "Click a layer in the Timeline, then the button Animate below it. The layer gets a frame with handles.",
-     "panel:Timeline",
-     ""
+     "Pick the {tool:Brush Tool}{key:Brush Tool}.",
+     "tool:Brush Tool",
+     "tool:Brush Tool"
     ],
     [
-     "Drag the red marker in the Timeline a little to the right, then drag the layer on the canvas. That made a keyframe: the layer now goes there by itself.",
+     "Click the front color square and choose a color you like.",
+     "swatches",
+     "color"
+    ],
+    [
+     "Paint. [ and ] change the size of the brush.",
      "canvas",
      "history"
     ],
     [
-     "Press the play button in the Timeline to see it. The yellow diamonds are the keyframes: drag them to make the movement faster or slower.",
-     "panel:Timeline",
+     "Hold Alt and click the canvas to pick up a color you already used.",
+     "canvas",
      ""
     ],
     [
-     "The corners change the size and the round handle turns the layer. Ready-Made in the options bar has finished movements: zoom, slide in, bounce and more.",
-     "",
+     "For pencils, ink and watercolors, pick the {tool:MyPaint Brush Tool}.",
+     "tool:MyPaint Brush Tool",
+     "tool:MyPaint Brush Tool"
+    ],
+    [
+     "Click the picture of the brush to choose one, then paint.",
+     "option:0",
+     "history"
+    ],
+    [
+     "Do you want a film of your painting? Switch on {menu:File/Time-Lapse/Record While I Paint} before you start.",
+     "menu:File/Time-Lapse/Record While I Paint",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "color",
+   "title": "Color a line drawing",
+   "group": "Painting and drawing",
+   "minutes": 4,
+   "about": "From black lines to a finished picture in a minute.",
+   "picture": "lines",
+   "steps": [
+    [
+     "Pick the {tool:Auto Color Tool}.",
+     "tool:Auto Color Tool",
+     "tool:Auto Color Tool"
+    ],
+    [
+     "Choose orange at the bottom of the tool bar.",
+     "swatches",
+     "color"
+    ],
+    [
+     "Scribble inside the fish.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Choose blue.",
+     "swatches",
+     "color"
+    ],
+    [
+     "Scribble in the water. Small gaps in the lines don't matter.",
+     "canvas",
+     "history"
+    ],
+    [
+     "If a color runs through a gap, raise Close Gaps.",
+     "option:Close Gaps:",
      ""
     ],
     [
-     "Save the film with Render Video in the menu of the Timeline.",
-     "panel:Timeline",
+     "Press Finish. The colors are on their own layer, under your lines.",
+     "option:Finish",
+     "history"
+    ]
+   ]
+  },
+  {
+   "id": "comic",
+   "title": "Make a comic page",
+   "group": "Painting and drawing",
+   "minutes": 4,
+   "about": "Panels that keep your drawing inside.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Pick the {tool:Comic Panel Tool}.",
+     "tool:Comic Panel Tool",
+     "tool:Comic Panel Tool"
+    ],
+    [
+     "Choose a layout and press Make Page.",
+     "option:Make Page",
+     "history"
+    ],
+    [
+     "Drag a slanted line across one of the panels to cut it.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Drag the edge between two panels to make one bigger.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Click the \"Drawing\" layer of a panel in the Layers panel.",
+     "panel:Layers",
+     "layer"
+    ],
+    [
+     "Pick the {tool:Brush Tool} and paint past the edge of the panel. The paint stays inside.",
+     "tool:Brush Tool",
+     "history"
+    ],
+    [
+     "Need a speech bubble? The {tool:Custom Shape Tool} has one.",
+     "tool:Custom Shape Tool",
      ""
     ]
    ]
@@ -647,6 +1153,7 @@
   {
    "id": "pose",
    "title": "Draw from a 3D figure",
+   "group": "Painting and drawing",
    "minutes": 4,
    "about": "Pose a figure and use it as a model for a drawing.",
    "picture": "blank",
@@ -684,25 +1191,131 @@
    ]
   },
   {
-   "id": "mockup",
-   "title": "Put your design on a shirt",
-   "minutes": 3,
-   "about": "Show a picture on a shirt, a mug or a phone.",
-   "picture": "logo",
+   "id": "pixels",
+   "title": "Color pixel art",
+   "group": "Painting and drawing",
+   "minutes": 5,
+   "about": "A small mushroom for a game, with only a few colors.",
+   "picture": "pixels",
    "steps": [
     [
-     "Choose {menu:File/Automate/Mockup}. Pick a thing, its color and how it stands. Press Make Mockup and you get a new document.",
-     "menu:File/Automate/Mockup",
+     "This picture is only 32 pixels wide, so every pixel counts. Press {keys:View/Fit on Screen} to see it large.",
+     "menu:View/Fit on Screen",
+     "zoom"
+    ],
+    [
+     "The Pixel Art panel helps with that. Press Choose there and take the palette Adventure 16.",
+     "panel:Pixel Art",
+     "history"
+    ],
+    [
+     "Tick Lock Colors. Whatever you paint now takes the nearest color of the palette.",
+     "panel:Pixel Art",
+     "history"
+    ],
+    [
+     "Click a red in the palette.",
+     "panel:Pixel Art",
+     "color"
+    ],
+    [
+     "Pick the {tool:Paint Bucket Tool}{key:Paint Bucket Tool} and click the cap of the mushroom.",
+     "tool:Paint Bucket Tool",
+     "history"
+    ],
+    [
+     "Pick the {tool:Pencil Tool}, set its size to 1 and add shadows, dots and a face, pixel by pixel.",
+     "tool:Pencil Tool",
+     "history"
+    ],
+    [
+     "To show it to others, make it bigger with {menu:Image/Image Size}: choose Percent, set the width to 1000 and take Nearest Neighbor under Resample, so that the pixels stay sharp. {keys:View/Fit on Screen} shows all of it again.",
+     "menu:Image/Image Size",
+     "history"
+    ],
+    [
+     "{menu:File/Export/Quick Export as PNG} saves it. For a game, export it in its small size.",
+     "menu:File/Export/Quick Export as PNG",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "gif",
+   "title": "Make an animated GIF",
+   "group": "Movement and 3D",
+   "minutes": 4,
+   "about": "The balloon flies across the sky, picture by picture.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Open the Timeline and choose Create Frame Animation. It starts with one picture, called a frame.",
+     "panel:Timeline",
+     "history"
+    ],
+    [
+     "Press + in the Timeline. The second frame looks the same for now.",
+     "panel:Timeline",
+     "history"
+    ],
+    [
+     "Pick the {tool:Move Tool}{key:Move Tool} and drag the balloon to the other side. Only the second frame changes.",
+     "tool:Move Tool",
+     "history"
+    ],
+    [
+     "Click the first frame, then press Tween and OK. The program draws the frames in between.",
+     "panel:Timeline",
+     "history"
+    ],
+    [
+     "Press the play button. Too fast? Click the first frame, hold Shift and click the last, then click the time below one of them and choose 0.2. Forever on the left lets it repeat.",
+     "panel:Timeline",
      ""
     ],
     [
-     "Your design stays as it was. Come back to it with its tab at the top and try another thing.",
+     "Save it with Save as Animated GIF in the menu of the Timeline (☰).",
+     "panel:Timeline",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "motion",
+   "title": "Make a picture move",
+   "group": "Movement and 3D",
+   "minutes": 4,
+   "about": "Let a layer slide, grow and fade over time.",
+   "picture": "layers",
+   "steps": [
+    [
+     "Open the Timeline panel and choose Create Video Timeline. Every layer gets a bar that shows when it is there.",
+     "panel:Timeline",
+     "history"
+    ],
+    [
+     "Click a layer in the Timeline, then the button Animate below it. The layer gets a frame with handles.",
+     "panel:Timeline",
+     ""
+    ],
+    [
+     "Drag the red marker in the Timeline a little to the right, then drag the layer on the canvas. That made a keyframe: the layer now goes there by itself.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Press the play button in the Timeline to see it. The yellow diamonds are the keyframes: drag them to make the movement faster or slower.",
+     "panel:Timeline",
+     ""
+    ],
+    [
+     "The corners change the size and the round handle turns the layer. Ready-Made in the options bar has finished movements: zoom, slide in, bounce and more.",
      "",
      ""
     ],
     [
-     "{menu:File/Print Layout} puts several copies on one sheet of paper, for example ID photos.",
-     "menu:File/Print Layout",
+     "Save the film with Render Video in the menu of the Timeline.",
+     "panel:Timeline",
      ""
     ]
    ]
@@ -710,6 +1323,7 @@
   {
    "id": "model",
    "title": "Paint a 3D model",
+   "group": "Movement and 3D",
    "minutes": 5,
    "about": "Paint a robot from all sides, make it shine, and put a sticker on it.",
    "picture": "robot",
@@ -749,6 +1363,7 @@
   {
    "id": "materials",
    "title": "Materials on a 3D model",
+   "group": "Movement and 3D",
    "minutes": 6,
    "about": "Dress a robot in worn metal, stitch a seam and paint through a stencil.",
    "picture": "robot",
@@ -791,6 +1406,51 @@
     [
      "Did the model itself change? {menu:File/3D Model/Replace Model} takes the new version and keeps your paint. {menu:File/3D Model/Export Textures} saves the files the way Unity, Unreal or Godot want them.",
      "menu:File/3D Model/Export Textures",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "actions",
+   "title": "Do the same to many photos",
+   "group": "Save time",
+   "minutes": 4,
+   "about": "Show the program once what to do, and let it repeat it.",
+   "picture": "dull",
+   "steps": [
+    [
+     "Press the round record button in the Actions panel and give your action a name. From now on, every command is written down.",
+     "panel:Actions",
+     ""
+    ],
+    [
+     "Choose {menu:Image/Auto Tone}.",
+     "menu:Image/Auto Tone",
+     "history"
+    ],
+    [
+     "Choose {menu:Image/Image Size}, set a smaller width and press OK.",
+     "menu:Image/Image Size",
+     "history"
+    ],
+    [
+     "Press the square stop button in the Actions panel. Your steps are listed under the name of the action.",
+     "panel:Actions",
+     ""
+    ],
+    [
+     "Now go back to the start: click the first line in the History panel.",
+     "panel:History",
+     "history"
+    ],
+    [
+     "Click your action and press the play button: all steps run by themselves.",
+     "panel:Actions",
+     "history"
+    ],
+    [
+     "{menu:File/Automate/Batch} does this with a whole folder of photos, and saves them where you want.",
+     "menu:File/Automate/Batch",
      ""
     ]
    ]
@@ -1055,7 +1715,7 @@
    "picture": "scene",
    "steps": [
     [
-     "Drag the edges of the frame inward until only the part you want is left.",
+     "Drag a frame around the part you want to keep. Its edges and corners can be moved afterwards.",
      "canvas",
      ""
     ],

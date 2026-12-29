@@ -1,5 +1,6 @@
 // PhotoEditorPlus setup: installs, updates and removes PhotoEditorPlus.
 //   PEPSetup                       install or update (files come from the folder beside it)
+//   PEPSetup --update              the editor's update window started it: updates an older copy without asking
 //   PEPSetup --uninstall           remove the copy this program sits in (restarts from a temporary folder)
 //   PEPSetup --uninstall-from DIR  remove the copy in DIR (used by --uninstall)
 
@@ -16,6 +17,7 @@
 #include <QProcessEnvironment>
 #include <QTextStream>
 #include <QThread>
+#include <QTimer>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -42,12 +44,35 @@ int selfTest(const QString& dir)
         << " OpenGL " << info.opengl << "\n";
     expect(info.ramMB > 0 && !info.cpu.isEmpty(), "system check found processor and memory");
     {
-        Setup::SetupWindow w(Setup::SetupWindow::Mode::Install);
+        Setup::SetupWindow w(Setup::SetupWindow::Mode::Install, {});
         w.show();
         QApplication::processEvents();
         const QString problem = w.layoutProblem();
         out << "Font: " << QFontInfo(w.font()).family() << " " << QFontInfo(w.font()).pixelSize() << " px\n";
         expect(problem.isEmpty(), "setup pages fit in the window " + problem);
+    }
+    const QString shots = qEnvironmentVariable("PEP_SETUP_SHOTS");
+    auto shot = [&](const QString& name) { return shots.isEmpty() ? QString() : shots + "/" + name + ".png"; };
+    Setup::forgetAgreed();
+    {
+        Setup::SetupWindow w(Setup::SetupWindow::Mode::Install, {});
+        w.show();
+        const QString problem = w.agreementProblem(shot("agreement-new"));
+        expect(problem.isEmpty(), "a new install needs the agreement and the age " + problem);
+    }
+    using Found = Setup::Found;
+    using Window = Setup::SetupWindow;
+    auto copy = [&](const QString& version) { return Setup::Existing{true, dir, version, false}; };
+    expect(Setup::compare({}, "0.1.9") == Found::Nothing && Setup::compare(copy("0.1.99"), "0.1.100") == Found::Older
+               && Setup::compare(copy("0.1.100"), "0.1.100") == Found::Same && Setup::compare(copy("0.1.101"), "0.1.100") == Found::Newer
+               && Setup::compare(copy(""), "0.1.100") == Found::Older && Setup::compare(copy("0.2"), "0.1.100") == Found::Newer,
+           "versions are compared as numbers");
+    QDir().mkpath(dir);
+    for (const auto& [name, version] : {std::pair<QString, QString>{"older", "0.0.1"}, {"same", Setup::setupVersion()}, {"newer", "999.0"}}) {
+        Window w(Window::Mode::Install, copy(version));
+        w.show();
+        const QString problem = w.installedProblem(shot("installed-" + name));
+        expect(problem.isEmpty(), "first page with the " + name + " version installed " + problem);
     }
     Setup::Options o;
     o.dir = dir;
@@ -80,6 +105,45 @@ int selfTest(const QString& dir)
         const QByteArray answer = probe.readAllStandardOutput().trimmed();
         out << "AI helper probe: " << answer << "\n";
         expect(ran && answer.contains("\"dml\":{\"ok\":true"), "AI helper loads the DirectML engine");
+        // Updating and repairing go straight to work and keep what was chosen: the AI helper, and no desktop shortcut.
+        ai.desktopShortcut = false;
+        Setup::InstallJob noShortcut(ai);
+        noShortcut.copyFiles();
+        noShortcut.finish(&err);
+        const QString settings = QString::number(Setup::savedSetting("setup/aiTier"));
+        {
+            Window w(Window::Mode::Install, copy("0.0.1"));
+            w.show();
+            const QString problem = w.agreementProblem(shot("agreement-update"));
+            expect(problem.isEmpty(), "an update from a version without the agreement asks for it " + problem);
+        }
+        {
+            Window w(Window::Mode::Install, copy("0.0.1"));
+            w.show();
+            w.updateNow();
+            expect(w.waitsForAgreement(), "an update started by the program asks for it too");
+        }
+        {
+            QFile::remove(dir + "/PhotoEditorPlus.exe");
+            Window w(Window::Mode::Install, copy("0.0.1"));
+            w.show();
+            const QString problem = w.tryAction(Window::Action::Update, shot("update-done"));
+            expect(problem.isEmpty() && QFile::exists(dir + "/PhotoEditorPlus.exe"), "update goes straight to the end " + problem);
+            expect(Setup::agreedBefore(), "the agreement is remembered, the repair below doesn't ask again");
+        }
+        expect(QFile::exists(dir + "/PhotoEditorPlus.AIWorker.exe") && !Setup::hasDesktopShortcut()
+                   && settings == QString::number(Setup::savedSetting("setup/aiTier")), "update keeps the choices made before");
+        {
+            QFile::remove(dir + "/PhotoEditorPlus.exe");
+            QFile::remove(dir + "/PhotoEditorPlus.AIWorker.exe");
+            const Setup::Existing damaged = Setup::findExisting();
+            expect(damaged.found, "a damaged copy is found");
+            Window w(Window::Mode::Install, copy(Setup::setupVersion()));
+            w.show();
+            const QString problem = w.tryAction(Window::Action::Repair, shot("repair-done"));
+            expect(problem.isEmpty() && QFile::exists(dir + "/PhotoEditorPlus.exe") && QFile::exists(dir + "/PhotoEditorPlus.AIWorker.exe"),
+                   "repair puts missing files back " + problem);
+        }
         // Installing over a broken copy repairs it (its uninstaller runs further down).
         const QString self = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
         QFile::remove(dir + "/Qt6Network.dll");
@@ -146,7 +210,7 @@ static int uninstallCheck(const QString& dir, const QString& report)
 {
     QString said;
     {
-        Setup::SetupWindow w(Setup::SetupWindow::Mode::Uninstall, dir);
+        Setup::SetupWindow w(Setup::SetupWindow::Mode::Uninstall, {true, dir, {}, false});
         w.show();
         QApplication::processEvents();
         QThread::msleep(2000); // the copy that started this one is closing: its files are in use until then
@@ -195,13 +259,15 @@ int main(int argc, char** argv)
     if (at >= 0 && at + 1 < args.size()) {
         if (!report.isEmpty())
             return uninstallCheck(QDir::fromNativeSeparators(args[at + 1]), report);
-        auto* w = new Setup::SetupWindow(Setup::SetupWindow::Mode::Uninstall, QDir::fromNativeSeparators(args[at + 1]));
+        auto* w = new Setup::SetupWindow(Setup::SetupWindow::Mode::Uninstall, {true, QDir::fromNativeSeparators(args[at + 1]), {}, false});
         w->setAttribute(Qt::WA_DeleteOnClose);
         w->show();
         return app.exec();
     }
-    auto* w = new Setup::SetupWindow(Setup::SetupWindow::Mode::Install);
+    auto* w = new Setup::SetupWindow(Setup::SetupWindow::Mode::Install, Setup::findExisting());
     w->setAttribute(Qt::WA_DeleteOnClose);
     w->show();
+    if (args.contains("--update"))
+        QTimer::singleShot(0, w, &Setup::SetupWindow::updateNow);
     return app.exec();
 }
