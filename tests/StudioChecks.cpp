@@ -29,6 +29,19 @@
 #include "DrawGuides.h"
 #include "LineArt.h"
 #include "LessonCoach.h"
+#include "Animation.h"
+#include "PixelArt.h"
+#include "ToolSettings.h"
+#include "dialogs/CameraRawDialog.h"
+#include "dialogs/MaskCanvas.h"
+#include <QSlider>
+#include "panels/LayersPanel.h"
+#include "tools/PaintTool.h"
+#include "panels/TimelinePanel.h"
+#include <QFormLayout>
+#include <QMouseEvent>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include "Gmic.h"
 #include "Help.h"
 #include <QMenu>
@@ -155,6 +168,7 @@ public:
     static void panels();
     static void pdf();
     static void lessons();
+    static void playLessons();
     static void help();
     static void about();
     static void trace();
@@ -1030,7 +1044,7 @@ void StudioChecks::lessons()
     w.show();
     for (const QString& p : Lessons::pictures()) {
         std::unique_ptr<Document> d = Lessons::practice(p);
-        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == QSize(1200, 800)));
+        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == (p == "pixels" ? QSize(32, 32) : QSize(1200, 800))));
         s_shot(d->composite8(), qPrintable("lesson-" + p));
     }
     w.startLesson(*Lessons::find("first"), true);
@@ -1112,6 +1126,11 @@ void StudioChecks::lessons()
     QTest::qWait(50);
     CHECK(c->running() && c->text(c->lesson().steps[0].text).contains("Layer &gt; New Adjustment Layer &gt; Levels"));
     c->stop();
+    {
+        LessonsDialog all(true, "cutout");
+        all.show();
+        s_shot(all.grab().toImage(), "lessons-topics");
+    }
     LessonsDialog dlg(true, "tool:Clone Stamp Tool");
     CHECK(dlg.chosen() && dlg.chosen()->tool == "Clone Stamp Tool");
     dlg.show();
@@ -1120,6 +1139,342 @@ void StudioChecks::lessons()
     CHECK(dlg.chosen() && dlg.chosen()->id == "comic");
     dlg.findChild<QLineEdit*>()->setText("qqqq");
     CHECK(!dlg.chosen());
+}
+
+// Lessons played the way a person does it: every step that waits for something must notice that it was done.
+// PEP_LESSON=<id> plays just one; with PEP_STUDIO_SHOTS there is a picture after every step and of every window.
+void StudioChecks::playLessons()
+{
+    using Do = std::function<void()>;
+    Theme::apply(*qApp);
+    MainWindow w;
+    w.resize(1500, 950);
+    w.show();
+    const LessonCoach::Host host = w.lessonHost();
+    QString shot;
+    auto view = [&] { return w.currentView(); };
+    auto at = [&](QPointF p) { return view()->imageToView(p).toPoint(); };
+    // Drags over the picture, through these places.
+    auto drag = [&](QList<QPointF> places, Qt::KeyboardModifiers mods = {}) {
+        QWidget* c = view()->viewport();
+        QTest::mousePress(c, Qt::LeftButton, mods, at(places.first()));
+        for (int i = 1; i < places.size(); ++i)
+            for (int k = 1; k <= 6; ++k) {
+                const QPoint pos = at(places[i - 1] + (places[i] - places[i - 1]) * k / 6.0);
+                QMouseEvent e(QEvent::MouseMove, pos, c->mapToGlobal(pos), Qt::NoButton, Qt::LeftButton, mods);
+                QApplication::sendEvent(c, &e);
+            }
+        QTest::mouseRelease(c, Qt::LeftButton, mods, at(places.last()));
+    };
+    auto brush = [&](int px) { w.m_settings.brushFor(int(view()->toolId())).size = px; PaintTool::paramsFor(&w.m_settings, view()->toolId()).size = px; };
+    auto click = [&](QPointF p) { QTest::mouseClick(view()->viewport(), Qt::LeftButton, {}, at(p)); };
+    auto keys = [&](Qt::Key k, Qt::KeyboardModifiers mods = {}) { QTest::keyClick(view()->viewport(), k, mods); };
+    // What to do in the window that a command opens; it is closed with OK afterwards.
+    auto answer = [&](std::function<void(QDialog*)> fn = {}) {
+        auto* t = new QTimer(&w);
+        QObject::connect(t, &QTimer::timeout, &w, [&, t, fn] {
+            auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dlg)
+                return;
+            t->stop();
+            QTest::qWait(400);
+            if (fn)
+                fn(dlg);
+            QTest::qWait(700);
+            s_shot(dlg->grab().toImage(), qPrintable(shot + "-window"));
+            dlg->accept();
+            t->deleteLater(); // (last: it owns this function)
+        });
+        t->start(50);
+    };
+    auto run = [&](const QString& id) {
+        QAction* a = Shortcuts::findCommand(id);
+        CHECK(a && a->isEnabled());
+        if (a)
+            a->trigger();
+    };
+    auto cmd = [&](const QString& id) -> Do { return [&, id] { run(id); }; };
+    auto ask = [&](const QString& id, std::function<void(QDialog*)> fn = {}) -> Do { return [&, id, fn] { answer(fn); run(id); }; };
+    auto tool = [&](const QString& name) -> Do { return [&, name] { CHECK(w.m_toolBox->selectTool(name)); }; };
+    auto field = [](QWidget* in, const QString& label) -> QWidget* { // the control in the row of these words
+        for (QFormLayout* f : in->findChildren<QFormLayout*>())
+            for (int r = 0; r < f->rowCount(); ++r) {
+                auto* i = f->itemAt(r, QFormLayout::LabelRole);
+                auto* l = i ? qobject_cast<QLabel*>(i->widget()) : nullptr;
+                if (l && l->text().startsWith(label))
+                    return f->itemAt(r, QFormLayout::FieldRole)->widget();
+            }
+        return nullptr;
+    };
+    auto button = [](QWidget* in, const QString& words) {
+        for (auto* b : in->findChildren<QAbstractButton*>())
+            if (b->isVisible() && (b->text().startsWith(words) || b->toolTip().startsWith(words))) {
+                b->click();
+                return true;
+            }
+        QTextStream(stdout) << "  no button: " << words << "\n";
+        return false;
+    };
+    auto top = [&] { return view()->document()->root()->children.back().get(); };
+    auto active = [&] { return view()->document()->activeLayer(); };
+    auto pixel = [&](int x, int y) { return view()->document()->composite8().pixelColor(x, y); };
+    auto params = [&](const QString& key, double v) { // as a slider in Properties does it
+        active()->adjustment->params[key] = v;
+        view()->document()->refresh();
+        view()->document()->commit("Modify " + active()->name);
+    };
+    auto lesson = [&](const QString& id, const QList<Do>& steps) {
+        if (const QString only = qEnvironmentVariable("PEP_LESSON"); !only.isEmpty() && only != id)
+            return;
+        const Lesson* l = Lessons::find(id);
+        CHECK(l && l->steps.size() == steps.size());
+        if (!l || l->steps.size() != steps.size())
+            return;
+        w.startLesson(*l, true);
+        QTest::qWait(60);
+        for (int i = 0; i < steps.size(); ++i) {
+            w.m_coach->go(i);
+            QTest::qWait(20);
+            shot = QString("play-%1-%2").arg(id).arg(i + 1);
+            QTextStream(stdout) << "  " << id << " " << i + 1 << "\n";
+            const LessonCoach::State before = host.state();
+            const int clicks = w.m_coach->m_clicks;
+            if (steps[i])
+                steps[i]();
+            QTest::qWait(450); // (sliders make their history step a moment later)
+            const QString done = l->steps[i].done;
+            if (!done.isEmpty() && !LessonCoach::isDone(done, before, host.state(), w.m_coach->m_clicks - clicks)) {
+                QTextStream(stdout) << "  " << id << ", step " << i + 1 << " isn't noticed (" << done << ")\n";
+                CHECK(false);
+            }
+            if (!qEnvironmentVariable("PEP_STUDIO_SHOTS").isEmpty())
+                s_shot(QGuiApplication::platformName() == "xcb" ? w.screen()->grabWindow(0).toImage() : w.grab().toImage(), qPrintable(shot)); // (with the card)
+        }
+        w.m_coach->stop();
+    };
+
+    const QList<QPointF> onBalloon{{720, 140}, {690, 180}, {750, 200}, {720, 260}, {720, 285}, {720, 335}};
+    lesson("cutout", {tool("Quick Selection Tool"), [&] { drag(onBalloon); }, cmd("Layer/Layer Mask/Reveal Selection"),
+                      {}, cmd("Layer/New Fill Layer/Gradient"), cmd("Layer/Arrange/Send to Back"), [&] {
+                          CHECK(view()->document()->root()->children.front()->fill && !top()->mask.isNull());
+                          CHECK(pixel(720, 180).red() > 180 && pixel(720, 180).blue() < 120);          // the balloon is still there
+                          CHECK(std::abs(pixel(300, 700).red() - pixel(300, 700).green()) < 3);        // and the grass isn't
+                      }});
+    lesson("onecolor", {cmd("Layer/New Adjustment Layer/Black  White"), [&] { params("blues", -40); }, tool("Brush Tool"), [&] {
+                            keys(Qt::Key_D);
+                            w.m_settings.foreground = Qt::black;
+                            w.m_settings.background = Qt::white;
+                            brush(90);
+                            drag(onBalloon);
+                            CHECK(pixel(720, 180).red() - pixel(720, 180).blue() > 80);
+                            CHECK(std::abs(pixel(520, 640).red() - pixel(520, 640).blue()) < 3);
+                        }, {}, {}});
+    lesson("sky", {tool("Magic Wand Tool"), [&] { click({300, 300}); CHECK(qGray(view()->document()->selection().pixel(300, 100)) == 255 && qGray(view()->document()->selection().pixel(520, 640)) == 0); },
+                   ask("Edit/Sky Replacement", [](QDialog* d) { d->findChild<QListWidget*>()->setCurrentRow(1); }), {}, {}});
+    auto exposure = [&](QDialog* d, int to) {
+        for (auto* one : d->findChildren<QSlider*>())
+            if (one->isVisible() && one->minimum() == -500 && one->maximum() == 500) { // -5 to 5 in steps of 0.01
+                one->setValue(to);
+                return;
+            }
+        CHECK(false);
+    };
+    lesson("develop", {cmd("Filter/Convert for Smart Filters"), ask("Filter/Camera Raw Filter", [&](QDialog* d) { exposure(d, 120); }),
+                       ask("Filter/Smart Filters/Smart Filter Inspector", [&](QDialog* d) {
+                           d->findChild<QListWidget*>()->setCurrentRow(0);
+                           const QString outer = shot;
+                           shot += "-inner";
+                           answer([&](QDialog* raw) {
+                               CHECK(static_cast<CameraRawDialog*>(raw)->params().value("exposure").toDouble() == 1.2); // as it was left
+                               exposure(raw, 80);
+                               static_cast<CameraRawDialog*>(raw)->showPageForTest(2);
+                           });
+                           CHECK(button(d, "Edit Settings"));
+                           shot = outer;
+                       }), {}});
+    CHECK(!qEnvironmentVariable("PEP_LESSON").isEmpty() || (active()->smart && active()->smart->filters.size() == 1
+                                                                 && active()->smart->filters.at(0).toObject()["params"].toObject()["exposure"].toDouble() == 0.8));
+    lesson("portrait", {tool("Red Eye Tool"), [&] { click({512, 410}); click({688, 410}); CHECK(pixel(512, 420).red() < 120); },
+                        tool("Spot Healing Brush Tool"), [&] {
+                            brush(26);
+                            for (const QPointF& p : {QPointF(560, 300), QPointF(645, 282), QPointF(480, 520), QPointF(735, 500), QPointF(610, 640)})
+                                click(p);
+                            CHECK(pixel(560, 300).green() > 150 && pixel(735, 500).green() > 130);
+                        },
+                        ask("Filter/Portrait Touch-Up", [&](QDialog* d) { 
+                            auto* c = d->findChild<MaskCanvas*>();
+                            QTest::qWait(600);
+                            const QPointF m = c->toPicture(QPointF(c->width() / 2.0, c->height() / 2.0));
+                            const double s = 800 * 0.09, k = 1 / (c->toPicture(QPointF(1, 0)).x() - c->toPicture(QPointF(0, 0)).x());
+                            const QPointF from[5] = {m + QPointF(-s, -s * 0.8), m + QPointF(s, -s * 0.8), m + QPointF(0, s * 0.3), m + QPointF(-s * 0.75, s * 1.2),
+                                                     m + QPointF(s * 0.75, s * 1.2)};
+                            const QPointF to[5] = {{512, 410}, {688, 410}, {600, 490}, {535, 580}, {665, 580}};
+                            for (int i = 0; i < 5; ++i) {
+                                auto pos = [&](QPointF p) { return ((p - c->toPicture(QPointF(0, 0))) * k).toPoint(); };
+                                QTest::mousePress(c, Qt::LeftButton, {}, pos(from[i]));
+                                QMouseEvent e(QEvent::MouseMove, pos(to[i]), c->mapToGlobal(pos(to[i])), Qt::NoButton, Qt::LeftButton, {});
+                                QApplication::sendEvent(c, &e);
+                                QTest::mouseRelease(c, Qt::LeftButton, {}, pos(to[i]));
+                            }
+                        }), [&] {
+                            CHECK(view()->document()->root()->children.size() == 2);
+                            active()->opacity = 150;
+                            view()->document()->commit("Opacity");
+                        }});
+    lesson("oldphoto", {ask("Filter/Repair Old Photo"), {}, tool("Remove Tool"), [&] {
+                            brush(60);
+                            drag({{850, 350}, {910, 350}, {920, 420}, {850, 425}, {840, 370}, {900, 380}});
+                            QTest::qWait(1500);
+                        }, cmd("Layer/New Adjustment Layer/Black  White"), [&] {
+                            w.m_toolBox->selectTool("Crop Tool");
+                            drag({{50, 50}, {1150, 750}});
+                            keys(Qt::Key_Return);
+                            CHECK(view()->document()->width() > 1000 && view()->document()->width() < 1200);
+                        }, {}});
+    lesson("phototext", {tool("Horizontal Type Tool"), [&] { w.m_settings.typeStyle.size = 300; }, [&] {
+                             click({60, 480});
+                             for (Qt::Key k : {Qt::Key_H, Qt::Key_I})
+                                 QTest::keyClick(view()->viewport(), k, Qt::ShiftModifier);
+                             keys(Qt::Key_Return, Qt::ControlModifier);
+                             CHECK(active()->text);
+                         }, cmd("Layer/Arrange/Send to Back"), [&] { view()->document()->setActiveLayer(top()); }, cmd("Layer/Create/Release Clipping Mask"), [&] {
+                             w.m_toolBox->selectTool("Move Tool");
+                             drag({{300, 400}, {340, 440}});
+                         }, [&] { ask("Layer/New Fill Layer/Solid Color")(); run("Layer/Arrange/Send to Back"); CHECK(top()->clipped); }});
+    lesson("badge", {tool("Ellipse Tool"), [&] { drag({{350, 150}, {850, 650}}, Qt::ShiftModifier); }, [&] {
+                         ShapeData d = Shapes::current(*active());
+                         d.fill.color = QColor(28, 92, 126);
+                         Shapes::render(active(), d, view()->document()->size());
+                         view()->document()->refresh();
+                         view()->document()->commit("Modify Shape");
+                     }, [&] {
+                         w.m_toolBox->selectTool("Polygon Tool");
+                         w.m_settings.starRatio = 50;
+                         w.m_settings.pathOp = 1;
+                     }, [&] {
+                         drag({{480, 280}, {720, 520}}, Qt::ShiftModifier);
+                         CHECK(view()->document()->root()->children.size() == 2 && pixel(600, 400) == QColor(Qt::white) && pixel(600, 200) == QColor(28, 92, 126));
+                     }, [&] {
+                         w.m_settings.pathOp = 0;
+                         w.m_toolBox->selectTool("Horizontal Type Tool");
+                         w.m_settings.typeStyle.size = 60;
+                         click({600 - 250 * std::cos(0.6), 400 - 250 * std::sin(0.6)});
+                         for (Qt::Key k : {Qt::Key_B, Qt::Key_A, Qt::Key_L, Qt::Key_L, Qt::Key_O, Qt::Key_O, Qt::Key_N})
+                             keys(k);
+                         keys(Qt::Key_Return, Qt::ControlModifier);
+                         CHECK(active()->text && !active()->text->path.isEmpty());
+                     }, {}});
+    lesson("blend", {ask("Layer/New Fill Layer/Solid Color", [](QDialog* d) { 
+                         for (auto* hex : d->findChildren<QLineEdit*>())
+                             if (hex->text().size() == 6) {
+                                 hex->setText("ff8214");
+                                 emit hex->editingFinished();
+                             }
+                      }), [&] {
+                         active()->blend = BlendMode::SoftLight;
+                         view()->document()->refresh();
+                         view()->document()->commit("Blend Mode");
+                     }, {}, [&] { active()->opacity = 180; view()->document()->refresh(); view()->document()->commit("Opacity"); },
+                     cmd("Layer/Create/Release Clipping Mask"), [&] { CHECK(active()->clipped); }});
+    auto resize = [&](double k) {
+        run("Edit/Free Transform");
+        const QRectF b = active()->bounds();
+        drag({b.bottomRight() + QPointF(1, 1), b.topLeft() + QPointF(b.width() * k, b.height() * k)});
+        keys(Qt::Key_Return);
+        return active()->bounds().width() / b.width();
+    };
+    lesson("smart", {cmd("Layer/Smart Objects/Convert to Smart Object"), [&] { CHECK(resize(0.25) < 0.4); }, [&] { CHECK(resize(4) > 2.5); },
+                     ask("Filter/Blur/Gaussian Blur"), ask("Filter/Smart Filters/Smart Filter Inspector"), [&] { CHECK(active()->smart); }});
+    lesson("pen", {[&] { view()->setZoom(view()->zoom() * 1.5, at({525, 560})); }, tool("Pen Tool"), [&] { w.m_settings.shapeMode = 1; }, [&] {
+                       for (const QPointF& p : {QPointF(396, 546), QPointF(525, 452), QPointF(654, 546), QPointF(630, 547), QPointF(630, 670), QPointF(420, 670),
+                                                QPointF(420, 547), QPointF(396, 546)})
+                           click(p);
+                   }, tool("Direct Selection Tool"), [&] {
+                       w.showPanelByName("Paths");
+                       CHECK(button(w.m_panelArea->content("Paths"), "Load path as a selection"));
+                   }, cmd("Layer/New/Layer via Copy"), [&] {
+                       w.m_toolBox->selectTool("Move Tool");
+                       drag({{500, 600}, {760, 620}});
+                       CHECK(active()->image.pixelColor(QPoint(785, 620) - active()->offset).alpha() == 255); // just the house
+                       CHECK(active()->image.pixelColor(QPoint(525, 620) - active()->offset).alpha() == 0);
+                   }});
+    w.m_settings.shapeMode = 0;
+    lesson("pattern", {[&] { run("View/Pattern Preview"); CHECK(CanvasView::viewOptions().patternPreview); }, tool("Brush Tool"), [&] {
+                           CHECK(CanvasView::viewOptions().patternPreview);
+                           w.m_settings.foreground = QColor(200, 60, 40);
+                           brush(60);
+                           drag({{1100, 300}, {1260, 360}});
+                           CHECK(pixel(20, 340).green() < 150); // it came in again on the left
+                       }, [&] { drag({{300, 200}, {700, 600}, {500, 700}}); },
+                       [&] { ask("Edit/Define Pattern")(); run("View/Pattern Preview"); }, cmd("Layer/New Fill Layer/Pattern"), [&] {
+                           QWidget* props = w.m_panelArea->content("Properties");
+                           auto* pat = qobject_cast<QComboBox*>(field(props, "Pattern:"));
+                           auto* scale = qobject_cast<QSpinBox*>(field(props, "Scale:"));
+                           CHECK(pat && scale && pat->findText("Pattern") >= 0);
+                           if (pat && scale) {
+                               pat->setCurrentIndex(pat->findText("Pattern"));
+                               scale->setValue(20);
+                               QTest::qWait(600);
+                           }
+                       }});
+    CHECK(!CanvasView::viewOptions().patternPreview);
+    lesson("pixels", {cmd("View/Fit on Screen"), [&] {
+                          int n = 0;
+                          while (PixelArt::palettes()[size_t(n)].name != "Adventure 16")
+                              ++n;
+                          w.pixelCommand(QString("palette:%1").arg(n));
+                      }, [&] { w.pixelCommand("lock"); }, [&] { w.m_settings.foreground = QColor(0xc9, 0x4a, 0x3d); }, [&] {
+                          w.m_toolBox->selectTool("Paint Bucket Tool");
+                          click({16.5, 10.5});
+                          CHECK(pixel(16, 10) == QColor(0xc9, 0x4a, 0x3d) && pixel(1, 1) != pixel(16, 10));
+                      }, [&] {
+                          w.m_toolBox->selectTool("Pencil Tool");
+                          brush(1);
+                          w.m_settings.foreground = Qt::white;
+                          click({12.5, 9.5});
+                          CHECK(pixel(12, 9).green() > 200 && pixel(13, 9).green() < 100);
+                      }, ask("Image/Image Size", [&](QDialog* d) {
+                          for (auto* box : d->findChildren<QComboBox*>())
+                              for (const char* words : {"Percent", "Nearest Neighbor"})
+                                  if (const int i = box->findText(words, Qt::MatchStartsWith); i >= 0 && box->findText("Pixels/Inch") < 0)
+                                      box->setCurrentIndex(i);
+                          d->findChildren<QDoubleSpinBox*>().first()->setValue(1000);
+                      }), [&] { CHECK(view()->document()->size() == QSize(320, 320) && pixel(125, 95) == pixel(121, 91)); }});
+    TimelinePanel* line = w.m_timeline;
+    lesson("gif", {[&] { CHECK(button(line, "Create Frame Animation")); }, [&] { CHECK(button(line, "Duplicate selected frame")); }, [&] {
+                       w.m_toolBox->selectTool("Move Tool");
+                       drag({{700, 200}, {300, 240}});
+                   }, [&] {
+                       Anim::select(view()->document(), 0);
+                       QTest::qWait(200);
+                       answer();
+                       CHECK(button(line, "Add in-between frames"));
+                       CHECK(Anim::count(view()->document()) == 7);
+                   }, {}, {}});
+    ActionManager& am = ActionManager::get();
+    const auto sets = am.sets;
+    lesson("actions", {[&] {
+                           w.showPanelByName("Actions");
+                           answer();
+                           CHECK(button(w.m_panelArea->content("Actions"), "Begin recording"));
+                           CHECK(am.recording());
+                       }, cmd("Image/Auto Tone"), ask("Image/Image Size", [](QDialog* d) {
+                           for (auto* box : d->findChildren<QComboBox*>())
+                               if (box->findText("Percent") >= 0)
+                                   box->setCurrentText("Pixels");
+                           d->findChildren<QDoubleSpinBox*>().first()->setValue(600); }),
+                       [&] { CHECK(button(w.m_panelArea->content("Actions"), "Stop playing") && !am.recording()); },
+                       [&] { view()->document()->jumpToHistory(0); CHECK(view()->document()->width() == 1200); },
+                       [&] { 
+                           auto* tree = w.m_panelArea->content("Actions")->findChild<QTreeWidget*>();
+                           QTreeWidgetItem* step = tree->currentItem();
+                           for (QTreeWidgetItemIterator it(tree); *it; ++it)
+                               if (const auto path = (*it)->data(0, Qt::UserRole).toList(); path.size() == 2 && am.sets[size_t(path[0].toInt())].actions[size_t(path[1].toInt())].name.startsWith("Action"))
+                                   step = *it;
+                           tree->setCurrentItem(step);
+                           CHECK(button(w.m_panelArea->content("Actions"), "Play selection")); QTest::qWait(300); CHECK(view()->document()->width() == 600); }, {}});
+    am.sets = sets;
+    am.notifyChanged();
 }
 
 // F1: general help for the whole program. Every page must be complete, and every link must lead somewhere.
@@ -1769,6 +2124,7 @@ int runStudioChecks()
     part("lapse", timeLapseChecks);
     part("trace", StudioChecks::trace);
     part("lessons", StudioChecks::lessons);
+    part("play", StudioChecks::playLessons);
     part("help", StudioChecks::help);
     part("about", StudioChecks::about);
     part("comic", comicChecks);

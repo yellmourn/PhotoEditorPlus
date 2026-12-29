@@ -32,6 +32,7 @@ struct Lesson {
     QString tool;     // walkthrough of a tool: its name
     int minutes = 0;
     QList<LessonStep> steps;
+    QString group;    // heading in the list of lessons
 };
 
 namespace Lessons {
@@ -40,7 +41,8 @@ const QList<Lesson>& tools();              // in the order of the tool bar
 const Lesson* find(const QString& id);
 const Lesson* forTool(const QString& name);
 
-// Practice pictures, drawn by the program: scene, dull, layers, face, sign, logo, lines, shape, blank.
+// Practice pictures, drawn by the program: scene, overcast, dull, layers, face, old, sign, logo, lines, shape,
+// pixels (32 x 32), blank, robot.
 QStringList pictures();
 std::unique_ptr<Document> practice(const QString& picture);
 

@@ -1225,7 +1225,8 @@ void MainWindow::createMenus()
             a->setShortcut(ks);
             a->setCheckable(true);
             a->setChecked(*flag);
-            QObject::connect(a, &QAction::toggled, m, [flag, key, refreshViews](bool on) {
+            // (The menu can't be the receiver: Qt cuts that connection when tidyMenus() takes the command out of it.)
+            QObject::connect(a, &QAction::toggled, a, [flag, key, refreshViews](bool on) {
                 *flag = on;
                 if (!key.isEmpty())
                     QSettings().setValue(key, on);
