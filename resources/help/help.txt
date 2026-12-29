@@ -91,7 +91,7 @@ Try it: {lesson:pop} or {lesson:develop}
 - {menu:Image/Image Rotation/90° Clockwise} turns a photo that lies on its side.
 - The {tool:Perspective Crop Tool} straightens something photographed at an angle, such as a sign or a page.
 - {menu:File/Automate/Crop and Straighten Photos} cuts a scan with several photos on it into single pictures.
-Try it: {lesson:crop}
+Try it: {lesson:crop} or {lesson:straighten}
 
 ## size | Resize a picture | change size pixels resolution dpi larger smaller canvas border scale megapixels
 - {menu:Image/Image Size} makes the whole picture larger or smaller. Keep width and height linked, or it gets stretched.
@@ -149,7 +149,7 @@ Try it: {lesson:oldphoto}
 - {menu:Filter/Sharpen/Smart Sharpen} makes a photo crisper. Do this last.
 - {menu:Filter/Lens Correction} straightens lines that the lens bent.
 Some of these find out what is near and far by themselves. That needs the offline AI tools, see {topic:ai}.
-Try it: {lesson:portrait}
+Try it: {lesson:portrait} or {lesson:background}
 
 ## combine | Combine several photos | panorama stitch photomerge hdr focus stack stars night sky milky way 360 align blend average
 - **Panorama**: {menu:File/Automate/Photomerge} joins photos that overlap into one wide picture.
@@ -161,12 +161,16 @@ Try it: {lesson:portrait}
 ### 360° photos
 {menu:View/360° Photo} lets you look around in one. You can retouch what you see: save it, and the change goes back into the 360° photo. It also makes a small round planet out of it.
 
+Try it: {lesson:panorama}
+
 ## browse | Look through and sort photos | browser organize stars rating keywords labels cull blurry duplicates folder raw metadata
 - {menu:File/Browse Photos} shows a folder with small previews. Give photos stars, color labels and keywords there, and search by them. **P** marks a photo as picked, **X** as rejected.
 - {menu:File/Automate/Sort a Photo Shoot} finds blurry photos, closed eyes and near-duplicates, and suggests the best ones. It only marks them, no file is deleted.
 - {menu:File/Open in Camera Raw} develops photos with all sliders in one window. In the photo browser you can choose several and develop them together.
 - {menu:File/Automate/Contact Sheet} puts small pictures of a whole folder on one page.
 - {menu:File/File Info} shows the camera details and lets you write a title and keywords.
+
+Try it: {lesson:browse}
 
 # Layers and selections
 ## layers | What layers are | stack background order opacity group hide lock merge
@@ -290,7 +294,7 @@ Try it: {lesson:paint}, {lesson:color} or {lesson:comic}
 - {menu:View/Pattern Preview} repeats the picture around itself while you paint, for patterns without seams.
 ### Show how you did it
 {menu:File/Time-Lapse/Record While I Paint} keeps a small picture after every step. {menu:File/Time-Lapse/Save as Video} makes a film of them.
-Try it: {lesson:comic}, {lesson:pose} or {lesson:pattern}
+Try it: {lesson:comic}, {lesson:pose}, {lesson:pattern}, {lesson:balloon}, {lesson:street} or {lesson:mandala}
 
 ## shapes | Shapes, logos and paths | vector rectangle circle line arrow pen svg trace outline
 - {tool:Rectangle Tool}, {tool:Ellipse Tool}, {tool:Line Tool} and {tool:Custom Shape Tool} draw shapes that stay sharp at any size. Hold Shift for a perfect square, circle or straight line.
@@ -313,7 +317,7 @@ Try it: {lesson:trace} or {lesson:pen}
 - {menu:File/Automate/Collage} arranges several photos on one page.
 - {menu:Layer/New/QR Code} makes a code that phones can read, for a link or a text. Double-click its small picture in the {panel:Layers} to change it.
 - {menu:File/Print Layout} prints ID photos, or several photos and sizes on one sheet of paper.
-Try it: {lesson:mockup}
+Try it: {lesson:mockup}, {lesson:template} or {lesson:collage}
 
 ## filters | Filters and effects | blur sharpen artistic style shadow glow stroke smart live gmic
 - The Filter menu has blur, sharpen, noise, artistic filters and many more. Most show a preview before you decide.
@@ -341,6 +345,8 @@ Plug-ins are small text files that add filters, commands and tools. They all sta
 - Actions can play plug-in filters and commands, and {menu:Edit/Keyboard Shortcuts} can give them keys.
 - Filters from Photoshop (.8bf) are something else. They stand in the Filter menu.
 
+Try it: {lesson:plugin}
+
 ## pages | Pages, booklets and printing | print paper booklet pdf several multi page layout photo id
 - {menu:File/Print} prints the picture. {menu:File/Print Layout} puts several photos on one sheet.
 - {menu:Image/Pages/Add Page} makes a document with several pages, and the {panel:Pages} shows them.
@@ -365,7 +371,7 @@ The {panel:Timeline} at the bottom is the place for animations and videos. It ha
 - {menu:File/Export/Render Video} saves a video.
 - {menu:File/Export/Save for Web (Legacy)} saves an animation as a GIF.
 - {menu:File/Import/Video Frames to Layers} takes single pictures out of a video.
-Try it: {lesson:motion} or {lesson:gif}
+Try it: {lesson:motion}, {lesson:gif} or {lesson:film}
 
 ## games | Pixel art and games | sprite sheet tile map tileset palette retro 8-bit texture normal map roughness seamless game maker
 - The {panel:Pixel Art} holds a fixed set of colors. While the colors are locked, whatever you paint takes the nearest one.
@@ -374,7 +380,7 @@ Try it: {lesson:motion} or {lesson:gif}
 - {menu:File/Automate/Sprite Sheet} puts many pictures or the frames of an animation on one sheet, and {menu:File/Automate/Split Sprite Sheet} takes a sheet apart.
 - {menu:Filter/3D/Texture Set} makes all the maps for a 3D surface out of one photo: color, height, normal, roughness, metal and shade. It can also hide the seams.
 To paint on the 3D model itself, see {topic:models}.
-Try it: {lesson:pixels}
+Try it: {lesson:pixels} or {lesson:tiles}
 
 ## web | Designs for websites and apps | artboard slice html assets icon banner screen mobile social media export web page
 - The {tool:Artboard Tool} puts several screens side by side in one document, for example a phone and a tablet. {menu:File/Export/Artboards to Files} saves a picture of each.
@@ -397,7 +403,7 @@ Try it: {lesson:pixels}
 - {menu:File/Minecraft/Open Player Skin} opens a skin on a player.
 - {menu:File/Minecraft/Make Resource Pack from Changes} saves only what you changed and leaves a Java mod alone.
 - {menu:File/Minecraft/Try in Minecraft} hands the addon to the game.
-Try it: {lesson:model} or {lesson:materials}
+Try it: {lesson:model}, {lesson:materials} or {lesson:addon}
 
 # The program
 ## ai | Offline AI tools | generative artificial intelligence subject upscale harmonize rotate object reflections neural reference prompt
@@ -422,6 +428,8 @@ What you type is not kept: the text boxes start empty every time.
 - {menu:Filter/Neural Filters} has skin smoothing, coloring old photos, clearer faces and more.
 - {menu:Image/Upscale} makes a small picture larger and draws in detail.
 Most results go to a new layer or a mask, so your picture stays as it was below.
+
+Try it: {lesson:aifill}
 
 ## aimodels | Choose and set up the AI | local models download pack flux klein 9b non-commercial license z-image turbo qwen image model engine cuda directml nvidia amd intel processor vram slow ai
 {menu:Edit/Preferences/Local Models} shows which AI packs you have. Tick packs there to download or remove them. **Add from Folder** installs packs you copied from another PC, without internet.

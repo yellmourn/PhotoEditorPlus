@@ -357,6 +357,8 @@
   "timeLapse"), commands in `MainWindowDraw.cpp`.
   `Lessons` (resources/lessons/lessons.json, format in Lessons.h; practice pictures drawn in Lessons.cpp) + `LessonCoach` (card + ring, windows of their
   own because of the GPU canvas) + `MainWindowLessons.cpp`. Every lesson has a "group" (its heading in the list).
+  A lesson with "files" (photos, wide, film, addon) gets practice files in AppLocalData/Lessons (`Lessons::practiceFolder`), and file windows open there until it
+  ends (`MainWindow::lessonFiles`). Spot "browser" = the card moves to the photo browser's window.
   `PEP_STUDIO=play` plays the lessons in `StudioChecks::playLessons` for real (one with `PEP_LESSON=<id>`): add a new lesson there, that finds wrong words. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
   text names a menu, panel or option that doesn't exist.
 - Help (F1): `Help` (pages in resources/help/help.txt, format in Help.h) + `dialogs/HelpWindow` (pages for tools, keys and single commands are made from

@@ -661,6 +661,213 @@
    ]
   },
   {
+   "id": "background",
+   "title": "Blur the background",
+   "group": "Photos",
+   "minutes": 4,
+   "about": "Make one thing stand out, as with an expensive camera.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Pick the {tool:Quick Selection Tool}{key:Quick Selection Tool}.",
+     "tool:Quick Selection Tool",
+     "tool:Quick Selection Tool"
+    ],
+    [
+     "Drag over the balloon and its basket. This is what stays sharp. If too much is selected, hold Alt and drag over that part.",
+     "canvas",
+     "selection"
+    ],
+    [
+     "Choose {menu:Select/Inverse}. Now everything except the balloon is selected.",
+     "menu:Select/Inverse",
+     "history"
+    ],
+    [
+     "Choose {menu:Filter/Blur/Lens Blur}. Drag Blur Radius until you like the background, and press OK. Brightness makes bright spots glow like lights in a night photo.",
+     "menu:Filter/Blur/Lens Blur",
+     "history"
+    ],
+    [
+     "Choose {menu:Select/Deselect} and look at the edge of the balloon.",
+     "menu:Select/Deselect",
+     "noselection"
+    ],
+    [
+     "With the offline AI tools it is even easier: leave out the selection, and choose AI Depth or Subject in Front in the Lens Blur window. Then click on what should be sharp.",
+     "menu:Filter/Blur/Lens Blur",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "straighten",
+   "title": "Straighten a sign",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Turn something photographed at an angle into a flat picture.",
+   "picture": "sign",
+   "steps": [
+    [
+     "Pick the {tool:Perspective Crop Tool}. It is behind the Crop Tool.",
+     "tool:Perspective Crop Tool",
+     "tool:Perspective Crop Tool"
+    ],
+    [
+     "Drag a box over the poster. Then drag its four corners exactly onto the corners of the poster.",
+     "canvas",
+     ""
+    ],
+    [
+     "Press Enter. The poster is flat now, and the wall is gone.",
+     "option:✓ Crop",
+     "history"
+    ],
+    [
+     "Does it look too wide or too narrow? Choose {menu:Image/Image Size}, untick Keep proportions and change the width or the height.",
+     "menu:Image/Image Size",
+     ""
+    ],
+    [
+     "{menu:Image/Auto Tone} gives a photographed page clear colors.",
+     "menu:Image/Auto Tone",
+     "history"
+    ],
+    [
+     "Only a little crooked? Then use the {tool:Ruler Tool}: drag along an edge that should be level and press Straighten Layer.",
+     "tool:Ruler Tool",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "panorama",
+   "title": "Join several photos into one",
+   "group": "Photos",
+   "minutes": 5,
+   "about": "A wide panorama, and a photo with detail in both the bright and the dark parts.",
+   "picture": "wide",
+   "files": "wide",
+   "steps": [
+    [
+     "Choose {menu:File/Automate/Photomerge}. The window opens where the practice photos are. Click Wide view 1, hold Shift, click Wide view 3 and open them. Press OK in the next window.",
+     "menu:File/Automate/Photomerge",
+     "history"
+    ],
+    [
+     "The three photos became one. In the Layers panel each has a mask that hides where they overlap.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "The edges are uneven. Pick the {tool:Crop Tool}{key:Crop Tool}, drag a frame that leaves them out and press Enter.",
+     "tool:Crop Tool",
+     "history"
+    ],
+    [
+     "Now light and dark. Choose {menu:File/Automate/Merge to HDR}, mark the three photos that start with \"Light\" and open them. Press OK in the next window.",
+     "menu:File/Automate/Merge to HDR",
+     "history"
+    ],
+    [
+     "One photo had a good sky, another one good land. Now you see both.",
+     "canvas",
+     ""
+    ],
+    [
+     "For your own panorama, let each photo show about a third of the one before. For light and dark, keep the camera still and take a dark, a normal and a bright photo.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "browse",
+   "title": "Find your best photos",
+   "group": "Photos",
+   "minutes": 4,
+   "about": "Look through a folder, give stars and see only the good ones.",
+   "picture": "prints",
+   "files": "photos",
+   "steps": [
+    [
+     "Choose {menu:File/Browse Photos}. It opens a window of its own, with a folder of practice photos.",
+     "menu:File/Browse Photos",
+     ""
+    ],
+    [
+     "Click a photo and press a number from 1 to 5: that is how many stars it gets. The arrow keys go to the next photo.",
+     "browser",
+     ""
+    ],
+    [
+     "Press the Space bar to see a photo large, and again to go back. One of the balloons is blurry: click it and press X to reject it.",
+     "browser",
+     ""
+    ],
+    [
+     "At the top, set Stars to three or more. Only your best photos are left. Set it to Any to see all of them again.",
+     "browser",
+     ""
+    ],
+    [
+     "Type a word into the search field, for example sunset. It finds names, titles and keywords.",
+     "browser",
+     ""
+    ],
+    [
+     "Double-click a photo to open it. {menu:File/Automate/Sort a Photo Shoot} can look for blurry and nearly equal photos by itself. It only marks them and deletes nothing.",
+     "browser",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "aifill",
+   "title": "Change a picture with words",
+   "group": "Photos",
+   "minutes": 5,
+   "about": "Let the offline AI add something new or change what is there.",
+   "picture": "scene",
+   "steps": [
+    [
+     "This lesson needs the offline AI tools and an image model. {menu:Edit/Preferences/Local Models} shows whether you have one, and downloads it. No AI menu at the top? Run the installer again and choose to change the AI tools.",
+     "menu:Edit/Preferences/Local Models",
+     ""
+    ],
+    [
+     "Pick the {tool:Lasso Tool}{key:Lasso Tool} and draw a loose loop on the grass, to the right of the house.",
+     "tool:Lasso Tool",
+     "selection"
+    ],
+    [
+     "Choose {menu:Edit/Generative Fill}. Write what should be there, for example \"a red barn\", and press Generate. This can take a minute or more.",
+     "menu:Edit/Generative Fill",
+     "history"
+    ],
+    [
+     "The result is on its own layer, and your photo is unchanged below it. With more than one variation, click the eyes in the Layers panel to compare them.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Now the whole picture. Choose {menu:Select/Deselect}, so that nothing is selected.",
+     "menu:Select/Deselect",
+     "noselection"
+    ],
+    [
+     "Choose {menu:Edit/Describe a Change} and write what you want, for example \"Turn the summer scene into winter\". Press Make the Change.",
+     "menu:Edit/Describe a Change",
+     "history"
+    ],
+    [
+     "Is it not what you meant? Say it more exactly, and name one change at a time. Everything runs on your own computer, and nothing is sent anywhere.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "type",
    "title": "Put words on a picture",
    "group": "Text, shapes and design",
@@ -1011,6 +1218,83 @@
    ]
   },
   {
+   "id": "template",
+   "title": "Start from a ready design",
+   "group": "Text, shapes and design",
+   "minutes": 4,
+   "about": "Take a template and put in your own words and photo.",
+   "picture": "prints",
+   "files": "photos",
+   "steps": [
+    [
+     "Choose {menu:File/New from Template}. Click Social Posts on the left, then Photo with Title, and press Create.",
+     "menu:File/New from Template",
+     "history"
+    ],
+    [
+     "Pick the {tool:Horizontal Type Tool}{key:Horizontal Type Tool} and click the headline. Press Ctrl+A, type your own words and press Ctrl+Enter.",
+     "tool:Horizontal Type Tool",
+     "history"
+    ],
+    [
+     "Pick the {tool:Move Tool}{key:Move Tool} and double-click the picture. Choose one of the practice photos: it fills the frame by itself.",
+     "tool:Move Tool",
+     "history"
+    ],
+    [
+     "Click a layer in the Layers panel. Properties shows its color and size, so you can change those too.",
+     "panel:Layers",
+     "layer"
+    ],
+    [
+     "{menu:File/Export/Quick Export as PNG} saves it for the web.",
+     "menu:File/Export/Quick Export as PNG",
+     ""
+    ],
+    [
+     "Do you need the same design often? {menu:File/Save as Template} keeps it with the others, under My Templates.",
+     "menu:File/Save as Template",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "collage",
+   "title": "Several photos on one page",
+   "group": "Text, shapes and design",
+   "minutes": 4,
+   "about": "A collage to share, and a sheet to print and cut.",
+   "picture": "prints",
+   "files": "photos",
+   "steps": [
+    [
+     "Choose {menu:File/Automate/Collage} and press Add Photos. Mark some of the practice photos and open them. Click an arrangement you like. Drag a photo onto another one to swap them, and turn the mouse wheel over a photo to zoom in. Then press Make Collage.",
+     "menu:File/Automate/Collage",
+     "history"
+    ],
+    [
+     "Look at the Layers panel: every photo is a layer of its own, and a mask is its frame. Nothing was cut off, the rest of a photo is only hidden.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Pick the {tool:Horizontal Type Tool}{key:Horizontal Type Tool} and write a title on it. Ctrl+Enter finishes.",
+     "tool:Horizontal Type Tool",
+     "history"
+    ],
+    [
+     "Now a sheet to print. Choose {menu:File/Print Layout}. Your collage is on it already. Choose a size and how many copies you want, and press Make the Sheets.",
+     "menu:File/Print Layout",
+     "history"
+    ],
+    [
+     "{menu:File/Print} prints the sheet. It can also hold ID photos in the size that your country asks for.",
+     "menu:File/Print",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "paint",
    "title": "Paint your first strokes",
    "group": "Painting and drawing",
@@ -1241,6 +1525,176 @@
    ]
   },
   {
+   "id": "street",
+   "title": "Draw a street with depth",
+   "group": "Painting and drawing",
+   "minutes": 5,
+   "about": "Lines that all run to one point, without a ruler.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Pick the {tool:Perspective Guide Tool}.",
+     "tool:Perspective Guide Tool",
+     "tool:Perspective Guide Tool"
+    ],
+    [
+     "Choose 1 Point. All lines now run to one point on the horizon, as on a straight road.",
+     "option:Vanishing points:",
+     "meta"
+    ],
+    [
+     "Drag the round handle to where the road should end.",
+     "canvas",
+     "meta"
+    ],
+    [
+     "Make sure that Strokes follow the lines is ticked.",
+     "option:Strokes follow the lines",
+     ""
+    ],
+    [
+     "Pick the {tool:Brush Tool}{key:Brush Tool} and drag from the lower edge toward the point, once on the left and once on the right. That's the road.",
+     "tool:Brush Tool",
+     "history"
+    ],
+    [
+     "Now a house beside it. Drag two walls straight up. Then join them at the top and at the bottom with lines that run toward the point. Each stroke takes the direction that fits best.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Hide the lines with {menu:View/Show/Perspective Guides}. They never show in the finished picture. Bring them back the same way.",
+     "menu:View/Show/Perspective Guides",
+     ""
+    ],
+    [
+     "With 2 Points you draw a house seen from its corner. For circles, curves and grids there is the {tool:Drawing Guide Tool}.",
+     "tool:Drawing Guide Tool",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "mandala",
+   "title": "Paint a mandala",
+   "group": "Painting and drawing",
+   "minutes": 3,
+   "about": "Every stroke appears many times, all around the middle.",
+   "picture": "blank",
+   "steps": [
+    [
+     "Pick the {tool:Brush Tool}{key:Brush Tool}.",
+     "tool:Brush Tool",
+     "tool:Brush Tool"
+    ],
+    [
+     "Click the butterfly in the options bar and choose Mandala. Segments, in the same menu, sets how often a stroke is repeated.",
+     "option:Paint Symmetry",
+     ""
+    ],
+    [
+     "Drag a curved line near the middle. It appears all around by itself.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Choose another color and go on a little further out. Dots, loops and leaves work well.",
+     "swatches",
+     "color"
+    ],
+    [
+     "Paint some more. If you don't like a stroke, {keys:Edit/Undo} takes it back in all places at once.",
+     "canvas",
+     "history"
+    ],
+    [
+     "When you are done, choose Symmetry Off in the butterfly menu. Vertical is good for faces, butterflies and vases.",
+     "option:Paint Symmetry",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "balloon",
+   "title": "Let your picture talk",
+   "group": "Painting and drawing",
+   "minutes": 3,
+   "about": "Speech balloons with tails you can drag.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Pick the {tool:Speech Balloon Tool}.",
+     "tool:Speech Balloon Tool",
+     "tool:Speech Balloon Tool"
+    ],
+    [
+     "Drag a box in the sky beside the balloon. Type what somebody in the basket says and press OK.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Drag the yellow dot to the basket: the tail shows who speaks. The white dot bends the tail.",
+     "canvas",
+     "history"
+    ],
+    [
+     "Now somebody in the house. Drag another box above the roof, type and press OK. Then choose the thought bubble under Style.",
+     "option:Style:",
+     "history"
+    ],
+    [
+     "Fit to Text makes a balloon just as big as its words need.",
+     "option:Fit to Text",
+     ""
+    ],
+    [
+     "Double-click a balloon to change its words. The Character panel changes the letters. For whole pages with panels, see the lesson \"Make a comic page\".",
+     "canvas",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "tiles",
+   "title": "Build a game level",
+   "group": "Painting and drawing",
+   "minutes": 5,
+   "about": "Cut a picture into tiles and put them together in a new way.",
+   "picture": "tiles",
+   "steps": [
+    [
+     "This little level is made of squares of 16 by 16 pixels. Press {keys:View/Fit on Screen} to see it large.",
+     "menu:View/Fit on Screen",
+     "zoom"
+    ],
+    [
+     "Press From Layer in the Pixel Art panel. The picture is cut up, and squares that look the same become one tile.",
+     "panel:Pixel Art",
+     "history"
+    ],
+    [
+     "Pick the {tool:Tile Map Tool}.",
+     "tool:Tile Map Tool",
+     "tool:Tile Map Tool"
+    ],
+    [
+     "Click the bricks in the Pixel Art panel, then drag over the sky: you build a new platform. Alt+click takes a tile from the picture.",
+     "panel:Pixel Art",
+     "history"
+    ],
+    [
+     "Pick the {tool:Pencil Tool}, set its size to 1 and paint a dot on the grass. It shows up on all the grass at once, because it is the same tile.",
+     "tool:Pencil Tool",
+     "history"
+    ],
+    [
+     "Untick Change All Copies in the Pixel Art panel to change just one place. {menu:File/Export/Tile Map for Games} saves the level for game programs.",
+     "panel:Pixel Art",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "gif",
    "title": "Make an animated GIF",
    "group": "Movement and 3D",
@@ -1411,6 +1865,98 @@
    ]
   },
   {
+   "id": "film",
+   "title": "Cut a short film",
+   "group": "Movement and 3D",
+   "minutes": 5,
+   "about": "Three scenes one after another, with transitions and music.",
+   "picture": "film",
+   "files": "film",
+   "steps": [
+    [
+     "This picture has three layers: morning, noon and evening. Press Create Video Timeline in the Timeline. Every layer becomes a clip.",
+     "panel:Timeline",
+     "history"
+    ],
+    [
+     "All three run at the same time, so you only see the top one. Drag the right end of the Morning clip to about 1.5 seconds. After that, Noon shows.",
+     "panel:Timeline",
+     "history"
+    ],
+    [
+     "Drag the right end of the Noon clip to about 3 seconds. Then comes Evening.",
+     "panel:Timeline",
+     "history"
+    ],
+    [
+     "Right-click the Morning clip and choose End Transition, then Fade. It melts into the next scene. Do the same with Noon, maybe with Iris.",
+     "panel:Timeline",
+     "history"
+    ],
+    [
+     "Click the start of the time ruler, so that the red marker is at 0. Then choose {menu:File/Import/Audio} and open the practice tune.",
+     "menu:File/Import/Audio",
+     "history"
+    ],
+    [
+     "Press the play button. A right-click on the sound has volume and fading.",
+     "panel:Timeline",
+     ""
+    ],
+    [
+     "{menu:File/Export/Render Video} saves the film. Your own videos work the same way: {menu:File/Open} opens them with their sound.",
+     "menu:File/Export/Render Video",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "addon",
+   "title": "Repaint a Minecraft block",
+   "group": "Movement and 3D",
+   "minutes": 5,
+   "about": "Change a texture in an addon and see it on the block.",
+   "picture": "crate",
+   "files": "addon",
+   "steps": [
+    [
+     "Choose {menu:File/Minecraft/Open Addon, Resource Pack or Mod} and open the practice addon, Berry Crate. The block shows up beside its texture.",
+     "menu:File/Minecraft/Open Addon, Resource Pack or Mod",
+     "history"
+    ],
+    [
+     "Drag on the empty space around the block to turn it.",
+     "model",
+     ""
+    ],
+    [
+     "Choose a color.",
+     "swatches",
+     "color"
+    ],
+    [
+     "Pick the {tool:Pencil Tool}, set its size to 1 and paint on the flat texture or right on the block. Both change together.",
+     "tool:Pencil Tool",
+     "history"
+    ],
+    [
+     "The Minecraft Addon panel lists all textures of the addon. Double-click one to paint it.",
+     "panel:Minecraft Addon",
+     ""
+    ],
+    [
+     "{keys:File/Save} puts the texture back into the addon. The original is kept: right-click the texture in the panel to bring it back.",
+     "menu:File/Save",
+     ""
+    ],
+    [
+     "{menu:File/Minecraft/Try in Minecraft} hands the addon to the game, if Minecraft for Windows is installed. {menu:File/Minecraft/Open Player Skin} does the same for a skin.",
+     "menu:File/Minecraft/Try in Minecraft",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "actions",
    "title": "Do the same to many photos",
    "group": "Save time",
@@ -1451,6 +1997,46 @@
     [
      "{menu:File/Automate/Batch} does this with a whole folder of photos, and saves them where you want.",
      "menu:File/Automate/Batch",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "plugin",
+   "title": "Make your own filter",
+   "group": "Save time",
+   "minutes": 5,
+   "about": "Say what you want, and let an AI chat write the plug-in.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Plug-ins add filters, commands and tools. Some come with the program: look around in the Plug-ins menu and try one. {keys:Edit/Undo} takes it back.",
+     "menu:Plug-ins/Make a Plug-in",
+     ""
+    ],
+    [
+     "Now your own. Choose {menu:Plug-ins/Make a Plug-in} and write what it should do, for example: \"A filter that turns the picture into round colored dots, with a slider for their size.\" Press Copy Request, then Close.",
+     "menu:Plug-ins/Make a Plug-in",
+     ""
+    ],
+    [
+     "Open a chat with Claude or another AI in your web browser. Paste the request with Ctrl+V and send it. Then copy the whole answer.",
+     "",
+     ""
+    ],
+    [
+     "Come back, choose {menu:Plug-ins/Make a Plug-in} again and press Paste Plug-in. You are asked whether to turn it on, and then you see where it is.",
+     "menu:Plug-ins/Make a Plug-in",
+     ""
+    ],
+    [
+     "Open the Plug-ins menu and use your filter. It has a preview, like all the others.",
+     "menu:Plug-ins/Make a Plug-in",
+     "history"
+    ],
+    [
+     "Is something wrong? Copy Problem for Claude copies all that's needed to repair it. {menu:Plug-ins/Plug-in Manager} turns plug-ins off or removes them.",
+     "menu:Plug-ins/Plug-in Manager",
      ""
     ]
    ]

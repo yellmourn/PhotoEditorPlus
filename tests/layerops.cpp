@@ -2067,6 +2067,24 @@ int main(int argc, char* argv[])
             QPainter q(&bright);
             q.fillRect(bright.rect(), QColor(255, 255, 255, 140));
         }
+        {
+            // Photos of different brightness: a shift is found, and nothing moves when there is none.
+            auto shot = [](const QImage& of, double k) {
+                QImage o = of.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                for (int y = 0; y < o.height(); ++y)
+                    for (int x = 0; x < o.width(); ++x) {
+                        const QRgb c = o.pixel(x, y);
+                        o.setPixel(x, y, qRgb(qMin(255, int(qRed(c) * k)), qMin(255, int(qGreen(c) * k)), qMin(255, int(qBlue(c) * k))));
+                    }
+                return o;
+            };
+            for (double k : {0.45, 1.9}) {
+                const PhotoMerge::Alignment none = PhotoMerge::alignStack(base, shot(base, k), true, true);
+                const PhotoMerge::Alignment some = PhotoMerge::alignStack(base, shot(moved, k), true, true);
+                CHECK(none.shift.isNull() && none.angle == 0);
+                CHECK(std::abs(some.shift.x() + 6) < 1.5 && std::abs(some.shift.y() - 4) < 1.5 && std::abs(some.angle) < 0.6);
+            }
+        }
         const QImage fused = PhotoMerge::fuseExposures({dark, base, bright});
         CHECK(fused.size() == base.size());
         const auto fm = PhotoMerge::focusMasks({base, dark});

@@ -182,6 +182,6 @@ void LessonsDialog::showCurrent()
     static QHash<QString, QPixmap> previews;
     if (!previews.contains(l->picture))
         previews.insert(l->picture, QPixmap::fromImage(Lessons::practice(l->picture)->composite8().scaled(420, 280, Qt::KeepAspectRatio,
-            l->picture == "pixels" ? Qt::FastTransformation : Qt::SmoothTransformation)));
+            l->picture == "pixels" || l->picture == "tiles" ? Qt::FastTransformation : Qt::SmoothTransformation)));
     m_picture->setPixmap(previews.value(l->picture));
 }

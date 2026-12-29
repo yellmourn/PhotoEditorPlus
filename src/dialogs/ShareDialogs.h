@@ -47,6 +47,7 @@ public:
     SheetCanvas* sheet() const { return m_sheet; }
 
 protected:
+    friend class StudioChecks; // tests/StudioChecks.cpp
     SheetDialog(const QString& title, const QString& id, QWidget* parent);
     void photoButtons();
     virtual void photosChanged() = 0;

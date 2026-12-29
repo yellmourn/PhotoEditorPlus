@@ -17,11 +17,18 @@
 - 14 new pages: portraits and light, combining photos, sorting photos, more with layers and text, comics and drawing aids, templates and mockups, pixel art, web designs, colors for print shops, rulers and notes, cloud storage, AI models, and what every panel is for
 - The other pages now name the newer tools and commands too
 
-**New: 15 more lessons (Help > Lessons)**
-- Photos: cut something out, black and white with one color, a new sky, edit a photo in Camera Raw, touch up a portrait, save an old photo, blend modes, smart objects
-- Text, shapes and design: letters filled with a photo, a round badge, cut along an edge with the Pen, a pattern without seams
-- Also: color pixel art, make an animated GIF, and do the same to many photos with Actions
+**New: 29 more lessons (Help > Lessons)**
+- Photos: cut something out, black and white with one color, a new sky, edit a photo in Camera Raw, touch up a portrait, save an old photo, blend modes, smart objects, blur the background, straighten a sign, panoramas and HDR, find your best photos, and change a picture with words
+- Text, shapes and design: letters filled with a photo, a round badge, cut along an edge with the Pen, a pattern without seams, start from a ready design, and several photos on one page
+- Drawing: a street with depth, a mandala, speech balloons, color pixel art, and a map for a game
+- Movement, 3D and more: animated GIFs, a short film with sound, a Minecraft texture, Actions for many photos, and a filter of your own
+- Lessons that need several photos, a tune or an addon bring their own practice files. Your own folders stay as they were
 - The list of lessons is sorted by topic now
+
+**Fixed: panoramas and HDR**
+- Photomerge puts every photo next to the one it really belongs to. With three or more photos, one could land in the wrong place
+- Merge to HDR no longer shifts or tilts photos that already line up, and bright rims around dark things are gone
+- Add Photos in Collage and Print Layout opens in the folder you used last
 
 **Fixed: switches in the View menu**
 - Rulers, Snap, Extras, Lock Guides, Pattern Preview and the switches under Show and Snap To got their check mark but did nothing. They work again
