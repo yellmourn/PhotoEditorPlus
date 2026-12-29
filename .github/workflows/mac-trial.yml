@@ -13,9 +13,7 @@ jobs:
       matrix:
         include:
           - { os: macos-15, arch: arm64, build: arm64 }
-          - { os: macos-26, arch: arm64, build: arm64 }
-          # Built for both kinds of Mac at once, as one download for everybody would be.
-          - { os: macos-15-intel, arch: x86_64, build: 'x86_64;arm64' }
+          - { os: macos-15-intel, arch: x86_64, build: x86_64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -56,16 +54,18 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
+          set +e
           APP=build/PhotoEditorPlus; [ -d build/PhotoEditorPlus.app ] && APP=build/PhotoEditorPlus.app/Contents/MacOS/PhotoEditorPlus
           export PEP_GPU_DEBUG=1 QT_FORCE_STDERR_LOGGING=1
           sips -z 3000 4000 resources/icons/app.png --out big.png >/dev/null
-          (sleep 25; screencapture -x out/screen.png) &
-          PEP_BENCH_PAINT=200 PEP_BENCH_PAUSES=20 perl -e 'alarm 120; exec @ARGV' $APP "$PWD/big.png" > out/paint-metal.txt 2>&1; tail -40 out/paint-metal.txt
+          (sleep 5; screencapture -x out/screen.png) &
+          PEP_BENCH_PAINT=200 perl -e 'alarm 120; exec @ARGV' $APP "$PWD/big.png" > out/paint-metal.txt 2>&1; tail -40 out/paint-metal.txt
           PEP_GPU_API=off PEP_BENCH_PAINT=200 perl -e 'alarm 120; exec @ARGV' $APP "$PWD/big.png" > out/paint-off.txt 2>&1; tail -20 out/paint-off.txt
       - name: Windows on a real screen
         if: always()
         continue-on-error: true
         run: |
+          set +e; pip3 install --break-system-packages -q numpy scipy pillow
           mkdir -p out/looks; export PEP_LOOK_SCREEN=$PWD/out/looks QT_FORCE_STDERR_LOGGING=1 PEP_GPU_DEBUG=1
           perl -e 'alarm 400; exec @ARGV' build/lookscheck > out/looks.txt 2>&1; echo "exit $?"; grep -E 'FAILED|looks:|GPU canvas' out/looks.txt | sort | uniq -c | head -60
           for part in pages save crash plugins; do perl -e 'alarm 240; exec @ARGV' build/lookscheck --$part > out/$part.txt 2>&1; echo "$part exit $?"; tail -8 out/$part.txt; done
@@ -79,8 +79,15 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          export QT_QPA_PLATFORM=offscreen
-          perl -e 'alarm 2700; exec @ARGV' build/layerops > out/layerops.txt 2>&1; echo "exit $?"; grep -c FAILED out/layerops.txt; grep FAILED out/layerops.txt | head -80; tail -5 out/layerops.txt
+          set +e; export QT_QPA_PLATFORM=offscreen
+          perl -e 'alarm 2700; exec @ARGV' build/layerops > out/layerops.txt 2>&1; echo "exit $?"; grep -c FAILED out/layerops.txt; grep FAILED out/layerops.txt | cut -c1-220 | sort | uniq -c | head -100; tail -25 out/layerops.txt
+      - name: Pictures
+        if: always()
+        continue-on-error: true
+        run: |
+          ls out out/looks
+          n=0; for f in out/screen.png $(ls out/looks/*.png | awk 'NR%8==1' | head -5); do
+            sips -Z 1300 -s format jpeg -s formatOptions 55 "$f" --out s.jpg >/dev/null; echo "PICTURE $f"; base64 -i s.jpg | fold -w 4000 | sed 's/^/B64 /'; done
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true
