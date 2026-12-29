@@ -84,8 +84,9 @@ Try it: {lesson:pop}
 
 ## crop | Crop and straighten | cut trim edges rotate crooked horizon turn
 1. Pick the {tool:Crop Tool}{key:Crop Tool}.
-2. Drag the corners and sides to where the picture should end. Drag outside the box to turn it.
+2. Drag a box around the part you want to keep. Then drag its corners and sides until it fits.
 3. Press Enter to cut, or Esc to leave it as it was.
+- **Crooked photo**: drag the {tool:Ruler Tool} along something that should be level, such as the horizon, and press **Straighten Layer** in the options bar. Then crop the slanted edges.
 - {menu:Image/Trim} cuts off empty edges by itself.
 - {menu:Image/Image Rotation/90° Clockwise} turns a photo that lies on its side.
 - The {tool:Perspective Crop Tool} straightens something photographed at an angle, such as a sign or a page.
