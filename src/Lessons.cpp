@@ -44,14 +44,14 @@ struct Data {
         for (const QJsonValue& v : all["lessons"].toArray()) {
             const QJsonObject o = v.toObject();
             lessons << Lesson{o["id"].toString(), o["title"].toString(), o["about"].toString(), o["picture"].toString(),
-                              {}, o["minutes"].toInt(), stepsOf(o["steps"].toArray())};
+                              {}, o["minutes"].toInt(), stepsOf(o["steps"].toArray()), o["group"].toString()};
         }
         const QJsonObject byName = all["tools"].toObject();
         auto add = [&](const QString& name) {
             const QJsonObject o = byName[name].toObject();
             if (o.isEmpty())
                 return;
-            Lesson l{"tool:" + name, name, o["about"].toString(), o["picture"].toString(), name, 1, stepsOf(o["steps"].toArray())};
+            Lesson l{"tool:" + name, name, o["about"].toString(), o["picture"].toString(), name, 1, stepsOf(o["steps"].toArray()), {}};
             const QString start = o["start"].toString();
             if (start.isEmpty())
                 l.steps.prepend({"Pick the {tool:" + name + "} in the tool bar{key:" + name + "}.", "tool:" + name, "tool:" + name});
@@ -117,7 +117,7 @@ void balloon(QPainter& p, QPointF at, double r, bool cool = false)
 }
 
 // A summer landscape. The extras are there to be repaired: specks and a power line.
-QImage scene(bool withBalloon, bool withFaults)
+QImage scene(bool withBalloon, bool withFaults, bool overcast = false)
 {
     QImage img = canvas(Qt::white);
     QPainter p(&img);
@@ -125,14 +125,18 @@ QImage scene(bool withBalloon, bool withFaults)
     QLinearGradient sky(0, 0, 0, 560);
     sky.setColorAt(0, QColor(74, 140, 210));
     sky.setColorAt(1, QColor(196, 226, 244));
+    if (overcast)
+        sky.setStops({{0, QColor(204, 207, 211)}, {1, QColor(226, 228, 230)}});
     p.fillRect(img.rect(), sky);
-    QRadialGradient glow(QPointF(1010, 130), 220);
-    glow.setColorAt(0, QColor(255, 246, 200, 190));
-    glow.setColorAt(1, QColor(255, 246, 200, 0));
-    p.fillRect(img.rect(), glow);
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(255, 236, 140));
-    p.drawEllipse(QPointF(1010, 130), 58, 58);
+    if (!overcast) {
+        QRadialGradient glow(QPointF(1010, 130), 220);
+        glow.setColorAt(0, QColor(255, 246, 200, 190));
+        glow.setColorAt(1, QColor(255, 246, 200, 0));
+        p.fillRect(img.rect(), glow);
+        p.setBrush(QColor(255, 236, 140));
+        p.drawEllipse(QPointF(1010, 130), 58, 58);
+    }
     if (withFaults) {
         cloud(p, {230, 150}, 1.0);
         cloud(p, {860, 270}, 0.8);
@@ -246,6 +250,85 @@ QImage face()
     p.drawArc(QRectF(570, 470, 60, 40), 200 * 16, 140 * 16);
     p.setPen(QPen(QColor(176, 62, 62), 13, Qt::SolidLine, Qt::RoundCap));
     p.drawArc(QRectF(520, 500, 160, 100), 205 * 16, 130 * 16);
+    p.setPen(Qt::NoPen); // pimples, to be healed
+    for (const QPointF& s : {QPointF(560, 300), QPointF(645, 282), QPointF(480, 520), QPointF(735, 500), QPointF(610, 640)}) {
+        QRadialGradient spot(s, 9);
+        spot.setColorAt(0, QColor(196, 62, 54));
+        spot.setColorAt(0.55, QColor(206, 88, 74, 190));
+        spot.setColorAt(1, QColor(214, 110, 90, 0));
+        p.setBrush(spot);
+        p.drawEllipse(s, 9, 9);
+    }
+    return img;
+}
+
+// A print from an old album: brown, faded and scratched, with a stain and a worn edge.
+QImage oldPhoto()
+{
+    QImage img = scene(true, false);
+    for (int y = 0; y < kH; ++y) {
+        QRgb* row = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < kW; ++x) {
+            const double g = 70 + qGray(row[x]) * 0.5;
+            row[x] = qRgb(int(g * 1.08 + 8), int(g * 0.94 + 4), int(g * 0.74));
+        }
+    }
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    QRadialGradient stain(QPointF(880, 380), 60);
+    stain.setColorAt(0, QColor(96, 62, 30, 150));
+    stain.setColorAt(0.8, QColor(96, 62, 30, 170));
+    stain.setColorAt(1, QColor(96, 62, 30, 0));
+    p.setPen(Qt::NoPen);
+    p.setBrush(stain);
+    p.drawEllipse(QPointF(880, 380), 60, 60);
+    QRandomGenerator rng(11);
+    p.setBrush(Qt::NoBrush);
+    const QColor white(248, 242, 228);
+    for (int i = 0; i < 7; ++i) {
+        const QPointF a(80 + rng.bounded(1000), 40 + rng.bounded(300)), b = a + QPointF(rng.bounded(240) - 120, 160 + rng.bounded(260));
+        QPainterPath scratch(a);
+        scratch.quadTo((a + b) / 2 + QPointF(rng.bounded(50) - 25, 0), b);
+        p.setPen(QPen(white, 1.5 + rng.bounded(20) / 10.0, Qt::SolidLine, Qt::RoundCap));
+        p.drawPath(scratch);
+    }
+    p.setPen(Qt::NoPen);
+    p.setBrush(white);
+    for (int i = 0; i < 70; ++i)
+        p.drawEllipse(QPointF(rng.bounded(kW), rng.bounded(kH)), 1.5 + rng.bounded(20) / 10.0, 1.5 + rng.bounded(20) / 10.0);
+    // The edge is uneven.
+    QPainterPath edge, inside(QPointF(26, 26));
+    edge.addRect(img.rect());
+    for (int x = 26; x < kW - 26; x += 24)
+        inside.lineTo(x, 22 + rng.bounded(10));
+    for (int y = 26; y < kH - 26; y += 24)
+        inside.lineTo(kW - 22 - rng.bounded(10), y);
+    for (int x = kW - 26; x > 26; x -= 24)
+        inside.lineTo(x, kH - 22 - rng.bounded(10));
+    for (int y = kH - 26; y > 26; y -= 24)
+        inside.lineTo(22 + rng.bounded(10), y);
+    inside.closeSubpath();
+    p.setBrush(QColor(236, 226, 204));
+    p.drawPath(edge.subtracted(inside));
+    return img;
+}
+
+// A mushroom for a game, only its outline: the coloring is the lesson.
+QImage pixels()
+{
+    static const char* const rows[] = {
+        "..........############..........", "........##............##........", "......##................##......", ".....#....................#.....",
+        "....#......................#....", "...#........................#...", "..#..........................#..", "..#..........................#..",
+        ".#............................#.", ".#............................#.", ".#............................#.", ".#............................#.",
+        "..#..........................#..", "...##......................##...", ".....######################.....", ".........#............#.........",
+        ".........#............#.........", ".........#............#.........", ".........#............#.........", "........#..............#........",
+        "........#..............#........", "........#..............#........", ".........##..........##.........", "...........##########..........."};
+    QImage img(32, 32, QImage::Format_ARGB32_Premultiplied);
+    img.fill(QColor(247, 242, 228)); // like the outline, a color of the palette Adventure 16
+    for (int y = 0; y < 24; ++y)
+        for (int x = 0; x < 32; ++x)
+            if (rows[y][x] == '#')
+                img.setPixelColor(x, y + 4, QColor(22, 20, 31));
     return img;
 }
 
@@ -372,7 +455,7 @@ const Lesson* forTool(const QString& name)
 
 QStringList pictures()
 {
-    return {"scene", "dull", "layers", "face", "sign", "logo", "lines", "shape", "blank", "robot"};
+    return {"scene", "overcast", "dull", "layers", "face", "old", "sign", "logo", "lines", "shape", "pixels", "blank", "robot"};
 }
 
 // The robot of the lesson about 3D models, with a texture layout where every spot is used only once.
@@ -404,9 +487,12 @@ std::unique_ptr<Document> practice(const QString& picture)
         if (std::unique_ptr<Document> d = robot())
             return d;
     QImage back = picture == "scene"    ? scene(true, true)
+                  : picture == "overcast" ? scene(true, false, true)
                   : picture == "dull"   ? dull()
                   : picture == "layers" ? scene(false, false)
                   : picture == "face"   ? face()
+                  : picture == "old"    ? oldPhoto()
+                  : picture == "pixels" ? pixels()
                   : picture == "sign"   ? sign()
                   : picture == "logo"   ? logo()
                   : picture == "lines"  ? lines()
