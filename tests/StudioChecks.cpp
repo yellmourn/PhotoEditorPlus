@@ -55,6 +55,8 @@
 #include <QBuffer>
 #include "Theme.h"
 #include <QScreen>
+#include <QScrollBar>
+#include <QPushButton>
 #include "VideoFFmpeg.h"
 #include "dialogs/TimeLapseDialog.h"
 #include "MyPaint.h"
@@ -77,7 +79,9 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QLabel>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QPlainTextEdit>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
@@ -151,6 +155,7 @@ public:
     static void sphere();
     static void browser();
     static void updates();
+    static void updateWindow();
     static void home();
     static void panels();
     static void pdf();
@@ -688,6 +693,77 @@ void StudioChecks::updates()
     // Still there after a restart.
     u.check();
     CHECK(waitFor([&] { return u.state() == Updates::Ready; }));
+    u.setSource(QUrl::fromLocalFile(dir.filePath("nothing.json")), "0.1.120", dir.filePath("dl"));
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Failed; }));
+}
+
+// However much is new, the window fits on the screen with all its buttons.
+void StudioChecks::updateWindow()
+{
+    Theme::apply(*qApp);
+    QTemporaryDir dir;
+    QString notes;
+    for (int i = 0; i < 40; ++i)
+        notes += QString("**New: part %1**\n- Something that takes a whole line and then some more words, so it goes on in the next one\n- And more\n\n").arg(i);
+    auto page = [&](const QString& body) {
+        const QJsonObject asset{{"name", "PhotoEditorPlus-Setup-0.1.121.exe"}, {"size", 180000000}, {"digest", "sha256:" + QString(64, '0')},
+                                {"browser_download_url", "https://github.com/x.exe"}};
+        const QJsonObject o{{"tag_name", "v0.1.121"}, {"html_url", "https://github.com/x"}, {"body", "<!-- new -->\n" + body + "\n<!-- /new -->"},
+                            {"assets", QJsonArray{asset}}};
+        QFile j(dir.filePath("latest.json"));
+        CHECK(j.open(QIODevice::WriteOnly) && j.write(QJsonDocument(o).toJson()) > 0);
+    };
+    Updates& u = Updates::get();
+    u.setSource(QUrl::fromLocalFile(dir.filePath("latest.json")), "0.1.120", dir.filePath("dl"));
+    auto shot = [&](UpdateDialog& d, const char* name) {
+        if (const QString to = qEnvironmentVariable("PEP_STUDIO_SHOTS"); !to.isEmpty())
+            d.grab().save(to + "/" + name + ".png");
+    };
+    auto buttonsShown = [](UpdateDialog& d) {
+        for (QPushButton* b : {d.m_main, d.m_close, d.m_skip})
+            if (!b->isVisible() || !d.rect().contains(QRect(b->mapTo(&d, QPoint(0, 0)), b->size())) || b->height() < b->minimumSizeHint().height())
+                return false;
+        return d.m_text->height() >= d.m_text->heightForWidth(d.m_text->width());
+    };
+    page(notes);
+    {
+        // As on the PC: the window is open while it looks for a new version, then the list comes.
+        UpdateDialog d;
+        d.show();
+        QTest::qWait(150);
+        u.check();
+        CHECK(waitFor([&] { return u.state() == Updates::Available; }));
+        QTest::qWait(50);
+        CHECK(d.screenArea().contains(d.frameGeometry()) && buttonsShown(d));
+        CHECK(d.m_notes->isVisible() && d.m_notes->verticalScrollBar()->maximum() > 0);
+        shot(d, "update-long");
+        // Screens from big to small; 683 x 352 = 1024 x 600 at 150%, with the taskbar.
+        for (const QSize s : {QSize(1920, 1040), QSize(1366, 728), QSize(911, 472), QSize(683, 352)}) {
+            const QRect screen(QPoint(0, 0), s);
+            d.fit(screen);
+            QTest::qWait(20);
+            CHECK(screen.contains(d.geometry()) && d.height() + 40 <= s.height() && buttonsShown(d));
+            CHECK(d.m_notes->height() >= d.m_notes->minimumHeight() && d.m_notes->verticalScrollBar()->maximum() > 0);
+        }
+        shot(d, "update-small-screen");
+        // The list stays where the person scrolled to, and so does a size they chose.
+        d.m_notes->verticalScrollBar()->setValue(100);
+        d.resize(700, 400);
+        d.m_shownState = Updates::Downloading; // as if the state had changed
+        d.refresh();
+        CHECK(d.m_notes->verticalScrollBar()->value() == 100 && d.size() == QSize(700, 400));
+    }
+    page("- Better");
+    u.check();
+    CHECK(waitFor([&] { return u.state() == Updates::Available; }));
+    {
+        UpdateDialog d;
+        d.show();
+        QTest::qWait(50);
+        CHECK(buttonsShown(d) && d.m_notes->verticalScrollBar()->maximum() == 0 && d.height() < 320); // no empty room
+        shot(d, "update-short");
+    }
     u.setSource(QUrl::fromLocalFile(dir.filePath("nothing.json")), "0.1.120", dir.filePath("dl"));
     u.check();
     CHECK(waitFor([&] { return u.state() == Updates::Failed; }));
@@ -1749,6 +1825,7 @@ int runStudioChecks()
     part("sphere", StudioChecks::sphere);
     part("browser", StudioChecks::browser);
     part("updates", StudioChecks::updates);
+    part("updatewindow", StudioChecks::updateWindow);
     part("home", StudioChecks::home);
     part("panels", StudioChecks::panels);
     part("pdf", StudioChecks::pdf);

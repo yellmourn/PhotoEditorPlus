@@ -1,3 +1,6 @@
+**Fixed: the update window fits on the screen**
+- When you skipped a few versions, the list of what's new could push the Download button off the screen. Now the list scrolls inside the window, and the buttons always stay in view
+
 **New: About window and a new icon**
 - The program, the installer and the shortcuts have a new icon
 - Help > About PhotoEditorPlus shows who made the program, and has the licenses of everything used in it
