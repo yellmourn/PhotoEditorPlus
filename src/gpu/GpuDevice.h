@@ -1,7 +1,7 @@
 #pragma once
 
 // The graphics card, shared by every canvas and by the GPU image work (blurs, blending...).
-// Drawing goes through Qt's RHI, which talks to Direct3D 11, Direct3D 12, Vulkan or OpenGL.
+// Drawing goes through Qt's RHI, which talks to Direct3D 11, Direct3D 12, Vulkan, OpenGL or (on a Mac) Metal.
 // Preferences > Performance picks one (Automatic tries them in a safe order) or turns the card off.
 // Builds made with Qt older than 6.6 have no RHI: everything then reports "not available".
 
@@ -14,7 +14,7 @@ class QWindow;
 
 namespace Gpu {
 
-enum class Api { Automatic = 0, D3D11 = 1, D3D12 = 2, Vulkan = 3, OpenGL = 4, Off = 5 };
+enum class Api { Automatic = 0, D3D11 = 1, D3D12 = 2, Vulkan = 3, OpenGL = 4, Off = 5, Metal = 6 };
 
 QString apiName(Api api);           // "DirectX 11"...
 bool compiledIn();                  // false when built without RHI

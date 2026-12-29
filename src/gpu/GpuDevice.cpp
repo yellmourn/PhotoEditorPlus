@@ -75,6 +75,7 @@ QRhi::Implementation implFor(Api api)
     case Api::D3D11: return QRhi::D3D11;
     case Api::D3D12: return QRhi::D3D12;
     case Api::Vulkan: return QRhi::Vulkan;
+    case Api::Metal: return QRhi::Metal;
     default: return QRhi::OpenGLES2;
     }
 }
@@ -111,6 +112,13 @@ std::unique_ptr<QRhi> create(Api api)
     case Api::D3D12: {
         QRhiD3D12InitParams p;
         r = QRhi::create(QRhi::D3D12, &p, flags);
+        break;
+    }
+#endif
+#ifdef Q_OS_MACOS
+    case Api::Metal: {
+        QRhiMetalInitParams p;
+        r = QRhi::create(QRhi::Metal, &p, flags);
         break;
     }
 #endif
@@ -156,6 +164,8 @@ QList<Api> automaticOrder()
 {
 #ifdef Q_OS_WIN
     return {Api::D3D11, Api::D3D12, Api::Vulkan, Api::OpenGL};
+#elif defined(Q_OS_MACOS)
+    return {Api::Metal}; // (Apple's OpenGL stops at 4.1: no compute shaders)
 #else
     return {Api::Vulkan, Api::OpenGL};
 #endif
@@ -168,6 +178,7 @@ Api apiFromEnv()
     if (e == "d3d12") return Api::D3D12;
     if (e == "vulkan") return Api::Vulkan;
     if (e == "opengl" || e == "gl") return Api::OpenGL;
+    if (e == "metal") return Api::Metal;
     if (e == "off") return Api::Off;
     return Api::Automatic;
 }
@@ -182,6 +193,7 @@ QString apiName(Api api)
     case Api::D3D12: return "DirectX 12";
     case Api::Vulkan: return "Vulkan";
     case Api::OpenGL: return "OpenGL";
+    case Api::Metal: return "Metal";
     case Api::Off: return "Off";
     }
     return QString();
@@ -201,6 +213,10 @@ bool apiAvailable(Api api)
 #ifdef PEP_HAVE_RHI
     if (api == Api::Automatic || api == Api::Off)
         return true;
+#ifndef Q_OS_MACOS
+    if (api == Api::Metal)
+        return false;
+#endif
 #ifndef Q_OS_WIN
     if (api == Api::D3D11 || api == Api::D3D12)
         return false;
@@ -236,7 +252,7 @@ Api requestedApi()
     if (!qEnvironmentVariableIsEmpty("PEP_NO_GPU"))
         return Api::Off;
     const int v = Preferences::get().gpuApi;
-    return v >= 0 && v <= 5 ? Api(v) : Api::Automatic;
+    return v >= 0 && v <= 6 ? Api(v) : Api::Automatic;
 }
 
 Api activeApi()
@@ -300,6 +316,9 @@ void prepareWindow(QWindow* window)
     case Api::D3D11:
     case Api::D3D12:
         window->setSurfaceType(QSurface::Direct3DSurface);
+        break;
+    case Api::Metal:
+        window->setSurfaceType(QSurface::MetalSurface);
         break;
 #ifdef PEP_VULKAN
     case Api::Vulkan:

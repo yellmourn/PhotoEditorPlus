@@ -1,0 +1,82 @@
+# Trial only: does the program compile and draw with Metal on a Mac? Publishes nothing.
+name: Mac trial
+on:
+  push:
+    branches: [claude/project-thread-q319xu]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: arm64 }
+          - { os: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: About this machine
+        run: |
+          sw_vers; uname -m; xcodebuild -version; sysctl -n machdep.cpu.brand_string hw.memsize
+          system_profiler SPDisplaysDataType
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtimageformats
+          cache: true
+      - run: brew install ninja libomp fftw libpng jpeg-turbo || true
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DPEP_BUILD_TOOLS=ON -DOpenMP_ROOT="$(brew --prefix libomp)" -DCMAKE_PREFIX_PATH="$(brew --prefix jpeg-turbo);$(brew --prefix libpng);$(brew --prefix fftw)"
+      - name: Build
+        run: |
+          mkdir -p out; set -o pipefail
+          cmake --build build -- -k 0 2>&1 | tee out/build-log.txt | grep -vE '^\[[0-9]+/' | grep -E 'error|FAILED|ninja:' -A6 | head -300
+          ls -la build | head -60
+          test -x build/PhotoEditorPlus -o -d build/PhotoEditorPlus.app
+      - name: Metal checks
+        if: always()
+        continue-on-error: true
+        run: |
+          export PEP_GPU_DEBUG=1 QT_FORCE_STDERR_LOGGING=1
+          mkdir -p out; build/gpucheck metal 2>&1 | tee out/gpucheck.txt | tail -80
+      - name: Painting on the screen with Metal
+        if: always()
+        continue-on-error: true
+        run: |
+          APP=build/PhotoEditorPlus; [ -d build/PhotoEditorPlus.app ] && APP=build/PhotoEditorPlus.app/Contents/MacOS/PhotoEditorPlus
+          export PEP_GPU_DEBUG=1 QT_FORCE_STDERR_LOGGING=1
+          sips -z 3000 4000 resources/icons/app.png --out big.png >/dev/null
+          (sleep 25; screencapture -x out/screen.png) &
+          PEP_BENCH_PAINT=200 PEP_BENCH_PAUSES=20 perl -e 'alarm 120; exec @ARGV' $APP "$PWD/big.png" > out/paint-metal.txt 2>&1; tail -40 out/paint-metal.txt
+          PEP_GPU_API=off PEP_BENCH_PAINT=200 perl -e 'alarm 120; exec @ARGV' $APP "$PWD/big.png" > out/paint-off.txt 2>&1; tail -20 out/paint-off.txt
+      - name: Windows on a real screen
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p out/looks; export PEP_LOOK_SCREEN=$PWD/out/looks QT_FORCE_STDERR_LOGGING=1 PEP_GPU_DEBUG=1
+          perl -e 'alarm 400; exec @ARGV' build/lookscheck > out/looks.txt 2>&1; echo "exit $?"; grep -E 'FAILED|looks:|GPU canvas' out/looks.txt | sort | uniq -c | head -60
+          for part in pages save crash plugins; do perl -e 'alarm 240; exec @ARGV' build/lookscheck --$part > out/$part.txt 2>&1; echo "$part exit $?"; tail -8 out/$part.txt; done
+      - name: Document reader and G'MIC helpers
+        if: always()
+        continue-on-error: true
+        run: |
+          (cd docreader && cargo build --release --locked 2>&1 | tail -5); file docreader/target/release/pepdocs
+          ls -la build/gmic || echo "no G'MIC helper"
+      - name: All checks
+        if: always()
+        continue-on-error: true
+        run: |
+          export QT_QPA_PLATFORM=offscreen
+          perl -e 'alarm 2700; exec @ARGV' build/layerops > out/layerops.txt 2>&1; echo "exit $?"; grep -c FAILED out/layerops.txt; grep FAILED out/layerops.txt | head -80; tail -5 out/layerops.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with: { name: 'mac-trial-${{ matrix.arch }}', path: out, retention-days: 7 }
