@@ -75,6 +75,7 @@ void load()
         p.old = o.value("old").toBool();
         p.extra = o.value("extra").toBool();
         p.choice = o.value("choice").toString();
+        p.terms = o.value("terms").toString();
         p.replaces = o.value("replaces").toString();
         if (!p.id.isEmpty())
             d.packs.push_back(p);
@@ -391,7 +392,7 @@ QStringList imageModelPacks(int tier)
     QStringList own, others;
     const QStringList all = tierPacks(tier);
     for (const Pack& p : packs())
-        if (!p.choice.isEmpty() && p.tier <= tier) {
+        if (!p.choice.isEmpty() && p.tier <= tier && p.terms.isEmpty()) { // (setup has no page for a model's own license)
             if (p.extra)
                 others << p.id;
             else if (all.contains(p.id))

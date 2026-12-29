@@ -4,6 +4,7 @@
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiPacks.h"
+#include "dialogs/ModelTermsDialog.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -109,7 +110,7 @@ LocalModelsPage::LocalModelsPage(Prefs* prefs, QWidget* parent) : QWidget(parent
                            "background: transparent; } QTreeWidget::indicator:checked { background: #3d8bfd; border-color: #3d8bfd; }");
     m_packs->setToolTip("Tick packs, then press Download Ticked or Remove Ticked");
     pv->addWidget(m_packs, 1);
-    auto* which = new QLabel("<b>Image models:</b> install one or several of FLUX.2, Z-Image and Qwen Image Edit. Describe a Change, Generative Fill "
+    auto* which = new QLabel("<b>Image models:</b> install one or several of FLUX.2, Z-Image, Qwen Image Edit and FLUX.2 klein 9B. Describe a Change, Generative Fill "
                              "and Generative Expand then ask which one to use.", pk);
     which->setWordWrap(true);
     pv->addWidget(which);
@@ -329,6 +330,9 @@ void LocalModelsPage::download()
     if (QMessageBox::question(this, "Local Models", QString("Download %1 from the model makers now?").arg(sizeText(bytes)))
         != QMessageBox::Yes)
         return;
+    for (const QString& id : ids)
+        if (!ModelTermsDialog::ask(*AiCatalog::findPack(id), this))
+            return;
     for (QPushButton* b : {m_download, m_import, m_remove})
         b->setEnabled(false);
     m_bar->setValue(0);
@@ -346,8 +350,21 @@ void LocalModelsPage::importFolder()
     AiClient::instance()->stop();
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString why;
-    const QStringList done = AiPackInstaller::importFolder(dir, &why);
+    QStringList askFirst;
+    QStringList done = AiPackInstaller::importFolder(dir, &why, &askFirst);
     QApplication::restoreOverrideCursor();
+    bool agreed = false;
+    for (const QString& id : std::as_const(askFirst))
+        agreed = ModelTermsDialog::ask(*AiCatalog::findPack(id), this) || agreed;
+    if (agreed) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        QString more;
+        QStringList still; // (the ones that weren't agreed to)
+        done << AiPackInstaller::importFolder(dir, &more, &still);
+        done.removeDuplicates();
+        why = more;
+        QApplication::restoreOverrideCursor();
+    }
     refreshPacks();
     refreshStatus();
     emit packsChanged();

@@ -480,10 +480,12 @@ Result Worker::fill(Job& job, const AiCatalog::Model& m)
     const QString wish = job.params.value("prompt").toString().trimmed();
     // Models that edit are told what to do with the gray area; the others only make pictures, and get a description of one.
     const bool describes = m.spec.value("fill").toString() == "picture";
+    // Every model has its own way of being told: what color the empty area gets, and which sentence it follows best.
+    const QColor gap(m.spec.value("gapColor").toString("#808080"));
+    const QString plain = m.spec.value("fillPlain").toString("Fill the gray area so that it continues the surrounding scene naturally, with nothing new in it.");
+    const QString with = m.spec.value("fillWith").toString("Fill the gray area with %1. Match the light, perspective and style of the photo.");
     QString prompt = describes ? (wish.isEmpty() ? QString("Plain empty background, the same surface continuing, realistic photo. Nobody and no new objects.") : wish)
-                     : wish.isEmpty()
-                         ? QString("Fill the gray area so that it continues the surrounding scene naturally, with nothing new in it.")
-                         : QString("Fill the gray area with %1. Match the light, perspective and style of the photo.").arg(wish);
+                     : wish.isEmpty() ? plain : QString(with).replace("%1", wish);
     const QString avoid = job.params.value("negative").toString().trimmed();
     if (!avoid.isEmpty())
         prompt += (describes ? " Without " : " Do not include ") + avoid + ".";
@@ -491,16 +493,18 @@ Result Worker::fill(Job& job, const AiCatalog::Model& m)
     QImage made;
     for (int now = first;; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(area.size(), now, std::max(8, m.spec.value("multiple").toInt(16)));
-        const QColor grey(128, 128, 128);
-        const QImage img = flat(crop, grey).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        const QImage img = flat(crop, gap).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         const QImage mk = holeCrop.scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        QImage blanked = img; // what the model sees: the picture with a grey patch
+        QImage blanked = img; // what the model sees: the picture with a patch in one color
         for (int y = 0; y < blanked.height(); ++y) {
             uchar* d = blanked.scanLine(y);
             const uchar* a = mk.constScanLine(y);
             for (int x = 0; x < blanked.width(); ++x)
-                if (a[x] > 8)
-                    d[x * 3] = d[x * 3 + 1] = d[x * 3 + 2] = 128;
+                if (a[x] > 8) {
+                    d[x * 3] = uchar(gap.red());
+                    d[x * 3 + 1] = uchar(gap.green());
+                    d[x * 3 + 2] = uchar(gap.blue());
+                }
         }
         r.error.clear();
         if (!describes)

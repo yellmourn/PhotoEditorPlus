@@ -246,7 +246,7 @@
     },
     {
      "name": "stable-diffusion.cpp and ggml",
-     "what": "Runs Z-Image and Qwen Image Edit",
+     "what": "Runs Z-Image, Qwen Image Edit and FLUX.2 klein 9B",
      "license": "MIT",
      "url": "https://github.com/leejet/stable-diffusion.cpp",
      "text": [
@@ -497,6 +497,20 @@
      "models": [
       "generate-klein",
       "edit-klein"
+     ]
+    },
+    {
+     "name": "FLUX.2 klein 9B",
+     "what": "Describe a Change, Generative Fill and Expand. Only on your PC if you installed it, and for non-commercial use only. Made smaller by Unsloth, comes with the Qwen3 language model (Apache 2.0).",
+     "license": "FLUX Non-Commercial License v2.1",
+     "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B",
+     "text": [
+      "flux-non-commercial.txt",
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "generate-flux2-9b",
+      "edit-flux2-9b"
      ]
     },
     {
