@@ -176,7 +176,7 @@ private:
 
 // Runs one image model on a picture and says how it went, for finding out what a graphics card can do.
 int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, const QString& outFile, int size, int steps, bool processor, const QString& prompt,
-             const QStringList& references, QTextStream& out)
+             const QStringList& references, int seed, QTextStream& out)
 {
     const AiCatalog::Model* m = AiCatalog::findModel(model);
     if (!m) {
@@ -199,7 +199,7 @@ int tryModel(Ai::Runtime& rt, const QString& model, const QString& picture, cons
     for (int y = 0; y < img.height(); ++y)
         for (int x = 0; x < img.width(); ++x)
             job.mask.scanLine(y)[x] = x > img.width() * 3 / 4 ? 255 : 0;
-    job.params = {{"size", size}, {"seed", 7}, {"prompt", !prompt.isEmpty() ? prompt : QString(m->task == "edit" ? "Make it sunset." : "")}};
+    job.params = {{"size", size}, {"seed", seed}, {"prompt", !prompt.isEmpty() ? prompt : QString(m->task == "edit" ? "Make it sunset." : "")}};
     if (steps > 0)
         job.params["steps"] = steps;
     for (const QString& r : references)
@@ -260,7 +260,7 @@ int main(int argc, char* argv[])
         loaded = rt.load(Ai::Engine::Auto, engineSearchDirs(), &why); // the chosen engine is missing: use what's there
     if (const QString model = arg("--try", QString()); !model.isEmpty())
         return loaded ? tryModel(rt, model, arg("--picture", QString()), arg("--out", QString()), arg("--size", "768").toInt(), arg("--steps", "0").toInt(), args.contains("--processor"),
-                                 arg("--prompt", QString()), arg("--references", QString()).split(',', Qt::SkipEmptyParts), out)
+                                 arg("--prompt", QString()), arg("--references", QString()).split(',', Qt::SkipEmptyParts), arg("--seed", "7").toInt(), out)
                       : (out << why << "\n", 2);
     Server server(&rt, std::max(30, arg("--idle", "180").toInt()));
     const QString name = arg("--connect", QString());
