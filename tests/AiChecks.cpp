@@ -528,6 +528,35 @@ void imageModels()
     CHECK(r.ok && r.image.width() > 800 && r.image.width() < 1024);
     qunsetenv("PEP_AI_TEST_CARD");
     AiClient::instance()->stop();
+    // Cancel works too when the helper hangs. Ending it ourselves is no crash: no report, no second try, and the next job runs.
+    {
+        if (CrashLog::folder().isEmpty())
+            CrashLog::install();
+        const auto reports = CrashLog::reports().size();
+        for (bool cancel : {true, false}) {
+            QEventLoop loop;
+            AiResult got;
+            bool done = false;
+            QElapsedTimer t;
+            const int id = AiClient::instance()->run(kEdit, large, QImage(), {{"prompt", "hang"}, {"size", 512}}, [&](const AiResult& a) {
+                got = a;
+                done = true;
+                loop.quit();
+            });
+            QTimer::singleShot(3000, &loop, [&] {
+                t.start();
+                cancel ? AiClient::instance()->cancel(id) : AiClient::instance()->stop();
+            });
+            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            loop.exec();
+            CHECK(done && !got.ok && got.error == "Cancelled." && t.elapsed() < 15000);
+            QTest::qWait(200);
+        }
+        CHECK(CrashLog::reports().size() == reports && QSettings().value("ai/carefulModels").toStringList().isEmpty());
+        CrashLog::markCleanExit();
+        r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "a red square"}, {"size", 512}});
+        CHECK(r.ok);
+    }
     // Describe a Change brings only what changed.
     AiMake::Wish w;
     w.prompt = "a red square";

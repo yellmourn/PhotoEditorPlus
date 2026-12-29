@@ -93,6 +93,7 @@ private:
     QList<int> m_queue;   // waiting for the connection
     QDateTime m_started;             // the helper that runs now
     bool m_ready = false;
+    bool m_stopping = false; // we ended this helper ourselves: no crash report, no second try
     bool m_cardLost = false; // the graphics card stopped responding in this helper
     QStringList m_workerSettings; // what the running helper was started with
     QString m_engine;

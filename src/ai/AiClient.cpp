@@ -138,7 +138,7 @@ bool AiClient::ensureWorker(QString* why)
     m_proc = new QProcess(this);
     m_proc->setProcessChannelMode(QProcess::ForwardedChannels);
     connect(m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus st) {
-        const bool unexpected = st == QProcess::CrashExit || !m_pending.empty();
+        const bool unexpected = !m_stopping && (st == QProcess::CrashExit || !m_pending.empty());
         if (m_cardLost && m_pending.empty()) {
             m_cardLost = false; // stopped on purpose, nothing was waiting
         } else if (unexpected) {
@@ -170,6 +170,7 @@ bool AiClient::ensureWorker(QString* why)
         + (CrashLog::folder().isEmpty() ? QStringList() : QStringList{"--reports", CrashLog::folder()});
     m_started = QDateTime::currentDateTime();
     m_ready = false;
+    m_stopping = false;
     m_proc->start(exe, args);
     if (!m_proc->waitForStarted(10000)) {
         *why = "The AI helper didn't start: " + m_proc->errorString();
@@ -182,6 +183,8 @@ bool AiClient::ensureWorker(QString* why)
 
 // Models that brought the helper or the graphics card down on this PC: from then on the small ones run on the processor
 // and the big ones on smaller pictures (768 pixels, after a second time 512; until the engine is changed in Preferences, or the app is updated).
+constexpr int kCancelMs = 6000; // how long the helper may take to answer Cancel
+
 static QString processorKey()
 {
     const Prefs& p = Preferences::get();
@@ -345,18 +348,29 @@ void AiClient::cancel(int id)
     }
     if (m_sock)
         m_sock->write(AiProtocol::encode({{"cmd", "cancel"}, {"id", id}}));
+    // A model can be in the middle of one long step, or stuck on the graphics card: then the helper is ended, so that Cancel always works.
+    QTimer::singleShot(kCancelMs, this, [this, id] {
+        const auto job = m_pending.find(id);
+        if (job == m_pending.end() || !job->second.sent || m_pending.size() > 1)
+            return;
+        CrashLog::note("AI helper ended: it didn't answer Cancel");
+        stop();
+    });
 }
 
 void AiClient::stop()
 {
     if (!m_proc)
         return;
+    m_stopping = m_proc->state() != QProcess::NotRunning;
     if (m_sock && m_sock->state() == QLocalSocket::ConnectedState) {
         m_sock->write(AiProtocol::encode({{"cmd", "quit"}}));
         m_sock->flush();
     }
-    if (!m_proc->waitForFinished(1500))
+    if (m_stopping && !m_proc->waitForFinished(1500)) {
         m_proc->kill();
+        m_proc->waitForFinished(3000); // its end must not be taken for that of the next one
+    }
     failAll("Cancelled.");
 }
 

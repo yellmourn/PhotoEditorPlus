@@ -185,6 +185,8 @@ SD_API sd_status_t sd_generate_image(sd_ctx_t* c, const sd_img_gen_opt_t* o, sd_
     const int64_t w = o->ints.at("width"), h = o->ints.at("height"), steps = o->ints.at("sample.steps");
     if (o->sigmas && int64_t(o->sigmas) != steps + 1)
         return fail(SD_STATUS_INVALID_ARGUMENT, "steps and sigmas differ");
+    if (prompt.find("hang") != std::string::npos) // a step that doesn't end, and doesn't hear Cancel
+        std::this_thread::sleep_for(std::chrono::seconds(60));
     for (int64_t s = 0; s <= steps; ++s) {
         const sd_generation_progress_t p{"sampling", "", "step", s, steps, nullptr};
         if (c->progress)
