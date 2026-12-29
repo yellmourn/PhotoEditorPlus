@@ -283,8 +283,9 @@ models += [{"id": task + "-flux2-9b", "pack": "t3k", "task": task, "engine": "sd
             # Shown a gray area it often leaves it gray (tried on real pictures); green can't be mistaken for part of the photo.
             "gapColor": "#00ff00",
             "fillPlain": "Replace the solid green area by continuing the surrounding scene naturally, with nothing new in it. No green remains.",
-            "fillWith": "Replace the solid green area with %1, shown whole and entirely inside that area, with some space around it. Behind it the "
-                        "surrounding scene continues, with the same light, perspective and style as the photo. Everything outside the green area stays unchanged. No green remains."}
+            # A second round puts the new thing there: %1 = what was asked for, %2 = where the empty area is, %3 = how wide it may be, in percent
+            "fillAdd": "Add %1 %2, close to the edge. It is small: it takes up at most %3 percent of the width of the picture, and there is free "
+                       "space all around it. Match the light, perspective, shadow and style. Everything else stays exactly the same."}
            for task in ("generate", "edit")] + [depthModel("t3k", 17)]
 
 # On its own, because it is big: a flat object as a 3D model.

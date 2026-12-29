@@ -1512,7 +1512,7 @@
    ],
    "gapColor": "#00ff00",
    "fillPlain": "Replace the solid green area by continuing the surrounding scene naturally, with nothing new in it. No green remains.",
-   "fillWith": "Replace the solid green area with %1, shown whole and entirely inside that area, with some space around it. Behind it the surrounding scene continues, with the same light, perspective and style as the photo. Everything outside the green area stays unchanged. No green remains."
+   "fillAdd": "Add %1 %2, close to the edge. It is small: it takes up at most %3 percent of the width of the picture, and there is free space all around it. Match the light, perspective, shadow and style. Everything else stays exactly the same."
   },
   {
    "id": "edit-flux2-9b",
@@ -1538,7 +1538,7 @@
    ],
    "gapColor": "#00ff00",
    "fillPlain": "Replace the solid green area by continuing the surrounding scene naturally, with nothing new in it. No green remains.",
-   "fillWith": "Replace the solid green area with %1, shown whole and entirely inside that area, with some space around it. Behind it the surrounding scene continues, with the same light, perspective and style as the photo. Everything outside the green area stays unchanged. No green remains."
+   "fillAdd": "Add %1 %2, close to the edge. It is small: it takes up at most %3 percent of the width of the picture, and there is free space all around it. Match the light, perspective, shadow and style. Everything else stays exactly the same."
   },
   {
    "id": "depth-anything-small-t3k",

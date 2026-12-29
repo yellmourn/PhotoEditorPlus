@@ -482,6 +482,45 @@ static QImage smoothOver(const QImage& rgb, const QImage& hole)
 }
 
 // "generate" with FLUX.2, Z-Image and Qwen: new content for the masked area, as a soft-edged patch.
+// Where the empty area is, in words. A model that isn't told this may put the new thing across its edge, or leave it out.
+static QString placeOf(const QImage& hole)
+{
+    double sx = 0, sy = 0, n = 0;
+    for (int y = 0; y < hole.height(); ++y) {
+        const uchar* a = hole.constScanLine(y);
+        for (int x = 0; x < hole.width(); ++x)
+            if (a[x] >= 128) {
+                sx += x;
+                sy += y;
+                ++n;
+            }
+    }
+    if (n == 0)
+        return "in the middle of the picture";
+    const double cx = sx / n / hole.width(), cy = sy / n / hole.height();
+    const QString across = cx < 0.38 ? "left" : cx > 0.62 ? "right" : "", down = cy < 0.38 ? "top" : cy > 0.62 ? "bottom" : "";
+    if (across.isEmpty() && down.isEmpty())
+        return hole.constScanLine(hole.height() / 2)[hole.width() / 2] >= 128 ? "in the middle of the picture" : "around the edge of the picture";
+    if (across.isEmpty())
+        return "at the " + down + " of the picture";
+    return down.isEmpty() ? "on the " + across + " side of the picture" : "in the " + down + " " + across + " corner of the picture";
+}
+
+// How wide a new thing may be to have room around it there, in percent of the picture.
+static QString roomOf(const QImage& hole)
+{
+    int left = hole.width(), right = -1;
+    for (int y = 0; y < hole.height(); ++y) {
+        const uchar* a = hole.constScanLine(y);
+        for (int x = 0; x < hole.width(); ++x)
+            if (a[x] >= 128) {
+                left = std::min(left, x);
+                right = std::max(right, x);
+            }
+    }
+    return QString::number(std::max(5, 55 * (right - left + 1) / std::max(1, hole.width())));
+}
+
 Result Worker::fill(Job& job, const AiCatalog::Model& m)
 {
     Result r;
@@ -511,6 +550,7 @@ Result Worker::fill(Job& job, const AiCatalog::Model& m)
     const QColor gap(m.spec.value("gapColor").toString("#808080"));
     const QString plain = m.spec.value("fillPlain").toString("Fill the gray area so that it continues the surrounding scene naturally, with nothing new in it.");
     const QString with = m.spec.value("fillWith").toString("Fill the gray area with %1. Match the light, perspective and style of the photo.");
+    const QString add = wish.isEmpty() ? QString() : m.spec.value("fillAdd").toString();
     QString prompt = describes ? (wish.isEmpty() ? QString("Plain empty background, the same surface continuing, realistic photo. Nobody and no new objects.") : wish)
                      : wish.isEmpty() ? plain : QString(with).replace("%1", wish);
     const QString avoid = job.params.value("negative").toString().trimmed();
@@ -534,7 +574,20 @@ Result Worker::fill(Job& job, const AiCatalog::Model& m)
                 }
         }
         r.error.clear();
-        if (!describes)
+        if (!describes && !add.isEmpty() && !allNew(mk)) {
+            // Two rounds, for a model that otherwise makes the area a picture of its own: first the scene goes on, then the new thing is put there.
+            const auto told = job.progress;
+            job.progress = [told](double v) { if (told) told(v / 2); };
+            made = picture(job, m, plain, work, {blanked}, img, mk, &r.error);
+            job.progress = [told](double v) { if (told) told(0.5 + v / 2); };
+            if (!made.isNull()) {
+                const QImage scene = made;
+                made = picture(job, m, QString(add).replace("%2", placeOf(holeCrop)).replace("%3", roomOf(holeCrop)).replace("%1", wish), work, {scene}, scene, mk, &r.error);
+            }
+            job.progress = told;
+        } else if (!describes && !add.isEmpty()) // nothing to complete: a picture of its own
+            made = picture(job, m, wish, work, {}, QImage(), QImage(), &r.error);
+        else if (!describes)
             made = picture(job, m, prompt, work, {blanked}, img, mk, &r.error);
         else if (allNew(mk)) // nothing around it: a picture of its own
             made = picture(job, m, prompt, work, {}, QImage(), QImage(), &r.error);

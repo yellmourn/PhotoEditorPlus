@@ -287,7 +287,8 @@
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
 - A model with a license of its own to agree to (pack `terms` = its text in :/licenses; FLUX.2 klein 9B = t3k, non-commercial only): only in Local Models
   (`imageModelPacks` leaves it out of setup), `dialogs/ModelTermsDialog` asks, `AiPackInstaller::termsAgreed` holds the line for downloads and imports (setup skips such packs on its own page too).
-  How a model is shown the empty area of a fill: spec `gapColor`, `fillPlain`, `fillWith` (9B left gray areas gray; try both a fill and an expand with a new model).
+  How a model is shown the empty area of a fill: spec `gapColor`, `fillPlain`, `fillWith`; `fillAdd` = two rounds, first the scene goes on, then the new thing is added (%2 `placeOf`, %3 `roomOf`).
+  9B needs those: in one round it left new objects out, cut them off at the edge, or made the area a picture of its own. Try a fill and an expand, with several seeds, for a new model.
 - Choice of image models: packs with a `choice` name (FLUX.2 = t2e/t3e, Z-Image = t2z, Qwen Image Edit 2511 = t2q; the last two are `extra`, so the
   tier setting doesn't hide them). `AiClient::chosenModel(task)` = what every job of that task uses (QSettings ai/model/<task>, by name; the best one
   when nothing was chosen), `dialogs/AiModelBox` = the list in the windows, setup's `aiPacks()` = tier packs with the ticked image models.
