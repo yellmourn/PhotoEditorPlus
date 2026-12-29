@@ -356,7 +356,7 @@
   own because of the GPU canvas) + `MainWindowLessons.cpp`. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
   text names a menu, panel or option that doesn't exist.
 - Help (F1): `Help` (pages in resources/help/help.txt, format in Help.h) + `dialogs/HelpWindow` (pages for tools, keys and single commands are made from
-  `Lessons`, `Shortcuts` and the menus, so they follow the workspace style), opened by `MainWindow::showHelp`. New features: add them to a page there.
+  `Lessons`, `Shortcuts` and the menus, so they follow the workspace style), opened by `MainWindow::showHelp`. New features: add them to a page there (a new panel: page "panels").
   Checks: `PEP_ONLY_STUDIO=1 PEP_STUDIO=help layerops` (fails when a page names a menu, panel or tool that doesn't exist).
 - Workspace looks (each non-Standard style looks like the program it is named after; Standard must stay pixel for pixel as it is):
   `src/looks/`: `Look` (write every widget in Standard's greys: `Look::ui(QColor)` and Theme's event filter translate colors and style sheets
