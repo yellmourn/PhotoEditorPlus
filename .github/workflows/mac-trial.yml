@@ -30,7 +30,10 @@ jobs:
           arch: clang_64
           modules: qtimageformats
           cache: true
-      - run: brew install ninja libomp fftw libpng jpeg-turbo || true
+      - run: pip3 install --break-system-packages ninja || brew install ninja
+      # (Homebrew has no ready-made packages for Intel any more and would build them for half an hour.)
+      - run: brew install libomp fftw libpng jpeg-turbo || true
+        if: matrix.arch == 'arm64'
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
