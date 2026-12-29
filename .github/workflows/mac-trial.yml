@@ -12,8 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, arch: arm64 }
-          - { os: macos-15-intel, arch: x86_64 }
+          - { os: macos-15, arch: arm64, build: arm64 }
+          - { os: macos-26, arch: arm64, build: arm64 }
+          # Built for both kinds of Mac at once, as one download for everybody would be.
+          - { os: macos-15-intel, arch: x86_64, build: 'x86_64;arm64' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
@@ -36,13 +38,13 @@ jobs:
         if: matrix.arch == 'arm64'
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_OSX_ARCHITECTURES="${{ matrix.build }}" \
             -DPEP_BUILD_TOOLS=ON -DOpenMP_ROOT="$(brew --prefix libomp)" -DCMAKE_PREFIX_PATH="$(brew --prefix jpeg-turbo);$(brew --prefix libpng);$(brew --prefix fftw)"
       - name: Build
         run: |
           mkdir -p out; set -o pipefail
           cmake --build build -- -k 0 2>&1 | tee out/build-log.txt | grep -vE '^\[[0-9]+/' | grep -E 'error|FAILED|ninja:' -A6 | head -300
-          ls -la build | head -60
+          file build/PhotoEditorPlus build/PhotoEditorPlus.AIWorker build/PhotoEditorPlus.app/Contents/MacOS/PhotoEditorPlus || true
           test -x build/PhotoEditorPlus -o -d build/PhotoEditorPlus.app
       - name: Metal checks
         if: always()
@@ -82,4 +84,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true
-        with: { name: 'mac-trial-${{ matrix.arch }}', path: out, retention-days: 7 }
+        with: { name: 'mac-trial-${{ matrix.os }}', path: out, retention-days: 7 }

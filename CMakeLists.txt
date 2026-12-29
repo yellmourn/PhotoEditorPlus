@@ -82,6 +82,9 @@ target_include_directories(assimp PRIVATE third_party/assimp third_party/assimp/
                            third_party/assimp/contrib/zlib third_party/assimp/contrib/openddlparser/include third_party/assimp/contrib/stb)
 target_compile_definitions(assimp PRIVATE ASSIMP_BUILD_NO_EXPORT RAPIDJSON_HAS_STDSTRING=1 RAPIDJSON_NOMEMBERITERATORCLASS
                            OPENDDLPARSER_BUILD OPENDDL_STATIC_LIBARY _CRT_SECURE_NO_WARNINGS _SCL_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+if(APPLE)
+    target_compile_definitions(assimp PRIVATE HAVE_UNISTD_H) # (its zlib)
+endif()
 foreach(format FBX OBJ BLEND IFC STEP C4D OGRE Q3BSP Q3D NDO MDC M3D USD ASSBIN IRR IRRMESH RAW SIB BVH TERRAGEN CSM 3D PBRT MMD IQM VRML)
     target_compile_definitions(assimp PRIVATE ASSIMP_BUILD_NO_${format}_IMPORTER)
 endforeach()
