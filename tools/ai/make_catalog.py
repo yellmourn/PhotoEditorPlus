@@ -263,6 +263,22 @@ models += [{"id": task + "-qwen-2511", "pack": "t2q", "task": task, "engine": "s
             "size": 1024, "multiple": 32, "modelArgs": "qwen_image_zero_cond_t=true", "sigmas": [1.0, 0.9, 0.75, 0.5, 0.0], "fill": "reference", "pictureWord": "Picture"}
            for task in ("generate", "edit")] + [depthModel("t2q", 18)]
 
+# The bigger FLUX.2 [klein]. Its license (FLUX Non-Commercial License v2.1) allows passing on quantized copies with the license, for
+# non-commercial use only: "terms" makes Local Models show it and ask before the download, and keeps the pack out of setup.
+# Black Forest Labs' own page wants a sign-in, Unsloth's copies don't. The picture coder is the one of the 4B model (Apache 2.0, same file format).
+pack("t3k", 3, "Image model - FLUX.2 klein 9B (12 GB graphics card, non-commercial use only)",
+     "Describe a Change, Remove Reflections, Generative Fill and Expand with the bigger FLUX.2 klein. Slower than the 4B version. "
+     "Only for non-commercial use: its license is shown before the download.",
+     11776, 16384, [
+    F("unsloth/FLUX.2-klein-9B-GGUF", "flux-2-klein-9b-Q6_K.gguf", "klein9/flux-2-klein-9b-Q6_K.gguf", "FLUX Non-Commercial License"),
+    F("unsloth/Qwen3-8B-GGUF", "Qwen3-8B-Q4_K_M.gguf", "klein9/Qwen3-8B-Q4_K_M.gguf", "Apache-2.0"),
+    F("black-forest-labs/FLUX.2-klein-4B", "vae/diffusion_pytorch_model.safetensors", "klein9/flux2-vae.safetensors", "Apache-2.0"),
+    dict(DEPTH)], extra=True, choice="FLUX.2 klein 9B", terms="flux-non-commercial.txt")
+models += [{"id": task + "-flux2-9b", "pack": "t3k", "task": task, "engine": "sdcpp", "label": "FLUX.2 klein 9B", "quality": 33, "vramMB": 11000,
+            "hint": "The bigger FLUX.2, for non-commercial use only. Takes longer than FLUX.2 klein.",
+            "files": {"diffusion": "klein9/flux-2-klein-9b-Q6_K.gguf", "text": "klein9/Qwen3-8B-Q4_K_M.gguf", "vae": "klein9/flux2-vae.safetensors"},
+            "size": 1024, "multiple": 16, "steps": 4, "fill": "reference"} for task in ("generate", "edit")] + [depthModel("t3k", 17)]
+
 # On its own, because it is big: a flat object as a 3D model.
 pack("t0o", 0, "Extra - Rotate Object (processor)",
      "Edit > Rotate Object: turns a cut-out object in 3D. 3.4 GB; needs 16 GB of memory, a graphics card isn't needed.", 0, 15360, [

@@ -541,6 +541,44 @@
    ]
   },
   {
+   "id": "t3k",
+   "tier": 3,
+   "name": "Image model - FLUX.2 klein 9B (12 GB graphics card, non-commercial use only)",
+   "description": "Describe a Change, Remove Reflections, Generative Fill and Expand with the bigger FLUX.2 klein. Slower than the 4B version. Only for non-commercial use: its license is shown before the download.",
+   "minVramMB": 11776,
+   "minRamMB": 16384,
+   "extra": true,
+   "choice": "FLUX.2 klein 9B",
+   "terms": "flux-non-commercial.txt",
+   "license": "Apache-2.0, FLUX Non-Commercial License",
+   "files": [
+    {
+     "name": "klein9/flux-2-klein-9b-Q6_K.gguf",
+     "url": "https://huggingface.co/unsloth/FLUX.2-klein-9B-GGUF/resolve/6db9b2d0479c98795589c94c9beef5cc818c6966/flux-2-klein-9b-Q6_K.gguf",
+     "size": 7865162016,
+     "sha256": "6405d601eb37c4625d023ea11bdc93fba06842a1e78f66119e7b5983a0eb9545"
+    },
+    {
+     "name": "klein9/Qwen3-8B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/a6adef130ffb23ddaf1a62fec9dced968c9bc482/Qwen3-8B-Q4_K_M.gguf",
+     "size": 5027784512,
+     "sha256": "120307ba529eb2439d6c430d94104dabd578497bc7bfe7e322b5d9933b449bd4"
+    },
+    {
+     "name": "klein9/flux2-vae.safetensors",
+     "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors",
+     "size": 168120878,
+     "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04"
+    },
+    {
+     "name": "depth-small/model.onnx",
+     "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx",
+     "size": 99060839,
+     "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+    }
+   ]
+  },
+  {
    "id": "t0o",
    "tier": 0,
    "name": "Extra - Rotate Object (processor)",
@@ -1424,6 +1462,73 @@
    "task": "depth",
    "label": "Depth Anything V2 small",
    "quality": 18,
+   "vramMB": 800,
+   "files": {
+    "model": "depth-small/model.onnx"
+   },
+   "input": {
+    "size": 518,
+    "multiple": 14,
+    "keepAspect": true,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "output": {
+    "normalize": "minmax"
+   }
+  },
+  {
+   "id": "generate-flux2-9b",
+   "pack": "t3k",
+   "task": "generate",
+   "engine": "sdcpp",
+   "label": "FLUX.2 klein 9B",
+   "quality": 33,
+   "vramMB": 11000,
+   "hint": "The bigger FLUX.2, for non-commercial use only. Takes longer than FLUX.2 klein.",
+   "files": {
+    "diffusion": "klein9/flux-2-klein-9b-Q6_K.gguf",
+    "text": "klein9/Qwen3-8B-Q4_K_M.gguf",
+    "vae": "klein9/flux2-vae.safetensors"
+   },
+   "size": 1024,
+   "multiple": 16,
+   "steps": 4,
+   "fill": "reference"
+  },
+  {
+   "id": "edit-flux2-9b",
+   "pack": "t3k",
+   "task": "edit",
+   "engine": "sdcpp",
+   "label": "FLUX.2 klein 9B",
+   "quality": 33,
+   "vramMB": 11000,
+   "hint": "The bigger FLUX.2, for non-commercial use only. Takes longer than FLUX.2 klein.",
+   "files": {
+    "diffusion": "klein9/flux-2-klein-9b-Q6_K.gguf",
+    "text": "klein9/Qwen3-8B-Q4_K_M.gguf",
+    "vae": "klein9/flux2-vae.safetensors"
+   },
+   "size": 1024,
+   "multiple": 16,
+   "steps": 4,
+   "fill": "reference"
+  },
+  {
+   "id": "depth-anything-small-t3k",
+   "pack": "t3k",
+   "task": "depth",
+   "label": "Depth Anything V2 small",
+   "quality": 17,
    "vramMB": 800,
    "files": {
     "model": "depth-small/model.onnx"

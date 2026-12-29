@@ -12,6 +12,7 @@
 #include <QNetworkRequest>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 
 using namespace AiCatalog;
@@ -209,6 +210,10 @@ void AiPackInstaller::next()
             fail("The AI pack \"" + m_pack + "\" isn't in the catalog.");
             return;
         }
+        if (!termsAgreed(*np)) {
+            fail(QString("%1 has a license of its own that has to be agreed to first.").arg(np->name));
+            return;
+        }
         if (!np->forThisOs())
             m_pack.clear(); // e.g. the CUDA engine on Linux: nothing to do
     }
@@ -303,7 +308,19 @@ bool AiPackInstaller::placeFile(const QString& staged, QString* why)
     return true;
 }
 
-QStringList AiPackInstaller::importFolder(const QString& folder, QString* why)
+// Remembered with the name of the text: another text is asked about again.
+bool AiPackInstaller::termsAgreed(const Pack& p)
+{
+    return p.terms.isEmpty() || QSettings().value("ai/terms/" + p.id).toString() == p.terms;
+}
+
+void AiPackInstaller::agreeToTerms(const Pack& p)
+{
+    if (!p.terms.isEmpty())
+        QSettings().setValue("ai/terms/" + p.id, p.terms);
+}
+
+QStringList AiPackInstaller::importFolder(const QString& folder, QString* why, QStringList* askFirst)
 {
     QStringList complete, problems;
     for (const Pack& p : packs()) {
@@ -323,6 +340,13 @@ QStringList AiPackInstaller::importFolder(const QString& folder, QString* why)
                 }
             if (src.isEmpty())
                 continue;
+            if (!termsAgreed(p)) {
+                if (askFirst)
+                    *askFirst << p.id;
+                else
+                    problems << QString("%1: its license has to be agreed to first").arg(p.name);
+                break;
+            }
             any = true;
             const QString bad = checkFile(src, f);
             if (!bad.isEmpty()) {

@@ -285,6 +285,8 @@
   (`engineInstalled`/`engineIncomplete`), so the catalog names each DLL. onnxruntime.dll loads without them and then runs everything on the processor
   without a word: `Runtime::startCuda` opens a one-step model first, and the helper goes on with DirectML when that fails (`cudaProblem`).
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
+- A model with a license of its own to agree to (pack `terms` = its text in :/licenses; FLUX.2 klein 9B = t3k, non-commercial only): only in Local Models
+  (`imageModelPacks` leaves it out of setup), `dialogs/ModelTermsDialog` asks, `AiPackInstaller::termsAgreed` holds the line for downloads and imports.
 - Choice of image models: packs with a `choice` name (FLUX.2 = t2e/t3e, Z-Image = t2z, Qwen Image Edit 2511 = t2q; the last two are `extra`, so the
   tier setting doesn't hide them). `AiClient::chosenModel(task)` = what every job of that task uses (QSettings ai/model/<task>, by name; the best one
   when nothing was chosen), `dialogs/AiModelBox` = the list in the windows, setup's `aiPacks()` = tier packs with the ticked image models.

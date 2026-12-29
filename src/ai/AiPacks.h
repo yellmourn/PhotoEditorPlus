@@ -33,7 +33,11 @@ public:
 
     // Copies every pack file found in `folder` (also in <folder>/<pack id>/ or <folder>/packs/<pack id>/)
     // after checking it. Returns the packs that are now complete; *why lists problems.
-    static QStringList importFolder(const QString& folder, QString* why);
+    // Packs whose license wasn't agreed to yet are left out and named in *askFirst.
+    static QStringList importFolder(const QString& folder, QString* why, QStringList* askFirst = nullptr);
+    // Some models have a license of their own that has to be agreed to (Pack::terms). Without that nothing is installed.
+    static bool termsAgreed(const AiCatalog::Pack& p);
+    static void agreeToTerms(const AiCatalog::Pack& p);
     static bool removePack(const QString& id, QString* why);
     // A file already in place with the right size + checksum; for an archive: everything wanted from it is unpacked.
     static bool fileReady(const AiCatalog::Pack& p, const AiCatalog::PackFile& f);

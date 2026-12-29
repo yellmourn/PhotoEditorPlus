@@ -14,7 +14,9 @@
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiMake.h"
+#include "ai/AiPacks.h"
 #include "dialogs/AiModelBox.h"
+#include "dialogs/ModelTermsDialog.h"
 #include "dialogs/NeuralDialog.h"
 #include "dialogs/RotateObjectDialog.h"
 
@@ -31,6 +33,8 @@
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QLineEdit>
+#include <QPushButton>
+#include <QTest>
 #include <QAbstractSpinBox>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -395,6 +399,51 @@ void packs()
     };
     CHECK(does("t2z", AiCatalog::kGenerate) && !does("t2z", AiCatalog::kEdit)); // Z-Image only makes pictures
     CHECK(does("t2q", AiCatalog::kGenerate) && does("t2q", AiCatalog::kEdit));
+    // FLUX.2 klein 9B has a license of its own: not in setup, and nothing is installed before it was agreed to.
+    const AiCatalog::Pack* k9 = AiCatalog::findPack("t3k");
+    CHECK(k9 && !k9->terms.isEmpty() && !t3.contains("t3k") && does("t3k", AiCatalog::kGenerate) && does("t3k", AiCatalog::kEdit));
+    QSettings().remove("ai/terms/t3k");
+    CHECK(!AiPackInstaller::termsAgreed(*k9) && AiPackInstaller::termsAgreed(*AiCatalog::findPack("t3e")));
+    {
+        AiPackInstaller inst;
+        QString error;
+        QObject::connect(&inst, &AiPackInstaller::finished, &inst, [&error](bool ok, const QString& e) { error = ok ? QString("ok") : e; });
+        inst.install({"t3k"});
+        for (int i = 0; i < 100 && error.isEmpty(); ++i)
+            QTest::qWait(10);
+        CHECK(!inst.busy() && error.contains("license"));
+        inst.cancel();
+        // The same for files from a folder: the pack is named, none of its files is touched.
+        QTemporaryDir usb;
+        QDir(usb.path()).mkpath("t3k/klein9");
+        QFile f(usb.path() + "/t3k/klein9/flux2-vae.safetensors");
+        CHECK(f.open(QIODevice::WriteOnly) && f.write("x") == 1);
+        f.close();
+        QString why;
+        QStringList ask;
+        CHECK(AiPackInstaller::importFolder(usb.path(), &why, &ask).isEmpty() && ask == QStringList{"t3k"} && why.isEmpty());
+        CHECK(AiPackInstaller::importFolder(usb.path(), &why).isEmpty() && why.contains("license"));
+    }
+    {
+        ModelTermsDialog dlg(*k9);
+        dlg.show();
+        auto* agree = dlg.findChild<QCheckBox*>("agree");
+        auto* go = dlg.findChild<QPushButton*>("continue");
+        auto* text = dlg.findChild<QPlainTextEdit*>("license");
+        CHECK(agree && go && text && !agree->isChecked() && !go->isEnabled());
+        CHECK(text && text->toPlainText().contains("FLUX Non-Commercial License v2.1") && text->toPlainText().contains("licensed by Black Forest Labs"));
+        if (qEnvironmentVariableIsSet("PEP_AI_SHOTS")) {
+            QTest::qWait(100);
+            dlg.grab().save(qEnvironmentVariable("PEP_AI_SHOTS") + "/model_terms.png");
+        }
+        if (agree)
+            agree->setChecked(true);
+        CHECK(go && go->isEnabled() && !AiPackInstaller::termsAgreed(*k9)); // ticking alone isn't agreeing
+        if (go)
+            go->click();
+        CHECK(dlg.result() == QDialog::Accepted && AiPackInstaller::termsAgreed(*k9) && ModelTermsDialog::ask(*k9, nullptr)); // asks only once
+    }
+    QSettings().remove("ai/terms/t3k");
     CHECK(AiCatalog::findPack("t2e")->choice == AiCatalog::findPack("t3e")->choice); // two versions, one choice
 }
 

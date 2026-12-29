@@ -1,5 +1,5 @@
 // The second engine of the AI helper: stable-diffusion.cpp (ggml), for image models that are too big for ONNX Runtime on
-// most graphics cards (Z-Image, Qwen Image Edit). What doesn't fit on the card waits in main memory. It runs through
+// most graphics cards (Z-Image, Qwen Image Edit, FLUX.2 klein 9B). What doesn't fit on the card waits in main memory. It runs through
 // Vulkan, so on any maker's card. The library comes with the program (ai/sdcpp) and is loaded when it is first needed.
 #pragma once
 
