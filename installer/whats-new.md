@@ -3,6 +3,9 @@
 - It is a download of about 11 GB, made for graphics cards with 12 GB of memory, and slower than the version you have
 - Its makers allow using the model for non-commercial purposes only, so not for paid work. Finished pictures have a rule of their own, with exceptions. The program explains both, shows the license and asks before the download
 
+**Fixed: AI helper crash with Qwen, Z-Image and FLUX.2 klein 9B**
+- When the graphics card stopped responding during an AI job, the AI helper could crash as well. Now it starts again and repeats the job at a smaller size, without a crash report
+
 **New: user agreement in the installer**
 - Before it installs anything, the installer shows a user agreement. You confirm that you are responsible for how you use the program, and that you are at least 18 years old
 - Updating from an earlier version asks once. After that, updates go straight to work again

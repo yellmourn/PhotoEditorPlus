@@ -515,9 +515,23 @@ void imageModels()
     AiClient::chooseModel(kEdit, "editor-edit");
     r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "run out"}, {"size", 1024}});
     CHECK(r.ok && r.image.width() <= 640 && r.image.width() % 32 == 0);
-    // The driver resets the card: a new helper does it again, more carefully (768), and remembers that.
-    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "reset the driver"}, {"size", 1024}});
-    CHECK(r.ok && r.image.width() > 700 && r.image.width() < 900);
+    // The driver resets the card, or doesn't take the work: a new helper does it again, more carefully (768), and remembers that.
+    // The old one must not touch the engine any more, not even to close it: that ends in a crash.
+    if (CrashLog::folder().isEmpty())
+        CrashLog::install();
+    const auto crashes = CrashLog::reports().size();
+    for (const char* prompt : {"reset the driver", "refuse the work"}) {
+        r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", prompt}, {"size", 1024}});
+        CHECK(r.ok && r.image.width() > 700 && r.image.width() < 900);
+        CHECK(QSettings().value("ai/carefulModels").toStringList().size() == 1);
+        CHECK(CrashLog::reports().size() == crashes);
+        QSettings().remove("ai/carefulModels");
+    }
+    // The same while the job is being cancelled: the next job finds out.
+    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "reset the driver and stop"}, {"size", 1024}});
+    CHECK(!r.ok && r.error == "Cancelled.");
+    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "a red square"}, {"size", 1024}});
+    CHECK(r.ok && CrashLog::reports().size() == crashes);
     QSettings().remove("ai/carefulModels");
     // A size that doesn't fit on the card together with the model comes down until it does (11 GB free in the stand-in).
     r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "a red square"}, {"size", 1024}});
@@ -530,8 +544,6 @@ void imageModels()
     AiClient::instance()->stop();
     // Cancel works too when the helper hangs. Ending it ourselves is no crash: no report, no second try, and the next job runs.
     {
-        if (CrashLog::folder().isEmpty())
-            CrashLog::install();
         const auto reports = CrashLog::reports().size();
         for (bool cancel : {true, false}) {
             QEventLoop loop;

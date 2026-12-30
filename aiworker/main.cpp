@@ -136,6 +136,7 @@ private:
             });
         };
         std::thread([self, job, id, worker = &m_worker] {
+            CrashHandler::watchThread();
             Ai::Result res = worker->run(*job);
             QMetaObject::invokeMethod(qApp, [self, id, res] {
                 if (!self)

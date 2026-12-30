@@ -467,6 +467,12 @@ QString system() { return QString::fromUtf8(g_system); }
 
 void report(const QByteArray& what) { writeCrash(what.constData(), nullptr); }
 
+void watchThread()
+{
+    if (g_folder8[0]) // (only where install() was called)
+        std::set_terminate(onTerminate);
+}
+
 void install(const Setup& setup)
 {
     std::snprintf(g_prefix, sizeof g_prefix, "%s", setup.prefix.toUtf8().constData());

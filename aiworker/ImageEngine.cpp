@@ -9,6 +9,7 @@
 #include <QJsonArray>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <mutex>
 #include <vector>
@@ -77,7 +78,12 @@ const char* const kEngine = "libstable-diffusion.so";
 
 std::mutex g_logMutex;
 QString g_lastProblem; // what the library complained about last
-bool g_cardLost = false; // the driver reset the card: the library says so in the middle, and ends with another message
+// The driver reset the card or didn't take the work: the library says so in the middle, and ends with another message.
+// The Windows build of the library is made without clean-up after errors (its makers' CMAKE_CXX_FLAGS='/bigobj' drops MSVC's
+// /EHsc), so the lock around ggml-vulkan's submit() stays taken for good. Whatever touches the card after that waits forever or
+// ends the program, sd_ctx_free() too (crash report of 0.1.216: "resource deadlock would occur" on closing the model).
+// So this never goes back to false: the engine is left alone, and the editor starts a new helper.
+std::atomic<bool> g_stuck{false};
 
 void logged(sd_log_level_t level, const char* text, void*)
 {
@@ -88,7 +94,9 @@ void logged(sd_log_level_t level, const char* text, void*)
         return;
     std::lock_guard<std::mutex> lock(g_logMutex);
     g_lastProblem = QString::fromUtf8(text).trimmed();
-    g_cardLost = g_cardLost || g_lastProblem.contains("DeviceLost", Qt::CaseInsensitive) || g_lastProblem.contains("device lost", Qt::CaseInsensitive);
+    for (const char* sign : {"DeviceLost", "device lost", "Queue::submit"})
+        if (g_lastProblem.contains(QLatin1String(sign), Qt::CaseInsensitive))
+            g_stuck = true;
 }
 
 Api& api()
@@ -214,7 +222,7 @@ struct ImageEngine::Private {
     void drop()
     {
         std::lock_guard<std::mutex> lock(mutex);
-        if (ctx)
+        if (ctx && !g_stuck) // (otherwise its memory comes back when this process ends, which is soon)
             api().sd_ctx_free(ctx);
         ctx = nullptr;
         key.clear();
@@ -293,6 +301,10 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
     if (!load(why))
         return {};
     const Api& a = api();
+    if (g_stuck) { // by a job that was cancelled at that moment
+        *why = "The graphics card stopped responding (device lost).";
+        return {};
+    }
     QString place = "cpu";
     if (!processor) {
         const QStringList all = cards();
@@ -306,7 +318,6 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
     {
         std::lock_guard<std::mutex> lock(g_logMutex);
         g_lastProblem.clear();
-        g_cardLost = false;
     }
     auto failed = [&](const QString& what) {
         QString text = QString::fromUtf8(a.sd_get_last_error());
@@ -314,7 +325,7 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
         if (text.isEmpty())
             text = g_lastProblem;
         *why = text.isEmpty() ? what : what + " " + text;
-        if (g_cardLost && !why->contains("device lost", Qt::CaseInsensitive))
+        if (g_stuck && !why->contains("device lost", Qt::CaseInsensitive))
             *why += " (device lost)"; // Worker::run looks for these words: a new helper is needed
     };
 

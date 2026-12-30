@@ -43,6 +43,12 @@ struct sd_result {
 namespace {
 thread_local std::string g_error;
 sd_log_cb_t g_log = nullptr;
+bool g_stuck = false; // the real one never lets go of the card's lock after an error there: whatever touches the card then ends the program
+void touchCard()
+{
+    if (g_stuck)
+        std::abort();
+}
 sd_status_t fail(sd_status_t s, const std::string& why)
 {
     g_error = why;
@@ -150,11 +156,16 @@ SD_API sd_status_t sd_opt_set_loras(sd_opt_t* o, const char* key, const sd_lora_
 
 SD_API sd_status_t sd_ctx_create(const sd_ctx_opt_t* o, sd_ctx_t** out)
 {
+    touchCard();
     *out = new sd_ctx_t;
     (*out)->options = *o;
     return SD_STATUS_OK;
 }
-SD_API void sd_ctx_free(sd_ctx_t* c) { delete c; }
+SD_API void sd_ctx_free(sd_ctx_t* c)
+{
+    touchCard();
+    delete c;
+}
 SD_API void sd_cancel_generation(sd_ctx_t* c, enum sd_cancel_mode_t mode) { c->cancelled = mode == SD_CANCEL_ALL; }
 SD_API sd_status_t sd_ctx_set_progress_callback(sd_ctx_t* c, sd_generation_progress_cb_t cb, void* data, const sd_progress_options_t*)
 {
@@ -165,6 +176,7 @@ SD_API sd_status_t sd_ctx_set_progress_callback(sd_ctx_t* c, sd_generation_progr
 
 SD_API sd_status_t sd_generate_image(sd_ctx_t* c, const sd_img_gen_opt_t* o, sd_result_t** out)
 {
+    touchCard();
     *out = nullptr;
     c->cancelled = false;
     for (const char* key : {"diffusion_model_path", "llm_path", "llm_vision_path", "vae_path"}) {
@@ -178,9 +190,16 @@ SD_API sd_status_t sd_generate_image(sd_ctx_t* c, const sd_img_gen_opt_t* o, sd_
     if (prompt.find("run out") != std::string::npos && o->ints.at("width") > 600)
         return fail(SD_STATUS_OUT_OF_MEMORY, "not enough memory");
     if (prompt.find("reset the driver") != std::string::npos && o->ints.at("width") > 900) { // as the real one tells it: first in the log, then something else
+        g_stuck = true;
         if (g_log)
             g_log(SD_LOG_ERROR, "vae graph execution failed on Vulkan0: vk::Queue::submit: ErrorDeviceLost", nullptr);
-        return fail(SD_STATUS_GENERATION_FAILED, "VAE did not return pixels");
+        return prompt.find("and stop") != std::string::npos ? fail(SD_STATUS_CANCELLED, "cancelled") : fail(SD_STATUS_GENERATION_FAILED, "VAE did not return pixels");
+    }
+    if (prompt.find("refuse the work") != std::string::npos && o->ints.at("width") > 900) {
+        g_stuck = true;
+        if (g_log)
+            g_log(SD_LOG_ERROR, "diffusion graph execution failed on Vulkan0: vk::Queue::submit: ErrorOutOfDeviceMemory", nullptr);
+        return fail(SD_STATUS_OUT_OF_MEMORY, "not enough memory");
     }
     const int64_t w = o->ints.at("width"), h = o->ints.at("height"), steps = o->ints.at("sample.steps");
     if (o->sigmas && int64_t(o->sigmas) != steps + 1)
