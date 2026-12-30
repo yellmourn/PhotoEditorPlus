@@ -481,7 +481,7 @@ Result Worker::layers(Job& job)
             ++shot.seed;
             continue;
         }
-        if (!all.isEmpty() || now <= 384 || !ranOutOfMemory(r.error))
+        if (!all.isEmpty() || now <= 384 || !ranOutOfMemory(r.error) || isCardLost(r.error)) // (after that only a new helper can go on)
             break;
         makeRoom(*m); // too big for this card: once more, smaller
         now = std::max(384, now * 3 / 4);

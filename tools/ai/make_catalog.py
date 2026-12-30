@@ -164,7 +164,7 @@ models += [
      "minScore": 0.07, "nearBest": 0.65},
 ]
 
-# Tier 0, fourth pack: Edit Text in Photo. The .yml file has the list of letters the reading model knows.
+# Tier 0, fifth pack: Edit Text in Photo. The .yml file has the list of letters the reading model knows.
 OCR = "PaddlePaddle/PP-OCRv6_small_%s_onnx"
 pack("t0w", 0, "Tier 0 - Words in photos (processor)",
      "Edit Text in Photo: finds and reads the words on signs, labels and posters. Reads about 50 languages.", 0, 4096, [
