@@ -97,20 +97,19 @@ QList<QPointF> along(const QPolygonF& line, int n)
     return out;
 }
 
-// Only the parts of the mask that the stroke touches: the model sometimes leaves specks elsewhere.
-QImage touching(const QImage& mask, const QPolygonF& line)
+// Only the parts of the mask that hang together with one of the seeds.
+QImage touching(const QImage& mask, const std::function<void(const std::function<void(int, int)>&)>& seeds, int least = 24)
 {
     const int w = mask.width(), h = mask.height();
     QImage in = empty(mask.size());
     std::vector<QPoint> todo;
     auto take = [&](int x, int y) {
-        if (x < 0 || y < 0 || x >= w || y >= h || mask.constScanLine(y)[x] < 24 || in.constScanLine(y)[x])
+        if (x < 0 || y < 0 || x >= w || y >= h || mask.constScanLine(y)[x] < least || in.constScanLine(y)[x])
             return;
         in.scanLine(y)[x] = 255;
         todo.emplace_back(x, y);
     };
-    for (const QPointF& p : along(line, 200))
-        take(int(p.x()), int(p.y()));
+    seeds(take);
     while (!todo.empty()) {
         const QPoint p = todo.back();
         todo.pop_back();
@@ -126,6 +125,15 @@ QImage touching(const QImage& mask, const QPolygonF& line)
             d[x] = std::min(d[x], s[x]);
     }
     return in;
+}
+
+// The parts that the stroke touches: the model sometimes leaves specks elsewhere.
+QImage touching(const QImage& mask, const QPolygonF& line)
+{
+    return touching(mask, [&line](const std::function<void(int, int)>& take) {
+        for (const QPointF& p : along(line, 200))
+            take(int(p.x()), int(p.y()));
+    });
 }
 
 // How well a mask fits what was scribbled over: it has most of the scribble in it, in one piece, with a calm outline.
@@ -436,7 +444,7 @@ AiEdit::Patch asPatch(const Draft& d) { return patchOf(d.picture, d.touched); }
 QString sentence(const Draft& d, const QString& drawing)
 {
     QStringList s;
-    // The wording matters: told to turn a "sketch" into a real thing, the model wiped it off; "replace the red paint with a red ball" works.
+    // The wording matters (tried): told to turn a "sketch" into a real thing, the model wiped it off; "replace the red paint with a red ball" works.
     if (d.has(Mark::Draw)) {
         QString paint = d.paints.mid(0, d.paints.size() - 1).join(", ");
         paint += (paint.isEmpty() ? "" : " and ") + d.paints.value(d.paints.size() - 1);
@@ -484,12 +492,31 @@ AiEdit::Patch finish(const Draft& d, const Finish& f, const AiMake::Runner& run,
         }
         return asPatch(d); // it had nothing to improve
     }
+    // What it changed around the marks stays (a shadow, the repaired floor). Elsewhere it wasn't asked to: once it painted a tower red.
+    QImage alpha = p.image.convertToFormat(QImage::Format_Alpha8);
+    alpha.reinterpretAsFormat(QImage::Format_Grayscale8);
+    const QImage change = touching(alpha, [&](const std::function<void(int, int)>& take) {
+        for (int y = 0; y < p.rect.height(); ++y) {
+            const uchar* t = d.touched.constScanLine(p.rect.y() + y) + p.rect.x();
+            for (int x = 0; x < p.rect.width(); ++x)
+                if (t[x])
+                    take(x, y);
+        }
+    }, 1);
+    QImage patch = p.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < patch.height(); ++y) {
+        QRgb* o = reinterpret_cast<QRgb*>(patch.scanLine(y));
+        const uchar* c = change.constScanLine(y);
+        for (int x = 0; x < patch.width(); ++x)
+            if (!c[x])
+                o[x] = 0;
+    }
     QImage out = d.picture, touched = d.touched;
     {
         QPainter q(&out);
-        q.drawImage(p.rect.topLeft(), p.image);
+        q.drawImage(p.rect.topLeft(), patch);
     }
-    mark(touched, p.image.convertToFormat(QImage::Format_Alpha8), p.rect.topLeft());
+    mark(touched, change, p.rect.topLeft());
     return patchOf(out, touched);
 }
 

@@ -428,7 +428,7 @@ What you type is not kept: the text boxes start empty every time.
 - **Move with an Arrow**: start in the middle of a thing and draw to where it should go. The gap it leaves is filled in.
 - **New Color**: scribble over a thing with its new color. A few lines are enough, the program finds the outline.
 - **Cross Out**: draw an X over the whole thing, or a circle around it, and it goes away.
-- **Draw Something New**: draw it roughly, in its colors and as large as it should be, and write what it is. This needs FLUX.2 or Qwen Image Edit, the others only the Essentials pack.
+- **Draw Something New**: draw it roughly, in its colors and as large as it should be, and write what it is, with its color ("a red ball"). This needs FLUX.2 or Qwen Image Edit, the others only the Essentials pack.
 **Let the AI model finish it** adds shadows and repairs the background after moving or taking away. Without it you get the plain result, which is much quicker.
 ### Make it fit and make it better
 - {menu:Edit/Harmonize} gives a pasted object the light and color of the picture behind it.

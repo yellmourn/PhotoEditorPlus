@@ -182,7 +182,8 @@ DrawChangeDialog::DrawChangeDialog(const QImage& picture, bool canFinish, QWidge
     m_what = new QLineEdit(this); // starts empty every time: what is typed is not kept
     m_what->setObjectName("drawing");
     m_what->setPlaceholderText("e.g. a red ball");
-    m_what->setToolTip("What the drawing shows. With several things, name them all: \"a red ball and a straw hat\".");
+    m_what->setToolTip("What the drawing shows. With several things, name them all: \"a red ball and a straw hat\".\nSay the color too when it matters.");
+    connect(m_what, &QLineEdit::textChanged, this, &DrawChangeDialog::changed);
     m_form->addRow("You drew:", m_what);
     m_finish = new QCheckBox("Let the AI model finish it", this);
     m_finish->setObjectName("finish");
@@ -291,7 +292,8 @@ void DrawChangeDialog::changed()
     m_undo->setEnabled(!m_marks.isEmpty());
     m_redo->setEnabled(!m_undone.isEmpty());
     m_clear->setEnabled(!m_marks.isEmpty());
-    m_ok->setEnabled(!m_marks.isEmpty());
+    m_ok->setEnabled(!m_marks.isEmpty() && (!drew || !drawing().isEmpty()));
+    m_ok->setToolTip(drew && drawing().isEmpty() ? "Write next to \"You drew\" what your drawing shows" : "");
     m_what->setEnabled(drew);
     m_form->setRowVisible(m_what, m_canFinish);
     m_form->setRowVisible(m_finish, m_canFinish);

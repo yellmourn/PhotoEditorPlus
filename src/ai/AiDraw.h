@@ -36,7 +36,7 @@ struct Draft {
 Draft draft(const QImage& picture, const QList<Mark>& marks, const AiMake::Runner& run, QString* why);
 
 struct Finish {
-    QString drawing;     // what the rough drawing shows, may be empty
+    QString drawing;     // what the rough drawing shows; without these words the model leaves it a drawing
     int size = 768;
     quint32 seed = 1;
 };

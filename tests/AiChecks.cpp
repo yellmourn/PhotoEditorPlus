@@ -238,7 +238,7 @@ void drawn()
             r.image = in;
             if (!wipes) {
                 QPainter q(&r.image);
-                q.fillRect(QRect(in.width() / 2 - 15, in.height() / 2 - 15, 30, 30), QColor(20, 160, 60));
+                q.fillRect(QRect(in.width() / 2 - 15, in.height() / 3 - 15, 30, 30), QColor(20, 160, 60));
             }
         }
         return r;
@@ -290,6 +290,7 @@ void drawn()
     CHECK(jobs.isEmpty() && d.picture.pixelColor(200, 60) == QColor(20, 160, 60));
     AiEdit::Patch p = AiDraw::finish(d, {"a green ball", 512, 3}, fake, &why);
     CHECK(!p.image.isNull() && edits == 1 && prompt.contains("Replace the green paint with a green ball") && sent.width() < pic.width());
+    CHECK(after(p).pixelColor(200, 51) == QColor(20, 160, 60) && d.picture.pixelColor(200, 51) == QColor(200, 200, 200)); // more than what was drawn
     CHECK(p.rect.width() < 200 && after(p).pixelColor(70, 90) == QColor(200, 30, 30));
     // Nothing changed: fine for a move, a clear word for a drawing.
     wipes = true;
@@ -334,6 +335,9 @@ void drawn()
     auto* what = dlg.findChild<QLineEdit*>("drawing");
     CHECK(what && what->text().isEmpty() && !what->isEnabled());
     drag({200, 40}, {240, 40});
+    CHECK(!ok->isEnabled()); // the drawing needs words
+    what->setText("a ball");
+    CHECK(ok->isEnabled());
     CHECK(dlg.marks().size() == 3 && what->isEnabled() && dlg.finish() && !dlg.findChild<QCheckBox*>("finish")->isEnabled());
     if (const QString shot = qEnvironmentVariable("PEP_AI_DRAW_SHOT"); !shot.isEmpty())
         dlg.grab().save(shot);
