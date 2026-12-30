@@ -142,6 +142,8 @@ const char* const kNoAnswer = "The AI gave no usable picture. Try it once more."
 
 } // namespace
 
+const char* const kNothingChanged = "The AI found nothing to change. Try to describe it in other words, for example what the picture should show afterwards.";
+
 Runner withProgress(QWidget* parent, const QString& title)
 {
     return [parent, title](const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras) {
@@ -369,7 +371,7 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
     std::array<int, 3> shift{};
     QImage where = changedArea(before, after, &share, &shift);
     if (share < 0.002) {
-        *why = "The AI found nothing to change. Try to describe it in other words, for example what the picture should show afterwards.";
+        *why = kNothingChanged;
         return {};
     }
     if (wish.everywhere || share > 0.6)

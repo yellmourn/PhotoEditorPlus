@@ -406,7 +406,7 @@ Try it: {lesson:pixels} or {lesson:tiles}
 Try it: {lesson:model}, {lesson:materials} or {lesson:addon}
 
 # The program
-## ai | Offline AI tools | generative artificial intelligence subject upscale harmonize rotate object reflections neural reference prompt
+## ai | Offline AI tools | generative artificial intelligence subject upscale harmonize rotate object reflections neural reference prompt draw arrow scribble sketch
 Some tools use AI. It runs on your own computer, and your pictures are not sent anywhere. The commands are together in the AI menu. It appears once the offline AI tools are installed. A command that needs a pack you don't have offers to get it, see {topic:aimodels}.
 ### Select and cut out
 - {menu:Select/Subject} finds the main thing in a photo, and {menu:Layer/Remove Background} hides everything else.
@@ -415,6 +415,7 @@ Some tools use AI. It runs on your own computer, and your pictures are not sent 
 - {menu:Edit/Generative Fill} paints something new into a selected place.
 - {menu:Image/Generative Expand} makes the picture larger and paints what could be there.
 - {menu:Edit/Describe a Change} changes the picture the way you write it.
+- {menu:Edit/Draw a Change} changes it the way you draw it, see below.
 - {menu:Edit/Remove Reflections} takes reflections off windows and glasses.
 What you type is not kept: the text boxes start empty every time.
 ### Show the AI what you mean
@@ -422,6 +423,13 @@ What you type is not kept: the text boxes start empty every time.
 1. Put the other picture on a layer of its own. It can be a photo, a logo, a pattern or a drawing, and a group counts as one picture.
 2. Choose it under **Reference layer**. Up to three work.
 3. With more than one, call them "reference 1", "reference 2" and "reference 3" and say what is in each one ("the straw hat from reference 2"), so that they aren't mixed up.
+### Draw what should change
+{menu:Edit/Draw a Change} opens your picture in a window to draw on. Use one kind of mark or several at once, then press **Make the Change**.
+- **Move with an Arrow**: start in the middle of a thing and draw to where it should go. The gap it leaves is filled in.
+- **New Color**: scribble over a thing with its new color. A few lines are enough, the program finds the outline.
+- **Cross Out**: draw an X over the whole thing, or a circle around it, and it goes away.
+- **Draw Something New**: draw it roughly, in its colors and as large as it should be, and write what it is. This needs FLUX.2 or Qwen Image Edit, the others only the Essentials pack.
+**Let the AI model finish it** adds shadows and repairs the background. Without it you get the plain result, which is much quicker.
 ### Make it fit and make it better
 - {menu:Edit/Harmonize} gives a pasted object the light and color of the picture behind it.
 - {menu:Edit/Rotate Object} turns an object to another side. The AI makes up the sides you couldn't see before.
@@ -429,7 +437,7 @@ What you type is not kept: the text boxes start empty every time.
 - {menu:Image/Upscale} makes a small picture larger and draws in detail.
 Most results go to a new layer or a mask, so your picture stays as it was below.
 
-Try it: {lesson:aifill}
+Try it: {lesson:aifill} or {lesson:aidraw}
 
 ## aimodels | Choose and set up the AI | local models download pack flux klein 9b non-commercial license z-image turbo qwen image model engine cuda directml nvidia amd intel processor vram slow ai
 {menu:Edit/Preferences/Local Models} shows which AI packs you have. Tick packs there to download or remove them. **Add from Folder** installs packs you copied from another PC, without internet.
@@ -439,7 +447,7 @@ Four can be installed, one of them or all:
 - **Z-Image Turbo** is strong at realistic photos and people, but it can only fill and expand, and needs a description of what to show.
 - **Qwen Image Edit** follows long descriptions closely and takes longer. It is a big download and works best with 32 GB of memory.
 - **FLUX.2 klein 9B** is the bigger version of FLUX.2 klein, on trial. It takes longer and wants a graphics card with 12 GB. Its license allows using the model for **non-commercial purposes only**, so not for paid work. Finished pictures have a rule of their own: section 2d allows any use of them, also commercial, with exceptions, but section 4a isn't fully clear about it. For anything commercial, another image model is the safe choice. Local Models shows the license before the download. Setup doesn't offer it.
-With more than one installed, choose under **AI model** in {menu:Edit/Generative Fill}, {menu:Image/Generative Expand}, {menu:Edit/Describe a Change} and {menu:Edit/Remove Reflections}. Each of them remembers your choice until you pick another one.
+With more than one installed, choose under **AI model** in {menu:Edit/Generative Fill}, {menu:Image/Generative Expand}, {menu:Edit/Describe a Change}, {menu:Edit/Draw a Change} and {menu:Edit/Remove Reflections}. Each of them remembers your choice until you pick another one.
 ### What the AI runs on
 **Run AI with** decides which part of the computer does the work. A change counts from the next AI job on, you don't have to restart the program.
 - **Automatic** picks the best one that is there. Leave it on this if you aren't sure.

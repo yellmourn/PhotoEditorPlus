@@ -65,6 +65,7 @@ struct Wish {
     QList<QImage> references;
 };
 constexpr int kMostReferences = 3;
+extern const char* const kNothingChanged; // what describeChange answers when the picture came back as it was
 QString referencePrompt(const QString& prompt, int references); // tells the model which picture is which
 AiEdit::Patch describeChange(const QImage& picture, const Wish& wish, const Runner& run, QString* why);
 // Where `after` really differs from `before` (same size), soft and a little wide; Grayscale8. The AI redraws the

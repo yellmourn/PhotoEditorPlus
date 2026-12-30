@@ -554,6 +554,7 @@ private:
     // MainWindowNeural.cpp
     bool wantsAiPack(const QString& task, const QString& title, const QString& pack);
     void aiDescribeChange(bool reflections);
+    void aiDrawChange();
     void aiHarmonize();
     void aiRotateObject();
     void neuralFilters();

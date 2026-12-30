@@ -828,6 +828,9 @@ void MainWindow::createMenus()
     m_aiActions << docAction(edit->addAction("Describe a Change…", this, [this] { aiDescribeChange(false); }));
     m_aiActions.last()->setData("runtime");
     m_aiActions.last()->setToolTip("Changes the picture from a sentence, for example \"make the car green\"");
+    m_aiActions << docAction(edit->addAction("Draw a Change…", this, [this] { aiDrawChange(); }));
+    m_aiActions.last()->setData("runtime");
+    m_aiActions.last()->setToolTip("Draw arrows, colors and rough shapes on the picture, and the AI follows them");
     m_aiActions << docAction(edit->addAction("Harmonize", this, [this] { aiHarmonize(); }));
     m_aiActions.last()->setData(QString(AiCatalog::kHarmonize));
     m_aiActions.last()->setToolTip("Matches a pasted object's colors and light to the picture around it");

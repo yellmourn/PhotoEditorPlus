@@ -1,0 +1,455 @@
+#include "AiDraw.h"
+
+#include "AiCatalog.h"
+#include "Matting.h"
+#include "SelectOps.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPainter>
+#include <QPainterPath>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace AiDraw {
+
+namespace {
+
+QImage empty(const QSize& s)
+{
+    QImage m(s, QImage::Format_Grayscale8);
+    m.fill(0);
+    return m;
+}
+
+QRect boundsOf(const QImage& gray, int above = 0)
+{
+    QRect b;
+    for (int y = 0; y < gray.height(); ++y) {
+        const uchar* s = gray.constScanLine(y);
+        int l = 0, r = gray.width() - 1;
+        while (l <= r && s[l] <= above)
+            ++l;
+        if (l > r)
+            continue;
+        while (s[r] <= above)
+            --r;
+        b |= QRect(QPoint(l, y), QPoint(r, y));
+    }
+    return b;
+}
+
+// 255 wherever `more` has anything: what is under it is taken from the draft as it is, soft edges are already mixed there.
+void mark(QImage& touched, const QImage& more, QPoint at = {})
+{
+    for (int y = std::max(0, -at.y()); y < more.height() && y + at.y() < touched.height(); ++y) {
+        const uchar* s = more.constScanLine(y);
+        uchar* d = touched.scanLine(y + at.y());
+        for (int x = std::max(0, -at.x()); x < more.width() && x + at.x() < touched.width(); ++x)
+            if (s[x])
+                d[x + at.x()] = 255;
+    }
+}
+
+void unite(QImage& mask, const QImage& more)
+{
+    for (int y = 0; y < mask.height(); ++y) {
+        uchar* d = mask.scanLine(y);
+        const uchar* s = more.constScanLine(y);
+        for (int x = 0; x < mask.width(); ++x)
+            d[x] = std::max(d[x], s[x]);
+    }
+}
+
+void stroke(QPainter& p, const QPolygonF& line, const QColor& c, double width)
+{
+    p.setPen(QPen(c, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    if (line.size() == 1)
+        p.drawPoint(line[0]);
+    else
+        p.drawPolyline(line);
+}
+
+// Some places along a stroke, evenly spread.
+QList<QPointF> along(const QPolygonF& line, int n)
+{
+    double length = 0;
+    for (int i = 1; i < line.size(); ++i)
+        length += QLineF(line[i - 1], line[i]).length();
+    if (length < 2)
+        return {line.value(0)};
+    QList<QPointF> out;
+    double gone = 0;
+    for (int i = 1; i < line.size(); ++i) {
+        const QLineF part(line[i - 1], line[i]);
+        while (out.size() < n && part.length() > 0 && gone + part.length() >= length * (out.size() + 0.5) / n)
+            out << part.pointAt((length * (out.size() + 0.5) / n - gone) / part.length());
+        gone += part.length();
+    }
+    return out;
+}
+
+// The thing at these places or in this box, as a soft mask of the picture's size. Null when there's nothing clear.
+QImage outline(const QImage& picture, const QList<QPointF>& at, const QRect& box, const AiMake::Runner& run, QString* why)
+{
+    QJsonObject params;
+    QJsonArray points;
+    for (const QPointF& p : at)
+        points.append(QJsonArray{p.x(), p.y(), 1});
+    if (!points.isEmpty())
+        params["points"] = points;
+    if (!box.isEmpty())
+        params["box"] = QJsonArray{box.x(), box.y(), box.width(), box.height()};
+    const AiResult r = run(AiCatalog::kObject, picture.convertToFormat(QImage::Format_RGBA8888), QImage(), params, {});
+    if (!r.ok || r.image.isNull()) {
+        *why = r.error;
+        return {};
+    }
+    QImage m = empty(picture.size());
+    {
+        QPainter p(&m);
+        p.drawImage(r.rect.isEmpty() ? picture.rect() : r.rect, r.image.convertToFormat(QImage::Format_Grayscale8));
+    }
+    qint64 n = 0;
+    for (int y = 0; y < m.height(); ++y)
+        n += std::count_if(m.constScanLine(y), m.constScanLine(y) + m.width(), [](uchar v) { return v > 127; });
+    const double share = double(n) / (double(m.width()) * m.height());
+    if (n < 16 || share > 0.9)
+        return {};
+    // The model looks at a picture of 1024 pixels: in a bigger one its outline needs to be drawn finer.
+    const int side = std::max(m.width(), m.height());
+    return side > 1400 ? Matting::snapToPicture(picture, m, side / 340.0) : m;
+}
+
+} // namespace
+
+QList<QRect> crossedOut(const QList<Mark>& marks, const QSize& size)
+{
+    QList<QRect> out;
+    const int least = std::max(4, std::max(size.width(), size.height()) / 100);
+    for (const Mark& m : marks) {
+        if (m.kind != Mark::Remove || m.line.isEmpty())
+            continue;
+        QRect r = m.line.boundingRect().toAlignedRect();
+        // (a single straight line has hardly any height or width)
+        r.adjust(-std::max(0, least - r.width() / 2), -std::max(0, least - r.height() / 2), std::max(0, least - r.width() / 2), std::max(0, least - r.height() / 2));
+        for (int i = 0; i < out.size();) {
+            const QRect both = out[i] & r;
+            const double small = std::min(double(out[i].width()) * out[i].height(), double(r.width()) * r.height());
+            if (double(both.width()) * both.height() > small * 0.4) { // the other line of the same X
+                r |= out.takeAt(i);
+                i = 0;
+            } else {
+                ++i;
+            }
+        }
+        out << r;
+    }
+    for (QRect& r : out)
+        r &= QRect(QPoint(), size);
+    out.removeIf([](const QRect& r) { return r.isEmpty(); });
+    return out;
+}
+
+QString colorWord(const QColor& c)
+{
+    const int h = c.hsvHue(), s = c.hsvSaturation(), v = c.value();
+    if (v < 50)
+        return "black";
+    if (h < 0 || s < 40)
+        return v > 215 ? "white" : "gray";
+    if (h < 14 || h >= 345)
+        return s < 130 && v > 180 ? "pink" : "red";
+    if (h < 42)
+        return v < 165 ? "brown" : "orange";
+    if (h < 70)
+        return "yellow";
+    if (h < 165)
+        return "green";
+    if (h < 200)
+        return "turquoise";
+    if (h < 255)
+        return "blue";
+    return h < 295 ? "purple" : "pink";
+}
+
+QImage recolored(const QImage& pictureIn, const QImage& mask, const QColor& color)
+{
+    QImage out = pictureIn.convertToFormat(QImage::Format_ARGB32);
+    auto light = [](QRgb c) { return 0.299 * qRed(c) + 0.587 * qGreen(c) + 0.114 * qBlue(c); };
+    std::array<qint64, 256> hist{};
+    qint64 n = 0;
+    for (int y = 0; y < out.height(); ++y) {
+        const QRgb* p = reinterpret_cast<const QRgb*>(out.constScanLine(y));
+        const uchar* m = mask.constScanLine(y);
+        for (int x = 0; x < out.width(); ++x)
+            if (m[x] > 127) {
+                ++hist[size_t(std::clamp(int(light(p[x])), 0, 255))];
+                ++n;
+            }
+    }
+    if (!n)
+        return out;
+    int middle = 0;
+    for (qint64 sum = 0; middle < 255 && (sum += hist[size_t(middle)]) <= n / 2;)
+        ++middle;
+    // The thing's middle tone becomes the color. Darker places are that color in shadow, lighter ones go towards white.
+    const double mid = std::max(12, middle), rest = std::max(14.0, 255 - mid);
+    const int c[3] = {color.red(), color.green(), color.blue()};
+    for (int y = 0; y < out.height(); ++y) {
+        QRgb* p = reinterpret_cast<QRgb*>(out.scanLine(y));
+        const uchar* m = mask.constScanLine(y);
+        for (int x = 0; x < out.width(); ++x) {
+            if (!m[x])
+                continue;
+            const double l = light(p[x]), k = m[x] / 255.0;
+            const int old[3] = {qRed(p[x]), qGreen(p[x]), qBlue(p[x])};
+            int now[3];
+            for (int i = 0; i < 3; ++i) {
+                const double v = l <= mid ? c[i] * l / mid : c[i] + (255 - c[i]) * std::min(1.0, (l - mid) / rest);
+                now[i] = std::clamp(int(std::lround(old[i] * (1 - k) + v * k)), 0, 255);
+            }
+            p[x] = qRgba(now[0], now[1], now[2], qAlpha(p[x]));
+        }
+    }
+    return out;
+}
+
+Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Runner& run, QString* why)
+{
+    const QImage original = pictureIn.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QSize size = original.size();
+    const int side = std::max(size.width(), size.height());
+    Draft d;
+    d.touched = empty(size);
+    QImage pic = original, gone = empty(size);
+    auto did = [&d](Mark::Kind k) {
+        if (!d.done.contains(k))
+            d.done << k;
+    };
+    // All outlines come from the original, so that the marks don't depend on each other.
+    struct Piece {
+        QImage mask;
+        QPoint by;
+    };
+    QList<Piece> pieces;
+    for (const Mark& m : marks) {
+        if (m.line.isEmpty() || (m.kind != Mark::Move && m.kind != Mark::Color))
+            continue;
+        const bool move = m.kind == Mark::Move;
+        QString problem;
+        const QImage thing = outline(original, move ? QList<QPointF>{m.line.first()} : along(m.line, 5), QRect(), run, &problem);
+        if (thing.isNull()) {
+            *why = !problem.isEmpty() ? problem
+                   : move             ? "It isn't clear what the arrow should move. Start it in the middle of the thing."
+                                      : "It isn't clear what should get the new color. Scribble over the middle of the thing.";
+            return {};
+        }
+        if (move) {
+            pieces << Piece{thing, (m.line.last() - m.line.first()).toPoint()};
+            unite(gone, thing);
+        } else {
+            pic = recolored(pic, thing, m.color).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            mark(d.touched, thing);
+        }
+        did(m.kind);
+    }
+    for (const QRect& box : crossedOut(marks, size)) {
+        QString problem;
+        const QImage thing = outline(original, {}, box, run, &problem);
+        if (thing.isNull() && !problem.isEmpty()) {
+            *why = problem;
+            return {};
+        }
+        if (!thing.isNull()) {
+            unite(gone, thing);
+        } else { // nothing with an outline there: what is inside the mark
+            QPainter p(&gone);
+            p.fillRect(box, Qt::white);
+        }
+        did(Mark::Remove);
+    }
+    if (!boundsOf(gone).isEmpty()) {
+        const QImage clean = pieces.isEmpty() ? QImage() : Matting::decontaminate(pic, gone, 1).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const QImage hole = SelectOps::expand(SelectOps::threshold(gone, 24), std::max(3, side / 110));
+        const AiResult r = run(AiCatalog::kInpaint, pic.convertToFormat(QImage::Format_RGBA8888), hole, {}, {});
+        if (!r.ok || r.image.isNull()) {
+            *why = r.error.isEmpty() ? QString("The gap couldn't be filled.") : r.error;
+            return {};
+        }
+        const QRect to = r.rect.isEmpty() ? pic.rect() : r.rect;
+        const QImage fill = r.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        {
+            QPainter p(&pic);
+            p.drawImage(to.topLeft(), fill);
+        }
+        mark(d.touched, fill.convertToFormat(QImage::Format_Alpha8), to.topLeft());
+        for (const Piece& piece : std::as_const(pieces)) {
+            QImage cut = clean, alpha = piece.mask;
+            alpha.reinterpretAsFormat(QImage::Format_Alpha8);
+            {
+                QPainter p(&cut);
+                p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+                p.drawImage(0, 0, alpha);
+            }
+            QPainter p(&pic);
+            p.drawImage(piece.by, cut);
+            p.end();
+            mark(d.touched, piece.mask, piece.by);
+        }
+    }
+    for (const Mark& m : marks) {
+        if (m.kind != Mark::Draw || m.line.isEmpty())
+            continue;
+        QPainter p(&pic);
+        p.setRenderHint(QPainter::Antialiasing);
+        stroke(p, m.line, m.color, m.width);
+        QPainter t(&d.touched);
+        stroke(t, m.line, Qt::white, m.width + 2);
+        if (const QString word = colorWord(m.color); !d.paints.contains(word))
+            d.paints << word;
+        did(Mark::Draw);
+    }
+    if (d.done.isEmpty()) {
+        *why = "Draw on the picture first.";
+        return {};
+    }
+    d.picture = pic;
+    return d;
+}
+
+static AiEdit::Patch patchOf(const QImage& picture, const QImage& touched)
+{
+    const QRect used = boundsOf(touched);
+    if (used.isEmpty())
+        return {};
+    QImage out = picture.copy(used).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < out.height(); ++y) {
+        QRgb* o = reinterpret_cast<QRgb*>(out.scanLine(y));
+        const uchar* t = touched.constScanLine(used.y() + y) + used.x();
+        for (int x = 0; x < out.width(); ++x)
+            if (!t[x])
+                o[x] = 0;
+    }
+    return {out, used};
+}
+
+AiEdit::Patch asPatch(const Draft& d) { return patchOf(d.picture, d.touched); }
+
+QString sentence(const Draft& d, const QString& drawing)
+{
+    QStringList s;
+    // The wording matters: told to turn a "sketch" into a real thing, the model wiped it off; "replace the red paint with a red ball" works.
+    if (d.has(Mark::Draw)) {
+        QString paint = d.paints.mid(0, d.paints.size() - 1).join(", ");
+        paint += (paint.isEmpty() ? "" : " and ") + d.paints.value(d.paints.size() - 1);
+        s << QString("Replace the %1 paint with %2, photorealistic, in the same place and of the same size.").arg(paint, drawing.isEmpty() ? QString("the real thing that it shows") : drawing);
+    }
+    if (d.has(Mark::Move) || d.has(Mark::Remove) || d.has(Mark::Color))
+        s << "Finish this rough photo montage so that it looks like one real photo.";
+    if (d.has(Mark::Move))
+        s << "The thing that was pasted in gets natural edges and a natural shadow.";
+    if (d.has(Mark::Color))
+        s << "The recolored thing has clean, even color with natural reflections.";
+    if (d.has(Mark::Move) || d.has(Mark::Remove))
+        s << "Repair smudged and unfinished places in the background.";
+    s << "Everything stays exactly where it is, with the same size and pose.";
+    return s.join(' ');
+}
+
+AiEdit::Patch finish(const Draft& d, const Finish& f, const AiMake::Runner& run, QString* why)
+{
+    const QRect all = d.picture.rect(), used = boundsOf(d.touched);
+    AiMake::Wish w;
+    w.prompt = sentence(d, f.drawing);
+    w.size = f.size;
+    w.seed = f.seed;
+    // Only around the marks: in a big photo the AI then sees them larger, and nothing far away changes.
+    const int more = std::max(24, std::max(used.width(), used.height()) / 4);
+    const QRect near = used.adjusted(-more, -more, more, more) & all;
+    if (double(near.width()) * near.height() < 0.6 * all.width() * all.height()) {
+        QImage limit = empty(all.size());
+        {
+            QPainter p(&limit);
+            p.fillRect(near, Qt::white);
+        }
+        w.limit = SelectOps::feather(limit, more / 4.0);
+    }
+    QString problem;
+    const AiEdit::Patch p = AiMake::describeChange(d.picture, w, run, &problem);
+    if (p.image.isNull() && problem != AiMake::kNothingChanged) {
+        *why = problem;
+        return {};
+    }
+    if (p.image.isNull()) {
+        if (d.has(Mark::Draw)) {
+            *why = "The AI left your drawing as it is. Write what it shows, or draw it a little clearer.";
+            return {};
+        }
+        return asPatch(d); // it had nothing to improve
+    }
+    QImage out = d.picture, touched = d.touched;
+    {
+        QPainter q(&out);
+        q.drawImage(p.rect.topLeft(), p.image);
+    }
+    mark(touched, p.image.convertToFormat(QImage::Format_Alpha8), p.rect.topLeft());
+    return patchOf(out, touched);
+}
+
+void paint(QPainter& p, const QList<Mark>& marks, const std::function<QPointF(QPointF)>& toView, double scale)
+{
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setBrush(Qt::NoBrush);
+    for (const Mark& m : marks) {
+        QPolygonF line;
+        for (const QPointF& at : m.line)
+            line << toView(at);
+        if (line.isEmpty())
+            continue;
+        if (m.kind == Mark::Draw) {
+            stroke(p, line, m.color, m.width * scale);
+        } else if (m.kind == Mark::Color) {
+            QColor c = m.color;
+            c.setAlpha(190);
+            stroke(p, line, c, m.width * scale);
+        } else {
+            QPainterPath path;
+            path.addPolygon(line);
+            if (m.kind == Mark::Move) {
+                // The head points where the last bit of the line goes, not where the hand trembled at the end.
+                const QPointF tip = line.last();
+                QPointF from = line.first();
+                for (qsizetype i = line.size() - 1; i >= 0; --i)
+                    if (QLineF(line[i], tip).length() > 24) {
+                        from = line[i];
+                        break;
+                    }
+                QLineF side(tip, from);
+                if (side.length() > 0.5) {
+                    side.setLength(18);
+                    const double a = side.angle();
+                    for (const double turn : {-32.0, 32.0}) {
+                        side.setAngle(a + turn);
+                        path.moveTo(tip);
+                        path.lineTo(side.p2());
+                    }
+                }
+            }
+            for (const auto& [c, width] : {std::pair(QColor(0, 0, 0, 150), 7.0), std::pair(m.kind == Mark::Move ? QColor(70, 170, 255) : QColor(255, 70, 70), 4.0)}) {
+                p.setPen(QPen(c, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.drawPath(path);
+            }
+            if (m.kind == Mark::Move) { // where it takes hold
+                p.setPen(QPen(QColor(0, 0, 0, 150), 1.5));
+                p.setBrush(QColor(70, 170, 255));
+                p.drawEllipse(line.first(), 5, 5);
+                p.setBrush(Qt::NoBrush);
+            }
+        }
+    }
+}
+
+} // namespace AiDraw
