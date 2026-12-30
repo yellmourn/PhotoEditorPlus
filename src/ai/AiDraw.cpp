@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace AiDraw {
 
@@ -190,6 +191,122 @@ QImage outline(const QImage& picture, const QList<QPointF>& at, const QRect& box
     return side > 1400 ? Matting::snapToPicture(picture, m, side / 340.0) : m;
 }
 
+// The outermost line around a mask, as if a rubber band were put around it.
+QPolygonF hull(const QImage& mask)
+{
+    std::vector<QPointF> p; // the first and last place of every row are enough; sorted by y, then x
+    for (int y = 0; y < mask.height(); ++y) {
+        const uchar* m = mask.constScanLine(y);
+        int a = 0, b = mask.width() - 1;
+        while (a <= b && m[a] < 128)
+            ++a;
+        while (b > a && m[b] < 128)
+            --b;
+        if (a > b)
+            continue;
+        p.emplace_back(a, y);
+        if (b > a)
+            p.emplace_back(b, y);
+    }
+    if (p.size() < 3)
+        return {};
+    std::vector<QPointF> h;
+    auto half = [&h](auto from, auto to) {
+        const size_t base = h.size();
+        for (auto it = from; it != to; ++it) {
+            while (h.size() >= base + 2) {
+                const QPointF a = h[h.size() - 2], b = h.back();
+                if ((b.x() - a.x()) * (it->y() - a.y()) - (b.y() - a.y()) * (it->x() - a.x()) > 0)
+                    break;
+                h.pop_back();
+            }
+            h.push_back(*it);
+        }
+        h.pop_back();
+    };
+    half(p.begin(), p.end());
+    half(p.rbegin(), p.rend());
+    QPolygonF out;
+    for (const QPointF& q : h)
+        out << q;
+    return out;
+}
+
+// How much of a thing lies within that line around another one, 0 to 1.
+double within(const QImage& thing, const QPolygonF& line)
+{
+    QImage area = empty(thing.size());
+    {
+        QPainter p(&area);
+        p.setPen(Qt::NoPen);
+        p.setBrush(Qt::white);
+        p.drawPolygon(line);
+    }
+    double all = 0, in = 0;
+    for (int y = 0; y < thing.height(); ++y) {
+        const uchar *t = thing.constScanLine(y), *a = area.constScanLine(y);
+        for (int x = 0; x < thing.width(); ++x)
+            if (t[x] > 127) {
+                ++all;
+                in += a[x] > 127;
+            }
+    }
+    return all > 0 ? in / all : 0;
+}
+
+// What stands in front of a thing that goes away: the gap has to stop there, or it takes a bite out of it (a dog in front of
+// a bicycle lost an eye). The model is asked what is right beside the thing, at a few places all around. In front is what
+// reaches further into the thing's space than the thing reaches into its own; walls and floors are never that.
+QImage inFront(const QImage& picture, const QImage& thing, const AiMake::Runner& run)
+{
+    const int side = std::max(picture.width(), picture.height());
+    const QImage close = SelectOps::expand(SelectOps::threshold(thing, 24), std::max(3, side / 110)), beyond = SelectOps::expand(close, std::max(2, side / 90));
+    std::vector<QPointF> beside;
+    const int step = std::max(1, side / 400);
+    for (int y = 0; y < thing.height(); y += step)
+        for (int x = 0; x < thing.width(); x += step)
+            if (beyond.constScanLine(y)[x] > 127 && close.constScanLine(y)[x] < 128)
+                beside.emplace_back(x, y);
+    const QPolygonF around = hull(thing);
+    double size = 0;
+    for (int y = 0; y < thing.height(); ++y)
+        size += double(std::count_if(thing.constScanLine(y), thing.constScanLine(y) + thing.width(), [](uchar v) { return v > 127; }));
+    QImage front = empty(thing.size()), known = empty(thing.size());
+    std::vector<double> away(beside.size(), 1e9);
+    for (int i = 0, asked = 0; i < 80 && asked < 20 && !beside.empty() && !around.isEmpty(); ++i) {
+        const size_t k = size_t(std::max_element(away.begin(), away.end()) - away.begin()); // as far as possible from the places before
+        const QPointF at = beside[k];
+        if (away[k] <= 0)
+            break;
+        for (size_t j = 0; j < beside.size(); ++j)
+            away[j] = std::min(away[j], QLineF(at, beside[j]).length());
+        if (known.constScanLine(int(at.y()))[int(at.x())] > 127)
+            continue;
+        ++asked;
+        QString problem;
+        const QImage other = outline(picture, {at}, QRect(), run, &problem);
+        if (!problem.isEmpty())
+            break;
+        if (other.isNull())
+            continue;
+        unite(known, other);
+        double same = 0, all = 0;
+        for (int y = 0; y < other.height(); ++y) {
+            const uchar *o = other.constScanLine(y), *t = thing.constScanLine(y);
+            for (int x = 0; x < other.width(); ++x)
+                if (o[x] > 127) {
+                    ++all;
+                    same += t[x] > 127;
+                }
+        }
+        const double reaches = within(other, around);
+        // (Small scraps are more likely left-over bits of the thing itself.)
+        if (all > 0.1 * size && same < 0.1 * all && all < 0.4 * double(other.width()) * other.height() && reaches > 0.2 && reaches > 1.5 * within(thing, hull(other)))
+            unite(front, other);
+    }
+    return front;
+}
+
 } // namespace
 
 QList<QRect> crossedOut(const QList<Mark>& marks, const QSize& size)
@@ -306,7 +423,7 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
     const int side = std::max(size.width(), size.height());
     Draft d;
     d.touched = empty(size);
-    QImage pic = original, gone = empty(size);
+    QImage pic = original, gone = empty(size), front = empty(size);
     // What is under a scribble. A hand slips over the edge easily, and one place outside spoils the outline: so the model is
     // asked about a few places in different ways (it looks at the picture only once), and the best answer counts.
     auto under = [&](const QPolygonF& line, QString* problem) {
@@ -347,6 +464,7 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
         if (move) {
             pieces << Piece{thing, (m.line.last() - m.line.first()).toPoint()};
             unite(gone, thing);
+            unite(front, inFront(original, thing, run));
         } else {
             // Fur and hair at the rim get the color too. (Not for a move: they would bring bits of the old background along.)
             const QImage fine = Matting::detectEdges(original, thing, std::max(3.0, side / 90.0), true, QImage());
@@ -363,6 +481,7 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
         }
         if (!thing.isNull()) {
             unite(gone, thing);
+            unite(front, inFront(original, thing, run));
         } else { // nothing with an outline there: what is inside the mark
             QPainter p(&gone);
             p.fillRect(box, Qt::white);
@@ -370,7 +489,23 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
     }
     if (!boundsOf(gone).isEmpty()) {
         const QImage clean = pieces.isEmpty() ? QImage() : Matting::decontaminate(pic, gone, 1).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        const QImage hole = SelectOps::expand(SelectOps::threshold(gone, 24), std::max(3, side / 60)); // wide: what the thing left around it (its shadow on the floor) would grow into a stain
+        QImage hole = SelectOps::expand(SelectOps::threshold(gone, 24), std::max(3, side / 110));
+        // Wider around the foot of what moves: its shadow on the floor would grow into a stain. Only there: a wide hole
+        // everywhere would eat into whatever is near.
+        for (const Piece& piece : std::as_const(pieces)) {
+            QImage foot = SelectOps::expand(SelectOps::threshold(piece.mask, 24), std::max(3, side / 60));
+            const QRect r = boundsOf(piece.mask);
+            for (int y = 0, from = r.bottom() - r.height() / 3; y < std::min(from, foot.height()); ++y)
+                memset(foot.scanLine(y), 0, size_t(foot.width()));
+            unite(hole, foot);
+        }
+        for (int y = 0; y < hole.height(); ++y) {
+            uchar* h = hole.scanLine(y);
+            const uchar *f = front.constScanLine(y), *g = gone.constScanLine(y);
+            for (int x = 0; x < hole.width(); ++x)
+                if (f[x] > 127 && g[x] < 128)
+                    h[x] = 0;
+        }
         const AiResult r = run(AiCatalog::kInpaint, pic.convertToFormat(QImage::Format_RGBA8888), hole, {}, {});
         if (!r.ok || r.image.isNull()) {
             *why = r.error.isEmpty() ? QString("The gap couldn't be filled.") : r.error;

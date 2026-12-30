@@ -259,7 +259,7 @@ void drawn()
     QString why;
     // An arrow: the thing stands at its end, by exactly as much, and its old place is filled in.
     AiDraw::Draft d = AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {120, 100}, {190, 210}})}, fake, &why);
-    CHECK(!d.picture.isNull() && d.moved && jobs == QStringList({"object", "inpaint"}));
+    CHECK(!d.picture.isNull() && d.moved && jobs.first() == "object" && jobs.last() == "inpaint" && jobs.count("inpaint") == 1);
     QImage o = after(AiDraw::asPatch(d));
     CHECK(o.pixelColor(70, 90) == QColor(200, 200, 200) && o.pixelColor(190, 210) == QColor(200, 30, 30));
     CHECK(o.pixelColor(162, 182) == QColor(200, 30, 30) && o.pixelColor(157, 210) == QColor(200, 200, 200) && o.pixelColor(290, 180) == QColor(30, 30, 200));
@@ -271,6 +271,33 @@ void drawn()
     const QColor moved = o.pixelColor(190, 210);
     CHECK(std::abs(moved.red() - 240) < 6 && std::abs(moved.green() - 200) < 6 && std::abs(moved.blue() - 20) < 6);
     CHECK(o.pixelColor(70, 90) == QColor(200, 200, 200) && o.pixelColor(290, 180) == QColor(200, 200, 200));
+    // What stands in front of a crossed-out thing keeps every pixel; what is left of the thing behind it still goes.
+    {
+        const QRect board(100, 100, 200, 80), post(180, 90, 40, 150);
+        QImage two = plain({400, 300}, QColor(200, 200, 200));
+        QPainter p(&two);
+        p.fillRect(board, QColor(200, 30, 30));
+        p.fillRect(post, QColor(20, 120, 40));
+        p.end();
+        const AiMake::Runner see = [&](const QString& task, const QImage& in, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras) {
+            if (task != AiCatalog::kObject)
+                return fake(task, in, mask, params, extras);
+            AiResult r;
+            r.ok = true;
+            r.image = QImage(in.size(), QImage::Format_Grayscale8);
+            const QJsonArray at = params.value("points")[0].toArray();
+            const QPoint here = at.isEmpty() ? board.topLeft() : QPoint(int(at[0].toDouble()), int(at[1].toDouble()));
+            const bool ground = !post.contains(here) && !board.contains(here);
+            r.image.fill(ground ? 255 : 0);
+            QPainter q(&r.image);
+            q.fillRect(board, ground || post.contains(here) ? Qt::black : Qt::white);
+            q.fillRect(post, post.contains(here) ? Qt::white : Qt::black);
+            return r;
+        };
+        const AiDraw::Draft f = AiDraw::draft(two, {line(Mark::Remove, {{98, 98}, {302, 182}}), line(Mark::Remove, {{302, 98}, {98, 182}})}, see, &why);
+        CHECK(!f.picture.isNull() && f.picture.copy(post) == two.convertToFormat(f.picture.format()).copy(post));
+        CHECK(f.picture.pixelColor(130, 140) == QColor(200, 200, 200) && f.picture.pixelColor(222, 140) == QColor(200, 200, 200));
+    }
     // Shading stays: the darker half of a thing is the darker half of the new color.
     {
         QImage two = pic, mask(pic.size(), QImage::Format_Grayscale8);
