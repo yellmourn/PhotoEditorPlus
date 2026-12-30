@@ -12,6 +12,15 @@
 - Cross-stitch: a chart with symbols over as many pages as it needs, DMC thread numbers, the finished size and how much thread to buy
 - Print it, save it as a sharp PDF, or open it as a document with layers
 
+
+**New: Sticker Maker** (File > Automate)
+- Turns pictures into stickers with a white or colored border and a cut line, and fills a sheet with them
+- Cut around the picture, or as a rectangle, oval or circle. Plain backgrounds are left out by themselves, and loose parts are joined into one sticker
+- Several pictures fit on one sheet, each with its own size and number of copies. Every layer of a picture can be a sticker too
+- Saves what your cutting machine needs: Cricut, Silhouette, Brother ScanNCut and others (.png, .svg, .dxf and .pdf). The steps for each machine stand in the window
+- For Cricut, the sheet is never larger than what the machine can print and cut
+- There is a help page and a lesson for it
+
 **New: FLUX.2 klein 9B, on trial**
 - The bigger version of FLUX.2 klein can be added in Edit > Preferences > Local Models. Then choose it under "AI model" in Describe a Change, Remove Reflections, Generative Fill and Generative Expand
 - It is a download of about 11 GB, made for graphics cards with 12 GB of memory, and slower than the version you have

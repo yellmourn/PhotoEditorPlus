@@ -315,6 +315,7 @@ Try it: {lesson:trace} or {lesson:pen}
 ### Finish it
 - {menu:File/Automate/Mockup} shows your design on a shirt, a mug, a phone or in a frame.
 - {menu:File/Automate/Collage} arranges several photos on one page.
+- {menu:File/Automate/Sticker Maker} makes sheets of stickers, also for cutting machines. See {topic:stickers}.
 - {menu:Layer/New/QR Code} makes a code that phones can read, for a link or a text. Double-click its small picture in the {panel:Layers} to change it.
 - {menu:File/Print Layout} prints ID photos, or several photos and sizes on one sheet of paper.
 - {menu:File/Automate/Craft Pattern} turns a photo into something to paint, color in or stitch, see {topic:crafts}.
@@ -337,6 +338,21 @@ Open a photo and choose {menu:File/Automate/Craft Pattern}. Pick what to make at
 - **Save as PDF** is the sharpest way to print or share it. **Make Pattern** opens it as a document with layers instead, to change it or add a name with the {tool:Horizontal Type Tool}.
 - Print at 100 %, not "fit to page", so that the sizes are right.
 Try it: {lesson:craft}
+
+## stickers | Make stickers | sticker label decal cricut silhouette brother scanncut cutting machine cut line border sheet svg dxf print then cut kiss cut
+{menu:File/Automate/Sticker Maker} gives pictures a white border and a cut line, and fills a sheet with them.
+### Make a sheet
+1. Open your picture and choose {menu:File/Automate/Sticker Maker}. The best pictures are drawings and logos on a see-through or plain background. A plain background is left out by itself.
+2. Set the size and how many copies you want. **Add Pictures** puts more stickers on the same sheet, and **Each Layer Is a Sticker** takes the layers of the open picture.
+3. Choose the shape and the border. The pink line is where it gets cut.
+4. Say what you cut with under **Cut With**, and choose your paper.
+### Cut it with a machine
+- **Save the Files** saves what your machine needs. The steps for Cricut, Silhouette and Brother stand below the button.
+- For a Cricut that is one .png file. Upload it in Design Space, and it cuts along the borders. The first Cricut Joy can't cut printed stickers, all newer machines can.
+- Compare the size in the machine's program with the size in our window before you cut.
+### Cut it by hand
+Choose **None, I cut by hand** and press **Make the Sheets**. {menu:File/Print} prints the sheet with thin lines to follow. Print at 100 %, or the sizes will be off.
+Try it: {lesson:stickers}
 
 ## filters | Filters and effects | blur sharpen artistic style shadow glow stroke smart live gmic
 - The Filter menu has blur, sharpen, noise, artistic filters and many more. Most show a preview before you decide.

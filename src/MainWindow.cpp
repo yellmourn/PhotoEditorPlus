@@ -742,6 +742,7 @@ void MainWindow::createMenus()
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
     automate->addAction("Collage…", this, [this] { makerCommand("collage"); })->setToolTip("Several photos on one page");
+    automate->addAction("Sticker Maker…", this, [this] { makerCommand("stickers"); })->setToolTip("Pictures with a white border and a cut line, on sheets for Cricut and other cutting machines");
     automate->addAction("Sprite Sheet…", this, [this] { spriteSheet(); })->setToolTip("Many pictures on one sheet, with a list for games and web pages");
     docAction(automate->addAction("Split Sprite Sheet…", this, [this] { splitSpriteSheet(); }))->setToolTip("The pictures of a sheet as layers, an animation or files");
     docAction(automate->addAction("Mockup…", this, [this] { makerCommand("mockup"); }))->setToolTip("Shows your design on a shirt, a mug, a phone, a framed poster...");

@@ -257,6 +257,7 @@ private:
     void collage();
     void craftPattern();
     void placePattern(const Craft::Pattern& p, const QString& name);
+    void stickers();
     void printLayout();
     void grabPicture(const QString& from); // "screenshot", "webcam", "scanner"
     Layer* placeRecipe(Layer* old, const QImage& img, QPoint at, const QJsonObject& recipe, const QString& name, const QString& step);
