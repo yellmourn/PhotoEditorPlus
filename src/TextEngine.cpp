@@ -1,4 +1,5 @@
 #include "TextEngine.h"
+#include "FilterUtil.h"
 #include "VectorPath.h"
 #include "PsdNative.h"
 #include "Spell.h"
@@ -490,6 +491,8 @@ QJsonObject TextData::toJson() const
     o["xf"] = QJsonArray{transform.m11(), transform.m12(), transform.m13(), transform.m21(), transform.m22(),
                          transform.m23(), transform.m31(), transform.m32(), transform.m33()};
     o["warp"] = QJsonArray{int(warp.style), warp.vertical, warp.bend, warp.hDistort, warp.vDistort};
+    if (soften > 0)
+        o["soft"] = soften;
     if (!language.isEmpty())
         o["lang"] = language;
     if (inShape)
@@ -535,6 +538,7 @@ TextData TextData::fromJson(const QJsonObject& o)
         d.warp = {WarpStyle(std::clamp(w[0].toInt(), 0, 15)), w[1].toBool(), w[2].toInt(), w[3].toInt(), w[4].toInt()};
     d.rasterOffset = QPoint(o["rx"].toInt(), o["ry"].toInt());
     d.language = o["lang"].toString();
+    d.soften = std::clamp(o["soft"].toDouble(), 0.0, 100.0);
     if (o.contains("path")) {
         const QJsonArray pe = o["path"].toArray();
         QPainterPath pp;
@@ -2018,7 +2022,7 @@ QImage warpImage(const QImage& src, const TextWarp& warp, const QRectF& box, QPo
     return out;
 }
 
-TextRaster rasterize(const TextData& data, double dpi)
+static TextRaster rasterizeSharp(const TextData& data, double dpi)
 {
     TextRaster r;
     if (data.text.isEmpty())
@@ -2070,6 +2074,26 @@ TextRaster rasterize(const TextData& data, double dpi)
     p.setTransform(wToDoc * QTransform::fromTranslate(-ir.left(), -ir.top()));
     p.drawImage(QPointF(0, 0), w);
     r.offset = ir.topLeft();
+    return r;
+}
+
+TextRaster rasterize(const TextData& data, double dpi)
+{
+    TextRaster r = rasterizeSharp(data, dpi);
+    if (data.soften <= 0 || r.image.isNull())
+        return r;
+    const int room = int(std::ceil(data.soften * 3)) + 1;
+    QImage wide = makeDevice(r.image.size() + QSize(2 * room, 2 * room));
+    {
+        QPainter p(&wide);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.drawImage(room, room, r.image);
+    }
+    Filters::util::FImg f = Filters::util::toF(wide);
+    Filters::util::blurF(f, data.soften);
+    Filters::util::fromF(f, wide);
+    r.image = wide;
+    r.offset -= QPoint(room, room);
     return r;
 }
 

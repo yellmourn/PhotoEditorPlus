@@ -128,6 +128,7 @@ struct TextData {
     QSizeF box;                      // text box size (text space units = document pixels)
     bool vertical = false;
     int antiAlias = 2;               // 0 none, 1 sharp, 2 crisp, 3 strong, 4 smooth
+    double soften = 0;               // blurs the letters (document pixels), to sit in a photo that isn't sharp
     QTransform transform;            // text space -> document
     TextWarp warp;
     QPoint rasterOffset;             // where the layer pixels were put by the last render

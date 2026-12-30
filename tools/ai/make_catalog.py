@@ -145,6 +145,21 @@ models += [
      "input": {"size": 224, "mean": [0.48145466, 0.4578275, 0.40821073], "std": [0.26862954, 0.26130258, 0.27577711]}},
 ]
 
+# Tier 0, fourth pack: Edit Text in Photo. The .yml file has the list of letters the reading model knows.
+OCR = "PaddlePaddle/PP-OCRv6_small_%s_onnx"
+pack("t0w", 0, "Tier 0 - Words in photos (processor)",
+     "Edit Text in Photo: finds and reads the words on signs, labels and posters. Reads about 50 languages.", 0, 4096, [
+    F(OCR % "det", "inference.onnx", "ppocr6/find.onnx", "Apache-2.0"),
+    F(OCR % "rec", "inference.onnx", "ppocr6/read.onnx", "Apache-2.0"),
+    F(OCR % "rec", "inference.yml", "ppocr6/read.yml", "Apache-2.0"),
+])
+models += [
+    {"id": "read-ppocr6", "pack": "t0w", "task": "read", "label": "PP-OCRv6 small", "quality": 10, "vramMB": 500,
+     "engine": "cpu",  # quick there, and every line has another length (a graphics card would prepare anew for each)
+     "files": {"find": "ppocr6/find.onnx", "read": "ppocr6/read.onnx", "alphabet": "ppocr6/read.yml"}, "size": 1600,
+     "input": dict(bgr=True, **IMAGENET), "readInput": {"bgr": True, "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5]}},
+]
+
 # Tier 1: better models for a graphics card with 4 GB or more.
 pack("t1", 1, "Tier 1 - Quality (4 GB graphics card)",
      "Finer subject edges and hair, a stronger SAM 2 object selection and sharper Real-ESRGAN upscaling.", 3584, 8192, [

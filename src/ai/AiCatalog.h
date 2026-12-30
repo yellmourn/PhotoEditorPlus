@@ -65,6 +65,7 @@ inline const char* kRestoreFace = "restoreface"; // blurred or damaged faces mad
 inline const char* kJpeg = "jpeg";             // JPEG blocks and rings removed, same size
 inline const char* kStyle = "style";           // the look of one picture on another
 inline const char* kNames = "names";           // what a picture shows, in a word or two
+inline const char* kRead = "read";             // the lines of text in a picture: where they are and what they say
 inline const char* kObject3d = "object3d";     // a flat object as a 3D model, seen from any side
 
 const QList<Pack>& packs();
