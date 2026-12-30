@@ -211,7 +211,7 @@ void Worker::dropSession(const QString& path)
     m_sessions.erase(path.toStdString());
 }
 
-Session* Worker::session(const QString& modelId, const QString& path, QString* why)
+Session* Worker::session(const QString& modelId, const QString& path, QString* why, bool processor)
 {
     // The graphics driver may be unable to run some models (their "engine" in the catalog says so, or a crash did).
     const AiCatalog::Model* cat = AiCatalog::findModel(modelId);
@@ -232,7 +232,7 @@ Session* Worker::session(const QString& modelId, const QString& path, QString* w
     if (it != m_sessions.end())
         return it->second.get();
     QString w;
-    std::unique_ptr<Session> s = m_rt->open(path, &w, cpu);
+    std::unique_ptr<Session> s = m_rt->open(path, &w, cpu || processor);
     if (!s) {
         if (why)
             *why = w;
@@ -325,6 +325,8 @@ Result Worker::runOnce(Job& job)
         return upscale(job); // noise and JPEG repair are "upscaling" to the same size
     if (job.task == AiCatalog::kScene)
         return scene(job);
+    if (job.task == AiCatalog::kFind)
+        return find(job);
     if (job.task == AiCatalog::kDepth)
         return depth(job);
     if (job.task == AiCatalog::kGenerate)

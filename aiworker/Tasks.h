@@ -59,7 +59,8 @@ public:
     int loadedCount() const { return int(m_sessions.size()); }
 
     // Opens (or reuses) a model file; at most one model stays loaded at a time.
-    Session* session(const QString& modelId, const QString& path, QString* why);
+    // processor: this one file runs there, whatever the others of the model do.
+    Session* session(const QString& modelId, const QString& path, QString* why, bool processor = false);
     void dropSession(const QString& path); // gives one file's memory back while the model stays in use
 
 private:
@@ -91,6 +92,8 @@ private:
     Result style(Job& job);
     Result names(Job& job);
     Result search(Job& job);
+    // Find.cpp
+    Result find(Job& job);
     // Object3d.cpp
     Result object3d(Job& job);
 
@@ -101,7 +104,7 @@ private:
     std::unordered_set<std::string> m_cardFailed; // models the graphics card couldn't run
     std::mutex m_mutex;
     Session* m_running = nullptr;
-    // Object Selection: what the encoder made of the last picture, so pointing at things is quick.
+    // Object Selection, Select by Typing: what the encoder made of the last picture, so pointing at things is quick.
     QByteArray m_seenKey;
     std::vector<Tensor> m_seen;
     // Describe a Change: the last sentence, so more versions of it start sooner.

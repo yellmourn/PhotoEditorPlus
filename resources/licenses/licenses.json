@@ -355,6 +355,18 @@
      ]
     },
     {
+     "name": "SAM 3",
+     "what": "Select by Typing. Only on your PC if you installed it. Free to use, with rules of its own: see the license.",
+     "license": "SAM License",
+     "url": "https://github.com/facebookresearch/sam3",
+     "text": [
+      "sam-license.txt"
+     ],
+     "models": [
+      "find-sam3"
+     ]
+    },
+    {
      "name": "Real-ESRGAN",
      "what": "Upscale",
      "license": "BSD 3-Clause",

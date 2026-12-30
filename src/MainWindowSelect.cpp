@@ -11,6 +11,8 @@
 #include "ai/AiEdit.h"
 #include "dialogs/PhotoSelectDialogs.h"
 #include "dialogs/SelectAndMaskDialog.h"
+#include "dialogs/SelectByTypingDialog.h"
+#include "tools/Tool.h"
 
 #include <QApplication>
 #include <QMessageBox>
@@ -50,6 +52,23 @@ void MainWindow::selectSky()
         return;
     }
     d->setSelection(m, "Select Sky");
+}
+
+void MainWindow::selectByTyping()
+{
+    CanvasView* v = currentView();
+    if (!v || !wantsAiPack(AiCatalog::kFind, "Select by Typing", "Select by Typing"))
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    SelectByTypingDialog dlg(d, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const QImage m = dlg.mask();
+    QApplication::restoreOverrideCursor();
+    if (!m.isNull())
+        d->setSelection(ToolUtil::combineSelection(d->selection(), m, dlg.mode()), "Select by Typing");
 }
 
 void MainWindow::focusArea()

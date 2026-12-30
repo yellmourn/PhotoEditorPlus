@@ -114,7 +114,7 @@ For print, 300 pixels for every inch looks sharp: a 6 x 4 inch photo needs 1800 
 Try it: {lesson:remove}
 
 ## cutout | Remove or change the background | transparent cut out isolate subject hair replace sky
-1. Drag around the thing with the {tool:Object Selection Tool} or {tool:Quick Selection Tool}. With the offline AI tools, {menu:Select/Subject} finds it by itself, see {topic:ai}.
+1. Drag around the thing with the {tool:Object Selection Tool} or {tool:Quick Selection Tool}. With the offline AI tools, {menu:Select/Subject} finds it by itself, and with {menu:Select/Select by Typing} you type what you want, see {topic:typing}.
 2. For hair and fur, make the edge better with {menu:Select/Select and Mask}.
 3. Choose {menu:Layer/Layer Mask/Reveal Selection}. The background is hidden now, not deleted.
 4. To keep it see-through, export a PNG. For a new background, put a picture or a color on a layer below.
@@ -486,6 +486,19 @@ What you type is not kept: the text boxes start empty every time.
 Most results go to a new layer or a mask, so your picture stays as it was below.
 
 Try it: {lesson:aifill}
+
+## typing | Select by typing what it is | words text find car window people object name describe sam ai pick
+{menu:Select/Select by Typing} finds things in your picture by their name, and selects them.
+1. Type what you want, for example "the red car" or "all the windows", and press Enter.
+2. Everything that fits turns pink. Click something in the picture to take it out or put it back.
+3. Press **Select**. Now you can copy it, change its color, delete it or put it on a layer of its own.
+- Write in English, and keep it short: a thing, and what it looks like. "man with a hat" works, a whole sentence doesn't.
+- Put a comma between different things: "cars, people, traffic lights".
+- **How sure** set lower shows more things, also ones that only look a bit like it.
+- **Make** adds to a selection you already have, or takes something away from it.
+- For hair and fur, make the edge better afterwards with {menu:Select/Select and Mask}.
+It works offline, with a model pack of its own of about 1.8 GB. The first time, the program offers to open {menu:Edit/Preferences/Local Models}: tick **Select by Typing** there and press **Download Ticked**. The model, SAM 3, belongs to Meta. It is free to use, also for paid work, and you see its license before the download.
+With 6 GB of graphics memory or more it is quick. Without that, the processor does the work, which takes 12 GB of memory or more in the PC: the first search in a picture then takes up to a minute, further words a few seconds.
 
 ## aimodels | Choose and set up the AI | local models download pack flux klein 9b non-commercial license z-image turbo qwen image model engine cuda directml nvidia amd intel processor vram slow ai
 {menu:Edit/Preferences/Local Models} shows which AI packs you have. Tick packs there to download or remove them. **Add from Folder** installs packs you copied from another PC, without internet.

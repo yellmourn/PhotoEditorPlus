@@ -7,6 +7,7 @@
 #include <QPointF>
 #include <QRect>
 #include <QString>
+#include <QStringList>
 
 class Document;
 class QWidget;
@@ -45,6 +46,19 @@ struct Scene {
 bool sceneThings(const QImage& picture, const QString& title, QWidget* parent, Scene* out, QString* why);
 // The sky: from the AI, or by colour and place without it. Null + *why when there is none.
 QImage skyMask(const QImage& picture, QWidget* parent, QString* why, bool* usedAi = nullptr);
+
+// Select by Typing. What a person typed, as short names of things: "all the red cars and a dog" = "red cars", "dog".
+QStringList phrases(const QString& typed);
+struct Match {
+    QString phrase;      // the one it was found for
+    double score = 0;    // 0..1, how sure the AI is
+    QRectF box;          // shares of the picture, 0..1
+    QImage small;        // Grayscale8, the whole picture made small (and square)
+};
+// Everything in the picture that fits one of the phrases, also what the AI isn't sure about.
+bool findByWords(const QImage& picture, const QStringList& phrases, QWidget* parent, QList<Match>* out, QString* why);
+// These small masks as one, picture-sized and with the outline fitted to the picture.
+QImage fittedMask(const QList<QImage>& small, const QImage& picture);
 
 // New pixels for `hole` (Grayscale8, picture-sized), premultiplied and soft at the edge, to go at rect.
 struct Patch {
