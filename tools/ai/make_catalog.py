@@ -265,24 +265,27 @@ models += [{"id": task + "-qwen-2511", "pack": "t2q", "task": task, "engine": "s
 
 # The bigger FLUX.2 [klein]. Its license (FLUX Non-Commercial License v2.1) allows passing on quantized copies with the license, for
 # non-commercial use only: "terms" makes Local Models show it and ask before the download, and keeps the pack out of setup.
+# Q4_K_M and not a finer version: with Q6_K the model misses the room on a 12 GB card by 500 MB, and takes 20 times as long.
 # Black Forest Labs' own page wants a sign-in, Unsloth's copies don't. The picture coder is the one of the 4B model (Apache 2.0, same file format).
 pack("t3k", 3, "Image model - FLUX.2 klein 9B (12 GB graphics card, non-commercial use only)",
      "Describe a Change, Remove Reflections, Generative Fill and Expand with the bigger FLUX.2 klein. Slower than the 4B version. "
      "Only for non-commercial use: its license is shown before the download.",
      11776, 16384, [
-    F("unsloth/FLUX.2-klein-9B-GGUF", "flux-2-klein-9b-Q6_K.gguf", "klein9/flux-2-klein-9b-Q6_K.gguf", "FLUX Non-Commercial License"),
+    F("unsloth/FLUX.2-klein-9B-GGUF", "flux-2-klein-9b-Q4_K_M.gguf", "klein9/flux-2-klein-9b-Q4_K_M.gguf", "FLUX Non-Commercial License"),
     F("unsloth/Qwen3-8B-GGUF", "Qwen3-8B-Q4_K_M.gguf", "klein9/Qwen3-8B-Q4_K_M.gguf", "Apache-2.0"),
     F("black-forest-labs/FLUX.2-klein-4B", "vae/diffusion_pytorch_model.safetensors", "klein9/flux2-vae.safetensors", "Apache-2.0"),
-    dict(DEPTH)], extra=True, choice="FLUX.2 klein 9B", terms="flux-non-commercial.txt")
+    dict(DEPTH)], extra=True, choice="FLUX.2 klein 9B", terms="flux-non-commercial.txt", outdated=["klein9/flux-2-klein-9b-Q6_K.gguf"])
 models += [{"id": task + "-flux2-9b", "pack": "t3k", "task": task, "engine": "sdcpp", "label": "FLUX.2 klein 9B", "quality": 33, "vramMB": 11000,
             "hint": "The bigger FLUX.2, for non-commercial use only. Takes longer than FLUX.2 klein.",
-            "files": {"diffusion": "klein9/flux-2-klein-9b-Q6_K.gguf", "text": "klein9/Qwen3-8B-Q4_K_M.gguf", "vae": "klein9/flux2-vae.safetensors"},
+            "files": {"diffusion": "klein9/flux-2-klein-9b-Q4_K_M.gguf", "text": "klein9/Qwen3-8B-Q4_K_M.gguf", "vae": "klein9/flux2-vae.safetensors"},
             "size": 1024, "multiple": 16, "steps": 4, "fill": "reference",
+            "workMB": [240, 0.225], # working memory on the card, measured on an RTX 4070 Ti: 1378 MB at 768, 2163 MB at 1024
             # Shown a gray area it often leaves it gray (tried on real pictures); green can't be mistaken for part of the photo.
             "gapColor": "#00ff00",
             "fillPlain": "Replace the solid green area by continuing the surrounding scene naturally, with nothing new in it. No green remains.",
-            "fillWith": "Replace the solid green area with %1, shown whole and entirely inside that area, with some space around it. Behind it the "
-                        "surrounding scene continues, with the same light, perspective and style as the photo. Everything outside the green area stays unchanged. No green remains."}
+            # A second round puts the new thing there: %1 = what was asked for, %2 = where the empty area is, %3 = how wide it may be, in percent
+            "fillAdd": "Add %1 %2, close to the edge. It is small: it takes up at most %3 percent of the width of the picture, and there is free "
+                       "space all around it. Match the light, perspective, shadow and style. Everything else stays exactly the same."}
            for task in ("generate", "edit")] + [depthModel("t3k", 17)]
 
 # On its own, because it is big: a flat object as a 3D model.

@@ -190,6 +190,8 @@ void AiPackInstaller::next()
                 startFile();
                 return;
             }
+            for (const QString& old : p->outdated)
+                QFile::remove(packTargetDir(*p) + "/" + old);
             const QString done = m_pack;
             m_pack.clear();
             reload();
@@ -370,8 +372,11 @@ QStringList AiPackInstaller::importFolder(const QString& folder, QString* why, Q
             if (!QFile::copy(src, dest + ".part") || (QFile::remove(dest), !QFile::rename(dest + ".part", dest)))
                 problems << "Couldn't copy " + QDir::toNativeSeparators(src);
         }
-        if (any && packInstalled(p.id))
+        if (any && packInstalled(p.id)) {
+            for (const QString& old : p.outdated)
+                QFile::remove(packTargetDir(p) + "/" + old);
             complete << p.id;
+        }
     }
     reload();
     if (why)

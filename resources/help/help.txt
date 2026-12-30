@@ -438,7 +438,7 @@ Four can be installed, one of them or all:
 - **FLUX.2 klein** is quick and good at everything.
 - **Z-Image Turbo** is strong at realistic photos and people, but it can only fill and expand, and needs a description of what to show.
 - **Qwen Image Edit** follows long descriptions closely and takes longer. It is a big download and works best with 32 GB of memory.
-- **FLUX.2 klein 9B** is the bigger version of FLUX.2 klein, on trial. It takes longer and wants a graphics card with 12 GB. Its license allows **non-commercial use only**, so not for paid work: Local Models shows the license before the download. Setup doesn't offer it.
+- **FLUX.2 klein 9B** is the bigger version of FLUX.2 klein, on trial. It takes longer and wants a graphics card with 12 GB. Its license allows using the model for **non-commercial purposes only**, so not for paid work. Finished pictures have a rule of their own: section 2d allows any use of them, also commercial, with exceptions, but section 4a isn't fully clear about it. For anything commercial, another image model is the safe choice. Local Models shows the license before the download. Setup doesn't offer it.
 With more than one installed, choose under **AI model** in {menu:Edit/Generative Fill}, {menu:Image/Generative Expand}, {menu:Edit/Describe a Change} and {menu:Edit/Remove Reflections}. Each of them remembers your choice until you pick another one.
 ### What the AI runs on
 **Run AI with** decides which part of the computer does the work. A change counts from the next AI job on, you don't have to restart the program.
@@ -446,7 +446,7 @@ With more than one installed, choose under **AI model** in {menu:Edit/Generative
 - **DirectML** works with every graphics card.
 - **CUDA** is only for NVIDIA cards and needs its own pack, the CUDA engine. If it can't start, DirectML is used, and Local Models tells you.
 - **Processor only** always works, but it is slow.
-Z-Image, Qwen and FLUX.2 klein 9B have an engine of their own. They run on NVIDIA, AMD and Intel cards with a current driver.
+Z-Image, Qwen and FLUX.2 klein 9B have an engine of their own, whichever of DirectML and CUDA you choose. They run on NVIDIA, AMD and Intel cards with a current driver.
 ### When it is slow or fails
 - The image models are slow without a good graphics card. A smaller selection is quicker.
 - Got a new card or driver? Press **Re-detect Hardware**.

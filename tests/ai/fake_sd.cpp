@@ -42,6 +42,7 @@ struct sd_result {
 
 namespace {
 thread_local std::string g_error;
+sd_log_cb_t g_log = nullptr;
 sd_status_t fail(sd_status_t s, const std::string& why)
 {
     g_error = why;
@@ -52,7 +53,8 @@ sd_status_t known(const sd_opt_t* o, const char* key)
     static const std::set<std::string> model = {"diffusion_model_path", "llm_path", "llm_vision_path", "vae_path", "model_args", "backend", "n_threads",
                                                 "max_vram", "max_ram", "diffusion_flash_attn"};
     static const std::set<std::string> image = {"prompt", "width", "height", "seed", "strength", "sample.steps", "sample.method", "sample.sigmas",
-                                                "sample.guidance.txt_cfg", "ref_images", "init_image", "mask_image", "loras"};
+                                                "sample.guidance.txt_cfg", "ref_images", "init_image", "mask_image", "loras",
+                                                "vae_tiling.enabled", "vae_tiling.tile_size_w", "vae_tiling.tile_size_h", "vae_tiling.target_overlap"};
     if (!(o->image ? image : model).count(key))
         return fail(SD_STATUS_UNKNOWN_KEY, std::string("unknown option ") + key);
     g_error.clear();
@@ -175,9 +177,16 @@ SD_API sd_status_t sd_generate_image(sd_ctx_t* c, const sd_img_gen_opt_t* o, sd_
     const std::string prompt = o->texts.count("prompt") ? o->texts.at("prompt") : std::string();
     if (prompt.find("run out") != std::string::npos && o->ints.at("width") > 600)
         return fail(SD_STATUS_OUT_OF_MEMORY, "not enough memory");
+    if (prompt.find("reset the driver") != std::string::npos && o->ints.at("width") > 900) { // as the real one tells it: first in the log, then something else
+        if (g_log)
+            g_log(SD_LOG_ERROR, "vae graph execution failed on Vulkan0: vk::Queue::submit: ErrorDeviceLost", nullptr);
+        return fail(SD_STATUS_GENERATION_FAILED, "VAE did not return pixels");
+    }
     const int64_t w = o->ints.at("width"), h = o->ints.at("height"), steps = o->ints.at("sample.steps");
     if (o->sigmas && int64_t(o->sigmas) != steps + 1)
         return fail(SD_STATUS_INVALID_ARGUMENT, "steps and sigmas differ");
+    if (prompt.find("hang") != std::string::npos) // a step that doesn't end, and doesn't hear Cancel
+        std::this_thread::sleep_for(std::chrono::seconds(60));
     for (int64_t s = 0; s <= steps; ++s) {
         const sd_generation_progress_t p{"sampling", "", "step", s, steps, nullptr};
         if (c->progress)
@@ -215,7 +224,7 @@ SD_API sd_status_t sd_generate_image(sd_ctx_t* c, const sd_img_gen_opt_t* o, sd_
 SD_API size_t sd_result_get_image_count(const sd_result_t* r) { return r ? 1 : 0; }
 SD_API const sd_tensor_t* sd_result_get_image(const sd_result_t* r, size_t) { return &r->image; }
 SD_API void sd_result_free(sd_result_t* r) { delete r; }
-SD_API void sd_set_log_callback(sd_log_cb_t, void*, bool) {}
+SD_API void sd_set_log_callback(sd_log_cb_t cb, void*, bool) { g_log = cb; }
 SD_API size_t sd_list_devices(char* buffer, size_t size)
 {
     const char list[] = "CPU\tProcessor\nVulkan0\tStand-in card\n";
@@ -224,6 +233,14 @@ SD_API size_t sd_list_devices(char* buffer, size_t size)
         buffer[size - 1] = 0;
     }
     return sizeof(list) - 1;
+}
+SD_API bool sd_device_memory(const char* device, size_t* free, size_t* total)
+{
+    if (!device || std::string(device) != "Vulkan0")
+        return false;
+    *free = size_t(11) << 30;
+    *total = size_t(12) << 30;
+    return true;
 }
 SD_API const char* sd_version(void) { return "stand-in"; }
 

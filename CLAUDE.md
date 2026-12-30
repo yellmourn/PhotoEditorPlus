@@ -287,7 +287,8 @@
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
 - A model with a license of its own to agree to (pack `terms` = its text in :/licenses; FLUX.2 klein 9B = t3k, non-commercial only): only in Local Models
   (`imageModelPacks` leaves it out of setup), `dialogs/ModelTermsDialog` asks, `AiPackInstaller::termsAgreed` holds the line for downloads and imports (setup skips such packs on its own page too).
-  How a model is shown the empty area of a fill: spec `gapColor`, `fillPlain`, `fillWith` (9B left gray areas gray; try both a fill and an expand with a new model).
+  How a model is shown the empty area of a fill: spec `gapColor`, `fillPlain`, `fillWith`; `fillAdd` = two rounds, first the scene goes on, then the new thing is added (%2 `placeOf`, %3 `roomOf`).
+  9B needs those: in one round it left new objects out, cut them off at the edge, or made the area a picture of its own. Try a fill and an expand, with several seeds, for a new model.
 - Choice of image models: packs with a `choice` name (FLUX.2 = t2e/t3e, Z-Image = t2z, Qwen Image Edit 2511 = t2q; the last two are `extra`, so the
   tier setting doesn't hide them). `AiClient::chosenModel(task)` = what every job of that task uses (QSettings ai/model/<task>, by name; the best one
   when nothing was chosen), `dialogs/AiModelBox` = the list in the windows, setup's `aiPacks()` = tier packs with the ticked image models.
@@ -296,6 +297,10 @@
   pinned version: its functions and option names change often, so header (`third_party/stable-diffusion`), download and code go up together.
   vulkan-1.dll comes with the graphics driver, vcomp140.dll with us. Checks: `PEP_AI_SDCPP=<build>/fakesd` = a stand-in library (`tests/ai/fake_sd.cpp`),
   used by `aitool --selftest` and `PEP_AI_TEST=1 PEP_ONLY_AI=1 layerops`. Tried for real only on the processor of a cloud machine (2026-12: Z-Image Q8, Qwen as Q3_K_S; fill and change both good), not yet on a graphics card.
+  On a graphics card (klein 9B, RTX 4070 Ti, 12 GB): Windows never refuses memory, it puts what doesn't fit outside the card. 9B as Q6_K missed by 500 MB at 1024 and took
+  188 s instead of about 20, and turning the numbers into pixels at the end (4 GB) reset the driver even at 768. So: a file that fits (Q4_K_M), `Worker::sideOnCard`
+  (spec `workMB` = [MB always, MB per token], measured) makes the picture smaller before it spills, the VAE works in tiles on the card (`PEP_AI_PIECES=1` = also on the
+  processor), and a "DeviceLost" in the engine's log counts as a lost card. Pack `outdated` = files of its earlier version, deleted after an install.
   Z-Image fills with strength 0.8 from the surrounding colors: from pure noise the new part came out paler. `PEP_AI_MAX_RAM=<GB>` for small machines.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters

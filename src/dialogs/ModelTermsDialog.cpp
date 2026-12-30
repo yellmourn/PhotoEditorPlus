@@ -21,13 +21,16 @@ ModelTermsDialog::ModelTermsDialog(const AiCatalog::Pack& pack, QWidget* parent)
         l->setWordWrap(true);
         v->addWidget(l);
     };
-    label(QString("<b>%1 is for non-commercial use only.</b>").arg(name.toHtmlEscaped()));
+    label(QString("<b>Using %1 is allowed for non-commercial purposes only.</b>").arg(name.toHtmlEscaped()));
     label("PhotoEditorPlus is free, but this model belongs to Black Forest Labs, and their license applies to you when you use it. In short:"
           "<ul style=\"margin-left: 14px; -qt-list-indent: 0;\">"
-          "<li>Use it for personal projects, hobbies, study or to try it out. Not for paid work, or work for a business or employer.</li>"
+          "<li><b>Using the model:</b> for personal projects, hobbies, study or to try it out. Not for paid work, or work for a business or employer.</li>"
+          "<li><b>Finished pictures:</b> section 2d lets you use them for any purpose, also commercially, except where the license forbids it. "
+          "You may not train a competing AI model with them, for example. Section 4a also forbids commercial use of \"any data produced by\" the model, "
+          "so the license isn't fully clear here.</li>"
           "<li>Don't make anything unlawful with it, or anything that violates other people's rights.</li>"
           "<li>Look at the pictures before you share them, and say that AI was used where the law asks for that.</li></ul>"
-          "For paid work, choose another image model, for example the smaller FLUX.2 klein. Only the license itself counts, not this summary:");
+          "To be safe, choose another image model for anything commercial, for example the smaller FLUX.2 klein. Only the license itself counts, not this summary:");
     QFile f(":/licenses/" + pack.terms);
     const bool there = f.open(QIODevice::ReadOnly);
     auto* text = new QPlainTextEdit(there ? QString::fromUtf8(f.readAll()) : QString("The text of the license is missing."), this);

@@ -9,6 +9,8 @@
 
 #include <QCryptographicHash>
 #include <QElapsedTimer>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QPainter>
 #include <QRegularExpression>
 
@@ -297,15 +299,40 @@ QImage Worker::picture(Job& job, const AiCatalog::Model& m, const QString& promp
     shot.steps = job.params.value("steps").toInt();
     shot.progress = job.progress;
     shot.cancelled = job.cancelled;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_images)
-            m_images = std::make_unique<ImageEngine>();
-        // These models want all the memory the card has.
-        m_sessions.clear();
-        m_activeModel.clear();
-    }
+    openImages();
     return m_images->run(m, shot, job.onProcessor || m_rt->engine() == Engine::Cpu, m_rt->deviceId, m_rt->threads, why);
+}
+
+void Worker::openImages()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_images)
+        m_images = std::make_unique<ImageEngine>();
+    // These models want all the memory the card has.
+    m_sessions.clear();
+    m_activeModel.clear();
+}
+
+// When model and working memory don't fit on the card together, the engine works in pieces from main memory, which is about
+// 20 times slower (measured on a card with 12 GB: 166 s instead of 9). A somewhat smaller picture is the better deal.
+int Worker::sideOnCard(const AiCatalog::Model& m, int side, int otherTokens)
+{
+    const QJsonArray work = m.spec.value("workMB").toArray(); // [always, for each token], measured
+    const bool onCard = (!m_onProcessor && m_rt->engine() != Engine::Cpu) || qEnvironmentVariableIsSet("PEP_AI_TEST_CARD"); // (checks: as if there was one)
+    if (!usesSdcpp(m) || work.size() != 2 || !onCard)
+        return side;
+    openImages();
+    QString why;
+    const qint64 free = m_images->load(&why) ? m_images->freeMemoryMB(m_rt->deviceId) : 0;
+    if (free <= 0)
+        return side;
+    // The engine leaves 1 GB to other programs and keeps 1 GB for itself.
+    const double room = double(free) - 2048 - 100 - double(QFileInfo(AiCatalog::modelFile(m, "diffusion")).size()) / (1024 * 1024);
+    auto needs = [&](int s) { return work[0].toDouble() + work[1].toDouble() * (2.0 * s * s / 256.0 + kText + otherTokens); };
+    int fits = side;
+    while (fits > 768 && needs(fits) > room)
+        fits -= 32;
+    return needs(fits) <= room ? fits : side; // a small card works from main memory at any size: then size decides
 }
 
 void Worker::makeRoom(const AiCatalog::Model& m)
@@ -386,7 +413,7 @@ Result Worker::edit(Job& job)
         const QSize s = extraSize(e, side);
         extraTokens += s.width() * s.height() / 256;
     }
-    for (int now = sideThatFits(*m, side, extraTokens, m_rt->engine(), job.careful);; now = std::max(512, now * 3 / 4)) {
+    for (int now = sideOnCard(*m, sideThatFits(*m, side, extraTokens, m_rt->engine(), job.careful), extraTokens);; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(job.image.size(), now, step);
         QList<QImage> refs{flat(job.image, Qt::white).scaled(work, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
         for (const QImage& e : std::as_const(others))
@@ -455,6 +482,45 @@ static QImage smoothOver(const QImage& rgb, const QImage& hole)
 }
 
 // "generate" with FLUX.2, Z-Image and Qwen: new content for the masked area, as a soft-edged patch.
+// Where the empty area is, in words. A model that isn't told this may put the new thing across its edge, or leave it out.
+static QString placeOf(const QImage& hole)
+{
+    double sx = 0, sy = 0, n = 0;
+    for (int y = 0; y < hole.height(); ++y) {
+        const uchar* a = hole.constScanLine(y);
+        for (int x = 0; x < hole.width(); ++x)
+            if (a[x] >= 128) {
+                sx += x;
+                sy += y;
+                ++n;
+            }
+    }
+    if (n == 0)
+        return "in the middle of the picture";
+    const double cx = sx / n / hole.width(), cy = sy / n / hole.height();
+    const QString across = cx < 0.38 ? "left" : cx > 0.62 ? "right" : "", down = cy < 0.38 ? "top" : cy > 0.62 ? "bottom" : "";
+    if (across.isEmpty() && down.isEmpty())
+        return hole.constScanLine(hole.height() / 2)[hole.width() / 2] >= 128 ? "in the middle of the picture" : "around the edge of the picture";
+    if (across.isEmpty())
+        return "at the " + down + " of the picture";
+    return down.isEmpty() ? "on the " + across + " side of the picture" : "in the " + down + " " + across + " corner of the picture";
+}
+
+// How wide a new thing may be to have room around it there, in percent of the picture.
+static QString roomOf(const QImage& hole)
+{
+    int left = hole.width(), right = -1;
+    for (int y = 0; y < hole.height(); ++y) {
+        const uchar* a = hole.constScanLine(y);
+        for (int x = 0; x < hole.width(); ++x)
+            if (a[x] >= 128) {
+                left = std::min(left, x);
+                right = std::max(right, x);
+            }
+    }
+    return QString::number(std::max(5, 55 * (right - left + 1) / std::max(1, hole.width())));
+}
+
 Result Worker::fill(Job& job, const AiCatalog::Model& m)
 {
     Result r;
@@ -484,12 +550,13 @@ Result Worker::fill(Job& job, const AiCatalog::Model& m)
     const QColor gap(m.spec.value("gapColor").toString("#808080"));
     const QString plain = m.spec.value("fillPlain").toString("Fill the gray area so that it continues the surrounding scene naturally, with nothing new in it.");
     const QString with = m.spec.value("fillWith").toString("Fill the gray area with %1. Match the light, perspective and style of the photo.");
+    const QString add = wish.isEmpty() ? QString() : m.spec.value("fillAdd").toString();
     QString prompt = describes ? (wish.isEmpty() ? QString("Plain empty background, the same surface continuing, realistic photo. Nobody and no new objects.") : wish)
                      : wish.isEmpty() ? plain : QString(with).replace("%1", wish);
     const QString avoid = job.params.value("negative").toString().trimmed();
     if (!avoid.isEmpty())
         prompt += (describes ? " Without " : " Do not include ") + avoid + ".";
-    const int first = sideThatFits(m, std::clamp(natural, std::min(512, side), side), 0, m_rt->engine(), job.careful);
+    const int first = sideOnCard(m, sideThatFits(m, std::clamp(natural, std::min(512, side), side), 0, m_rt->engine(), job.careful), 0);
     QImage made;
     for (int now = first;; now = std::max(512, now * 3 / 4)) {
         const QSize work = workSize(area.size(), now, std::max(8, m.spec.value("multiple").toInt(16)));
@@ -507,7 +574,20 @@ Result Worker::fill(Job& job, const AiCatalog::Model& m)
                 }
         }
         r.error.clear();
-        if (!describes)
+        if (!describes && !add.isEmpty() && !allNew(mk)) {
+            // Two rounds, for a model that otherwise makes the area a picture of its own: first the scene goes on, then the new thing is put there.
+            const auto told = job.progress;
+            job.progress = [told](double v) { if (told) told(v / 2); };
+            made = picture(job, m, plain, work, {blanked}, img, mk, &r.error);
+            job.progress = [told](double v) { if (told) told(0.5 + v / 2); };
+            if (!made.isNull()) {
+                const QImage scene = made;
+                made = picture(job, m, QString(add).replace("%2", placeOf(holeCrop)).replace("%3", roomOf(holeCrop)).replace("%1", wish), work, {scene}, scene, mk, &r.error);
+            }
+            job.progress = told;
+        } else if (!describes && !add.isEmpty()) // nothing to complete: a picture of its own
+            made = picture(job, m, wish, work, {}, QImage(), QImage(), &r.error);
+        else if (!describes)
             made = picture(job, m, prompt, work, {blanked}, img, mk, &r.error);
         else if (allNew(mk)) // nothing around it: a picture of its own
             made = picture(job, m, prompt, work, {}, QImage(), QImage(), &r.error);
