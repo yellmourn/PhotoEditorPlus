@@ -21,6 +21,7 @@
 #include "minecraft/Addon.h"
 #include "model/ModelView.h"
 #include "panels/VideoTimeline.h"
+#include "dialogs/CraftDialog.h"
 #include "dialogs/ShareDialogs.h"
 #include "dialogs/TemplatesDialog.h"
 #include "ImageOps.h"
@@ -1697,6 +1698,12 @@ void StudioChecks::playLessons()
                             QTest::qWait(300);
                             CHECK(worst(before, view()->document()->composite8()) > 40);
                         }, [&] { view()->document()->setActiveLayer(view()->document()->root()->children.front().get()); if (true) QTest::qWait(50); }, {}, {}});
+    lesson("craft", {ask("File/Automate/Craft Pattern", [&](QDialog* d) {
+                         auto* c = static_cast<CraftDialog*>(d);
+                         c->set("kind", 0);
+                         c->waitForTest();
+                         CHECK(c->pattern()->areas > 3);
+                     }), {}, ask("File/Print"), {}});
     lesson("collage", {ask("File/Automate/Collage", [&](QDialog* d) {
                            answer(files({"Balloon.jpg", "Portrait.jpg", "Sunset.jpg", "Gray day.jpg"}));
                            CHECK(button(d, "Add Photos"));
@@ -2053,7 +2060,7 @@ void StudioChecks::help()
     const QList<std::pair<const char*, const char*>> asks = {{"crop", "crop"}, {"remove background", "cutout"}, {"resize", "size"}, {"undo", "undo"},
                                                              {"can't paint", "trouble"}, {"print", "pages"}, {"autosave", "crash"}, {"jpg", "save"},
                                                              {"cuda", "aimodels"}, {"reference", "ai"}, {"panorama", "combine"}, {"pixel art", "games"},
-                                                             {"mockup", "designs"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
+                                                             {"mockup", "designs"}, {"cross stitch", "crafts"}, {"coloring page", "crafts"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
                                                              {"speech bubble", "drawing"}, {"smart object", "layerplus"}, {"stars", "combine"}};
     for (const auto& [words, page] : asks) {
         h->search(words);

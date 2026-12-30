@@ -317,7 +317,26 @@ Try it: {lesson:trace} or {lesson:pen}
 - {menu:File/Automate/Collage} arranges several photos on one page.
 - {menu:Layer/New/QR Code} makes a code that phones can read, for a link or a text. Double-click its small picture in the {panel:Layers} to change it.
 - {menu:File/Print Layout} prints ID photos, or several photos and sizes on one sheet of paper.
+- {menu:File/Automate/Craft Pattern} turns a photo into something to paint, color in or stitch, see {topic:crafts}.
 Try it: {lesson:mockup}, {lesson:template} or {lesson:collage}
+
+## crafts | Paint by number, coloring pages and cross-stitch | craft pattern paint by numbers number coloring page book color in kids cross stitch cross-stitch embroidery chart thread dmc hobby
+Open a photo and choose {menu:File/Automate/Craft Pattern}. Pick what to make at the top of the window. The preview shows every page and, for painting and stitching, how the finished work will look.
+### Paint by number
+- **Colors** is how many paints you need. **Smallest Area** makes the page easier or finer: small spots join what is around them.
+- Light lines are easier to cover with paint. **Line Darkness** changes that.
+### Coloring page
+- **Lines, like a drawing** follows the edges in the photo. **Simple shapes** gives fewer, larger areas for small children.
+- Too busy? Lower **Detail**. A photo with a calm background works best.
+### Cross-stitch chart
+- **Stitches Across** and **Fabric** decide how large the work gets. The window tells the finished size and how much thread you need.
+- The colors have DMC thread numbers, and the list of them is on the first page. A screen never shows thread exactly, so compare in the shop if a color matters.
+- Large charts go over several pages. The small map at the top right of a page shows which part it is.
+### Good to know
+- Select something first, for example with {menu:Select/Subject}, and only that gets into the pattern.
+- **Save as PDF** is the sharpest way to print or share it. **Make Pattern** opens it as a document with layers instead, to change it or add a name with the {tool:Horizontal Type Tool}.
+- Print at 100 %, not "fit to page", so that the sizes are right.
+Try it: {lesson:craft}
 
 ## filters | Filters and effects | blur sharpen artistic style shadow glow stroke smart live gmic
 - The Filter menu has blur, sharpen, noise, artistic filters and many more. Most show a preview before you decide.

@@ -1259,6 +1259,36 @@
    ]
   },
   {
+   "id": "craft",
+   "title": "Paint a photo by numbers",
+   "group": "Text, shapes and design",
+   "minutes": 4,
+   "about": "A photo becomes a page to paint, to color in or to stitch.",
+   "picture": "scene",
+   "steps": [
+    [
+     "Choose {menu:File/Automate/Craft Pattern}. At \"Make a\", pick Paint by Number. Try Colors and Smallest Area: fewer colors and larger areas are easier to paint. Then press Make Pattern.",
+     "menu:File/Automate/Craft Pattern",
+     "history"
+    ],
+    [
+     "Look at the {panel:Layers}: outlines, numbers and the list of colors are layers of their own. Click the empty eye next to Finished Picture to see how it will look when it is painted.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "{menu:File/Print} puts the page on paper. Use thick paper for paint.",
+     "menu:File/Print",
+     ""
+    ],
+    [
+     "Your photo is still open in its own tab. Go back to it and choose {menu:File/Automate/Craft Pattern} again to try the other two: Coloring Page and Cross-Stitch Chart. The chart has several pages, and the {panel:Pages} panel shows all of them.",
+     "menu:File/Automate/Craft Pattern",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "collage",
    "title": "Several photos on one page",
    "group": "Text, shapes and design",

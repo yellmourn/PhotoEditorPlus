@@ -4,6 +4,8 @@
 #include "FilmNegative.h"
 #include "FilterUtil.h"
 #include "Collage.h"
+#include "CraftPattern.h"
+#include "Pages.h"
 #include "Mockup.h"
 #include "Watermark.h"
 #include "Filters.h"
@@ -17,6 +19,7 @@
 #include "CanvasView.h"
 #include "Document.h"
 #include "PsdFormat.h"
+#include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/ShareDialogs.h"
@@ -40,6 +43,7 @@
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QTemporaryDir>
+#include <QSet>
 #include <QTextStream>
 #include <QtTest/QTest>
 
@@ -124,6 +128,8 @@ public:
     static void repair();
     static void photoWindows();
     static void mockups();
+    static void craft();
+    static void craftWindow();
     static void qr();
     static void share();
     static void textures();
@@ -1023,6 +1029,199 @@ void MakerChecks::tiles()
     shot(w.grab().toImage(), "window-tiles");
 }
 
+// Paint by number, coloring pages, cross-stitch charts. PEP_CRAFT_PHOTOS=<a,b> = real photos to look at (with PEP_MAKER_SHOTS).
+void MakerChecks::craft()
+{
+    using namespace Craft;
+    const QImage photo = scene(1200, 800);
+    auto count = [](const QImage& img, const std::function<bool(QRgb)>& is) {
+        int n = 0;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                n += is(img.pixel(x, y));
+        return n;
+    };
+
+    // Every number stands in an area of its color, and the areas leave no gaps.
+    const PatternPtr paint = make(photo, {{"kind", 0}, {"paper", 1}, {"colors", 16}, {"smallest", 5}});
+    CHECK(paint && paint->pages == 1 && paint->paper == QSizeF(297, 210));
+    CHECK(paint->inks.size() > 5 && paint->inks.size() <= 16 && paint->areas >= int(paint->inks.size()));
+    CHECK(int(paint->m_numbers.size()) >= paint->areas);
+    for (const auto& n : paint->m_numbers)
+        CHECK(paint->m_fills[size_t(n.ink)].contains(n.at) && n.height > 0.9 && paint->m_picture.contains(n.at));
+    for (size_t i = 0; i < paint->m_numbers.size(); ++i)
+        for (size_t j = 0; j < paint->m_fills.size(); ++j)
+            CHECK(int(j) == paint->m_numbers[i].ink || !paint->m_fills[j].contains(paint->m_numbers[i].at));
+    const QImage done = paint->finished(900);
+    CHECK(count(done, [](QRgb c) { return c == qRgb(255, 255, 255); }) < 30);
+    double share = 0;
+    for (const Ink& i : paint->inks)
+        share += i.share;
+    CHECK(std::abs(share - 1) < 0.001);
+    // Fewer details when the smallest area is larger; many colors get a page of their own.
+    CHECK(make(photo, {{"kind", 0}, {"paper", 1}, {"colors", 16}, {"smallest", 15}})->areas < paint->areas);
+    CHECK(make(photo, {{"kind", 0}, {"paper", 1}, {"colors", 16}, {"key", 1}})->pages == 2);
+    CHECK(make(photo, {{"kind", 0}, {"paper", 4}, {"colors", 48}, {"smallest", 2}})->pages == 2);
+
+    // What was cut out stays empty.
+    QImage cut(600, 600, QImage::Format_ARGB32_Premultiplied);
+    cut.fill(Qt::transparent);
+    {
+        QPainter p(&cut);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setBrush(QColor(200, 40, 40));
+        p.drawEllipse(100, 100, 400, 400);
+        p.setBrush(QColor(40, 60, 200));
+        p.drawEllipse(220, 220, 160, 160);
+    }
+    const PatternPtr hole = make(cut, {{"kind", 0}, {"paper", 1}, {"colors", 4}});
+    CHECK(hole->finished(600).pixel(20, 20) == qRgb(255, 255, 255) && qRed(hole->finished(600).pixel(150, 300)) > 150);
+    CHECK(hole->areas <= 4);
+
+    // Coloring pages: lines on white, and more of them with more detail.
+    auto dark = [&](const PatternPtr& p) { return count(p->render(0, 100), [](QRgb c) { return qGray(c) < 128; }); };
+    const int few = dark(make(photo, {{"kind", 1}, {"paper", 1}, {"detail", 10}})), many = dark(make(photo, {{"kind", 1}, {"paper", 1}, {"detail", 90}}));
+    CHECK(few > 500 && many > few && many < 1169 * 827 / 3);
+    CHECK(dark(make(photo, {{"kind", 1}, {"paper", 1}, {"style", 1}})) > 500);
+    QImage plain(300, 300, QImage::Format_RGB32);
+    plain.fill(QColor(120, 160, 90));
+    for (int kind = 0; kind < 3; ++kind)
+        for (int style = 0; style < 2; ++style) {
+            const PatternPtr p = make(plain, {{"kind", kind}, {"style", style}});
+            CHECK(p && !p->render(0, 50).isNull());
+        }
+    QImage tiny(3, 200, QImage::Format_RGB32), none(50, 50, QImage::Format_ARGB32_Premultiplied);
+    tiny.fill(Qt::red);
+    none.fill(Qt::transparent);
+    for (int kind = 0; kind < 3; ++kind) {
+        CHECK(make(tiny, {{"kind", kind}}) != nullptr);
+        make(none, {{"kind", kind}}); // (must not crash)
+    }
+
+    // Cross-stitch: real threads, each once, all stitches counted, every one on exactly one chart page.
+    CHECK(threads().size() > 400);
+    const PatternPtr cross = make(photo, {{"kind", 2}, {"paper", 1}, {"stitches", 150}, {"threads", 30}, {"title", "Hills"}});
+    CHECK(cross && cross->stitches == QSize(150, 100) && cross->inks.size() > 10 && cross->inks.size() <= 30);
+    int all = 0;
+    QSet<QString> codes;
+    for (const Ink& i : cross->inks) {
+        all += i.stitches;
+        codes.insert(i.code);
+    }
+    CHECK(all == 150 * 100 && codes.size() == int(cross->inks.size()));
+    CHECK(std::abs(cross->finishedMm.width() - 150 / 14.0 * 25.4) < 0.01);
+    CHECK(cross->m_perPage.width() * cross->m_sheets.width() >= 150 && cross->m_perPage.height() * cross->m_sheets.height() >= 100);
+    CHECK(cross->pages == 1 + cross->keyPages() + cross->m_sheets.width() * cross->m_sheets.height());
+    CHECK(make(photo, {{"kind", 2}, {"stitches", 300}, {"square", 60}})->pages <= kMostPages + 3);
+    // About 1800 to 2400 stitches from one skein at 14 count with two strands.
+    CHECK(skeinsFor(1700, 14, 2) == 1 && skeinsFor(2500, 14, 2) == 2);
+    // No two symbols look alike, and each stays inside its square.
+    std::vector<QImage> signs;
+    for (int i = 0; i < kMostThreads; ++i) {
+        QImage img(24, 24, QImage::Format_Grayscale8);
+        img.fill(255);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.translate(12, 12);
+        p.scale(24, 24);
+        p.fillPath(symbol(i), Qt::black);
+        p.end();
+        CHECK(QRectF(-0.5, -0.5, 1, 1).contains(symbol(i).boundingRect()));
+        for (size_t j = 0; j < signs.size(); ++j) {
+            double d = 0;
+            for (int y = 0; y < 24; ++y)
+                for (int x = 0; x < 24; ++x)
+                    d += std::abs(qGray(img.pixel(x, y)) - qGray(signs[j].pixel(x, y))) / 255.0;
+            if (d < 14)
+                QTextStream(stdout) << "symbols " << j << " and " << i << " differ by only " << d << "\n";
+            CHECK(d >= 14);
+        }
+        signs.push_back(img);
+    }
+    QTemporaryDir dir;
+    for (const PatternPtr& p : {paint, cross}) {
+        QString why;
+        CHECK(p->writePdf(dir.filePath("a.pdf"), &why));
+        QFile f(dir.filePath("a.pdf"));
+        CHECK(f.open(QIODevice::ReadOnly));
+        const QByteArray data = f.readAll();
+        CHECK(data.startsWith("%PDF") && data.contains("/Count " + QByteArray::number(p->pages)));
+    }
+
+    int n = 0;
+    for (const QString& file : qEnvironmentVariable("PEP_CRAFT_PHOTOS").split(',', Qt::SkipEmptyParts)) {
+        const QImage img(file);
+        ++n;
+        const QString out = qEnvironmentVariable("PEP_MAKER_SHOTS");
+        auto look = [&](const QString& name, QJsonObject set) {
+            set["paper"] = 1;
+            set["title"] = "Test";
+            QElapsedTimer t;
+            t.start();
+            const PatternPtr p = make(img, set);
+            const int ms = int(t.elapsed());
+            const QString id = QString("craft%1-%2").arg(n).arg(name);
+            for (int i = 0; i < std::min(p->pages, 4); ++i)
+                shot(p->render(i, 150), id + (i ? QString("-p%1").arg(i + 1) : QString()));
+            if (const QImage f = p->finished(1200); !f.isNull())
+                shot(f, id + "-done");
+            if (!out.isEmpty())
+                p->writePdf(out + "/" + id + ".pdf", nullptr);
+            QTextStream(stdout) << id << ": " << ms << " ms, " << p->inks.size() << " colors, " << p->areas << " areas, " << p->pages << " pages\n";
+        };
+        look("paint", {{"kind", 0}});
+        look("paint-easy", {{"kind", 0}, {"colors", 10}, {"smallest", 12}});
+        look("paint-fine", {{"kind", 0}, {"colors", 36}, {"smallest", 3}, {"smooth", 25}});
+        look("lines", {{"kind", 1}});
+        look("lines-few", {{"kind", 1}, {"detail", 10}, {"thick", 12}});
+        look("lines-many", {{"kind", 1}, {"detail", 90}, {"thick", 4}});
+        look("shapes", {{"kind", 1}, {"style", 1}});
+        look("cross", {{"kind", 2}});
+    }
+}
+
+void MakerChecks::craftWindow()
+{
+    QTemporaryDir dir;
+    const QString photo = qEnvironmentVariable("PEP_CRAFT_PHOTOS").split(',').value(0);
+    const QImage pic = photo.isEmpty() ? scene(1200, 800) : QImage(photo);
+    CraftDialog d(pic, "Hills", dir.path());
+    d.show();
+    for (int kind = 0; kind < 3; ++kind) {
+        d.set("kind", kind);
+        QTest::qWait(60);
+        d.waitForTest();
+        shot(d.grab().toImage(), QString("window-craft-%1").arg(kind));
+        CHECK(d.pattern() && !d.canvas()->picture().isNull());
+    }
+    CHECK(d.pattern()->pages > 1);
+    const QImage first = d.canvas()->picture();
+    d.showPage(d.pattern()->pages - 1);
+    d.waitForTest();
+    CHECK(d.num("page") == d.pattern()->pages - 1 && d.canvas()->picture() != first);
+    d.showPage(99);
+    CHECK(d.num("page") == d.pattern()->pages - 1);
+    CHECK(d.savePdf(dir.filePath("hills.pdf")) && QFileInfo(dir.filePath("hills.pdf")).size() > 10000);
+
+    MainWindow w;
+    w.resize(1300, 850);
+    w.show();
+    const Craft::PatternPtr cross = d.pattern();
+    w.placePattern(*cross, d.kindName());
+    Document* doc = w.currentView()->document();
+    CHECK(Pages::count(doc) == cross->pages && Pages::current(doc) == 0 && doc->root()->children.size() >= 3 && doc->isModified());
+    d.set("kind", 0);
+    d.waitForTest();
+    w.placePattern(*d.pattern(), d.kindName());
+    doc = w.currentView()->document();
+    QStringList names;
+    for (const auto& l : doc->root()->children)
+        names << l->name;
+    CHECK(names.contains("Outlines") && names.contains("Numbers") && names.contains("Colors") && doc->dpi() == 300);
+    QTest::qWait(300);
+    shot(w.grab().toImage(), "window-craft-document");
+}
+
 int runMakerChecks()
 {
     s_failed = 0;
@@ -1043,6 +1242,8 @@ int runMakerChecks()
     part("negative", MakerChecks::negative);
     part("repair", MakerChecks::repair);
     part("mockups", MakerChecks::mockups);
+    part("craft", MakerChecks::craft);
+    part("craftwindow", MakerChecks::craftWindow);
     part("qr", MakerChecks::qr);
     part("share", MakerChecks::share);
     part("textures", MakerChecks::textures);

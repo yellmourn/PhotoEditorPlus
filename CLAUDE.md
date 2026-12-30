@@ -411,6 +411,9 @@
   Photos: `Portrait` (face mesh pack `aimodels/builtin/facemesh`, works roughly without AI), `DepthTools`, `FilmNegative`, `PhotoRepair`, `PhotoSort`.
   Print and share: `Watermark` (also on every export), `QrCode`, `Collage`, `Mockup`, `dialogs/SheetCanvas` (print layout), `dialogs/GrabDialogs`
   (scanner, webcam, screenshot: Windows parts never tried on real devices).
+  `CraftPattern` + `dialogs/CraftDialog` (File > Automate > Craft Pattern): paint by number, coloring pages, cross-stitch. A `Craft::Pattern` never changes
+  and draws its pages in mm from shapes (preview, layers and PDF use the same `draw`; `layers(page)` = its parts). Thread colors: resources/craft/floss.csv.
+  Real photos: `PEP_MAKER=craft PEP_CRAFT_PHOTOS=<a,b> PEP_MAKER_SHOTS=<dir>`.
   Games: `TextureSet`, `SpriteSheet`, `PixelArt` (`Layer::pixelArt` on the root = palette, tiles, locks; `watches`/`afterChange` hook in
   `Document::structureChanged`: tile layers are redrawn when a tile was painted), `tools/TileTool`, `panels/PixelArtPanel`.
   Drawing: `SmartShape` (`PaintTool::toShape` after 650 ms of rest; actions record it as event 3 = `Tool::rest`), `Balloon` + `tools/BalloonTool`

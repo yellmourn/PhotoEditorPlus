@@ -9,6 +9,7 @@
 #include "Document.h"
 #include "ExportFiles.h"
 #include "Layer.h"
+#include "Pages.h"
 #include "PhotoRepair.h"
 #include "Portrait.h"
 #include "Watermark.h"
@@ -16,6 +17,7 @@
 #include "ai/AiClient.h"
 #include "ai/AiEdit.h"
 #include "ai/AiMake.h"
+#include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/PhotoHelpers.h"
@@ -72,6 +74,8 @@ void MainWindow::makerCommand(const QString& what)
 
     if (what == "qr") {
         makeQr(nullptr);
+    } else if (what == "craft") {
+        craftPattern();
     } else if (what == "mockup") {
         const Layer* l = d->activeLayer();
         const bool several = d->root()->children.size() > 1 && l && l != d->root() && !l->isSpecial();
@@ -296,6 +300,74 @@ void MainWindow::collage()
     d->resetHistory("Collage");
     addDocument(d, true);
     QApplication::restoreOverrideCursor();
+}
+
+// Paint by number, coloring page or cross-stitch chart: a new document, its pages made of layers.
+void MainWindow::craftPattern()
+{
+    Document* from = currentView()->document();
+    QImage pic = from->composite8().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (from->hasSelection()) {
+        const QImage sel = from->selection().convertToFormat(QImage::Format_Grayscale8);
+        for (int y = 0; y < std::min(pic.height(), sel.height()); ++y) {
+            QRgb* l = reinterpret_cast<QRgb*>(pic.scanLine(y));
+            const uchar* m = sel.constScanLine(y);
+            for (int x = 0; x < std::min(pic.width(), sel.width()); ++x)
+                l[x] = m[x] == 255 ? l[x] : m[x] == 0 ? 0 : qRgba(qRed(l[x]) * m[x] / 255, qGreen(l[x]) * m[x] / 255, qBlue(l[x]) * m[x] / 255, qAlpha(l[x]) * m[x] / 255);
+        }
+    }
+    const QRect shown = ExportFiles::visibleRect(pic);
+    if (shown.isEmpty()) {
+        statusBar()->showMessage("There is nothing in this picture to make a pattern from.", 5000);
+        return;
+    }
+    CraftDialog dlg(pic.copy(shown), ExportFiles::docBase(from), ExportFiles::docDir(from), this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    if (const Craft::PatternPtr p = dlg.pattern())
+        placePattern(*p, dlg.kindName());
+    QApplication::restoreOverrideCursor();
+    if (dlg.wantsPrint())
+        printDocument(false);
+}
+
+void MainWindow::placePattern(const Craft::Pattern& p, const QString& name)
+{
+    const double dpi = p.pages > 8 ? 200 : 300;
+    std::vector<std::unique_ptr<Document>> docs;
+    for (int i = 0; i < p.pages; ++i) {
+        const QSize px(int(std::lround(p.paper.width() * dpi / 25.4)), int(std::lround(p.paper.height() * dpi / 25.4)));
+        std::unique_ptr<Document> d(Document::createBlank(px.width(), px.height(), Qt::white, dpi, QString("%1-%2").arg(name).arg(m_untitledCounter + 1)));
+        for (const Craft::Pattern::Layer& part : p.layers(i)) {
+            const QImage img = p.render(i, dpi, part.part);
+            const QRect r = ExportFiles::visibleRect(img);
+            if (r.isEmpty())
+                continue;
+            LayerPtr l = Layer::createPixelLayer(part.name, img.copy(r), r.topLeft());
+            l->visible = part.visible;
+            d->root()->addChild(l);
+        }
+        d->setActiveLayer(d->root()->children.back().get());
+        d->refresh();
+        d->resetHistory(name);
+        docs.push_back(std::move(d));
+    }
+    ++m_untitledCounter;
+    Document* first = docs.front().release();
+    first->setParent(this);
+    if (docs.size() > 1) {
+        std::vector<Document*> more;
+        for (size_t i = 1; i < docs.size(); ++i)
+            more.push_back(docs[i].get());
+        Pages::insert(first, 1, more, name);
+        first->showPage(Pages::idAt(first, 0));
+        first->resetHistory(name);
+    }
+    first->setModified(true);
+    addDocument(first, true);
+    if (p.pages > 1)
+        statusBar()->showMessage(QString("%1 pages. Window > Pages shows them all.").arg(p.pages), 8000);
 }
 
 void MainWindow::printLayout()
