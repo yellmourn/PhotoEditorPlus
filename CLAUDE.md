@@ -288,8 +288,9 @@
 - Draw a Change (`src/ai/AiDraw`, `dialogs/DrawChangeDialog`, `MainWindow::aiDrawChange`): the image models don't follow marks. Tried with FLUX.2 klein 4B (2026-12): an
   arrow or a color scribble on the picture is only wiped off, or colors the wrong things too. So `AiDraw::draft` carries the marks out itself (outline from "object", gap from
   "inpaint", `recolored`), and the model only finishes: shadows, the repaired background, a rough drawing made real. That last one works when the sentence is "Replace the
-  <color words> paint with <what the person wrote>" (told of a "sketch" it took the drawing away; without words it stayed a drawing), so words are required. A new color never goes
-  through the model. Checks: `drawn()` in AiChecks (`PEP_AI_DRAW_SHOT=<png>`).
+  <color words> paint with <what the person wrote>" (told of a "sketch" it took the drawing away; without words it stayed a drawing), so words are required. Moved things
+  and drawings go through it in two rounds: asked for both at once it added a second tree and left the painted trunk. A new color never goes
+  through the model. Not tried with klein 9B or Qwen, nor on a graphics card. Checks: `drawn()` in AiChecks (`PEP_AI_DRAW_SHOT=<png>`).
 - A model with a license of its own to agree to (pack `terms` = its text in :/licenses; FLUX.2 klein 9B = t3k, non-commercial only): only in Local Models
   (`imageModelPacks` leaves it out of setup), `dialogs/ModelTermsDialog` asks, `AiPackInstaller::termsAgreed` holds the line for downloads and imports (setup skips such packs on its own page too).
   How a model is shown the empty area of a fill: spec `gapColor`, `fillPlain`, `fillWith`; `fillAdd` = two rounds, first the scene goes on, then the new thing is added (%2 `placeOf`, %3 `roomOf`).
