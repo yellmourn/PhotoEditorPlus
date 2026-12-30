@@ -301,7 +301,7 @@ pack("t2l", 3, "Split into Layers (12 GB graphics card, 32 GB memory)",
 models += [{"id": "layers-qwen", "pack": "t2l", "task": "layers", "engine": "sdcpp", "label": "Qwen Image Layered", "quality": 10, "vramMB": 11000,
             "files": {"diffusion": "layered/qwen-image-layered-Q4_K_M.gguf", "lora": "layered/lightning-4steps.safetensors",
                       "text": "layered/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "vae": "layered/qwen_image_layered_vae.safetensors"},
-            "size": 640, "multiple": 16, "steps": 20, "cfg": 4, "flowShift": 3, "spareGB": 3,
+            "size": 640, "multiple": 32, "steps": 20, "cfg": 4, "flowShift": 3, "spareGB": 3,
             "quick": {"steps": 4, "cfg": 1}}] # the lora is for "quick" only
 
 # On its own, because it is big: a flat object as a 3D model.

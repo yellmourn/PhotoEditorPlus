@@ -1620,7 +1620,7 @@
     "vae": "layered/qwen_image_layered_vae.safetensors"
    },
    "size": 640,
-   "multiple": 16,
+   "multiple": 32,
    "steps": 20,
    "cfg": 4,
    "flowShift": 3,

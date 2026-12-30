@@ -432,6 +432,23 @@ Result Worker::edit(Job& job)
 
 // "layers": the picture taken apart. The answer is one picture with the layers one under the other, the bottom layer first
 // (info "layers" = how many). They are as small as the model works; the editor makes full-size layers of them.
+// Once in a while the model gives nothing but clear pictures, without an error.
+static bool nothingOnThem(const QList<QImage>& all)
+{
+    for (const QImage& i : all) {
+        const QImage a = i.convertToFormat(QImage::Format_RGBA8888);
+        qint64 solid = 0;
+        for (int y = 0; y < a.height(); ++y) {
+            const uchar* p = a.constScanLine(y);
+            for (int x = 0; x < a.width(); ++x)
+                solid += p[x * 4 + 3] > 127;
+        }
+        if (solid * 100 > qint64(a.width()) * a.height())
+            return false;
+    }
+    return true;
+}
+
 Result Worker::layers(Job& job)
 {
     Result r;
@@ -453,14 +470,21 @@ Result Worker::layers(Job& job)
     openImages();
     const QImage picture = flat(job.image, Qt::white);
     QList<QImage> all;
-    for (int now = job.careful ? std::min(side, job.careful == 1 ? 512 : 384) : side;; now = std::max(384, now * 3 / 4)) {
+    bool again = false;
+    for (int now = job.careful ? std::min(side, job.careful == 1 ? 512 : 384) : side;;) {
         shot.size = workSize(picture.size(), now, step);
         shot.refs = {picture.scaled(shot.size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
         r.error.clear();
         all = m_images->runAll(*m, shot, job.onProcessor || m_rt->engine() == Engine::Cpu, m_rt->deviceId, m_rt->threads, &r.error);
+        if (!all.isEmpty() && !again && nothingOnThem(all)) {
+            again = true;
+            ++shot.seed;
+            continue;
+        }
         if (!all.isEmpty() || now <= 384 || !ranOutOfMemory(r.error))
             break;
         makeRoom(*m); // too big for this card: once more, smaller
+        now = std::max(384, now * 3 / 4);
     }
     if (all.isEmpty())
         return r;

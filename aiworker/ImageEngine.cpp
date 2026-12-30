@@ -371,7 +371,7 @@ QList<QImage> ImageEngine::runAll(const AiCatalog::Model& m, const Shot& shot, b
     o.set("height", qint64(shot.size.height()));
     o.set("seed", shot.seed);
     o.set("sample.method", QString("euler"));
-    // Without a text both passes are the same, so the second would only take time (measured: every pixel alike).
+    // Without a text both passes are the same, so the second would only take time (tried: no difference one can see).
     o.set("sample.guidance.txt_cfg", shot.prompt.trimmed().isEmpty() ? 1.0 : (quick.contains("cfg") ? quick : m.spec).value("cfg").toDouble(1.0)); // 1 = made for few steps, without a "what not to show" pass
     if (const double shift = m.spec.value("flowShift").toDouble(); shift > 0)
         o.set("sample.flow_shift", shift);

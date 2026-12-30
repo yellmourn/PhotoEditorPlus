@@ -697,6 +697,7 @@ void imageModels()
         made = AiMake::splitLayers(photo, sp, AiMake::withProgress(nullptr, "Split into Layers"), nullptr, &why);
         CHECK(made.size() == 3);
         sp.quick = true;
+        sp.seed = 4242; // comes back empty: it tries once more by itself
         CHECK(AiMake::splitLayers(photo, sp, AiMake::withProgress(nullptr, "Split into Layers"), nullptr, &why).size() == 3);
         if (!why.isEmpty())
             QTextStream(stdout) << "split: " << why << "\n";

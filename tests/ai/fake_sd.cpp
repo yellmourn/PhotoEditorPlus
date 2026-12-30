@@ -213,6 +213,7 @@ SD_API sd_status_t sd_generate_image(sd_ctx_t* c, const sd_img_gen_opt_t* o, sd_
             delete r;
             return fail(SD_STATUS_INVALID_ARGUMENT, "no picture to take apart");
         }
+        const bool empty = o->ints.count("seed") && o->ints.at("seed") == 4242; // the real model does that now and then
         for (int64_t l = 0; l <= o->ints.at("qwen_image_layers"); ++l) {
             sd_tensor_t t{SD_TENSOR_U8, {4, w, h}, std::vector<unsigned char>(size_t(w * h * 4))};
             for (int64_t y = 0; y < h; ++y)
@@ -221,7 +222,7 @@ SD_API sd_status_t sd_generate_image(sd_ctx_t* c, const sd_img_gen_opt_t* o, sd_
                     const bool thing = (x >= w / 8 && x < w * 3 / 8 && y >= h / 4 && y < h * 3 / 4) || (x >= w * 5 / 8 && x < w * 7 / 8 && y >= h / 4 && y < h / 2);
                     for (int c = 0; c < 3; ++c)
                         t.data[i * 4 + c] = l == 1 && thing ? 128 : ref->data[i * 3 + c];
-                    t.data[i * 4 + 3] = l < 2 || (l == 2 && thing) ? 255 : 0;
+                    t.data[i * 4 + 3] = !empty && (l < 2 || (l == 2 && thing)) ? 255 : 0;
                 }
             r->layers.push_back(t);
         }

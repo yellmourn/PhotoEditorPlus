@@ -428,7 +428,7 @@ What you type is not kept: the text boxes start empty every time.
 2. Leave **Things that don't touch get their own layers** on to move each of them by itself.
 3. **Quality**: Best takes about 2 minutes on a graphics card with 12 GB of memory, and twice that when you say what the picture shows. It tells things apart cleanly. Quick needs about a minute and is rougher, good for a first look.
 4. If you like, say in a few words what the picture shows, then press Split.
-The layers are in a new group on top, and your picture stays below it. What you could see keeps its own sharp pixels. What was hidden is the AI's guess and can be softer. Text becomes a picture, not type you can edit. Every try comes out a little different, so undo and split again if something is on the wrong layer.
+The layers are in a new group on top, and your picture stays below it. What you could see keeps its own sharp pixels. What was hidden is the AI's guess and can be softer. Text becomes a picture, not type you can edit. Every try comes out a little different, so undo and split again if something is on the wrong layer. If a flat poster stays in one piece with Best, try Quick.
 This needs a pack of its own in {menu:Edit/Preferences/Local Models}, "Split into Layers". It is a download of about 19 GB, for graphics cards with 12 GB of memory and PCs with 32 GB.
 ### Make it fit and make it better
 - {menu:Edit/Harmonize} gives a pasted object the light and color of the picture behind it.
