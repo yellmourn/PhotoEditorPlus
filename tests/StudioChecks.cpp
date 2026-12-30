@@ -22,6 +22,7 @@
 #include "model/ModelView.h"
 #include "panels/VideoTimeline.h"
 #include "dialogs/ShareDialogs.h"
+#include "dialogs/StickerDialog.h"
 #include "dialogs/TemplatesDialog.h"
 #include "ImageOps.h"
 #include <QClipboard>
@@ -1708,6 +1709,11 @@ void StudioChecks::playLessons()
                            type({Qt::Key_H, Qt::Key_I});
                            keys(Qt::Key_Return, Qt::ControlModifier);
                        }, ask("File/Print Layout"), {}});
+    lesson("stickers", {ask("File/Automate/Sticker Maker", [&](QDialog* d) {
+                            CHECK(button(d, "Each Layer Is a Sticker"));
+                            CHECK(static_cast<StickerDialog*>(d)->stickerCount() == 2);
+                            static_cast<StickerDialog*>(d)->waitForTest();
+                        }), [&] { CHECK(top()->name == "Cut Lines"); }, ask("File/Automate/Sticker Maker"), {}});
     lesson("street", {tool("Perspective Guide Tool"), [&] {
                           for (auto* c : w.m_optionsBar->findChildren<QComboBox*>())
                               if (c->isVisible() && c->findText("1 Point") >= 0) {

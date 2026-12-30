@@ -254,6 +254,7 @@ private:
     void setTileSize(const QSize& size);
     void makeQr(Layer* old);
     void collage();
+    void stickers();
     void printLayout();
     void grabPicture(const QString& from); // "screenshot", "webcam", "scanner"
     Layer* placeRecipe(Layer* old, const QImage& img, QPoint at, const QJsonObject& recipe, const QString& name, const QString& step);

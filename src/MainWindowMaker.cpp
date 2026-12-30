@@ -4,6 +4,7 @@
 #include "ToolBox.h"
 
 #include "CanvasView.h"
+#include "Compositor.h"
 #include "ContentAware.h"
 #include "DocArea.h"
 #include "Document.h"
@@ -21,6 +22,7 @@
 #include "dialogs/PhotoHelpers.h"
 #include "dialogs/PhotoSortDialog.h"
 #include "dialogs/ShareDialogs.h"
+#include "dialogs/StickerDialog.h"
 
 #include <QApplication>
 #include <QMessageBox>
@@ -54,6 +56,10 @@ void MainWindow::makerCommand(const QString& what)
     }
     if (what == "collage") {
         collage();
+        return;
+    }
+    if (what == "stickers") {
+        stickers();
         return;
     }
     if (what == "printLayout") {
@@ -295,6 +301,80 @@ void MainWindow::collage()
     d->refresh();
     d->resetHistory("Collage");
     addDocument(d, true);
+    QApplication::restoreOverrideCursor();
+}
+
+void MainWindow::stickers()
+{
+    CanvasView* v = currentView();
+    if (v)
+        v->finishTool();
+    Document* open = v ? v->document() : nullptr;
+    StickerDialog::Layers layers;
+    if (open && open->root()->children.size() > 1)
+        layers = [open] {
+            std::vector<StickerDialog::Picture> out;
+            const size_t n = open->root()->children.size();
+            for (size_t i = 0; i < n; ++i) {
+                const Layer* l = open->root()->children[i].get();
+                if (!l->visible || l->isBackground || l->isSpecial() || l->clipped)
+                    continue;
+                // This layer alone, with what is clipped to it.
+                const LayerPtr tree = open->root()->shallowClone();
+                bool mine = false;
+                for (size_t k = 0; k < n; ++k) {
+                    Layer* c = tree->children[k].get();
+                    mine = k == i || (mine && c->clipped);
+                    c->visible = c->visible && mine;
+                }
+                const QImage img = Compositor::render(*tree, open->size()).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                bool gaps = false; // something see-through in it? What fills the whole picture is a background
+                for (int y = 0; y < img.height() && !gaps; y += 2)
+                    for (int x = 0; x < img.width() && !gaps; x += 2)
+                        gaps = qAlpha(img.pixel(x, y)) < 128;
+                if (gaps && !ExportFiles::visibleRect(img).isEmpty())
+                    out.push_back({l->name, img});
+            }
+            return out;
+        };
+    StickerDialog::Subject subject;
+    if (AiClient::hasTask(AiCatalog::kSubject))
+        subject = [](const QImage& img, QWidget* parent, QString* why) { return AiEdit::subjectMask(img, parent, why); };
+    StickerDialog dlg(layers, subject, this);
+    if (open)
+        dlg.addPicture(open->composite8(), open->displayName());
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    ++m_untitledCounter;
+    int n = 0;
+    for (const StickerDialog::SheetOut& s : dlg.sheets()) {
+        const QString name = QString("Stickers-%1%2").arg(m_untitledCounter).arg(dlg.sheetCount() > 1 ? QString(", sheet %1").arg(++n) : QString());
+        Document* d = Document::createBlank(s.size.width(), s.size.height(), Qt::white, StickerDialog::kDpi, name, this);
+        d->root()->children.front()->name = "Paper";
+        if (s.stickers.size() <= 40)
+            for (const StickerDialog::Placed& p : s.stickers)
+                d->root()->addChild(Layer::createPixelLayer(p.name, p.image, p.at));
+        else // a layer for each would be more than anyone wants to scroll through
+            d->root()->addChild(Layer::createPixelLayer("Stickers", s.flat()));
+        ShapeData lines;
+        lines.fillEnabled = false;
+        lines.stroke.enabled = true;
+        lines.stroke.color = dlg.printsLines() ? QColor(150, 150, 150) : QColor(230, 0, 126);
+        lines.stroke.width = 2;
+        for (const VectorPath& p : s.lines)
+            lines.path.subs.insert(lines.path.subs.end(), p.subs.begin(), p.subs.end());
+        for (SubPath& sub : lines.path.subs)
+            sub.op = 0;
+        auto l = Layer::createPixelLayer("Cut Lines", QImage());
+        Shapes::render(l.get(), lines, s.size);
+        l->visible = dlg.printsLines(); // a machine cuts them, nobody wants them in print
+        d->root()->addChild(l);
+        d->setActiveLayer(d->root()->children[1].get());
+        d->refresh();
+        d->resetHistory("Sticker Maker");
+        addDocument(d, true);
+    }
     QApplication::restoreOverrideCursor();
 }
 

@@ -411,6 +411,9 @@
   Photos: `Portrait` (face mesh pack `aimodels/builtin/facemesh`, works roughly without AI), `DepthTools`, `FilmNegative`, `PhotoRepair`, `PhotoSort`.
   Print and share: `Watermark` (also on every export), `QrCode`, `Collage`, `Mockup`, `dialogs/SheetCanvas` (print layout), `dialogs/GrabDialogs`
   (scanner, webcam, screenshot: Windows parts never tried on real devices).
+  Stickers: `Sticker` (cut lines in mm: distance maps -> `ImageTrace` curves, sheets, SVG/DXF, the tables of papers and machines with Cricut's largest
+  areas) + `dialogs/StickerDialog`. Cut line and picture must agree: a Cricut gets only the .png and finds the edge itself, so no bleed there.
+  Checks: `PEP_MAKER=stickers`. Never tried in the machines' own programs.
   Games: `TextureSet`, `SpriteSheet`, `PixelArt` (`Layer::pixelArt` on the root = palette, tiles, locks; `watches`/`afterChange` hook in
   `Document::structureChanged`: tile layers are redrawn when a tile was painted), `tools/TileTool`, `panels/PixelArtPanel`.
   Drawing: `SmartShape` (`PaintTool::toShape` after 650 ms of rest; actions record it as event 3 = `Tool::rest`), `Balloon` + `tools/BalloonTool`

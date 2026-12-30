@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -160,6 +161,40 @@ void PreviewDialog::slider(const QString& key, const QString& label, int min, in
         touch(key);
     });
     m_setters[key] = [s](const QJsonValue& to) { s->setValue(int(std::lround(to.toDouble()))); };
+}
+
+void PreviewDialog::fineSlider(const QString& key, const QString& label, double min, double max, double def, const QString& suffix, const QString& tip)
+{
+    auto* row = new QHBoxLayout;
+    auto* name = new QLabel(label, this);
+    name->setFixedWidth(112);
+    name->setToolTip(tip);
+    auto* s = new QSlider(Qt::Horizontal, this);
+    s->setRange(int(std::lround(min * 10)), int(std::lround(max * 10)));
+    s->setPageStep(10);
+    s->setToolTip(tip);
+    auto* box = new QDoubleSpinBox(this);
+    box->setDecimals(1);
+    box->setRange(min, max);
+    box->setSuffix(suffix);
+    box->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    box->setFixedWidth(62);
+    m_defaults[key] = def;
+    const double v = std::clamp(m_saved.value(key).toDouble(def), min, max);
+    s->setValue(int(std::lround(v * 10)));
+    box->setValue(v);
+    m_values[key] = box->value();
+    row->addWidget(name);
+    row->addWidget(s, 1);
+    row->addWidget(box);
+    place()->addLayout(row);
+    connect(s, &QSlider::valueChanged, box, [box](int value) { box->setValue(value / 10.0); });
+    connect(box, &QDoubleSpinBox::valueChanged, s, [this, key, s](double value) {
+        s->setValue(int(std::lround(value * 10)));
+        m_values[key] = value;
+        touch(key);
+    });
+    m_setters[key] = [box](const QJsonValue& to) { box->setValue(to.toDouble()); };
 }
 
 void PreviewDialog::combo(const QString& key, const QString& label, const QStringList& names, const QStringList& data, const QString& tip)
@@ -389,11 +424,17 @@ void PreviewDialog::waitForTest()
 void PreviewDialog::done(int result)
 {
     m_timer->stop();
-    if (result == Accepted && !m_id.isEmpty()) {
-        QJsonObject keep;
-        for (const auto& s : m_setters)
-            keep[s.first] = m_values.value(s.first);
-        QSettings().setValue("dialogs/" + m_id, QJsonDocument(keep).toJson(QJsonDocument::Compact));
-    }
+    if (result == Accepted)
+        keepSettings();
     QDialog::done(result);
+}
+
+void PreviewDialog::keepSettings()
+{
+    if (m_id.isEmpty())
+        return;
+    QJsonObject keep;
+    for (const auto& s : m_setters)
+        keep[s.first] = m_values.value(s.first);
+    QSettings().setValue("dialogs/" + m_id, QJsonDocument(keep).toJson(QJsonDocument::Compact));
 }

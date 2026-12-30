@@ -1295,6 +1295,36 @@
    ]
   },
   {
+   "id": "stickers",
+   "title": "Make a sheet of stickers",
+   "group": "Text, shapes and design",
+   "minutes": 4,
+   "about": "White borders, cut lines and a full sheet to print.",
+   "picture": "layers",
+   "steps": [
+    [
+     "This picture has a cloud and a balloon on layers of their own. Choose {menu:File/Automate/Sticker Maker} and press Each Layer Is a Sticker. Try the Border slider and another size: the sheet fills up by itself. Then press Make the Sheets.",
+     "menu:File/Automate/Sticker Maker",
+     "history"
+    ],
+    [
+     "The sheet is a new document. Every sticker is a layer, so you can still move or delete one. The layer Cut Lines on top shows where they get cut.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Do you have a cutting machine? Open {menu:File/Automate/Sticker Maker} again and choose yours under Cut With. Save the Files then saves what it needs, and the steps for your machine stand right below.",
+     "menu:File/Automate/Sticker Maker",
+     ""
+    ],
+    [
+     "To cut by hand, choose None, I cut by hand in the same list. {menu:File/Print} prints the sheet. Print at 100 %, or the sizes will be off.",
+     "menu:File/Print",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "paint",
    "title": "Paint your first strokes",
    "group": "Painting and drawing",
