@@ -302,6 +302,10 @@
   (spec `workMB` = [MB always, MB per token], measured) makes the picture smaller before it spills, the VAE works in tiles on the card (`PEP_AI_PIECES=1` = also on the
   processor), and a "DeviceLost" in the engine's log counts as a lost card. Pack `outdated` = files of its earlier version, deleted after an install.
   Z-Image fills with strength 0.8 from the surrounding colors: from pure noise the new part came out paler. `PEP_AI_MAX_RAM=<GB>` for small machines.
+- Select by Typing: task "find" (`aiworker/Find.cpp`, SAM 3, pack "t0w", only in Local Models because of its own license), `AiEdit::phrases/findByWords/fittedMask`,
+  `dialogs/SelectByTypingDialog` (takes a stand-in finder), `MainWindow::selectByTyping`. The pack holds two readers for the picture: `vision` (half precision, graphics card)
+  and `visionProcessor` (8 bits; the other one takes many minutes on a processor), chosen in `find`; the words always run on the processor. Under 5.6 GB of graphics
+  memory the editor asks for the processor. Tried for real on a processor only. Test words in `make_test_models.py`: anything is found, "z" isn't.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
   their own in `dialogs/CloudDialog` (set-up steps there), kept in QSettings `cloud/<id>/*`, tokens locked with DPAPI (`Vault`).

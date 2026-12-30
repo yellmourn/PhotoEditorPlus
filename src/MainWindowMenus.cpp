@@ -201,6 +201,7 @@ Image/Generative Expand
 Edit/Describe a Change
 -
 Select/Subject
+Select/Select by Typing
 Layer/Remove Background
 Edit/Remove Reflections
 -

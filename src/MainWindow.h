@@ -109,6 +109,7 @@ private:
     void growSelection(bool contiguous);
     void selectAndMask();
     void selectSky();
+    void selectByTyping();
     void focusArea();
     void skyReplacement();
     void findDistractions();

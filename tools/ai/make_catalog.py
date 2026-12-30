@@ -300,6 +300,33 @@ models += [
      "files": {"model": "triposr/triplane.onnx", "field": "triposr/nerf.onnx"}, "size": 512, "level": 25},
 ]
 
+# Select by Typing. SAM 3 is free to use and pass on, but under Meta's own license, which has to come with it: "terms" shows it.
+# Two versions of the part that reads the picture: half precision for graphics cards (0.4 s; many minutes on a processor), and
+# 8 bits for processors (about 15 s on 4 cores; outlines 96 to 99 % the same as the full model). The detector fits both.
+SAM3, SAM3Q = "wW-Ww/sam3-ONNX", "danilobukvic/sam3-text-onnx"
+pack("t0w", 0, "Extra - Select by Typing (any PC)",
+     "Select by Typing: finds what you describe, like \"the red car\" or \"windows\". Quickest with 6 GB of graphics memory or more; "
+     "without that the processor does it.", 0, 12288, [ # (measured: 6.5 GB while the processor reads a picture)
+    F(SAM3, "vision_fp16.onnx", "sam3/vision_fp16.onnx", "SAM License"),
+    F(SAM3, "vision_fp16.onnx.data", "sam3/vision_fp16.onnx.data", "SAM License"),
+    F(SAM3, "detector.onnx", "sam3/detector.onnx", "SAM License"),
+    F(SAM3, "detector.onnx.data", "sam3/detector.onnx.data", "SAM License"),
+    F(SAM3Q, "vision_encoder_int8.onnx", "sam3/vision_encoder_int8.onnx", "SAM License"),
+    F(SAM3Q, "text_encoder_int8.onnx", "sam3/text_encoder_int8.onnx", "SAM License"),
+    F("openai/clip-vit-base-patch32", "vocab.json", "sam3/vocab.json", "MIT"),
+    F("openai/clip-vit-base-patch32", "merges.txt", "sam3/merges.txt", "MIT"),
+], extra=True, terms="sam-license.txt")
+FPN = ["fpn_hidden_state_0", "fpn_hidden_state_1", "fpn_hidden_state_2"]
+FEATURES = ["features_288", "features_144", "features_72"]
+models += [
+    # (vramMB: small enough that the processor takes over when the graphics card fails)
+    {"id": "find-sam3", "pack": "t0w", "task": "find", "label": "SAM 3", "quality": 10, "vramMB": 2500,
+     "files": {"vision": "sam3/vision_fp16.onnx", "visionProcessor": "sam3/vision_encoder_int8.onnx", "text": "sam3/text_encoder_int8.onnx",
+               "detector": "sam3/detector.onnx", "vocab": "sam3/vocab.json", "merges": "sam3/merges.txt"},
+     "input": {"size": 1008, "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5]}, "tokens": 32, "minScore": 0.25,
+     "visionOutputs": FEATURES, "visionProcessorOutputs": FPN, "features": FEATURES},
+]
+
 # CUDA engine (NVIDIA only, Windows). The program checks that every "keep" file is there, so name them all. ONNX Runtime's CUDA build plus NVIDIA's CUDA 12 / cuDNN 9 libraries.
 def nv(kind, path, keep):
     base = "https://developer.download.nvidia.com/compute/" + kind + "/redist/"

@@ -178,7 +178,7 @@ add_custom_target(pyhost ALL DEPENDS ${CMAKE_BINARY_DIR}/python/copied.txt)
 # time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it. The same goes for
 # stable-diffusion.cpp (ai/sdcpp).
 add_executable(PEPAIWorker aiworker/main.cpp aiworker/OrtRuntime.cpp aiworker/Tasks.cpp aiworker/Diffusion.cpp
-               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp aiworker/ImageEngine.cpp
+               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp aiworker/ImageEngine.cpp aiworker/Find.cpp
                src/ai/AiCatalog.cpp src/CrashHandler.cpp resources/ai.qrc aiworker/graphs.qrc)
 set_target_properties(PEPAIWorker PROPERTIES OUTPUT_NAME "PhotoEditorPlus.AIWorker")
 target_include_directories(PEPAIWorker PRIVATE third_party/onnxruntime/include third_party/stable-diffusion src)

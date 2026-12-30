@@ -13,21 +13,27 @@
 #include "TextEngine.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
+#include "ai/AiEdit.h"
 #include "ai/AiMake.h"
 #include "ai/AiPacks.h"
 #include "dialogs/AiModelBox.h"
+#include "dialogs/MaskCanvas.h"
 #include "dialogs/ModelTermsDialog.h"
 #include "dialogs/NeuralDialog.h"
 #include "dialogs/RotateObjectDialog.h"
+#include "dialogs/SelectByTypingDialog.h"
+#include "dialogs/SelectDialogs.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QLabel>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -444,7 +450,157 @@ void packs()
         CHECK(dlg.result() == QDialog::Accepted && AiPackInstaller::termsAgreed(*k9) && ModelTermsDialog::ask(*k9, nullptr)); // asks only once
     }
     QSettings().remove("ai/terms/t3k");
+    // SAM 3 (Select by Typing) has its own license too, free but with rules.
+    const AiCatalog::Pack* sam = AiCatalog::findPack("t0w");
+    CHECK(sam && !t3.contains("t0w") && does("t0w", AiCatalog::kFind) && sam->choice.isEmpty());
+    if (sam) {
+        QSettings().remove("ai/terms/t0w");
+        CHECK(!AiPackInstaller::termsAgreed(*sam));
+        ModelTermsDialog dlg(*sam);
+        dlg.show();
+        auto* text = dlg.findChild<QPlainTextEdit*>("license");
+        CHECK(dlg.windowTitle().contains("SAM 3") && text && text->toPlainText().contains("SAM License"));
+        for (const QLabel* l : dlg.findChildren<QLabel*>())
+            CHECK(!l->text().contains("non-commercial") && !l->text().contains("Black Forest"));
+        if (qEnvironmentVariableIsSet("PEP_AI_SHOTS")) {
+            QTest::qWait(100);
+            dlg.grab().save(qEnvironmentVariable("PEP_AI_SHOTS") + "/model_terms_sam.png");
+        }
+    }
     CHECK(AiCatalog::findPack("t2e")->choice == AiCatalog::findPack("t3e")->choice); // two versions, one choice
+}
+
+// Select by Typing with a stand-in for the AI: what is asked for, the window, and the mask that comes out.
+void typing()
+{
+    using AiEdit::phrases;
+    CHECK(phrases("all the red cars, and a dog.") == QStringList({"red cars", "dog"}));
+    CHECK(phrases("The black and white cat and the Mouse") == QStringList({"black and white cat", "mouse"}));
+    CHECK(phrases("  \"windows\" ; windows\n") == QStringList{"windows"} && phrases("t-shirt") == QStringList{"t-shirt"});
+    CHECK(phrases(" the , !").isEmpty() && phrases("").isEmpty());
+
+    QImage pic = plain({900, 600}, QColor(60, 90, 60));
+    {
+        QPainter p(&pic);
+        p.fillRect(100, 200, 200, 200, Qt::red);
+        p.fillRect(600, 200, 200, 200, Qt::red);
+        p.fillRect(450, 50, 60, 60, Qt::blue);
+    }
+    auto square = [](const QRectF& r) { // shares of the picture
+        QImage m(288, 288, QImage::Format_Grayscale8);
+        m.fill(0);
+        QPainter p(&m);
+        p.fillRect(QRectF(r.x() * 288, r.y() * 288, r.width() * 288, r.height() * 288), Qt::white);
+        p.end();
+        return m;
+    };
+    const QRectF one(100 / 900., 1 / 3., 200 / 900., 1 / 3.), two(600 / 900., 1 / 3., 200 / 900., 1 / 3.), small(450 / 900., 50 / 600., 60 / 900., 0.1);
+    QStringList asked;
+    QSize seen;
+    const SelectByTypingDialog::Finder fake = [&](const QImage& in, const QStringList& what, QList<AiEdit::Match>* out, QString*) {
+        asked = what;
+        seen = in.size();
+        *out = {{"red box", 0.9, one, square(one)}, {"red box", 0.7, two, square(two)}, {"blue box", 0.35, small, square(small)}};
+        return true;
+    };
+    Document d(pic);
+    SelectByTypingDialog dlg(&d, nullptr, fake);
+    dlg.show();
+    auto* words = dlg.findChild<QLineEdit*>("words");
+    auto* find = dlg.findChild<QPushButton*>("find");
+    auto* list = dlg.findChild<QListWidget*>("found");
+    auto* sure = dlg.findChild<SliderRow*>("sure");
+    auto* message = dlg.findChild<QLabel*>("message");
+    auto* canvas = dlg.findChild<MaskCanvas*>();
+    auto* ok = dlg.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+    CHECK(words && find && list && sure && message && canvas && ok);
+    if (!words || !find || !list || !sure || !message || !canvas || !ok)
+        return;
+    CHECK(words->text().isEmpty() && !find->isEnabled() && !ok->isEnabled() && dlg.mask().isNull());
+    QTest::keyClicks(words, "all the red box, blue box, elephant");
+    CHECK(find->isEnabled());
+    QTest::keyClick(words, Qt::Key_Return); // finds, and doesn't close the window
+    CHECK(dlg.isVisible() && asked == QStringList({"red box", "blue box", "elephant"}) && seen == pic.size());
+    CHECK(list->count() == 2 && ok->isEnabled() && ok->isDefault());
+    CHECK(message->text().contains("Nothing found for \"elephant\"") && message->text().contains("Not sure about \"blue box\""));
+    auto at = [](const QImage& m, int x, int y) { return m.isNull() ? -1 : int(m.constScanLine(y)[x]); };
+    QImage m = dlg.mask();
+    CHECK(m.size() == pic.size() && at(m, 200, 300) > 250 && at(m, 700, 300) > 250 && at(m, 480, 80) < 5 && at(m, 450, 300) < 5);
+    CHECK(at(m, 106, 300) > 200 && at(m, 94, 300) < 55); // the outline is where the picture has it
+    sure->setValue(30);
+    CHECK(list->count() == 3 && !message->text().contains("Not sure") && at(dlg.mask(), 480, 80) > 250);
+    // Clicking a thing in the picture takes it out, and it stays out when the slider moves.
+    emit canvas->pressed(QPointF(700, 300), Qt::NoModifier);
+    CHECK(list->item(1)->checkState() == Qt::Unchecked);
+    sure->setValue(50);
+    m = dlg.mask();
+    CHECK(list->count() == 2 && at(m, 200, 300) > 250 && at(m, 700, 300) < 5);
+    emit canvas->pressed(QPointF(10, 10), Qt::NoModifier); // nothing there
+    CHECK(list->item(0)->checkState() == Qt::Checked);
+    if (qEnvironmentVariableIsSet("PEP_AI_SHOTS")) {
+        QTest::qWait(100);
+        dlg.grab().save(qEnvironmentVariable("PEP_AI_SHOTS") + "/select_by_typing.png");
+    }
+    QTest::keyClicks(words, "x"); // other words: Enter finds again
+    CHECK(find->isDefault());
+    CHECK(dlg.mode() == SelectionMode::New && !dlg.findChild<QComboBox*>("mode")->isEnabled());
+    d.setSelection(m, "Test");
+    SelectByTypingDialog more(&d, nullptr, fake);
+    CHECK(more.findChild<QComboBox*>("mode")->isEnabled() && more.findChild<QComboBox*>("mode")->count() == 4);
+}
+
+// PEP_AI_FIND="photo.jpg|the red car|out.png" (more with ";;" between them): the real model in the real window, and what gets selected.
+void typingReal(const QString& jobs)
+{
+    for (const QString& job : jobs.split(";;", Qt::SkipEmptyParts)) {
+        const QStringList j = job.split('|');
+        const QImage pic(j.value(0));
+        if (pic.isNull() || j.size() < 3)
+            continue;
+        Document d(pic.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+        SelectByTypingDialog dlg(&d);
+        dlg.show();
+        dlg.findChild<QLineEdit*>("words")->setText(j[1]);
+        QElapsedTimer t;
+        t.start();
+        dlg.findChild<QPushButton*>("find")->click();
+        const qint64 find = t.restart();
+        const QImage m = dlg.mask();
+        QTextStream(stdout) << j[1] << ": " << dlg.findChild<QListWidget*>("found")->count() << " found in " << find << " ms, outline " << t.elapsed() << " ms. "
+                            << dlg.findChild<QLabel*>("message")->text() << "\n";
+        QTest::qWait(50);
+        dlg.grab().save(j[2]);
+        QImage cut = plain(pic.size(), Qt::white);
+        for (int y = 0; !m.isNull() && y < cut.height(); ++y)
+            for (int x = 0; x < cut.width(); ++x) {
+                const int k = m.constScanLine(y)[x];
+                const QRgb c = pic.pixel(x, y);
+                cut.setPixel(x, y, qRgb((qRed(c) * k + 255 * (255 - k)) / 255, (qGreen(c) * k + 255 * (255 - k)) / 255, (qBlue(c) * k + 255 * (255 - k)) / 255));
+            }
+        cut.save(QString(j[2]).replace(".png", "-cut.png"));
+    }
+}
+
+// The same through the helper, with the test models.
+void typingWithHelper()
+{
+    QImage pic = plain({320, 200}, QColor(20, 20, 20));
+    {
+        QPainter p(&pic);
+        p.fillRect(80, 50, 80, 100, QColor(250, 20, 20));
+        p.fillRect(200, 50, 80, 100, QColor(20, 20, 250));
+    }
+    QList<AiEdit::Match> found;
+    QString why;
+    CHECK(AiEdit::findByWords(pic, {"a", "z"}, nullptr, &found, &why) && why.isEmpty());
+    CHECK(found.size() == 2); // the third is the first once more, and there is no "z"
+    if (found.size() == 2) {
+        CHECK(found[0].phrase == "a" && found[0].score > 0.9 && found[1].score > 0.3 && found[1].score < 0.5);
+        CHECK(found[0].box == QRectF(0.25, 0.25, 0.25, 0.5));
+        const QImage m = AiEdit::fittedMask({found[0].small}, pic);
+        CHECK(m.size() == pic.size() && m.constScanLine(100)[120] > 250 && m.constScanLine(100)[240] < 5 && m.constScanLine(20)[120] < 5);
+    }
+    CHECK(AiEdit::findByWords(pic, {"z"}, nullptr, &found, &why) && found.isEmpty());
 }
 
 // Choosing between image models, with a stand-in for the second engine (PEP_AI_SDCPP).
@@ -1151,7 +1307,13 @@ int runAiChecks()
     solid();
     cleanup();
     packs();
+    if (qEnvironmentVariableIsSet("PEP_AI_FIND")) {
+        typingReal(qEnvironmentVariable("PEP_AI_FIND"));
+        return failures;
+    }
+    typing();
     if (qEnvironmentVariableIsSet("PEP_AI_TEST")) {
+        typingWithHelper();
         engineChange();
         crashRetry();
         cardLost();

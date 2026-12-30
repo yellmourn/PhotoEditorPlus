@@ -56,6 +56,24 @@ save(h.make_graph([h.make_node('AveragePool',['image'],['p'],kernel_shape=[16,16
    [cst('r',[1,43,1,1]),cst('s',[0]),cst('e',[128]),cst('ax',[1])]),'vae_encoder.onnx')
 save(h.make_graph([h.make_node('Slice',['latent','s','e','ax'],['p']),h.make_node('Resize',['p','','sc'],['image'],mode='nearest')],'dec',
    [vi('latent',[1,128,'a','b'])],[vi('image',[1,3,'h','w'])],[cst('s',[0]),cst('e',[3]),cst('ax',[1]),cst('sc',[1.,1.,16.,16.],T.FLOAT)]),'vae_decoder.onnx')
+# find: the features are the picture itself, the detector takes what is bright in red (query 0), what is bright in blue (query 1, less sure)
+# and the first once more (query 2, has to be left out). Words with a "z" in them (token 57) aren't in the picture.
+for n,outs in (('find_vision',('features_288','features_144','features_72')),('find_vision_cpu',('fpn_hidden_state_0','fpn_hidden_state_1','fpn_hidden_state_2'))):
+    save(h.make_graph([h.make_node('Identity',['pixel_values'],[o]) for o in outs]+[h.make_node('ReduceMean',['pixel_values'],['extra'],keepdims=0)],n,
+      [vi('pixel_values',[1,3,32,32])],[vi(o,[1,3,32,32]) for o in outs]+[vi('extra',[])]),n+'.onnx')
+save(h.make_graph([h.make_node('Equal',['input_ids','z'],['e']),h.make_node('Cast',['e'],['f'],to=T.FLOAT),h.make_node('Unsqueeze',['f','ax'],['text_features'])],'find_text',
+  [vi('input_ids',[1,8],T.INT64),vi('attention_mask',[1,8],T.INT64)],[vi('text_features',[1,8,1])],[cst('z',[57]),cst('ax',[2])]),'find_text.onnx')
+save(h.make_graph([h.make_node('Gather',['features_288','which'],['g'],axis=1),h.make_node('Mul',['g','ten'],['pred_masks']),
+   h.make_node('ReduceMax',['text_features'],['gone'],keepdims=0),h.make_node('Mul',['gone','minus'],['x']),h.make_node('Add',['x','five'],['presence_logits']),
+   h.make_node('ReduceMean',['features_144'],['m1'],keepdims=0),h.make_node('ReduceMean',['features_72'],['m2'],keepdims=0),h.make_node('Cast',['text_mask'],['tm'],to=T.FLOAT),
+   h.make_node('ReduceSum',['tm'],['m3'],keepdims=0),h.make_node('Sum',['m1','m2','m3'],['m']),h.make_node('Mul',['m','zero'],['nothing']),
+   h.make_node('Add',['lg','nothing'],['pred_logits']),h.make_node('Add',['bx','nothing'],['pred_boxes'])],'find_detector',
+  [vi('features_288',[1,3,32,32]),vi('features_144',[1,3,32,32]),vi('features_72',[1,3,32,32]),vi('text_features',[1,8,1]),vi('text_mask',[1,8],T.INT64)],
+  [vi('pred_logits',[1,3]),vi('pred_boxes',[1,3,4]),vi('presence_logits',[1]),vi('pred_masks',[1,3,32,32])],
+  [cst('which',[0,2,0]),cst('ten',[10.],T.FLOAT),cst('minus',[-20.],T.FLOAT),cst('five',[5.],T.FLOAT),cst('zero',[0.],T.FLOAT),
+   h.make_tensor('lg',T.FLOAT,[1,3],[3.,-0.4,1.]),h.make_tensor('bx',T.FLOAT,[1,3,4],[.25,.25,.5,.75, .5,.5,1.,1., .25,.25,.5,.75])]),'find_detector.onnx')
+json.dump(dict({chr(97+i)+'</w>':i+32 for i in range(26)},**{"<|startoftext|>":98,"<|endoftext|>":99}),open(os.path.join(d,'vocab.json'),'w'))
+open(os.path.join(d,'merges.txt'),'w').write('#version\nq q\n')
 json.dump({"model":{"vocab":{chr(33+i):i for i in range(94)},"merges":["a b"]}},open(os.path.join(d,'tokenizer.json'),'w'))
 # Two image models for the second engine. tests/ai/fake_sd.cpp takes its place: it only looks whether the files are there.
 more=[]
@@ -88,7 +106,11 @@ cat={"version":1,"packs":[{"id":"test","tier":0,"name":"Test pack","files":files
   {"id":"t-jpeg","pack":"test","task":"jpeg","scale":1,"tile":64,"overlap":8,"multiple":8,"files":{"model":"jpeg.onnx"},"input":{},"output":{"range":1}},
   {"id":"t-restoreface","pack":"test","task":"restoreface","files":{"model":"restoreface.onnx"}},
   {"id":"t-style","pack":"test","task":"style","tile":256,"files":{"model":"style.onnx"}},
-  {"id":"t-names","pack":"test","task":"names","files":{"model":"names.onnx"},"input":{"size":32}}]
+  {"id":"t-names","pack":"test","task":"names","files":{"model":"names.onnx"},"input":{"size":32}},
+  {"id":"t-find","pack":"test","task":"find","vramMB":2500,"files":{"vision":"find_vision.onnx","visionProcessor":"find_vision_cpu.onnx","text":"find_text.onnx",
+     "detector":"find_detector.onnx","vocab":"vocab.json","merges":"merges.txt"},"input":{"size":32,"mean":[0.5]*3,"std":[0.5]*3},"tokens":8,"minScore":0.25,
+     "visionOutputs":["features_288","features_144","features_72"],"visionProcessorOutputs":["fpn_hidden_state_0","fpn_hidden_state_1","fpn_hidden_state_2"],
+     "features":["features_288","features_144","features_72"]}]
   +[{"id":"t-"+k,"pack":"test","task":k,"engine":"flux2","label":"FLUX test","vramMB":10000,"size":256,"steps":2,"files":{"tokenizer":"tokenizer.json","text":"text.onnx",
      "transformer":"transformer.onnx","vaeEncoder":"vae_encoder.onnx","vaeDecoder":"vae_decoder.onnx"}} for k in ("generate","edit")]
   +more_models+[m for m in real["models"] if m["pack"]=="builtin"]}

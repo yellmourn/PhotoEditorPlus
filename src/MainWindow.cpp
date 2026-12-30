@@ -1151,6 +1151,9 @@ void MainWindow::createMenus()
         }
     }));
     m_aiActions.last()->setData(QString(AiCatalog::kSubject));
+    m_aiActions << docAction(select->addAction("Select by Typing…", this, [this] { selectByTyping(); }));
+    m_aiActions.last()->setData("runtime"); // offers its models when they aren't there yet
+    m_aiActions.last()->setToolTip("Type what you want to select, like \"the red car\" or \"windows\"");
     docAction(select->addAction("Sky", this, [this] { selectSky(); }))->setToolTip("Finds the sky in the picture");
     docAction(select->addAction("Color Range…", this, [this] { colorRange(); }));
     docAction(select->addAction("Focus Area…", this, [this] { focusArea(); }))->setToolTip("Selects what's sharp in the photo");

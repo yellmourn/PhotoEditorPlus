@@ -1,3 +1,10 @@
+**New: select things by typing what they are**
+- AI > Select by Typing: type "the red car" or "all the windows", and the program finds and selects it. Works offline
+- Everything it found turns pink. Click things to take them out or put them back, then press Select
+- Look for several things at once with a comma: "cars, people, traffic lights"
+- It needs a new model pack (about 1.8 GB) from Edit > Preferences > Local Models. The model is SAM 3 by Meta: free to use, and its license is shown before the download
+- Quick with 6 GB of graphics memory or more. Without that, the processor does it, more slowly
+
 **New: FLUX.2 klein 9B, on trial**
 - The bigger version of FLUX.2 klein can be added in Edit > Preferences > Local Models. Then choose it under "AI model" in Describe a Change, Remove Reflections, Generative Fill and Generative Expand
 - It is a download of about 11 GB, made for graphics cards with 12 GB of memory, and slower than the version you have
