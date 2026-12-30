@@ -96,18 +96,18 @@ open(os.path.join(d,'merges.txt'),'w').write('#version\nq q\n')
 json.dump({"model":{"vocab":{chr(33+i):i for i in range(94)},"merges":["a b"]}},open(os.path.join(d,'tokenizer.json'),'w'))
 # Two image models for the second engine. tests/ai/fake_sd.cpp takes its place: it only looks whether the files are there.
 more=[]
-for pid,choice,names in (("pictures","Stand-in Pictures",("diffusion","text","vae")),("editor","Stand-in Editor",("diffusion","text","vision","vae","lora"))):
+for pid,choice,names in (("pictures","Stand-in Pictures",("diffusion","text","vae")),("editor","Stand-in Editor",("diffusion","text","vision","vae","lora")),("splitter","",("diffusion","text","vae","lora"))):
     e=os.path.join(root,'packs',pid); os.makedirs(e,exist_ok=True); fs=[]
     for n in names:
         data=(pid+n).encode(); open(os.path.join(e,n+'.gguf'),'wb').write(data)
         fs.append({"name":n+".gguf","url":"","sha256":hashlib.sha256(data).hexdigest(),"size":len(data)})
-    more.append({"id":pid,"tier":2,"name":choice,"extra":True,"choice":choice,"files":fs})
+    more.append({"id":pid,"tier":2,"name":choice or pid,"extra":True,**({"choice":choice} if choice else {}),"files":fs})
 def sdcpp(pid,task,quality,**kw):
     names=[p for p in more if p["id"]==pid][0]["files"]
     return dict({"id":pid+"-"+task,"pack":pid,"task":task,"engine":"sdcpp","quality":quality,"vramMB":10000,"size":256,
       "files":{f["name"][:-5]:f["name"] for f in names}},**kw)
 more_models=[sdcpp("pictures","generate",-1,steps=8,multiple=16,fill="picture")]+[
-  sdcpp("editor",t,-2,multiple=32,sigmas=[1,0.9,0.75,0.5,0],modelArgs="a=b",fill="reference",pictureWord="Picture",workMB=[100,1.2],fillAdd="Add %1 %2, at most %3 percent wide.") for t in ("generate","edit")]
+  sdcpp("editor",t,-2,multiple=32,sigmas=[1,0.9,0.75,0.5,0],modelArgs="a=b",fill="reference",pictureWord="Picture",workMB=[100,1.2],fillAdd="Add %1 %2, at most %3 percent wide.") for t in ("generate","edit")]+[sdcpp("splitter","layers",1,steps=8,multiple=32,cfg=4,flowShift=3,quick={"steps":4,"cfg":1})]
 # The real small models that come with the program.
 import shutil
 here=os.path.dirname(os.path.abspath(__file__)); shutil.copytree(os.path.join(here,'../../aimodels/builtin'),os.path.join(root,'packs','builtin'),dirs_exist_ok=True)

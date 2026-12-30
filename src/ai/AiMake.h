@@ -4,6 +4,7 @@
 
 #include "AiClient.h"
 #include "AiEdit.h"
+#include "LayerSplit.h"
 
 #include <QImage>
 #include <QJsonObject>
@@ -71,6 +72,20 @@ AiEdit::Patch describeChange(const QImage& picture, const Wish& wish, const Runn
 // whole picture; what it left alone keeps the original pixels. *shift: its overall colour drift, to take off.
 QImage changedArea(const QImage& before, const QImage& after, double* share, std::array<int, 3>* shift = nullptr);
 QString reflectionPrompt(const QString& glass); // glass: "a shop window", "glasses" (may be empty)
+
+// ---- Split into Layers
+struct Split {
+    int layers = 4;          // how many the AI draws
+    int steps = 0;           // 0 = as the model likes it
+    bool quick = false;      // a few big steps: much faster, but rougher
+    QString about;           // what the picture shows (may be empty)
+    bool separate = true;    // things on one layer that don't touch become layers of their own
+    quint32 seed = 1;
+};
+// The picture taken apart into full-size layers, the bottom one first; stacked up they show it again.
+QList<LayerSplit::Piece> splitLayers(const QImage& picture, const Split& s, const Runner& run, QWidget* parent, QString* why);
+// What a cut-out shows, in a word or two ("Coffee Cup"); empty when the AI isn't sure or its model isn't there.
+QString nameOf(const QImage& cutout, const Runner& run);
 
 // ---- Harmonize: the layer's colours matched to what's around it, to go clipped onto the layer.
 AiEdit::Patch harmonize(const Document* d, const Layer* l, const Runner& run, QString* why);

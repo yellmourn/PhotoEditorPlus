@@ -322,6 +322,22 @@ models += [{"id": task + "-flux2-9b", "pack": "t3k", "task": task, "engine": "sd
                        "space all around it. Match the light, perspective, shadow and style. Everything else stays exactly the same."}
            for task in ("generate", "edit")] + [depthModel("t3k", 17)]
 
+# A flat picture as layers. The model draws all layers at once, at about 640 x 640; LayerSplit makes full-size ones of them.
+# The speed-up was made for Qwen Image itself; it works here too (tried on real pictures) and nobody has made one for this model.
+# Q3_K_S just fits on a 12 GB card and then spills (190 s a step); Q4_K_M goes through it in pieces (5 s). spareGB leaves room for other programs.
+pack("t2l", 3, "Split into Layers (12 GB graphics card, 32 GB memory)",
+     "Edit > Split into Layers: takes a flat picture apart into text, people, things and background.", 11776, 24576, [
+    F("unsloth/Qwen-Image-Layered-GGUF", "qwen-image-layered-Q4_K_M.gguf", "layered/qwen-image-layered-Q4_K_M.gguf", "Apache-2.0"),
+    F("lightx2v/Qwen-Image-Lightning", "Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors", "layered/lightning-4steps.safetensors", "Apache-2.0"),
+    F("unsloth/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "layered/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "Apache-2.0"),
+    F("Comfy-Org/Qwen-Image-Layered", "split_files/vae/qwen_image_layered_vae.safetensors", "layered/qwen_image_layered_vae.safetensors", "Apache-2.0"),
+], extra=True)
+models += [{"id": "layers-qwen", "pack": "t2l", "task": "layers", "engine": "sdcpp", "label": "Qwen Image Layered", "quality": 10, "vramMB": 11000,
+            "files": {"diffusion": "layered/qwen-image-layered-Q4_K_M.gguf", "lora": "layered/lightning-4steps.safetensors",
+                      "text": "layered/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "vae": "layered/qwen_image_layered_vae.safetensors"},
+            "size": 640, "multiple": 32, "steps": 20, "cfg": 4, "flowShift": 3, "spareGB": 3,
+            "quick": {"steps": 4, "cfg": 1}}] # the lora is for "quick" only
+
 # On its own, because it is big: a flat object as a 3D model.
 pack("t0o", 0, "Extra - Rotate Object (processor)",
      "Edit > Rotate Object: turns a cut-out object in 3D. 3.4 GB; needs 16 GB of memory, a graphics card isn't needed.", 0, 15360, [

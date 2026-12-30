@@ -298,6 +298,12 @@ bool ImageEngine::holdsModel() const
 
 QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool processor, int card, int threads, QString* why)
 {
+    const QList<QImage> all = runAll(m, shot, processor, card, threads, why);
+    return all.isEmpty() ? QImage() : all.first().convertToFormat(QImage::Format_RGB888);
+}
+
+QList<QImage> ImageEngine::runAll(const AiCatalog::Model& m, const Shot& shot, bool processor, int card, int threads, QString* why)
+{
     if (!load(why))
         return {};
     const Api& a = api();
@@ -350,7 +356,7 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
             o.set("n_threads", qint64(threads));
         o.set("diffusion_flash_attn", true);
         if (!processor)
-            o.set("max_vram", QString("-1")); // all that is free but 1 GB; the rest of the model waits in main memory
+            o.set("max_vram", QString::number(-std::max(1, m.spec.value("spareGB").toInt(1)))); // all that is free but 1 GB; the rest of the model waits in main memory
         if (const QString cap = qEnvironmentVariable("PEP_AI_MAX_RAM"); !cap.isEmpty())
             o.set("max_ram", cap); // GB of main memory for the model, to try it on a small machine (otherwise it asks Windows)
         const qint64 freeMB = processor ? 0 : freeMemoryMB(card);
@@ -369,15 +375,21 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
         d->freeMB = freeMB;
     }
 
+    const QJsonObject quick = shot.quick ? m.spec.value("quick").toObject() : QJsonObject();
     Options o(a.sd_img_gen_opt_create());
     o.set("prompt", shot.prompt);
     o.set("width", qint64(shot.size.width()));
     o.set("height", qint64(shot.size.height()));
     o.set("seed", shot.seed);
     o.set("sample.method", QString("euler"));
-    o.set("sample.guidance.txt_cfg", 1.0); // these models are made for few steps, without a "what not to show" pass
+    // Without a text both passes are the same, so the second would only take time (tried: no difference one can see).
+    o.set("sample.guidance.txt_cfg", shot.prompt.trimmed().isEmpty() ? 1.0 : (quick.contains("cfg") ? quick : m.spec).value("cfg").toDouble(1.0)); // 1 = made for few steps, without a "what not to show" pass
+    if (const double shift = m.spec.value("flowShift").toDouble(); shift > 0)
+        o.set("sample.flow_shift", shift);
+    if (shot.layers > 0)
+        o.set("qwen_image_layers", qint64(shot.layers));
     const QJsonArray levels = m.spec.value("sigmas").toArray();
-    const int steps = shot.steps > 0 ? shot.steps : m.spec.value("steps").toInt(8);
+    const int steps = shot.steps > 0 ? shot.steps : (quick.contains("steps") ? quick : m.spec).value("steps").toInt(8);
     if (!levels.isEmpty() && (shot.steps <= 0 || shot.steps == levels.size() - 1)) {
         std::vector<float> s;
         for (const QJsonValue& v : levels)
@@ -387,7 +399,7 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
     } else {
         o.set("sample.steps", qint64(steps));
     }
-    if (const QByteArray lora = QDir::toNativeSeparators(AiCatalog::modelFile(m, "lora")).toUtf8(); !lora.isEmpty() && lora != ".") {
+    if (const QByteArray lora = QDir::toNativeSeparators(AiCatalog::modelFile(m, "lora")).toUtf8(); !lora.isEmpty() && lora != "." && (shot.quick || !m.spec.contains("quick"))) {
         const sd_lora_t l{false, 1.f, lora.constData()};
         o.check(a.sd_opt_set_loras(o.o, "loras", &l, 1), "loras");
     }
@@ -440,15 +452,18 @@ QImage ImageEngine::run(const AiCatalog::Model& m, const Shot& shot, bool proces
         d->drop(); // nothing is known about the state it is in
         return {};
     }
-    QImage out;
-    const sd_tensor_t* t = a.sd_result_get_image_count(result) > 0 ? a.sd_result_get_image(result, 0) : nullptr;
-    if (t && a.sd_tensor_type(t) == SD_TENSOR_U8 && a.sd_tensor_rank(t) >= 3 && a.sd_tensor_dim(t, 0) == 3) {
-        const int w = int(a.sd_tensor_dim(t, 1)), h = int(a.sd_tensor_dim(t, 2));
-        if (w > 0 && h > 0 && a.sd_tensor_byte_size(t) >= size_t(w) * size_t(h) * 3)
-            out = QImage(static_cast<const uchar*>(a.sd_tensor_data(t)), w, h, w * 3, QImage::Format_RGB888).copy();
+    QList<QImage> out;
+    for (size_t i = 0; i < a.sd_result_get_image_count(result); ++i) {
+        const sd_tensor_t* t = a.sd_result_get_image(result, i);
+        if (!t || a.sd_tensor_type(t) != SD_TENSOR_U8 || a.sd_tensor_rank(t) < 3)
+            continue;
+        const int64_t channels = a.sd_tensor_dim(t, 0), w = a.sd_tensor_dim(t, 1), h = a.sd_tensor_dim(t, 2);
+        if ((channels == 3 || channels == 4) && w > 0 && h > 0 && a.sd_tensor_byte_size(t) >= size_t(w) * size_t(h) * size_t(channels))
+            out << QImage(static_cast<const uchar*>(a.sd_tensor_data(t)), int(w), int(h), qsizetype(w * channels),
+                          channels == 4 ? QImage::Format_RGBA8888 : QImage::Format_RGB888).copy();
     }
     a.sd_result_free(result);
-    if (out.isNull())
+    if (out.isEmpty())
         *why = "The image model's answer has an unexpected shape.";
     return out;
 }

@@ -640,6 +640,42 @@
    ]
   },
   {
+   "id": "t2l",
+   "tier": 3,
+   "name": "Split into Layers (12 GB graphics card, 32 GB memory)",
+   "description": "Edit > Split into Layers: takes a flat picture apart into text, people, things and background.",
+   "minVramMB": 11776,
+   "minRamMB": 24576,
+   "extra": true,
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "layered/qwen-image-layered-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen-Image-Layered-GGUF/resolve/4bb0a560b7a8fb190b10498992ea39af5a80ff04/qwen-image-layered-Q4_K_M.gguf",
+     "size": 12843358848,
+     "sha256": "6eedc0c9a08f91f1f39959b9ac991d643d351baf45d1248267c4fdd61645dfd0"
+    },
+    {
+     "name": "layered/lightning-4steps.safetensors",
+     "url": "https://huggingface.co/lightx2v/Qwen-Image-Lightning/resolve/d468c534b360e0754c6bf9e38ed49e1e09cd2e2a/Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors",
+     "size": 849608296,
+     "sha256": "3e43b9796143ef178dba96707a7c4ec6f882b8ca8afa37577186100d11ad67c5"
+    },
+    {
+     "name": "layered/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+     "size": 4683072384,
+     "sha256": "d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503"
+    },
+    {
+     "name": "layered/qwen_image_layered_vae.safetensors",
+     "url": "https://huggingface.co/Comfy-Org/Qwen-Image-Layered/resolve/02130716aaf54a36f84c9fcfa8a373ab06284e2b/split_files/vae/qwen_image_layered_vae.safetensors",
+     "size": 253816616,
+     "sha256": "c5320595fc61859ccdd0282184208f7b781c983b8ce4c6bc3e7723a807d3d28d"
+    }
+   ]
+  },
+  {
    "id": "t0o",
    "tier": 0,
    "name": "Extra - Rotate Object (processor)",
@@ -1758,6 +1794,31 @@
    },
    "output": {
     "normalize": "minmax"
+   }
+  },
+  {
+   "id": "layers-qwen",
+   "pack": "t2l",
+   "task": "layers",
+   "engine": "sdcpp",
+   "label": "Qwen Image Layered",
+   "quality": 10,
+   "vramMB": 11000,
+   "files": {
+    "diffusion": "layered/qwen-image-layered-Q4_K_M.gguf",
+    "lora": "layered/lightning-4steps.safetensors",
+    "text": "layered/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+    "vae": "layered/qwen_image_layered_vae.safetensors"
+   },
+   "size": 640,
+   "multiple": 32,
+   "steps": 20,
+   "cfg": 4,
+   "flowShift": 3,
+   "spareGB": 3,
+   "quick": {
+    "steps": 4,
+    "cfg": 1
    }
   },
   {

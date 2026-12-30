@@ -430,6 +430,82 @@ Result Worker::edit(Job& job)
     return r;
 }
 
+// "layers": the picture taken apart. The answer is one picture with the layers one under the other, the bottom layer first
+// (info "layers" = how many). They are as small as the model works; the editor makes full-size layers of them.
+// Once in a while the model gives nothing but clear pictures, without an error.
+static bool nothingOnThem(const QList<QImage>& all)
+{
+    for (const QImage& i : all) {
+        const QImage a = i.convertToFormat(QImage::Format_RGBA8888);
+        qint64 solid = 0;
+        for (int y = 0; y < a.height(); ++y) {
+            const uchar* p = a.constScanLine(y);
+            for (int x = 0; x < a.width(); ++x)
+                solid += p[x * 4 + 3] > 127;
+        }
+        if (solid * 100 > qint64(a.width()) * a.height())
+            return false;
+    }
+    return true;
+}
+
+Result Worker::layers(Job& job)
+{
+    Result r;
+    const AiCatalog::Model* m = AiCatalog::findModel(job.modelId);
+    if (!m || !usesSdcpp(*m)) {
+        r.error = "The selected model isn't in the catalog.";
+        return r;
+    }
+    const int side = std::clamp(job.params.value("size").toInt(m->spec.value("size").toInt(640)), 256, 1024);
+    const int step = std::max(16, m->spec.value("multiple").toInt(16));
+    ImageEngine::Shot shot;
+    shot.prompt = job.params.value("prompt").toString();
+    shot.quick = job.params.value("quick").toBool();
+    shot.layers = std::clamp(job.params.value("layers").toInt(4), 1, 8);
+    shot.seed = qint64(job.params.value("seed").toDouble(777));
+    shot.steps = job.params.value("steps").toInt();
+    shot.progress = job.progress;
+    shot.cancelled = job.cancelled;
+    openImages();
+    const QImage picture = flat(job.image, Qt::white);
+    QList<QImage> all;
+    bool again = false;
+    for (int now = job.careful ? std::min(side, job.careful == 1 ? 512 : 384) : side;;) {
+        shot.size = workSize(picture.size(), now, step);
+        shot.refs = {picture.scaled(shot.size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
+        r.error.clear();
+        all = m_images->runAll(*m, shot, job.onProcessor || m_rt->engine() == Engine::Cpu, m_rt->deviceId, m_rt->threads, &r.error);
+        if (!all.isEmpty() && !again && nothingOnThem(all)) {
+            again = true;
+            ++shot.seed;
+            continue;
+        }
+        if (!all.isEmpty() || now <= 384 || !ranOutOfMemory(r.error))
+            break;
+        makeRoom(*m); // too big for this card: once more, smaller
+        now = std::max(384, now * 3 / 4);
+    }
+    if (all.isEmpty())
+        return r;
+    if (all.size() > shot.layers) // the first one is the whole picture once more
+        all.removeFirst();
+    const QSize s = all.first().size();
+    QImage strip(s.width(), s.height() * int(all.size()), QImage::Format_RGBA8888);
+    for (int i = 0; i < all.size(); ++i) {
+        const QImage l = all[i].convertToFormat(QImage::Format_RGBA8888);
+        if (l.size() != s) {
+            r.error = "The image model's answer has an unexpected shape.";
+            return r;
+        }
+        for (int y = 0; y < s.height(); ++y)
+            std::copy_n(l.constScanLine(y), qsizetype(s.width()) * 4, strip.scanLine(i * s.height() + y));
+    }
+    r.image = strip;
+    r.info.insert("layers", int(all.size()));
+    return r;
+}
+
 static bool allNew(const QImage& hole)
 {
     for (int y = 0; y < hole.height(); ++y) {

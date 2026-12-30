@@ -44,6 +44,12 @@
 - Works offline. It needs a small AI pack of about 31 MB, "Words in photos": the program offers it when you use the tool for the first time
 - New for all text: Soften in the Properties panel blurs the letters a little, so they fit into a photo
 
+
+**New: take a flat picture apart** (Edit > Split into Layers)
+- The AI turns a poster, a card, a drawing or a photo with clear objects into layers: text, people and things come loose from the background, and what was hidden behind them is filled in
+- What you could see keeps its own sharp pixels. What was hidden is the AI's guess, and text becomes a picture, not type you can edit
+- It works offline and needs a pack of its own, "Split into Layers", in Edit > Preferences > Local Models: about 19 GB, for graphics cards with 12 GB of memory or more
+
 **New: FLUX.2 klein 9B, on trial**
 - The bigger version of FLUX.2 klein can be added in Edit > Preferences > Local Models. Then choose it under "AI model" in Describe a Change, Remove Reflections, Generative Fill and Generative Expand
 - It is a download of about 11 GB, made for graphics cards with 12 GB of memory, and slower than the version you have

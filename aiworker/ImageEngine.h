@@ -29,6 +29,8 @@ public:
         double strength = 1;   // below 1 the hole starts from what `keep` has there, so its colors carry over
         qint64 seed = 0;
         int steps = 0;         // 0 = as the catalog says
+        bool quick = false;    // with the settings in the catalog's "quick" (fewer steps, with the lora)
+        int layers = 0;        // Split into Layers: how many it should draw (0 = an ordinary picture)
         std::function<void(double)> progress;
         std::atomic<bool>* cancelled = nullptr;
     };
@@ -44,6 +46,8 @@ public:
     qint64 freeMemoryMB(int card) const;
     // Null + *why when it fails. The model stays open for the next picture.
     QImage run(const AiCatalog::Model& m, const Shot& shot, bool processor, int card, int threads, QString* why);
+    // The same for a model that answers with several pictures (RGB888, or RGBA8888 when they have transparency).
+    QList<QImage> runAll(const AiCatalog::Model& m, const Shot& shot, bool processor, int card, int threads, QString* why);
     void cancel();   // from another thread
     void unload();   // gives the memory back
     bool holdsModel() const;

@@ -319,6 +319,15 @@
   asks `MatchFont`, moves the font's letters until they cover the photo's (place, then slant, then perspective) and says what has to go; plain paper is filled right there,
   busy backgrounds through `AiEdit::removalPatch`. Main thread only (font caches). When letters and font don't agree (`match` < 0.42) it settles for upright letters of the right size.
   `tools/PhotoTextTool` = the canvas side (`setReader` = stand-in for checks); new patches go below type layers that lie on top. `TextData::soften` = blur of a type layer.
+- Split into Layers (Edit menu, `MainWindow::splitIntoLayers`): `AiMake::splitLayers` -> worker task "layers" (`Worker::layers` in Flux.cpp, Qwen Image Layered through
+  stable-diffusion.cpp, pack t2l; answer = one strip, bottom layer first) -> `LayerSplit` (no AI). The model draws at about 640 px and its colors drift, so `rebuild` takes
+  what can be seen from the picture itself and only the hidden parts from the model, works out soft edges against what is behind, and lets only the upper of two
+  layers with the same thing keep it. `leftBehind` finds things the model cut out but also left in the background (common with photos); those places go through
+  `AiEdit::removalPatch` before `rebuild`. Stacked up, the layers must show the picture again: `LayerSplit::difference`.
+  Measured on an RTX 4070 Ti (12 GB) at 640: 20 steps 109 s, "quick" (4 steps with the lora) 52 s, 11 GB. Without a text cfg 4 and cfg 1 give practically the same picture, so
+  ImageEngine leaves the second pass out then. The 8-step lora put things on two layers; more layers didn't separate better.
+  Sides must be multiples of 32 (at 16 the answer came back stretched), and now and then every layer is empty without an error (tried once more with the next seed).
+  Of 9 real pictures 7 came apart well; two flat posters stayed in one piece with 20 steps and did better with "quick".
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
   their own in `dialogs/CloudDialog` (set-up steps there), kept in QSettings `cloud/<id>/*`, tokens locked with DPAPI (`Vault`).
