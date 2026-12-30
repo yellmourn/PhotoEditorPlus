@@ -15,6 +15,7 @@ struct Setup {
     bool memoryFile = true;         // Windows: also a .dmp file. It can hold bits of pictures and texts, so it never leaves the PC
 };
 void install(const Setup& setup);
+void watchThread();                 // first thing in a thread of our own: Windows asks each thread what to do with an error nobody handled
 void push(const QByteArray& line);  // remembered (the last 80) for the report
 QStringList recent();
 void report(const QByteArray& what); // writes a report right now (something fatal that isn't a crash)

@@ -300,7 +300,9 @@
   On a graphics card (klein 9B, RTX 4070 Ti, 12 GB): Windows never refuses memory, it puts what doesn't fit outside the card. 9B as Q6_K missed by 500 MB at 1024 and took
   188 s instead of about 20, and turning the numbers into pixels at the end (4 GB) reset the driver even at 768. So: a file that fits (Q4_K_M), `Worker::sideOnCard`
   (spec `workMB` = [MB always, MB per token], measured) makes the picture smaller before it spills, the VAE works in tiles on the card (`PEP_AI_PIECES=1` = also on the
-  processor), and a "DeviceLost" in the engine's log counts as a lost card. Pack `outdated` = files of its earlier version, deleted after an install.
+  processor), and a "DeviceLost" in the engine's log counts as a lost card. Its Windows build doesn't
+  clean up after C++ errors (no /EHsc): after an error in `vk::Queue::submit` a lock stays taken, and even `sd_ctx_free` aborts. `g_stuck` in ImageEngine.cpp = never
+  touch the engine again, a new helper goes on. The stand-in does the same (`touchCard`). Pack `outdated` = files of its earlier version, deleted after an install.
   Z-Image fills with strength 0.8 from the surrounding colors: from pure noise the new part came out paler. `PEP_AI_MAX_RAM=<GB>` for small machines.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters

@@ -420,7 +420,7 @@ Result Worker::edit(Job& job)
             refs << flat(e, Qt::white).scaled(extraSize(e, now), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         r.error.clear();
         r.image = picture(job, *m, prompt, work, refs, QImage(), QImage(), &r.error);
-        if (!r.image.isNull() || now <= 512 || !ranOutOfMemory(r.error))
+        if (!r.image.isNull() || now <= 512 || !ranOutOfMemory(r.error) || isCardLost(r.error)) // (after that only a new helper can go on)
             break;
         makeRoom(*m); // too big for this card: once more, smaller
     }
@@ -593,7 +593,7 @@ Result Worker::fill(Job& job, const AiCatalog::Model& m)
             made = picture(job, m, prompt, work, {}, QImage(), QImage(), &r.error);
         else
             made = picture(job, m, prompt, work, {}, smoothOver(img, mk), mk, &r.error);
-        if (!made.isNull() || now <= 512 || !ranOutOfMemory(r.error))
+        if (!made.isNull() || now <= 512 || !ranOutOfMemory(r.error) || isCardLost(r.error)) // (after that only a new helper can go on)
             break;
         makeRoom(m); // too big for this card: once more, smaller
     }
