@@ -345,7 +345,7 @@ QList<QImage> ImageEngine::runAll(const AiCatalog::Model& m, const Shot& shot, b
             o.set("n_threads", qint64(threads));
         o.set("diffusion_flash_attn", true);
         if (!processor)
-            o.set("max_vram", QString("-1")); // all that is free but 1 GB; the rest of the model waits in main memory
+            o.set("max_vram", QString::number(-std::max(1, m.spec.value("spareGB").toInt(1)))); // all that is free but 1 GB; the rest of the model waits in main memory
         if (const QString cap = qEnvironmentVariable("PEP_AI_MAX_RAM"); !cap.isEmpty())
             o.set("max_ram", cap); // GB of main memory for the model, to try it on a small machine (otherwise it asks Windows)
         const qint64 freeMB = processor ? 0 : freeMemoryMB(card);
@@ -364,19 +364,21 @@ QList<QImage> ImageEngine::runAll(const AiCatalog::Model& m, const Shot& shot, b
         d->freeMB = freeMB;
     }
 
+    const QJsonObject quick = shot.quick ? m.spec.value("quick").toObject() : QJsonObject();
     Options o(a.sd_img_gen_opt_create());
     o.set("prompt", shot.prompt);
     o.set("width", qint64(shot.size.width()));
     o.set("height", qint64(shot.size.height()));
     o.set("seed", shot.seed);
     o.set("sample.method", QString("euler"));
-    o.set("sample.guidance.txt_cfg", m.spec.value("cfg").toDouble(1.0)); // 1 = made for few steps, without a "what not to show" pass
+    // Without a text both passes are the same, so the second would only take time (measured: every pixel alike).
+    o.set("sample.guidance.txt_cfg", shot.prompt.trimmed().isEmpty() ? 1.0 : (quick.contains("cfg") ? quick : m.spec).value("cfg").toDouble(1.0)); // 1 = made for few steps, without a "what not to show" pass
     if (const double shift = m.spec.value("flowShift").toDouble(); shift > 0)
         o.set("sample.flow_shift", shift);
     if (shot.layers > 0)
         o.set("qwen_image_layers", qint64(shot.layers));
     const QJsonArray levels = m.spec.value("sigmas").toArray();
-    const int steps = shot.steps > 0 ? shot.steps : m.spec.value("steps").toInt(8);
+    const int steps = shot.steps > 0 ? shot.steps : (quick.contains("steps") ? quick : m.spec).value("steps").toInt(8);
     if (!levels.isEmpty() && (shot.steps <= 0 || shot.steps == levels.size() - 1)) {
         std::vector<float> s;
         for (const QJsonValue& v : levels)
@@ -386,7 +388,7 @@ QList<QImage> ImageEngine::runAll(const AiCatalog::Model& m, const Shot& shot, b
     } else {
         o.set("sample.steps", qint64(steps));
     }
-    if (const QByteArray lora = QDir::toNativeSeparators(AiCatalog::modelFile(m, "lora")).toUtf8(); !lora.isEmpty() && lora != ".") {
+    if (const QByteArray lora = QDir::toNativeSeparators(AiCatalog::modelFile(m, "lora")).toUtf8(); !lora.isEmpty() && lora != "." && (shot.quick || !m.spec.contains("quick"))) {
         const sd_lora_t l{false, 1.f, lora.constData()};
         o.check(a.sd_opt_set_loras(o.o, "loras", &l, 1), "loras");
     }

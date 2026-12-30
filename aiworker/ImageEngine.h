@@ -29,6 +29,7 @@ public:
         double strength = 1;   // below 1 the hole starts from what `keep` has there, so its colors carry over
         qint64 seed = 0;
         int steps = 0;         // 0 = as the catalog says
+        bool quick = false;    // with the settings in the catalog's "quick" (fewer steps, with the lora)
         int layers = 0;        // Split into Layers: how many it should draw (0 = an ordinary picture)
         std::function<void(double)> progress;
         std::atomic<bool>* cancelled = nullptr;

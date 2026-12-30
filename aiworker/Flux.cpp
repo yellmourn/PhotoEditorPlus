@@ -444,6 +444,7 @@ Result Worker::layers(Job& job)
     const int step = std::max(16, m->spec.value("multiple").toInt(16));
     ImageEngine::Shot shot;
     shot.prompt = job.params.value("prompt").toString();
+    shot.quick = job.params.value("quick").toBool();
     shot.layers = std::clamp(job.params.value("layers").toInt(4), 1, 8);
     shot.seed = qint64(job.params.value("seed").toDouble(777));
     shot.steps = job.params.value("steps").toInt();

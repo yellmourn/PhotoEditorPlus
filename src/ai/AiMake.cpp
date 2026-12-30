@@ -437,7 +437,7 @@ QList<LayerSplit::Piece> splitLayers(const QImage& picture, const Split& s, cons
     QImage small = picture;
     if (std::max(small.width(), small.height()) > 2048)
         small = small.scaled(2048, 2048, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    QJsonObject params{{"layers", s.layers}, {"seed", double(s.seed)}, {"prompt", s.about}};
+    QJsonObject params{{"layers", s.layers}, {"seed", double(s.seed)}, {"prompt", s.about}, {"quick", s.quick}};
     if (s.steps > 0)
         params["steps"] = s.steps;
     const AiResult r = run(AiCatalog::kLayers, small.convertToFormat(QImage::Format_RGBA8888), QImage(), params, {});

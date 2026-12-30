@@ -77,6 +77,7 @@ QString reflectionPrompt(const QString& glass); // glass: "a shop window", "glas
 struct Split {
     int layers = 4;          // how many the AI draws
     int steps = 0;           // 0 = as the model likes it
+    bool quick = false;      // a few big steps: much faster, but rougher
     QString about;           // what the picture shows (may be empty)
     bool separate = true;    // things on one layer that don't touch become layers of their own
     quint32 seed = 1;

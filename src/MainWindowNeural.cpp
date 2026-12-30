@@ -555,6 +555,13 @@ void MainWindow::splitIntoLayers()
     count->setValue(std::clamp(st.value("ai/splitLayers", 4).toInt(), 2, 8));
     count->setToolTip("How many layers the AI divides the picture into. More layers take longer.");
     form->addRow("Layers:", count);
+    auto* quality = new QComboBox(&dlg);
+    quality->setObjectName("splitQuality");
+    quality->addItem("Best (2 to 4 minutes)", false);
+    quality->addItem("Quick (about a minute, rougher)", true);
+    quality->setCurrentIndex(st.value("ai/splitQuick", false).toBool() ? 1 : 0);
+    quality->setToolTip("The times are for a graphics card with 12 GB of memory. Best tells things apart more cleanly.\nIt takes twice as long when you say what the picture shows.");
+    form->addRow("Quality:", quality);
     auto* apart = new QCheckBox("Things that don't touch get their own layers", &dlg);
     apart->setObjectName("splitApart");
     apart->setChecked(st.value("ai/splitApart", true).toBool());
@@ -573,11 +580,13 @@ void MainWindow::splitIntoLayers()
         return;
     st.setValue("ai/splitLayers", count->value());
     st.setValue("ai/splitApart", apart->isChecked());
+    st.setValue("ai/splitQuick", quality->currentData().toBool());
 
     AiMake::Split s;
     s.layers = count->value();
     s.about = about->text().simplified();
     s.separate = apart->isChecked();
+    s.quick = quality->currentData().toBool();
     s.seed = QRandomGenerator::global()->bounded(1u << 30);
     QString why;
     const QList<LayerSplit::Piece> pieces = AiMake::splitLayers(picture, s, AiMake::withProgress(this, title), this, &why);

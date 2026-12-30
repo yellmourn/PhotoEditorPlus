@@ -518,6 +518,21 @@ void split()
         CHECK(made[1].image.width() < 340 && made[2].image.width() < 160 && made[2].at.x() > 680); // the bigger one first
     o.mostPieces = 2;
     CHECK(LayerSplit::rebuild(picture, layers, o).size() == 2);
+    // The disc on two layers: only the upper one keeps it. The square is on the lower one alone and stays there.
+    {
+        QImage disc = layers[1];
+        QPainter p(&disc);
+        p.setCompositionMode(QPainter::CompositionMode_Clear);
+        p.fillRect(150, 0, 90, 160, Qt::black);
+        p.end();
+        o = {};
+        made = LayerSplit::rebuild(picture, {layers[0], layers[1], disc}, o);
+        CHECK(made.size() == 3 && LayerSplit::difference(picture, made) < 0.6);
+        if (made.size() == 3) {
+            CHECK(made[1].image.width() < 160 && made[1].at.x() > 680 && made[2].image.width() < 340);
+        }
+        CHECK(LayerSplit::rebuild(picture, {layers[0], disc, disc}, o).size() == 2);
+    }
     // A copy of a thing left in the background is noticed; a filled background isn't touched.
     CHECK(LayerSplit::leftBehind(layers).isNull());
     {
@@ -527,6 +542,13 @@ void split()
         p.end();
         const QImage hole = LayerSplit::leftBehind({copy, layers[1]});
         CHECK(hole.size() == copy.size() && hole.pixelColor(87, 87).red() == 255 && hole.pixelColor(190, 45).red() == 0 && hole.pixelColor(10, 10).red() == 0);
+        // Only the lower half of it was left: only that is filled in.
+        QImage half = layers[0];
+        QPainter q(&half);
+        q.drawImage(0, 100, layers[1], 0, 100, 140, 60);
+        q.end();
+        const QImage part = LayerSplit::leftBehind({half, layers[1]});
+        CHECK(part.pixelColor(87, 112).red() == 255 && part.pixelColor(87, 70).red() == 0);
     }
     // A clear picture stays clear, stopping works, and nothing gives nothing.
     QImage half = picture;
@@ -674,6 +696,8 @@ void imageModels()
         sp.separate = true;
         made = AiMake::splitLayers(photo, sp, AiMake::withProgress(nullptr, "Split into Layers"), nullptr, &why);
         CHECK(made.size() == 3);
+        sp.quick = true;
+        CHECK(AiMake::splitLayers(photo, sp, AiMake::withProgress(nullptr, "Split into Layers"), nullptr, &why).size() == 3);
         if (!why.isEmpty())
             QTextStream(stdout) << "split: " << why << "\n";
     }

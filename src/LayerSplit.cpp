@@ -270,7 +270,44 @@ QList<Piece> rebuild(const QImage& picture, const QList<QImage>& given, const Op
     }
     if (small.empty())
         return {};
-    const int sw = s.width(), sh = s.height(), n = int(small.size());
+    const int sw = s.width(), sh = s.height();
+    int n = int(small.size());
+    // Sometimes the model puts the same thing on two layers. Only the upper one keeps it, or a copy would stay when it is moved.
+    for (int up = 2; up < n; ++up) {
+        const QList<QImage> things = apart(alphaImage(small[size_t(up)].p), 40);
+        for (int low = 1; low < up; ++low) {
+            Plane &a = small[size_t(up)].p, &b = small[size_t(low)].p;
+            for (const QImage& thing : things) {
+                double solid = 0, same = 0;
+                std::vector<float> twice(a.px.size(), 0.f);
+                for (int y = 0; y < sh; ++y)
+                    for (int x = 0; x < sw; ++x) {
+                        const auto &c = a.at(x, y), &d = b.at(x, y);
+                        if (!thing.constScanLine(y)[x] || c[3] < 0.1f)
+                            continue;
+                        twice[size_t(y) * sw + x] = 1;
+                        if (c[3] < 0.8f)
+                            continue;
+                        ++solid;
+                        same += d[3] > 0.6f && (std::abs(c[0] - d[0]) + std::abs(c[1] - d[1]) + std::abs(c[2] - d[2])) / 3 < 0.12f;
+                    }
+                if (solid < 30 || same < solid * 0.5)
+                    continue;
+                twice = spread(std::move(twice), sw, sh, 2); // with the soft edge of the copy
+                for (size_t k = 0; k < twice.size(); ++k)
+                    if (twice[k] > 0)
+                        b.px[k][3] = 0;
+            }
+        }
+    }
+    for (int i = n - 1; i > 0; --i) {
+        double solid = 0;
+        for (const auto& v : small[size_t(i)].p.px)
+            solid += v[3];
+        if (solid <= double(sw) * sh * 0.0006)
+            small.erase(small.begin() + i);
+    }
+    n = int(small.size());
     // The bottom layer is what everything stands on, so it has no holes.
     for (auto& v : small[0].p.px)
         v[3] = 1;
@@ -472,6 +509,7 @@ QImage leftBehind(const QList<QImage>& layers)
     const Plane back = planeOf(layers.first());
     const int w = back.w, h = back.h;
     std::vector<float> hole(size_t(w) * h, 0.f);
+    const int around = std::max(2, int(std::lround(std::sqrt(double(w) * h) * 0.012)));
     bool any = false;
     for (int i = 1; i < layers.size(); ++i) {
         if (layers[i].size() != layers.first().size())
@@ -479,27 +517,53 @@ QImage leftBehind(const QList<QImage>& layers)
         const Plane l = planeOf(layers[i]);
         const QList<QImage> things = apart(alphaImage(l), 40);
         for (const QImage& thing : things) {
-            double solid = 0, same = 0;
+            // Sums over everything above and to the left: how many pixels there are, and how many look alike.
+            std::vector<std::array<int, 2>> sum(size_t(w + 1) * (h + 1), {0, 0});
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x) {
                     const auto &a = l.at(x, y), &b = back.at(x, y);
-                    if (!thing.constScanLine(y)[x] || a[3] < 0.8f)
-                        continue;
-                    ++solid;
-                    same += (std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2])) / 3 < 0.09f;
+                    const bool in = thing.constScanLine(y)[x] && a[3] >= 0.8f;
+                    const int v[2] = {in, in && (std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2])) / 3 < 0.09f};
+                    for (int c = 0; c < 2; ++c)
+                        sum[size_t(y + 1) * (w + 1) + x + 1][c] =
+                            v[c] + sum[size_t(y) * (w + 1) + x + 1][c] + sum[size_t(y + 1) * (w + 1) + x][c] - sum[size_t(y) * (w + 1) + x][c];
                 }
-            if (solid < 30 || same < solid * 0.2)
+            const int solid = sum.back()[0];
+            if (solid < 30)
+                continue;
+            // A copy is where most pixels of a small neighborhood are alike; a few by chance are none. Often it is only a part of the thing.
+            std::vector<size_t> copy;
+            int count = 0;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    if (!thing.constScanLine(y)[x] || l.at(x, y)[3] <= 0.1f)
+                        continue;
+                    const int x0 = std::max(0, x - around), x1 = std::min(w, x + around + 1), y0 = std::max(0, y - around), y1 = std::min(h, y + around + 1);
+                    int n[2];
+                    for (int c = 0; c < 2; ++c)
+                        n[c] = sum[size_t(y1) * (w + 1) + x1][c] - sum[size_t(y0) * (w + 1) + x1][c] - sum[size_t(y1) * (w + 1) + x0][c] + sum[size_t(y0) * (w + 1) + x0][c];
+                    if (n[1] * 2 < n[0] || n[0] == 0)
+                        continue;
+                    copy.push_back(size_t(y) * w + x);
+                    count += l.at(x, y)[3] >= 0.8f;
+                }
+            if (count < std::max(30., solid * 0.06))
                 continue;
             any = true;
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
-                    if (thing.constScanLine(y)[x] && l.at(x, y)[3] > 0.1f)
-                        hole[size_t(y) * w + x] = 1;
+            if (count > solid * 0.4) { // most of it: then all of it, or bits of its rim stay
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                        if (thing.constScanLine(y)[x] && l.at(x, y)[3] > 0.1f)
+                            hole[size_t(y) * w + x] = 1;
+                continue;
+            }
+            for (size_t k : copy)
+                hole[k] = 1;
         }
     }
     if (!any)
         return QImage();
-    hole = spread(std::move(hole), w, h, std::max(2, int(std::lround(std::sqrt(double(w) * h) * 0.008))));
+    hole = spread(std::move(hole), w, h, std::max(2, int(std::lround(std::sqrt(double(w) * h) * 0.012))));
     if (std::count_if(hole.begin(), hole.end(), [](float v) { return v > 0; }) > qint64(hole.size()) * 9 / 10)
         return QImage(); // nothing would be left to fill it from
     QImage out(w, h, QImage::Format_Grayscale8);
