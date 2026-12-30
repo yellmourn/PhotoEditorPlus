@@ -1,3 +1,9 @@
+**New: turn a photo into a 3D print**
+- 3D > Photo to 3D Print makes a lithophane: a thin panel of white plastic that shows your photo when light shines through it
+- Choose a flat panel with a base, a curved panel or a round lampshade. The preview shows it with a light behind it, and you can turn it
+- Set the size, the frame and how thick the plastic gets. The window tells how much plastic you need
+- Saves 3MF and STL files, which every program for 3D printers opens. There is a lesson and a help page (F1) for it
+
 **New: FLUX.2 klein 9B, on trial**
 - The bigger version of FLUX.2 klein can be added in Edit > Preferences > Local Models. Then choose it under "AI model" in Describe a Change, Remove Reflections, Generative Fill and Generative Expand
 - It is a download of about 11 GB, made for graphics cards with 12 GB of memory, and slower than the version you have

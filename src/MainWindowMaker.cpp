@@ -17,12 +17,14 @@
 #include "ai/AiEdit.h"
 #include "ai/AiMake.h"
 #include "dialogs/GrabDialogs.h"
+#include "dialogs/LithophaneDialog.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/PhotoHelpers.h"
 #include "dialogs/PhotoSortDialog.h"
 #include "dialogs/ShareDialogs.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QMessageBox>
 #include <QPainter>
 #include <QStatusBar>
@@ -86,6 +88,10 @@ void MainWindow::makerCommand(const QString& what)
         made->refresh();
         addDocument(made, true);
         QApplication::restoreOverrideCursor();
+    } else if (what == "lithophane") {
+        LithophaneDialog dlg(d->composite8(), ExportFiles::docDir(d), ExportFiles::safeName(ExportFiles::docBase(d)), this);
+        if (dlg.exec() == QDialog::Accepted)
+            statusBar()->showMessage(QString("Saved %1. Open it in the program of your 3D printer.").arg(QDir::toNativeSeparators(dlg.savedTo())), 10000);
     } else if (what == "portrait") {
         const QImage pic = d->composite8();
         std::vector<Portrait::Marks> faces;

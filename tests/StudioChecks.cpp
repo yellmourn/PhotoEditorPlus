@@ -21,6 +21,7 @@
 #include "minecraft/Addon.h"
 #include "model/ModelView.h"
 #include "panels/VideoTimeline.h"
+#include "dialogs/LithophaneDialog.h"
 #include "dialogs/ShareDialogs.h"
 #include "dialogs/TemplatesDialog.h"
 #include "ImageOps.h"
@@ -1697,6 +1698,16 @@ void StudioChecks::playLessons()
                             QTest::qWait(300);
                             CHECK(worst(before, view()->document()->composite8()) > 40);
                         }, [&] { view()->document()->setActiveLayer(view()->document()->root()->children.front().get()); if (true) QTest::qWait(50); }, {}, {}});
+    lesson("lithophane", {{}, ask("File/3D Model/Photo to 3D Print (Lithophane)", [&](QDialog* d) {
+                              static_cast<LithophaneDialog*>(d)->waitForTest();
+                              const QString to = QDir::temp().filePath("pep-lesson-lithophane.stl");
+                              QFile::remove(to);
+                              afterwards = [&, to] { answer([to](QDialog* f) { f->findChild<QLineEdit*>()->setText(to); }); };
+                          }), [&] {
+                              const QString to = QDir::temp().filePath("pep-lesson-lithophane.stl");
+                              CHECK(QFileInfo(to).size() > 1000000);
+                              QFile::remove(to);
+                          }});
     lesson("collage", {ask("File/Automate/Collage", [&](QDialog* d) {
                            answer(files({"Balloon.jpg", "Portrait.jpg", "Sunset.jpg", "Gray day.jpg"}));
                            CHECK(button(d, "Add Photos"));
@@ -2053,7 +2064,7 @@ void StudioChecks::help()
     const QList<std::pair<const char*, const char*>> asks = {{"crop", "crop"}, {"remove background", "cutout"}, {"resize", "size"}, {"undo", "undo"},
                                                              {"can't paint", "trouble"}, {"print", "pages"}, {"autosave", "crash"}, {"jpg", "save"},
                                                              {"cuda", "aimodels"}, {"reference", "ai"}, {"panorama", "combine"}, {"pixel art", "games"},
-                                                             {"mockup", "designs"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
+                                                             {"mockup", "designs"}, {"lithophane", "print3d"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
                                                              {"speech bubble", "drawing"}, {"smart object", "layerplus"}, {"stars", "combine"}};
     for (const auto& [words, page] : asks) {
         h->search(words);
