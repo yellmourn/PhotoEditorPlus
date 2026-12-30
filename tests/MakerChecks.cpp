@@ -4,7 +4,9 @@
 #include "FilmNegative.h"
 #include "FilterUtil.h"
 #include "Collage.h"
+#include "Lithophane.h"
 #include "Mockup.h"
+#include "model/ModelImport.h"
 #include "Watermark.h"
 #include "Filters.h"
 #include "PixelArt.h"
@@ -18,6 +20,7 @@
 #include "Document.h"
 #include "PsdFormat.h"
 #include "dialogs/GrabDialogs.h"
+#include "dialogs/LithophaneDialog.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/ShareDialogs.h"
 #include "MainWindow.h"
@@ -45,6 +48,7 @@
 
 #include <cmath>
 #include <random>
+#include <unordered_set>
 
 namespace {
 int s_failed = 0;
@@ -124,6 +128,7 @@ public:
     static void repair();
     static void photoWindows();
     static void mockups();
+    static void lithophane();
     static void qr();
     static void share();
     static void textures();
@@ -388,6 +393,151 @@ void MakerChecks::mockups()
                 inked += qAlpha(r.design.pixel(x, y)) > 128;
         CHECK(inked > 1200 && inked < 14000);
         CHECK(qAlpha(r.design.pixel(3, 3)) == 0);
+    }
+}
+
+void MakerChecks::lithophane()
+{
+    using namespace Lithophane;
+    // What a slicer needs: every edge belongs to exactly two triangles that run around it in opposite directions.
+    auto closed = [](const Mesh& m) {
+        std::unordered_set<quint64> edges;
+        edges.reserve(m.triangles.size() * 3);
+        for (const auto& t : m.triangles)
+            for (int i = 0; i < 3; ++i) {
+                if (m.points[t[i]] == m.points[t[(i + 1) % 3]] || !edges.insert(quint64(t[i]) << 32 | t[(i + 1) % 3]).second)
+                    return false;
+            }
+        for (const quint64 e : edges)
+            if (!edges.count(e << 32 | e >> 32))
+                return false;
+        return true;
+    };
+    // Dark on the left, light on the right, see-through (= white) in one corner.
+    QImage steps(300, 200, QImage::Format_ARGB32_Premultiplied);
+    steps.fill(Qt::black);
+    {
+        QPainter p(&steps);
+        p.fillRect(100, 0, 100, 200, QColor(188, 188, 188)); // half as much light as white
+        p.fillRect(200, 0, 100, 200, Qt::white);
+        p.setCompositionMode(QPainter::CompositionMode_Clear);
+        p.fillRect(250, 0, 50, 50, Qt::white);
+    }
+    for (const char* shape : {"flat", "curved", "lamp"})
+        for (int frame : {0, 4})
+            for (int more = 0; more < 2; ++more) {
+                const Settings s = Settings::from({{"shape", shape}, {"width", 60}, {"across", 40}, {"frame", frame}, {"foot", more > 0}, {"lying", true}, {"curve", more ? 180 : 60},
+                                                   {"detail", more ? 1 : 2}, {"sharpen", more ? 100 : 0}, {"smooth", more ? 50 : 0}});
+                const Mesh m = build(steps, s);
+                CHECK(closed(m));
+                CHECK(m.volume > 1 && m.volume < 60);
+                if (s.shape == Lamp)
+                    CHECK(m.size[0] < 40.01 && m.size[0] > (frame ? 39.9 : 35.5) && m.size[2] < 40.01);
+                else if (s.shape == Flat)
+                    CHECK(std::abs(m.size[0] - 60) < 0.01);
+            }
+    const Settings s = Settings::from({{"shape", "flat"}, {"width", 60}, {"frame", 0}, {"foot", false}, {"sharpen", 0}});
+    // As much light as in the photo, on top of the little that always comes through.
+    CHECK(std::abs(thickness(1, s) - 0.8) < 1e-9 && std::abs(thickness(0, s) - 3) < 1e-9);
+    const double least = light(3, s);
+    CHECK(least > 0.02 && least < 0.12 && std::abs((light(thickness(0.5, s), s) - least) / (1 - least) - 0.5) < 1e-6);
+    const Mesh m = build(steps, s);
+    CHECK(std::abs(m.size[1] - 40) < 0.01 && std::abs(m.size[2] - 3) < 0.01);
+    auto deep = [&](double x, double y) { // of the front at this place
+        double best = 1e9, z = 0;
+        for (size_t i = 0; i < m.places.size(); ++i) {
+            const double d = std::hypot(m.points[i][0] - x, m.points[i][1] - y);
+            if (d < best) {
+                best = d;
+                z = m.points[i][2];
+            }
+        }
+        return z;
+    };
+    CHECK(std::abs(deep(-20, 20) - 3) < 0.01 && std::abs(deep(20, 20) - 0.8) < 0.01 && std::abs(deep(25, 35) - 0.8) < 0.01);
+    CHECK(std::abs(deep(0, 20) - thickness(0.503, s)) < 0.03);
+    CHECK(std::abs(m.volume - (3 + 0.8 + thickness(0.503, s)) * 20 * 40 / 1000) < 0.05);
+
+    // A pale photo uses all of the plastic, unless it shouldn't.
+    QImage pale(300, 200, QImage::Format_RGB32);
+    pale.fill(QColor(120, 120, 120));
+    QPainter(&pale).fillRect(0, 0, 150, 200, QColor(160, 160, 160));
+    for (const bool on : {true, false}) {
+        const Mesh q = build(pale, Settings::from({{"width", 60}, {"frame", 0}, {"foot", false}, {"sharpen", 0}, {"stretch", on}}));
+        CHECK(on ? std::abs(q.size[2] - 3) < 0.01 : q.size[2] < 2.5);
+    }
+
+    // Other programs read the files, with the same size and standing up.
+    QTemporaryDir dir;
+    const QImage photo = scene(900, 600);
+    for (const char* ending : {"stl", "3mf"})
+        for (const char* shape : {"flat", "lamp"}) {
+            const Settings one = Settings::from({{"shape", shape}, {"width", 60}, {"across", 50}, {"detail", 2}});
+            const Mesh made = build(photo, one);
+            const QString path = dir.filePath(QString("%1.%2").arg(shape, ending));
+            QFile f(path);
+            CHECK(f.open(QIODevice::WriteOnly));
+            f.write(file(made, one, ending));
+            f.close();
+            QString why;
+            const auto back = ModelImport::read(path, &why);
+            CHECK(back != nullptr);
+            if (!back)
+                continue;
+            CHECK(back->triangles.size() == qsizetype(made.triangles.size()));
+            QVector3D size = back->high - back->low;
+            // (Our reader may stand it up: height is y or z.)
+            const QList<double> got = {size.x(), std::max(size.y(), size.z())};
+            CHECK(std::abs(got[0] / got[1] - made.size[0] / std::max(made.size[1], made.size[2])) < 0.02);
+        }
+
+    // The preview: the light side glows, from the front it isn't mirrored, and the lamp has no gap at its seam.
+    const Preview flat(steps, Settings::from({{"shape", "flat"}, {"frame", 0}, {"foot", false}}));
+    const QImage lit = flat.draw(0, 0, true, QSize(600, 400));
+    CHECK(brightness(lit, QRectF(80, 150, 60, 60)) < 90 && brightness(lit, QRectF(450, 180, 60, 60)) > 200);
+    shot(lit, "lithophane-steps");
+    for (const char* shape : {"flat", "curved", "lamp"}) {
+        QElapsedTimer t;
+        t.start();
+        const Preview p(photo, Settings::from({{"shape", shape}}));
+        const qint64 made = t.restart();
+        const QImage on = p.draw(shape == QString("lamp") ? 160 : -20, 10, true, QSize(1300, 1000));
+        QTextStream(stdout) << "  lithophane " << shape << ": preview " << made << " ms, turned " << t.elapsed() << " ms\n";
+        shot(on, QString("lithophane-") + shape);
+        shot(p.draw(-20, 10, false, QSize(1300, 1000)), QString("lithophane-%1-off").arg(shape));
+    }
+
+    // The window.
+    LithophaneDialog d(photo, dir.path(), "photo");
+    d.show();
+    QTest::qWait(60);
+    for (const char* shape : {"flat", "curved", "lamp"}) {
+        d.set("shape", shape);
+        d.waitForTest();
+        shot(d.grab().toImage(), QString("window-lithophane-") + shape);
+    }
+    d.set("shape", "flat");
+    d.set("thick", 2.4);
+    d.waitForTest();
+    CHECK(std::abs(d.num("thick") - 2.4) < 1e-9);
+    const QImage before = d.canvas()->picture();
+    emit d.canvas()->pressed(QPointF(300, 300), {});
+    emit d.canvas()->dragged(QPointF(500, 300));
+    d.waitForTest();
+    CHECK(d.canvas()->picture() != before);
+    QString why;
+    QElapsedTimer t;
+    t.start();
+    CHECK(d.save(dir.filePath("full.3mf"), &why) && why.isEmpty() && QFileInfo(dir.filePath("full.3mf")).size() > 100000);
+    QTextStream(stdout) << "  lithophane saved in " << t.elapsed() << " ms, " << QFileInfo(dir.filePath("full.3mf")).size() / 1024 << " KB\n";
+    CHECK(!d.save(dir.filePath("no/such/folder.stl"), &why) && !why.isEmpty());
+    // Real files for a real slicer.
+    if (const QString out = qEnvironmentVariable("PEP_LITHOPHANE_FILES"); !out.isEmpty()) {
+        QDir().mkpath(out);
+        for (const char* shape : {"flat", "curved", "lamp"}) {
+            d.set("shape", shape);
+            CHECK(d.save(out + "/" + shape + ".stl", &why) && d.save(out + "/" + shape + ".3mf", &why));
+        }
     }
 }
 
@@ -1043,6 +1193,7 @@ int runMakerChecks()
     part("negative", MakerChecks::negative);
     part("repair", MakerChecks::repair);
     part("mockups", MakerChecks::mockups);
+    part("lithophane", MakerChecks::lithophane);
     part("qr", MakerChecks::qr);
     part("share", MakerChecks::share);
     part("textures", MakerChecks::textures);

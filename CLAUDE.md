@@ -411,6 +411,9 @@
   Photos: `Portrait` (face mesh pack `aimodels/builtin/facemesh`, works roughly without AI), `DepthTools`, `FilmNegative`, `PhotoRepair`, `PhotoSort`.
   Print and share: `Watermark` (also on every export), `QrCode`, `Collage`, `Mockup`, `dialogs/SheetCanvas` (print layout), `dialogs/GrabDialogs`
   (scanner, webcam, screenshot: Windows parts never tried on real devices).
+  `Lithophane` + `dialogs/LithophaneDialog` (photo -> panel for 3D printers: `Panel` = thickness laid out flat, `meshOf` = one closed surface, flat, curved or
+  round; thickness from how plastic swallows light, `kSwallow` is an estimate; writes .3mf/.stl; `PEP_MAKER=lithophane`, `PEP_LITHOPHANE_FILES=<dir>` writes
+  files to try with `admesh` and `prusa-slicer --export-gcode`). Never printed for real.
   Games: `TextureSet`, `SpriteSheet`, `PixelArt` (`Layer::pixelArt` on the root = palette, tiles, locks; `watches`/`afterChange` hook in
   `Document::structureChanged`: tile layers are redrawn when a tile was painted), `tools/TileTool`, `panels/PixelArtPanel`.
   Drawing: `SmartShape` (`PaintTool::toShape` after 650 ms of rest; actions record it as event 3 = `Tool::rest`), `Balloon` + `tools/BalloonTool`

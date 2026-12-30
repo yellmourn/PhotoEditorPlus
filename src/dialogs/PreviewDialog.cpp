@@ -23,6 +23,7 @@
 #include <QtConcurrent>
 
 #include <algorithm>
+#include <cmath>
 
 PreviewDialog::PreviewDialog(const QString& title, const QString& id, QWidget* parent) : QDialog(parent), m_id(id)
 {
@@ -160,6 +161,41 @@ void PreviewDialog::slider(const QString& key, const QString& label, int min, in
         touch(key);
     });
     m_setters[key] = [s](const QJsonValue& to) { s->setValue(int(std::lround(to.toDouble()))); };
+}
+
+void PreviewDialog::decimal(const QString& key, const QString& label, double min, double max, double def, int digits, const QString& suffix, const QString& tip)
+{
+    auto* row = new QHBoxLayout;
+    auto* name = new QLabel(label, this);
+    name->setFixedWidth(112);
+    name->setToolTip(tip);
+    const double k = std::pow(10., digits);
+    auto whole = [k](double v) { return int(std::lround(v * k)); };
+    auto* s = new QSlider(Qt::Horizontal, this);
+    s->setRange(whole(min), whole(max));
+    s->setToolTip(tip);
+    auto* box = new QDoubleSpinBox(this);
+    box->setDecimals(digits);
+    box->setRange(min, max);
+    box->setSingleStep(1 / k);
+    box->setSuffix(suffix);
+    box->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    box->setFixedWidth(62);
+    m_defaults[key] = def;
+    s->setValue(whole(m_saved.value(key).toDouble(def)));
+    box->setValue(s->value() / k);
+    m_values[key] = s->value() / k;
+    row->addWidget(name);
+    row->addWidget(s, 1);
+    row->addWidget(box);
+    place()->addLayout(row);
+    connect(s, &QSlider::valueChanged, box, [box, k](int v) { box->setValue(v / k); });
+    connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), s, [s, whole](double v) { s->setValue(whole(v)); });
+    connect(s, &QSlider::valueChanged, this, [this, key, k](int v) {
+        m_values[key] = v / k;
+        touch(key);
+    });
+    m_setters[key] = [s, whole](const QJsonValue& to) { s->setValue(whole(to.toDouble())); };
 }
 
 void PreviewDialog::combo(const QString& key, const QString& label, const QStringList& names, const QStringList& data, const QString& tip)

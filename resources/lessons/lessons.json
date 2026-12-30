@@ -1957,6 +1957,31 @@
    ]
   },
   {
+   "id": "lithophane",
+   "title": "Turn a photo into a 3D print",
+   "group": "Movement and 3D",
+   "minutes": 3,
+   "about": "Make a panel for a 3D printer that shows a photo when light shines through it.",
+   "picture": "scene",
+   "steps": [
+    [
+     "White plastic lets more light through where it is thin. A panel that is thin where a photo is light, and thick where it is dark, shows the photo with a light behind it. That is called a lithophane. It works with every photo, also with this one.",
+     "",
+     ""
+    ],
+    [
+     "Choose {menu:File/3D Model/Photo to 3D Print (Lithophane)}. Drag the preview to turn the panel, and choose In daylight under Show to see the bumps. Try the other shapes too. Then press Save for Printing and pick a folder, or Cancel if you only wanted to look.",
+     "menu:File/3D Model/Photo to 3D Print (Lithophane)",
+     ""
+    ],
+    [
+     "Open the file in the program of your 3D printer. Print it standing up, with white plastic and 100 % infill, and put an LED light behind it. Your photo here stays as it was.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "actions",
    "title": "Do the same to many photos",
    "group": "Save time",

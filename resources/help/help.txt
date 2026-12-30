@@ -405,6 +405,19 @@ Try it: {lesson:pixels} or {lesson:tiles}
 - {menu:File/Minecraft/Try in Minecraft} hands the addon to the game.
 Try it: {lesson:model}, {lesson:materials} or {lesson:addon}
 
+## print3d | Photos for a 3D printer | lithophane 3d print printer stl 3mf slicer filament lampshade lamp light panel plastic
+A lithophane is a thin panel of white plastic. It looks plain in daylight, and shows your photo when light shines through it.
+1. Open a photo and choose {menu:File/3D Model/Photo to 3D Print (Lithophane)}.
+2. Pick a shape: a flat panel, a curved one, or a round lampshade. The preview shows it with a light behind it. Drag it to look at it from the side. On the lampshade, the left and right edges of the photo meet at the back.
+3. Set the size. The window tells how big it gets and how much plastic it takes.
+4. Press Save for Printing, and open the file in the program of your 3D printer (the slicer).
+### For a good print
+- Use white plastic, 100 % infill and thin layers (0.12 to 0.2 mm). Print it standing up: that gives a much finer picture.
+- Photos with clear light and dark parts work best. Too dark? Raise Brightness, or make Thickest smaller.
+- Tall panels stick better to the print bed with a brim. Your slicer has a setting for it.
+- Use an LED light. A candle or a hot bulb melts the plastic.
+Try it: {lesson:lithophane}
+
 # The program
 ## ai | Offline AI tools | generative artificial intelligence subject upscale harmonize rotate object reflections neural reference prompt
 Some tools use AI. It runs on your own computer, and your pictures are not sent anywhere. The commands are together in the AI menu. It appears once the offline AI tools are installed. A command that needs a pack you don't have offers to get it, see {topic:aimodels}.
