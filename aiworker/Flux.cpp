@@ -430,6 +430,57 @@ Result Worker::edit(Job& job)
     return r;
 }
 
+// "layers": the picture taken apart. The answer is one picture with the layers one under the other, the bottom layer first
+// (info "layers" = how many). They are as small as the model works; the editor makes full-size layers of them.
+Result Worker::layers(Job& job)
+{
+    Result r;
+    const AiCatalog::Model* m = AiCatalog::findModel(job.modelId);
+    if (!m || !usesSdcpp(*m)) {
+        r.error = "The selected model isn't in the catalog.";
+        return r;
+    }
+    const int side = std::clamp(job.params.value("size").toInt(m->spec.value("size").toInt(640)), 256, 1024);
+    const int step = std::max(16, m->spec.value("multiple").toInt(16));
+    ImageEngine::Shot shot;
+    shot.prompt = job.params.value("prompt").toString();
+    shot.layers = std::clamp(job.params.value("layers").toInt(4), 1, 8);
+    shot.seed = qint64(job.params.value("seed").toDouble(777));
+    shot.steps = job.params.value("steps").toInt();
+    shot.progress = job.progress;
+    shot.cancelled = job.cancelled;
+    openImages();
+    const QImage picture = flat(job.image, Qt::white);
+    QList<QImage> all;
+    for (int now = job.careful ? std::min(side, job.careful == 1 ? 512 : 384) : side;; now = std::max(384, now * 3 / 4)) {
+        shot.size = workSize(picture.size(), now, step);
+        shot.refs = {picture.scaled(shot.size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)};
+        r.error.clear();
+        all = m_images->runAll(*m, shot, job.onProcessor || m_rt->engine() == Engine::Cpu, m_rt->deviceId, m_rt->threads, &r.error);
+        if (!all.isEmpty() || now <= 384 || !ranOutOfMemory(r.error))
+            break;
+        makeRoom(*m); // too big for this card: once more, smaller
+    }
+    if (all.isEmpty())
+        return r;
+    if (all.size() > shot.layers) // the first one is the whole picture once more
+        all.removeFirst();
+    const QSize s = all.first().size();
+    QImage strip(s.width(), s.height() * int(all.size()), QImage::Format_RGBA8888);
+    for (int i = 0; i < all.size(); ++i) {
+        const QImage l = all[i].convertToFormat(QImage::Format_RGBA8888);
+        if (l.size() != s) {
+            r.error = "The image model's answer has an unexpected shape.";
+            return r;
+        }
+        for (int y = 0; y < s.height(); ++y)
+            std::copy_n(l.constScanLine(y), qsizetype(s.width()) * 4, strip.scanLine(i * s.height() + y));
+    }
+    r.image = strip;
+    r.info.insert("layers", int(all.size()));
+    return r;
+}
+
 static bool allNew(const QImage& hole)
 {
     for (int y = 0; y < hole.height(); ++y) {

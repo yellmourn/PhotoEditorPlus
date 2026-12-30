@@ -64,6 +64,7 @@ inline const char* kFace = "face";             // expression, gaze and head dire
 inline const char* kRestoreFace = "restoreface"; // blurred or damaged faces made clear
 inline const char* kJpeg = "jpeg";             // JPEG blocks and rings removed, same size
 inline const char* kStyle = "style";           // the look of one picture on another
+inline const char* kLayers = "layers";         // a flat picture as several layers with transparency
 inline const char* kNames = "names";           // what a picture shows, in a word or two
 inline const char* kObject3d = "object3d";     // a flat object as a 3D model, seen from any side
 

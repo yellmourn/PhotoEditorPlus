@@ -330,6 +330,8 @@ Result Worker::runOnce(Job& job)
         return generate(job);
     if (job.task == AiCatalog::kEdit)
         return edit(job);
+    if (job.task == AiCatalog::kLayers)
+        return layers(job);
     if (job.task == AiCatalog::kHarmonize)
         return harmonize(job);
     if (job.task == AiCatalog::kColorize)

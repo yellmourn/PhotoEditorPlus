@@ -246,7 +246,7 @@
     },
     {
      "name": "stable-diffusion.cpp and ggml",
-     "what": "Runs Z-Image, Qwen Image Edit and FLUX.2 klein 9B",
+     "what": "Runs Z-Image, Qwen Image Edit, Qwen Image Layered and FLUX.2 klein 9B",
      "license": "MIT",
      "url": "https://github.com/leejet/stable-diffusion.cpp",
      "text": [
@@ -536,6 +536,18 @@
      "models": [
       "generate-qwen",
       "edit-qwen"
+     ]
+    },
+    {
+     "name": "Qwen Image Layered",
+     "what": "Split into Layers. Comes with Qwen2.5-VL and the Lightning speed-up by LightX2V.",
+     "license": "Apache 2.0",
+     "url": "https://github.com/QwenLM/Qwen-Image-Layered",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "layers-qwen"
      ]
     },
     {

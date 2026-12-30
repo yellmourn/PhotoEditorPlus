@@ -206,6 +206,7 @@ Edit/Remove Reflections
 -
 Edit/Harmonize
 Edit/Rotate Object
+Edit/Split into Layers
 -
 Filter/Neural Filters
 Image/Upscale

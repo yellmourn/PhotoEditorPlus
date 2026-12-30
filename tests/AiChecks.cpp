@@ -34,6 +34,7 @@
 #include <QProgressDialog>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTest>
 #include <QAbstractSpinBox>
 #include <QSettings>
@@ -398,6 +399,7 @@ void packs()
         return std::any_of(AiCatalog::models().begin(), AiCatalog::models().end(), [&](const AiCatalog::Model& m) { return m.pack == pack && m.task == task; });
     };
     CHECK(does("t2z", AiCatalog::kGenerate) && !does("t2z", AiCatalog::kEdit)); // Z-Image only makes pictures
+    CHECK(does("t2l", AiCatalog::kLayers) && !t3.contains("t2l") && !AiCatalog::imageModelPacks(3).contains("t2l")); // one tool only: in Local Models
     CHECK(does("t2q", AiCatalog::kGenerate) && does("t2q", AiCatalog::kEdit));
     // FLUX.2 klein 9B has a license of its own: not in setup, and nothing is installed before it was agreed to.
     const AiCatalog::Pack* k9 = AiCatalog::findPack("t3k");
@@ -445,6 +447,88 @@ void packs()
     }
     QSettings().remove("ai/terms/t3k");
     CHECK(AiCatalog::findPack("t2e")->choice == AiCatalog::findPack("t3e")->choice); // two versions, one choice
+}
+
+// Split into Layers without any AI: from small, slightly wrong layers to ones that show the picture again.
+void split()
+{
+    // A sky with a hill, a disc in front of both and a square that doesn't touch it.
+    const QSize s(960, 640);
+    auto behind = [s](double k) {
+        QImage i(s * k, QImage::Format_ARGB32_Premultiplied);
+        QPainter p(&i);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(k, k);
+        QLinearGradient g(0, 0, 0, s.height());
+        g.setColorAt(0, QColor(40, 90, 200));
+        g.setColorAt(1, QColor(180, 210, 240));
+        p.fillRect(QRect(QPoint(), s), g);
+        p.fillRect(0, 420, s.width(), 220, QColor(60, 130, 50));
+        return i;
+    };
+    auto things = [s](double k) {
+        QImage i(s * k, QImage::Format_ARGB32_Premultiplied);
+        i.fill(0);
+        QPainter p(&i);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(k, k);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(240, 170, 30));
+        p.drawEllipse(200, 200, 300, 300);
+        p.setBrush(QColor(200, 30, 60));
+        p.drawRect(700, 120, 120, 120);
+        return i;
+    };
+    QImage picture = behind(1);
+    {
+        QPainter p(&picture);
+        p.drawImage(0, 0, things(1));
+        p.setPen(QPen(Qt::black, 1)); // detail that a small copy loses
+        for (int x = 210; x < 490; x += 6)
+            p.drawLine(x, 330, x, 370);
+    }
+    auto off = [](QImage i) { // the model's colors drift
+        for (int y = 0; y < i.height(); ++y)
+            for (int x = 0; x < i.width(); ++x) {
+                const QRgb c = i.pixel(x, y);
+                const int a = qAlpha(c);
+                i.setPixel(x, y, qRgba(std::min(a, qRed(c) + 14 * a / 255), qGreen(c), std::max(0, qBlue(c) - 14 * a / 255), a));
+            }
+        return i;
+    };
+    QImage nothing(s / 4, QImage::Format_ARGB32_Premultiplied);
+    nothing.fill(0);
+    const QList<QImage> layers{off(behind(0.25)), off(things(0.25)), nothing};
+    LayerSplit::Options o;
+    QList<LayerSplit::Piece> made = LayerSplit::rebuild(picture, layers, o);
+    CHECK(made.size() == 2 && LayerSplit::difference(picture, made) < 0.6);
+    if (made.size() == 2) {
+        CHECK(made[0].image.size() == s && made[0].at == QPoint() && !made[1].image.isNull() && made[1].from == 1);
+        // What was hidden: the sky behind the disc, without the drift and without a trace of the disc.
+        const QColor sky = made[0].image.pixelColor(350, 300), was = behind(1).pixelColor(350, 300);
+        CHECK(std::abs(sky.red() - was.red()) < 12 && std::abs(sky.blue() - was.blue()) < 12);
+        // What can be seen has the picture's own pixels, also the fine lines.
+        CHECK(made[1].image.pixel(QPoint(216, 350) - made[1].at) == picture.pixel(216, 350) && made[1].image.pixel(QPoint(219, 350) - made[1].at) == picture.pixel(219, 350));
+        CHECK(qAlpha(made[1].image.pixel(QPoint(600, 300) - made[1].at)) == 0); // clear between the two things
+    }
+    o.separate = true;
+    made = LayerSplit::rebuild(picture, layers, o);
+    CHECK(made.size() == 3 && LayerSplit::difference(picture, made) < 0.6);
+    if (made.size() == 3)
+        CHECK(made[1].image.width() < 340 && made[2].image.width() < 160 && made[2].at.x() > 680); // the bigger one first
+    o.mostPieces = 2;
+    CHECK(LayerSplit::rebuild(picture, layers, o).size() == 2);
+    // A clear picture stays clear, stopping works, and nothing gives nothing.
+    QImage half = picture;
+    {
+        QPainter p(&half);
+        p.setCompositionMode(QPainter::CompositionMode_Clear);
+        p.fillRect(0, 0, 100, s.height(), Qt::black);
+    }
+    made = LayerSplit::rebuild(half, layers);
+    CHECK(!made.isEmpty() && qAlpha(made[0].image.pixel(50, 300)) == 0 && qAlpha(made[0].image.pixel(150, 300)) == 255);
+    CHECK(LayerSplit::rebuild(picture, layers, {}, [](double) { return false; }).isEmpty());
+    CHECK(LayerSplit::rebuild(picture, {}).isEmpty() && LayerSplit::rebuild(picture, {nothing}).isEmpty());
 }
 
 // Choosing between image models, with a stand-in for the second engine (PEP_AI_SDCPP).
@@ -565,6 +649,24 @@ void imageModels()
     CHECK(!p.image.isNull() && p.rect.width() < 700 && p.rect.contains(550, 500));
     if (!p.image.isNull())
         CHECK(p.image.pixelColor(QPoint(550, 500) - p.rect.topLeft()).red() > 200);
+    // Split into Layers: the stand-in cuts two rectangles out.
+    {
+        QImage photo = plain({700, 500}, QColor(90, 140, 200)); // with stripes, to see that the layers have the picture's own pixels
+        QPainter q(&photo);
+        for (int x = 0; x < 700; x += 4)
+            q.fillRect(x, 0, 2, 500, QColor(200, 180, 90));
+        q.end();
+        AiMake::Split sp;
+        why.clear();
+        sp.separate = false;
+        QList<LayerSplit::Piece> made = AiMake::splitLayers(photo, sp, AiMake::withProgress(nullptr, "Split into Layers"), nullptr, &why);
+        CHECK(made.size() == 2 && why.isEmpty() && LayerSplit::difference(photo, made) < 2);
+        sp.separate = true;
+        made = AiMake::splitLayers(photo, sp, AiMake::withProgress(nullptr, "Split into Layers"), nullptr, &why);
+        CHECK(made.size() == 3);
+        if (!why.isEmpty())
+            QTextStream(stdout) << "split: " << why << "\n";
+    }
     // Cancel in the middle, and the next job works.
     {
         AiClient* c = AiClient::instance();
@@ -974,6 +1076,32 @@ void inApp(const QString& shots)
         d->undo();
         lap("neural");
     }
+    if (wanted("app-split") && AiClient::hasTask(AiCatalog::kLayers)) {
+        const int step = d->historyIndex(), n = int(d->root()->children.size());
+        const QImage was = d->composite8();
+        answer = [&](QDialog* dlg) {
+            auto* count = dlg->findChild<QSpinBox*>("splitCount");
+            auto* about = dlg->findChild<QLineEdit*>("splitAbout");
+            CHECK(count && about && dlg->findChild<QCheckBox*>("splitApart") && about->text().isEmpty());
+            if (!count || !about)
+                return;
+            count->setValue(3);
+            about->setText("a test picture");
+        };
+        run("Split into Layers…");
+        CHECK(windows.contains("Split into Layers") && d->historyIndex() == step + 1 && int(d->root()->children.size()) == n + 1);
+        const Layer* g = d->root()->children.back().get();
+        CHECK(g->isGroup && g->name == "Split Layers" && g->children.size() >= 2 && g->children.front()->name == "Background");
+        const QImage now = d->composite8(); // looks as before
+        double away = 0;
+        for (int y = 0; y < now.height(); ++y)
+            for (int x = 0; x < now.width(); ++x)
+                away += std::abs(qGreen(now.pixel(x, y)) - qGreen(was.pixel(x, y)));
+        CHECK(away / (now.width() * now.height()) < 3);
+        d->undo();
+        CHECK(int(d->root()->children.size()) == n);
+        lap("split");
+    }
     if (wanted("app-cleanup")) {
         const int step = d->historyIndex();
         d->addLayer();
@@ -1150,6 +1278,7 @@ int runAiChecks()
     neural();
     solid();
     cleanup();
+    split();
     packs();
     if (qEnvironmentVariableIsSet("PEP_AI_TEST")) {
         engineChange();

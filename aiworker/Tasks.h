@@ -73,6 +73,7 @@ private:
     // Flux.cpp
     Result edit(Job& job);
     Result fill(Job& job, const AiCatalog::Model& m);
+    Result layers(Job& job);
     // One picture from the model's own engine: FLUX.2 here, the others with stable-diffusion.cpp.
     QImage picture(Job& job, const AiCatalog::Model& m, const QString& prompt, const QSize& size, const QList<QImage>& refs,
                    const QImage& keep, const QImage& hole, QString* why);

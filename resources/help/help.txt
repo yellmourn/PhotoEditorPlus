@@ -406,7 +406,7 @@ Try it: {lesson:pixels} or {lesson:tiles}
 Try it: {lesson:model}, {lesson:materials} or {lesson:addon}
 
 # The program
-## ai | Offline AI tools | generative artificial intelligence subject upscale harmonize rotate object reflections neural reference prompt
+## ai | Offline AI tools | generative artificial intelligence subject upscale harmonize rotate object reflections neural reference prompt split flat picture into layers
 Some tools use AI. It runs on your own computer, and your pictures are not sent anywhere. The commands are together in the AI menu. It appears once the offline AI tools are installed. A command that needs a pack you don't have offers to get it, see {topic:aimodels}.
 ### Select and cut out
 - {menu:Select/Subject} finds the main thing in a photo, and {menu:Layer/Remove Background} hides everything else.
@@ -422,6 +422,13 @@ What you type is not kept: the text boxes start empty every time.
 1. Put the other picture on a layer of its own. It can be a photo, a logo, a pattern or a drawing, and a group counts as one picture.
 2. Choose it under **Reference layer**. Up to three work.
 3. With more than one, call them "reference 1", "reference 2" and "reference 3" and say what is in each one ("the straw hat from reference 2"), so that they aren't mixed up.
+### Take a flat picture apart
+{menu:Edit/Split into Layers} turns a flat picture, such as a poster, a card or a drawing, into layers: text, people and things come loose from the background, and what was hidden behind them is filled in.
+1. Set how many **Layers** the AI should make. Three or four are enough for most pictures.
+2. Leave **Things that don't touch get their own layers** on to move each of them by itself.
+3. If you like, say in a few words what the picture shows, then press Split.
+The layers are in a new group on top, and your picture stays below it. What you could see keeps its own sharp pixels. What was hidden is the AI's guess and can be softer. Text becomes a picture, not type you can edit. Every try comes out a little different, so undo and split again if something is on the wrong layer.
+This needs a pack of its own in {menu:Edit/Preferences/Local Models}, "Split into Layers".
 ### Make it fit and make it better
 - {menu:Edit/Harmonize} gives a pasted object the light and color of the picture behind it.
 - {menu:Edit/Rotate Object} turns an object to another side. The AI makes up the sides you couldn't see before.

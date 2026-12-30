@@ -868,6 +868,41 @@
    ]
   },
   {
+   "id": "split",
+   "title": "Take a flat picture apart",
+   "group": "Photos",
+   "minutes": 5,
+   "about": "Let the offline AI turn a flat picture into layers you can move.",
+   "picture": "scene",
+   "steps": [
+    [
+     "This lesson needs the offline AI tools and the pack \"Split into Layers\", a big download. {menu:Edit/Preferences/Local Models} shows whether you have it. No AI menu at the top? Run the installer again and choose to change the AI tools.",
+     "menu:Edit/Preferences/Local Models",
+     ""
+    ],
+    [
+     "This picture is flat: the house and everything else are on one layer. Choose {menu:Edit/Split into Layers} and press Split. This can take a few minutes.",
+     "menu:Edit/Split into Layers",
+     "history"
+    ],
+    [
+     "The Layers panel has a new group, Split Layers. Click the arrow beside it to see what is on each layer, and click the eyes to hide and show them.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Click a layer in the group that shows a thing, and drag it with the {tool:Move Tool}. The background behind it is filled in.",
+     "tool:Move Tool",
+     "history"
+    ],
+    [
+     "Is something on the wrong layer? Undo and split again, with another number of layers or a few words about the picture. Every try comes out a little different.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "type",
    "title": "Put words on a picture",
    "group": "Text, shapes and design",

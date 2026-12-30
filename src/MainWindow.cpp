@@ -836,6 +836,9 @@ void MainWindow::createMenus()
     m_aiActions.last()->setToolTip("Turns a flat object as if it were 3D");
     m_aiActions << docAction(edit->addAction("Remove Reflections…", this, [this] { aiDescribeChange(true); }));
     m_aiActions.last()->setData("runtime");
+    m_aiActions << docAction(edit->addAction("Split into Layers…", this, [this] { splitIntoLayers(); }));
+    m_aiActions.last()->setData("runtime");
+    m_aiActions.last()->setToolTip("Takes a flat picture apart: text, people and things get layers of their own, and what was behind them is filled in");
     docAction(edit->addAction("Find Distractions…", this, [this] { findDistractions(); }))
         ->setToolTip("Finds people in the background, clutter and wires, and takes away the ones you tick");
     docAction(edit->addAction("Remove Wires and Power Lines…", this, [this] { runFilter("removeWires", true); }));
