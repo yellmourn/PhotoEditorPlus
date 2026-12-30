@@ -8,6 +8,7 @@
         <file alias="cddl-1.0.txt">../third_party/libraw/LICENSE.CDDL</file>
         <file alias="clip.txt">licenses/clip.txt</file>
         <file alias="codecs.txt">../codecs/THIRD-PARTY-NOTICES.txt</file>
+        <file alias="craft-colors.txt">licenses/craft-colors.txt</file>
         <file alias="directml.txt">licenses/directml.txt</file>
         <file alias="document-readers.txt">../installer/licenses/document-readers.txt</file>
         <file alias="esrgan.txt">licenses/esrgan.txt</file>

@@ -14,6 +14,7 @@
 
 #include <functional>
 
+namespace Craft { class Pattern; }
 namespace ImageTrace { struct Result; }
 struct Model3d;
 class TextSearch;
@@ -254,6 +255,8 @@ private:
     void setTileSize(const QSize& size);
     void makeQr(Layer* old);
     void collage();
+    void craftPattern();
+    void placePattern(const Craft::Pattern& p, const QString& name);
     void printLayout();
     void grabPicture(const QString& from); // "screenshot", "webcam", "scanner"
     Layer* placeRecipe(Layer* old, const QImage& img, QPoint at, const QJsonObject& recipe, const QString& name, const QString& step);

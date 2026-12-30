@@ -605,6 +605,15 @@
      ]
     },
     {
+     "name": "Craft color codes",
+     "what": "Embroidery thread colors in Craft Pattern, by MakeBead",
+     "license": "CC BY 4.0",
+     "url": "https://makebead.com",
+     "text": [
+      "craft-colors.txt"
+     ]
+    },
+    {
      "name": "Press profiles",
      "what": "CMYK color profiles, from measurements by FOGRA and CGATS",
      "license": "Free to pass on when the source is named",

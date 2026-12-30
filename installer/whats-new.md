@@ -4,6 +4,14 @@
 - Set the size, the frame and how thick the plastic gets. The window tells how much plastic you need
 - Saves 3MF and STL files, which every program for 3D printers opens. There is a lesson and a help page (F1) for it
 
+
+**New: Craft Pattern** (File > Automate)
+- Turns a photo into a paint-by-number page, a coloring page or a cross-stitch chart
+- Paint by number: choose how many colors and how small the areas may be. The page comes with numbers and a list of the colors
+- Coloring page: lines like a drawing, or simple shapes for small children
+- Cross-stitch: a chart with symbols over as many pages as it needs, DMC thread numbers, the finished size and how much thread to buy
+- Print it, save it as a sharp PDF, or open it as a document with layers
+
 **New: FLUX.2 klein 9B, on trial**
 - The bigger version of FLUX.2 klein can be added in Edit > Preferences > Local Models. Then choose it under "AI model" in Describe a Change, Remove Reflections, Generative Fill and Generative Expand
 - It is a download of about 11 GB, made for graphics cards with 12 GB of memory, and slower than the version you have

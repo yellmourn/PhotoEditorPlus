@@ -745,6 +745,7 @@ void MainWindow::createMenus()
     automate->addAction("Sprite Sheet…", this, [this] { spriteSheet(); })->setToolTip("Many pictures on one sheet, with a list for games and web pages");
     docAction(automate->addAction("Split Sprite Sheet…", this, [this] { splitSpriteSheet(); }))->setToolTip("The pictures of a sheet as layers, an animation or files");
     docAction(automate->addAction("Mockup…", this, [this] { makerCommand("mockup"); }))->setToolTip("Shows your design on a shirt, a mug, a phone, a framed poster...");
+    docAction(automate->addAction("Craft Pattern…", this, [this] { makerCommand("craft"); }))->setToolTip("Paint by number, a coloring page or a cross-stitch chart from your picture");
     automate->addAction("Sort a Photo Shoot…", this, [this] { sortShoot(); })->setToolTip("Finds blurry photos, closed eyes and near-duplicates, and suggests the best ones");
     automate->addAction("Stack Night Sky Photos…", this, [this] { stackNightSky(); });
     QMenu* scripts = file->addMenu("Scr&ipts");
