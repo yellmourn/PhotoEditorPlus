@@ -27,6 +27,7 @@ struct Mark {
 struct Draft {
     QImage picture;      // the picture with the marks carried out, rough drawings painted on; opaque or as the original
     QImage touched;      // Grayscale8: where it isn't the original any more
+    QImage filled;       // Grayscale8: the gaps that were filled in (null = none)
     QList<Mark::Kind> done; // the kinds of marks in it
     QStringList paints;  // the colors of the rough drawing, in words
     bool has(Mark::Kind k) const { return done.contains(k); }

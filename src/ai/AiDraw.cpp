@@ -389,6 +389,7 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
             p.drawImage(to.topLeft(), fill);
         }
         mark(d.touched, fill.convertToFormat(QImage::Format_Alpha8), to.topLeft());
+        d.filled = SelectOps::feather(hole, std::max(1.0, side / 400.0));
         for (const Piece& piece : std::as_const(pieces)) {
             QImage cut = clean, alpha = piece.mask;
             alpha.reinterpretAsFormat(QImage::Format_Alpha8);
@@ -401,6 +402,17 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
             p.drawImage(piece.by, cut);
             p.end();
             mark(d.touched, piece.mask, piece.by);
+            QImage off = empty(size); // what stands there now keeps its own fine pixels
+            {
+                QPainter o(&off);
+                o.drawImage(piece.by, piece.mask);
+            }
+            for (int y = 0; y < size.height(); ++y) {
+                uchar* f = d.filled.scanLine(y);
+                const uchar* s = off.constScanLine(y);
+                for (int x = 0; x < size.width(); ++x)
+                    f[x] = std::min<int>(f[x], 255 - s[x]);
+            }
         }
     }
     for (const Mark& m : marks) {
@@ -468,6 +480,7 @@ AiEdit::Patch finish(const Draft& d, const Finish& f, const AiMake::Runner& run,
     w.prompt = sentence(d, f.drawing);
     w.size = f.size;
     w.seed = f.seed;
+    w.always = d.filled; // the model saw the whole scene and fills a gap better: left halfway, a faint shadow stayed on the floor
     // Only around the marks: in a big photo the AI then sees them larger, and nothing far away changes.
     const int more = std::max(24, std::max(used.width(), used.height()) / 4);
     const QRect near = used.adjusted(-more, -more, more, more) & all;

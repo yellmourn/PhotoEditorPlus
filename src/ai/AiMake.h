@@ -60,6 +60,7 @@ struct Wish {
     int size = 768;      // working size: about size x size pixels
     quint32 seed = 1;
     QImage limit;        // Grayscale8, picture-sized: only here (null = anywhere)
+    QImage always;       // Grayscale8, picture-sized: take the new picture here, however small the difference is
     bool everywhere = false; // take the whole new picture, not just what changed
     // Pictures the sentence can speak of: "the reference", or with several "reference 1", "reference 2"...
     QList<QImage> references;

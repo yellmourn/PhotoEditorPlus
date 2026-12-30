@@ -382,6 +382,15 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
             for (int x = 0; x < after.width(); ++x)
                 p[x] = qRgb(std::clamp(qRed(p[x]) - shift[0], 0, 255), std::clamp(qGreen(p[x]) - shift[1], 0, 255), std::clamp(qBlue(p[x]) - shift[2], 0, 255));
         }
+    if (!wish.always.isNull()) {
+        const QImage always = wish.always.copy(area).scaled(where.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+        for (int y = 0; y < where.height(); ++y) {
+            uchar* m = where.scanLine(y);
+            const uchar* a = always.constScanLine(y);
+            for (int x = 0; x < where.width(); ++x)
+                m[x] = std::max(m[x], a[x]);
+        }
+    }
     // Back to the picture's size; much bigger pictures get their detail from the upscaler.
     if (picture.width() > after.width() * 1.4 && AiClient::hasTask(AiCatalog::kUpscale)) {
         const AiResult up = run(AiCatalog::kUpscale, after.convertToFormat(QImage::Format_RGBA8888), QImage(),
