@@ -302,6 +302,11 @@
   (spec `workMB` = [MB always, MB per token], measured) makes the picture smaller before it spills, the VAE works in tiles on the card (`PEP_AI_PIECES=1` = also on the
   processor), and a "DeviceLost" in the engine's log counts as a lost card. Pack `outdated` = files of its earlier version, deleted after an install.
   Z-Image fills with strength 0.8 from the surrounding colors: from pure noise the new part came out paler. `PEP_AI_MAX_RAM=<GB>` for small machines.
+- Words in photos (Type > Edit Text in Photo; checks: `PEP_ONLY_PHOTOTEXT=1 layerops`, pictures `PEP_PHOTOTEXT_SHOTS=<dir>`, real photos `PEP_PHOTOTEXT_REAL=<folder>` with the
+  PEP_AI_* settings): worker task "read" (`aiworker/Reading.cpp`, PP-OCRv6 small, pack t0w) gives lines with four corners. `PhotoText::lift` lays a line flat, tells paper from ink,
+  asks `MatchFont`, moves the font's letters until they cover the photo's (place, then slant, then perspective) and says what has to go; plain paper is filled right there,
+  busy backgrounds through `AiEdit::removalPatch`. Main thread only (font caches). When letters and font don't agree (`match` < 0.42) it settles for upright letters of the right size.
+  `tools/PhotoTextTool` = the canvas side (`setReader` = stand-in for checks); new patches go below type layers that lie on top. `TextData::soften` = blur of a type layer.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
   their own in `dialogs/CloudDialog` (set-up steps there), kept in QSettings `cloud/<id>/*`, tokens locked with DPAPI (`Vault`).

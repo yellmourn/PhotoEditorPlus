@@ -31,6 +31,8 @@
 #include "MainWindow.h"
 #include "PsdFormat.h"
 #include "dialogs/PhotoLayerDialogs.h"
+#include "tools/PhotoTextTool.h"
+#include "tools/TextTool.h"
 #include "tools/ToneBrushTool.h"
 #include "Panorama360.h"
 #include "PhotoLibrary.h"
@@ -1350,6 +1352,30 @@ void StudioChecks::playLessons()
         w.m_coach->stop();
     };
 
+    // The words on the poster, without the AI pack: a stand-in knows where they are.
+    if (!PhotoTextTool::ready()) // (with PEP_AI_WORKER and its friends the real one reads it)
+        PhotoTextTool::setReader([](const QImage&) {
+        AiResult r;
+        r.ok = true;
+        QFont f = QApplication::font();
+        f.setPixelSize(84);
+        f.setBold(true);
+        QTransform t;
+        QTransform::quadToQuad(QPolygonF({{0, 0}, {500, 0}, {500, 640}, {0, 640}}), QPolygonF({{360, 100}, {830, 190}, {800, 640}, {330, 730}}), t);
+        const double half = QFontMetricsF(f).horizontalAdvance("SUMMER") / 2 + 8;
+        QJsonArray q;
+        for (const QPointF& p : {QPointF(250 - half, 32), QPointF(250 + half, 32), QPointF(250 + half, 118), QPointF(250 - half, 118)})
+            q << t.map(p).x() << t.map(p).y();
+        r.info["lines"] = QJsonArray{QJsonObject{{"text", "SUMMER"}, {"score", 1}, {"quad", q}}};
+        return r;
+    });
+    lesson("tool:Edit Photo Text Tool", {tool("Edit Photo Text Tool"), {}, [&] { QTest::qWait(500); click({600, 200}); QTest::qWait(300); }, [&] {
+                                             CHECK(view()->textTool()->isEditing());
+                                             QTest::keyClicks(view()->viewport(), "WINTER");
+                                             keys(Qt::Key_Return, Qt::ControlModifier);
+                                             CHECK(active()->text && active()->text->text == "WINTER");
+                                         }, {}, {}});
+    PhotoTextTool::setReader({});
     const QList<QPointF> onBalloon{{720, 140}, {690, 180}, {750, 200}, {720, 260}, {720, 285}, {720, 335}};
     lesson("cutout", {tool("Quick Selection Tool"), [&] { drag(onBalloon); }, cmd("Layer/Layer Mask/Reveal Selection"),
                       {}, cmd("Layer/New Fill Layer/Gradient"), cmd("Layer/Arrange/Send to Back"), [&] {

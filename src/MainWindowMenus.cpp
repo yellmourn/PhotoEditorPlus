@@ -272,6 +272,7 @@ Type/Convert to Paragraph Text
   -
   Type/Rasterize Type Layer
 -
+Type/Edit Text in Photo
 Type/Warp Text
 Type/Flip Type on Path
 -

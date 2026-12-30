@@ -10,11 +10,13 @@
 #include "TextEngine.h"
 #include "ToolBox.h"
 #include "VectorPath.h"
+#include "ai/AiCatalog.h"
 #include "dialogs/MatchFontDialog.h"
 #include "dialogs/TextSearchDialogs.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "tools/PathTools.h"
+#include "tools/PhotoTextTool.h"
 #include "tools/TextTool.h"
 
 #include <QActionGroup>
@@ -182,6 +184,26 @@ void MainWindow::matchFont()
     if (!activeTypeLayer())
         m_toolBox->selectTool(ToolId::Type);
     statusBar()->showMessage(QString("Font set to %1 %2.").arg(dlg.family(), dlg.style()), 5000);
+}
+
+void MainWindow::photoTextCommand(const QString& what)
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    if (what == "type") { // the words are text now: ready to be typed over
+        Layer* l = v->document()->activeLayer();
+        if (!l || !l->text)
+            return;
+        m_toolBox->selectTool("Horizontal Type Tool");
+        v->textTool()->startEditing(l);
+        v->textTool()->selectRange(0, int(l->text->text.size()));
+        v->setFocus();
+        return;
+    }
+    if (!PhotoTextTool::ready() && !wantsAiPack(AiCatalog::kRead, "Edit Text in Photo", "Words in photos"))
+        return;
+    m_toolBox->selectTool(ToolId::PhotoText);
 }
 
 void MainWindow::setTextLanguage(const QString& code)

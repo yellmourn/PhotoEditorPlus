@@ -40,6 +40,7 @@
 #include "tools/TileTool.h"
 #include "tools/AnimateTool.h"
 #include "tools/BalloonTool.h"
+#include "tools/PhotoTextTool.h"
 #include "tools/MeshTool.h"
 #include "tools/MyPaintTool.h"
 #include "tools/ComicPanelTool.h"
@@ -530,6 +531,7 @@ Tool* CanvasView::currentTool()
     case ToolId::ToneBrush: t = std::make_unique<ToneBrushTool>(this, m_settings); break;
     case ToolId::AutoColor: t = std::make_unique<AutoColorTool>(this, m_settings); break;
     case ToolId::TileMap: t = std::make_unique<TileTool>(this, m_settings); break;
+    case ToolId::PhotoText: t = std::make_unique<PhotoTextTool>(this, m_settings); break;
     case ToolId::Balloon: t = std::make_unique<BalloonTool>(this, m_settings); break;
     case ToolId::GradientMesh: t = std::make_unique<MeshTool>(this, m_settings); break;
     case ToolId::Animate: t = std::make_unique<AnimateTool>(this, m_settings); break;
@@ -979,7 +981,7 @@ bool recordableTool(ToolId t)
     case ToolId::Pen: case ToolId::PathSelect: case ToolId::Crop: case ToolId::ColorSampler: case ToolId::Ruler: case ToolId::PerspectiveGuide:
     case ToolId::Note: case ToolId::Count: case ToolId::PerspectiveCrop: case ToolId::Frame:
     case ToolId::Slice: case ToolId::SliceSelect: case ToolId::Artboard: case ToolId::AutoColor: case ToolId::ComicPanel: case ToolId::DrawingGuide: case ToolId::TileMap:
-    case ToolId::Balloon: case ToolId::GradientMesh: case ToolId::Animate: case ToolId::Plugin:
+    case ToolId::Balloon: case ToolId::GradientMesh: case ToolId::Animate: case ToolId::Plugin: case ToolId::PhotoText:
         return false;
     default:
         return true;

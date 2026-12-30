@@ -76,6 +76,7 @@ enum class ToolId {
     Balloon,         // speech balloons with tails
     GradientMesh,    // a net of colors that flow into each other
     Plugin,          // the tools of Python plug-ins (PyPlugins.h says which one is in hand)
+    PhotoText,       // turns the words in a photo into type (offline AI)
     Animate,         // keyframes of a video layer on the canvas; started from the Timeline, not shown in the tool bar
 };
 
@@ -101,6 +102,7 @@ inline const std::vector<ToolInfo>& allTools()
         {ToolId::PaintBucket, "Paint Bucket Tool",        ":/icons/bucket.svg",     QKeySequence("G"), true, false},
         {ToolId::Gradient,    "Gradient Tool",            ":/icons/gradient.svg",   QKeySequence("G"), true, false},
         {ToolId::Type,        "Type Tool",                ":/icons/type.svg",       QKeySequence("T"), true, true},
+        {ToolId::PhotoText,   "Edit Photo Text Tool",     ":/icons/photo-text.svg", QKeySequence("T"), true, false},
         {ToolId::Hand,        "Hand Tool",                ":/icons/hand.svg",       QKeySequence("H"), true,  true},
         {ToolId::Zoom,        "Zoom Tool",                ":/icons/zoom.svg",       QKeySequence("Z"), true,  false},
         {ToolId::Transform,   "Free Transform",           ":/icons/move.svg",       QKeySequence("Ctrl+T"), true, false},
@@ -259,7 +261,8 @@ inline const std::vector<ToolGroup>& defaultToolGroups()
         {{{"Horizontal Type Tool", ":/icons/type.svg", "T", ToolId::Type, 0, true},
           {"Vertical Type Tool", ":/icons/type-vertical.svg", "T", ToolId::Type, 1, true},
           {"Vertical Type Mask Tool", ":/icons/type-vertical-mask.svg", "T", ToolId::Type, 2, true},
-          {"Horizontal Type Mask Tool", ":/icons/type-mask.svg", "T", ToolId::Type, 3, true}}, true},
+          {"Horizontal Type Mask Tool", ":/icons/type-mask.svg", "T", ToolId::Type, 3, true},
+          {"Edit Photo Text Tool", ":/icons/photo-text.svg", "T", ToolId::PhotoText, 0, true}}, true},
         {{{"Pen Tool", ":/icons/pen.svg", "P", ToolId::Pen, 0, true},
           {"Curvature Pen Tool", ":/icons/pen-curvature.svg", "P", ToolId::Pen, 5, true},
           {"Freeform Pen Tool", ":/icons/pen-freeform.svg", "P", ToolId::Pen, 1, true},

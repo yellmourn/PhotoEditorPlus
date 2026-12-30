@@ -140,6 +140,7 @@ QString toolHint(ToolId t)
     case ToolId::PaintBucket: return "<b>Click</b> to fill an area.";
     case ToolId::Gradient: return "<b>Drag</b> to draw a gradient. <b>Shift</b> keeps it straight.";
     case ToolId::Type: return "<b>Click</b> to type, or <b>drag</b> a box for a paragraph.";
+    case ToolId::PhotoText: return "<b>Click</b> words in the photo to turn them into text, or <b>drag</b> a box around several lines.";
     case ToolId::Pen: return "<b>Click</b> for corners, <b>drag</b> for curves. <b>Click</b> the first point to close the path.";
     case ToolId::Shape: return "<b>Drag</b> to draw the shape. <b>Shift</b> keeps its proportions, <b>Alt</b> draws from the center.";
     case ToolId::Hand: return "<b>Drag</b> to move the view.";

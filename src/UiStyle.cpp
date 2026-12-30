@@ -254,7 +254,7 @@ QJsonObject panelLayout(int style)
 const ToolCells& toolCells(int style, int persona)
 {
     static const ToolCells none;
-    static const QString type = "Horizontal Type Tool|Vertical Type Tool|Horizontal Type Mask Tool|Vertical Type Mask Tool";
+    static const QString type = "Horizontal Type Tool|Vertical Type Tool|Horizontal Type Mask Tool|Vertical Type Mask Tool|Edit Photo Text Tool";
     static const QString heal = "Healing Brush Tool|Spot Healing Brush Tool|Patch Tool|Remove Tool|Content-Aware Move Tool|Red Eye Tool|Remove Wire Brush Tool";
     static const ToolCells gimp{5, QSize(37, 34), 22,
         {"Move Tool|Path Selection Tool|Artboard Tool|Hand Tool|Rotate View Tool", "Rectangular Marquee Tool|Elliptical Marquee Tool|Single Row Marquee Tool|Single Column Marquee Tool",
@@ -314,7 +314,7 @@ const ToolCells& toolCells(int style, int persona)
                     type, "Frame Tool|Comic Panel Tool|Speech Balloon Tool", "Rectangle Tool|Ellipse Tool|Triangle Tool|Polygon Tool|Line Tool|Custom Shape Tool", "Gradient Tool|Gradient Mesh Tool|Paint Bucket Tool",
                     "Crop Tool", "Ruler Tool|Note Tool|Count Tool", "Eyedropper Tool|Color Sampler Tool"} + viewTools},
         {1, af, 18, QStringList{"Move Tool", "Object Selection Tool|Quick Selection Tool|Selection Brush Tool|Magic Wand Tool", "Rectangular Marquee Tool|Elliptical Marquee Tool", "Lasso Tool|Polygonal Lasso Tool|Magnetic Lasso Tool",
-                    "Remove Tool|Spot Healing Brush Tool|Healing Brush Tool|Patch Tool|Red Eye Tool", "Content-Aware Move Tool", "cmd:Edit/Generative Fill|sparkle|Generative Fill",
+                    "Remove Tool|Spot Healing Brush Tool|Healing Brush Tool|Patch Tool|Red Eye Tool", "Content-Aware Move Tool", "Edit Photo Text Tool", "cmd:Edit/Generative Fill|sparkle|Generative Fill",
                     "cmd:Image/Generative Expand|expand|Generative Expand", "cmd:Filter/Neural Filters|wand-stars|Neural Filters", "Brush Tool|Pencil Tool", "Eraser Tool"} + viewTools}};
     switch (style) {
     case Gimp: return gimp;

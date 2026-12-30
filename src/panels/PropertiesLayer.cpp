@@ -403,6 +403,22 @@ void PropertiesPanel::buildType(Layer* l)
     form->addRow("Orientation", orient);
     form->addRow("Text box", kind);
     form->addRow("Anti-aliasing", aa);
+    auto* soften = new QDoubleSpinBox(m_body);
+    soften->setRange(0, 100);
+    soften->setDecimals(1);
+    soften->setSingleStep(0.5);
+    soften->setSuffix(" px");
+    soften->setKeyboardTracking(false);
+    soften->setToolTip("Blurs the letters a little, so they fit into a photo that isn't perfectly sharp. The text stays editable.");
+    form->addRow("Soften", soften);
+    connect(soften, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &PropertiesPanel::softenEdited);
+    auto loadSoft = [soften](const Layer* layer) {
+        const QSignalBlocker quiet(soften);
+        if (layer->text)
+            soften->setValue(layer->text->soften);
+    };
+    loadSoft(l);
+    m_loaders.push_back(loadSoft);
     connect(orient, qOverload<int>(&QComboBox::activated), this, [this](int i) { emit typeOrientationRequested(i == 1); });
     connect(kind, qOverload<int>(&QComboBox::activated), this, [this](int i) {
         const Layer* layer = currentLayer();

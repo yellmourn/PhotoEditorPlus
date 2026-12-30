@@ -128,6 +128,8 @@ struct ToolSettings {
     int wandTolerance = 32;
     bool wandContiguous = true;
     bool wandSampleAll = false;
+    bool photoTextFont = true; // Edit Photo Text: looks for the font of the words
+    bool photoTextSoft = true; // ... and makes the new letters as soft as the photo
     bool objectFinder = true;  // Object Selection lights up what's under the pointer (offline AI)
     int quickSelectSize = 25;
 

@@ -2,19 +2,25 @@
 // PEP_PHOTOTEXT_REAL=<folder with photos> also reads real photos with the real models (PEP_AI_WORKER, PEP_AI_ENGINES and
 // PEP_AI_MODELS say where they are) and leaves pictures of what came out in the shots folder.
 
+#include "CanvasView.h"
 #include "Document.h"
+#include "HighBit.h"
 #include "Layer.h"
 #include "PhotoText.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiEdit.h"
+#include "tools/PhotoTextTool.h"
+#include "tools/TextTool.h"
 
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QJsonArray>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRandomGenerator>
+#include <QTest>
 
 #include <cmath>
 #include <cstdio>
@@ -213,6 +219,135 @@ void engine()
     CHECK(!PhotoText::lift(s.with, s.line, 72, {}, &l, &why, [](int v) { return v < 20; }) && why == "Cancelled.");
 }
 
+// Two lines on one sign, read by a stand-in that only knows them in the picture it is shown (`seen` = what it was asked).
+void onCanvas()
+{
+    QFont f("Liberation Sans");
+    f.setStyleName("Bold");
+    f.setPixelSize(80);
+    const Sign one = sign("Open today", f, QTransform::fromTranslate(450, 170), QColor(40, 110, 70), Qt::white, 0.3);
+    QImage pic = one.with;
+    QPolygonF second;
+    {
+        QPainter p(&pic);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath path;
+        path.addText(0, 0, f, "Closed");
+        path.translate(QPointF(450, 380) - path.boundingRect().center());
+        p.fillPath(path, QColor(250, 210, 60));
+        second = QPolygonF(path.boundingRect().adjusted(-12, -12, 12, 12));
+        second.resize(4);
+    }
+    int asked = 0;
+    PhotoTextTool::setReader([&](const QImage& img) {
+        ++asked;
+        AiResult r;
+        r.ok = true;
+        QJsonArray lines;
+        auto line = [&](const QPolygonF& q, const QString& text) {
+            QJsonArray c;
+            for (const QPointF& p : q) {
+                c << p.x() << p.y();
+            }
+            lines << QJsonObject{{"text", text}, {"score", 0.9}, {"quad", c}};
+        };
+        if (img.size() == pic.size()) {
+            auto light = [&](const QRectF& in) { // still there?
+                int n = 0;
+                for (int y = int(in.top()); y < in.bottom(); y += 2)
+                    for (int x = int(in.left()); x < in.right(); x += 2)
+                        n += qRed(img.pixel(x, y)) > 200;
+                return n > 100;
+            };
+            if (light(one.line.quad.boundingRect()))
+                line(one.line.quad, one.line.text);
+            if (light(second.boundingRect()))
+                line(second, "Closed");
+        }
+        r.info["lines"] = lines;
+        return r;
+    });
+    std::unique_ptr<Document> d(new Document(pic));
+    d->commit("Open");
+    ToolSettings s;
+    CanvasView v(d.get(), &s);
+    v.resize(1000, 640);
+    v.show();
+    v.fitOnScreen();
+    v.setTool(ToolId::PhotoText);
+    auto* t = static_cast<PhotoTextTool*>(v.currentTool());
+    QStringList said, wanted;
+    QObject::connect(&v, &CanvasView::toolCommand, &v, [&](const QString& what) { wanted << what; });
+    QObject::connect(&v, &CanvasView::statusMessage, &v, [&](const QString& what) { said << what; });
+    auto use = [&](QPointF from, QPointF to) {
+        ToolEvent e;
+        e.button = Qt::LeftButton;
+        e.pos = from;
+        t->press(e);
+        e.buttons = Qt::LeftButton;
+        e.pos = to;
+        t->move(e);
+        t->release(e);
+    };
+    QTest::qWait(400); // it looks by itself once it is in hand
+    CHECK(t->looked() && t->lines().size() == 2 && asked == 1 && said.last().startsWith("Found 2 lines"));
+    shot(v.grab().toImage(), "tool");
+    const int steps = d->historyIndex();
+    use({450, 170}, {450, 170});
+    const auto& layers = d->root()->children;
+    CHECK(wanted == QStringList{"phototext:type"} && d->historyIndex() == steps + 1 && layers.size() == 3);
+    if (layers.size() != 3)
+        return;
+    CHECK(layers[1]->name == "Behind Open today" && !layers[1]->text && layers[2]->name == "Open today" && layers[2]->text && layers[2]->text->text == "Open today");
+    CHECK(d->activeLayer() == layers[2].get() && layers[2]->text->styleAt(0).family == "Liberation Sans");
+    CHECK(difference(d->composite8(), pic, QRect(100, 100, 700, 140)) < 4);
+    shot(d->composite8(), "tool-one");
+    TextTool::modifyLayer(d.get(), layers[2].get(), [](TextData& x) { x.replace(0, int(x.text.size()), "Hello"); }, "Edit");
+    CHECK(d->composite8().pixelColor(140, 170).green() < 160 && layers[2]->text->text == "Hello"); // the old letters are gone at the sides
+    // The words that are text now aren't found again; the other line is.
+    QTest::qWait(400);
+    CHECK(t->looked() && t->lines().size() == 1);
+    // A click on them edits the text that is there.
+    wanted.clear();
+    use({450, 170}, {450, 170});
+    CHECK(wanted == QStringList{"phototext:type"} && layers.size() == 3 && d->activeLayer() == layers[2].get());
+    // The next one: its background goes below the type that is there already.
+    use({450, 380}, {450, 380});
+    CHECK(layers.size() == 5 && layers[2]->name == "Behind Closed" && layers[3]->name == "Hello" && layers[4]->name == "Closed" && layers[4]->text);
+    d->undo(); // (makes the layers anew: `layers` is gone)
+    CHECK(d->root()->children.size() == 3);
+    while (d->historyIndex() > steps && d->canUndo())
+        d->undo();
+    CHECK(d->root()->children.size() == 1 && d->composite8() == Document(pic).composite8());
+    // A box around both, clicked before the picture has been read. One step in the history.
+    wanted.clear();
+    const int at = d->historyIndex();
+    use({20, 60}, {880, 480});
+    CHECK(d->historyIndex() == at + 1 && d->root()->children.size() == 4 && wanted.isEmpty() && said.last().startsWith("2 lines are text now"));
+    CHECK(d->root()->children[1]->name == QString("Behind Open today") + QChar(0x2026) && difference(d->composite8(), pic, QRect(0, 0, 900, 520)) < 3);
+    shot(d->composite8(), "tool-both");
+    // Nothing there: it looks closer once and says so.
+    QTest::qWait(400);
+    asked = 0;
+    use({60, 480}, {60, 480});
+    CHECK(asked == 1 && said.last().startsWith("No words found there") && d->historyIndex() == at + 1);
+    // In a 16-bit document, with a font of one's own.
+    std::unique_ptr<Document> deep(new Document(pic));
+    HighBit::convert(deep.get(), 16);
+    s.photoTextFont = false;
+    s.typeStyle.family = "Liberation Serif";
+    s.typeStyle.style = "Regular";
+    CanvasView v2(deep.get(), &s);
+    v2.resize(1000, 640);
+    v2.show();
+    v2.setTool(ToolId::PhotoText);
+    t = static_cast<PhotoTextTool*>(v2.currentTool());
+    QTest::qWait(400);
+    use({450, 380}, {450, 380});
+    CHECK(deep->root()->children.size() == 3 && deep->activeLayer()->text && deep->activeLayer()->text->styleAt(0).family == "Liberation Serif");
+    PhotoTextTool::setReader({});
+}
+
 void real(const QString& folder)
 {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -284,5 +419,6 @@ int runPhotoTextChecks()
         return s_failed;
     }
     engine();
+    onCanvas();
     return s_failed;
 }

@@ -99,6 +99,8 @@ private:
     void startPuppetWarp();
     void startCageWarp();
     void balloonCommand(const QString& what);
+    void photoTextCommand(const QString& what); // MainWindowTypeExtras.cpp
+    void applyTypeSoften(double px);
     void meshCommand(const QString& what);
     void poseFigure(Layer* old = nullptr);           // Layer > New > Pose Figure (3D)
     void startAnimate();                     // keyframes on the canvas (MainWindowVideo.cpp)
