@@ -19,6 +19,7 @@ struct Match {
 QImage ink(const QImage& crop);
 
 // The closest fonts for `ink` saying `text`, best first. `progress` gets 0..100; returning false stops the search.
-QVector<Match> find(const QImage& ink, const QString& text, int count, const std::function<bool(int)>& progress = {});
+// `squeezed`: the letters were photographed from the side, so how wide they are says little.
+QVector<Match> find(const QImage& ink, const QString& text, int count, const std::function<bool(int)>& progress = {}, bool squeezed = false);
 
 } // namespace MatchFont

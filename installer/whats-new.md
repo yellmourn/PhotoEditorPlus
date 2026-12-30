@@ -36,6 +36,14 @@
 - It needs a new model pack (about 1.8 GB) from Edit > Preferences > Local Models. The model is SAM 3 by Meta: free to use, and its license is shown before the download
 - Quick with 6 GB of graphics memory or more. Without that, the processor does it, more slowly
 
+
+**New: change the words in a photo** (Type > Edit Text in Photo)
+- Click a sign, label or poster in a photo, and its words become text you can type over. Font, color, size and slant are matched, and what was behind the letters is filled in
+- Drag a box around several lines to do all of them at once, or around small print to look closer
+- The photo itself stays as it was: the new text and the filled-in background are layers of their own
+- Works offline. It needs a small AI pack of about 31 MB, "Words in photos": the program offers it when you use the tool for the first time
+- New for all text: Soften in the Properties panel blurs the letters a little, so they fit into a photo
+
 **New: FLUX.2 klein 9B, on trial**
 - The bigger version of FLUX.2 klein can be added in Edit > Preferences > Local Models. Then choose it under "AI model" in Describe a Change, Remove Reflections, Generative Fill and Generative Expand
 - It is a download of about 11 GB, made for graphics cards with 12 GB of memory, and slower than the version you have

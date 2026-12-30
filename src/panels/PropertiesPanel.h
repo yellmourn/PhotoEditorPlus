@@ -44,6 +44,7 @@ signals:
     void charEdited(int field, const QVariant& value); // CharField
     void paraEdited(int field, const QVariant& value); // ParaField
     void antiAliasEdited(int antiAlias);
+    void softenEdited(double px);
     void typeOrientationRequested(bool vertical);
     void typeKindToggleRequested();   // point text <-> paragraph text
     void aboutToEdit();               // finish what the current tool is doing first

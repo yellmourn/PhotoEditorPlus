@@ -94,6 +94,8 @@ private:
     Result search(Job& job);
     // Find.cpp
     Result find(Job& job);
+    // Reading.cpp
+    Result read(Job& job);
     // Object3d.cpp
     Result object3d(Job& job);
 

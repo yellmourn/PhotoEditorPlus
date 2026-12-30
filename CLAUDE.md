@@ -314,6 +314,11 @@
   `dialogs/SelectByTypingDialog` (takes a stand-in finder), `MainWindow::selectByTyping`. The pack holds two readers for the picture: `vision` (half precision, graphics card)
   and `visionProcessor` (8 bits; the other one takes many minutes on a processor), chosen in `find`; the words always run on the processor. Under 5.6 GB of graphics
   memory the editor asks for the processor. Tried for real on a processor only. Test words in `make_test_models.py`: anything is found, "z" isn't.
+- Words in photos (Type > Edit Text in Photo; checks: `PEP_ONLY_PHOTOTEXT=1 layerops`, pictures `PEP_PHOTOTEXT_SHOTS=<dir>`, real photos `PEP_PHOTOTEXT_REAL=<folder>` with the
+  PEP_AI_* settings): worker task "read" (`aiworker/Reading.cpp`, PP-OCRv6 small, pack t0w) gives lines with four corners. `PhotoText::lift` lays a line flat, tells paper from ink,
+  asks `MatchFont`, moves the font's letters until they cover the photo's (place, then slant, then perspective) and says what has to go; plain paper is filled right there,
+  busy backgrounds through `AiEdit::removalPatch`. Main thread only (font caches). When letters and font don't agree (`match` < 0.42) it settles for upright letters of the right size.
+  `tools/PhotoTextTool` = the canvas side (`setReader` = stand-in for checks); new patches go below type layers that lie on top. `TextData::soften` = blur of a type layer.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
   their own in `dialogs/CloudDialog` (set-up steps there), kept in QSettings `cloud/<id>/*`, tokens locked with DPAPI (`Vault`).

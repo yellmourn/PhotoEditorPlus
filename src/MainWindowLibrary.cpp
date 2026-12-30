@@ -500,6 +500,10 @@ void MainWindow::annotationAction(const QString& what)
         motionCommand(what.mid(7));
         return;
     }
+    if (what.startsWith("phototext:")) {
+        photoTextCommand(what.mid(10));
+        return;
+    }
     if (what.startsWith("balloon:")) {
         balloonCommand(what.mid(8));
         return;

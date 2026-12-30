@@ -349,6 +349,8 @@ Result Worker::runOnce(Job& job)
         return names(job);
     if (job.task == AiCatalog::kSearch)
         return search(job);
+    if (job.task == AiCatalog::kRead)
+        return read(job);
     if (job.task == AiCatalog::kObject3d)
         return object3d(job);
     Result r;

@@ -59,7 +59,7 @@ QImage scaled(const QImage& g, int w, int h)
     return g.scaled(std::max(1, w), h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
 }
 
-double compare(const QImage& a, const QImage& b)
+double compare(const QImage& a, const QImage& b, bool squeezed)
 {
     const double ratio = double(std::min(a.width(), b.width())) / std::max(a.width(), b.width());
     const int w = (a.width() + b.width()) / 2;
@@ -75,7 +75,7 @@ double compare(const QImage& a, const QImage& b)
         }
         shape = std::max(shape, sum / total);
     }
-    return shape * std::sqrt(ratio);
+    return shape * std::pow(ratio, squeezed ? 0.1 : 0.5);
 }
 } // namespace
 
@@ -146,7 +146,7 @@ QImage ink(const QImage& crop)
     return x1 < x0 ? QImage() : out.copy(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 
-QVector<Match> find(const QImage& inkImage, const QString& textIn, int count, const std::function<bool(int)>& progress)
+QVector<Match> find(const QImage& inkImage, const QString& textIn, int count, const std::function<bool(int)>& progress, bool squeezed)
 {
     const QString text = textIn.simplified();
     if (inkImage.isNull() || text.isEmpty())
@@ -178,7 +178,7 @@ QVector<Match> find(const QImage& inkImage, const QString& textIn, int count, co
             if (r.height() < 1 || r.width() < 1)
                 continue;
             const double ratio = r.width() / r.height();
-            if (ratio > wantRatio * 1.5 || ratio < wantRatio / 1.5)
+            if (ratio > wantRatio * (squeezed ? 2.5 : 1.5) || ratio < wantRatio / (squeezed ? 1.8 : 1.5))
                 continue; // much wider or narrower: not worth drawing
             // Drawn as large as in the picture and cleaned up the same way, so both are equally soft.
             const double s = drawn / r.height();
@@ -194,7 +194,7 @@ QVector<Match> find(const QImage& inkImage, const QString& textIn, int count, co
             const QImage got = ink(img);
             if (got.isNull())
                 continue;
-            all.push_back({fam, style, 100 * compare(want, scaled(got, qRound(double(got.width()) * kHeight / got.height()), kHeight))});
+            all.push_back({fam, style, 100 * compare(want, scaled(got, qRound(double(got.width()) * kHeight / got.height()), kHeight), squeezed)});
         }
     }
     std::stable_sort(all.begin(), all.end(), [](const Match& a, const Match& b) { return a.score > b.score; });

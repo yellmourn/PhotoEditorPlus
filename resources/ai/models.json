@@ -214,6 +214,35 @@
    ]
   },
   {
+   "id": "t0w",
+   "tier": 0,
+   "name": "Tier 0 - Words in photos (processor)",
+   "description": "Edit Text in Photo: finds and reads the words on signs, labels and posters. Reads about 50 languages.",
+   "minVramMB": 0,
+   "minRamMB": 4096,
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "ppocr6/find.onnx",
+     "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx",
+     "size": 9880512,
+     "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+    },
+    {
+     "name": "ppocr6/read.onnx",
+     "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+     "size": 21159378,
+     "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+    },
+    {
+     "name": "ppocr6/read.yml",
+     "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml",
+     "size": 150579,
+     "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+    }
+   ]
+  },
+  {
    "id": "t1",
    "tier": 1,
    "name": "Tier 1 - Quality (4 GB graphics card)",
@@ -1179,6 +1208,47 @@
    "vector": "pooler_output",
    "minScore": 0.07,
    "nearBest": 0.65
+  },
+  {
+   "id": "read-ppocr6",
+   "pack": "t0w",
+   "task": "read",
+   "label": "PP-OCRv6 small",
+   "quality": 10,
+   "vramMB": 500,
+   "engine": "cpu",
+   "files": {
+    "find": "ppocr6/find.onnx",
+    "read": "ppocr6/read.onnx",
+    "alphabet": "ppocr6/read.yml"
+   },
+   "size": 1600,
+   "input": {
+    "bgr": true,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "readInput": {
+    "bgr": true,
+    "mean": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "std": [
+     0.5,
+     0.5,
+     0.5
+    ]
+   }
   },
   {
    "id": "subject-birefnet",

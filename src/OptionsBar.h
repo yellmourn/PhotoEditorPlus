@@ -135,6 +135,7 @@ private:
     QWidget* buildMaskBrushPage(ToolId id);
     QWidget* buildAutoColorPage();
     QWidget* buildTilePage();
+    QWidget* buildPhotoTextPage();
     QWidget* buildBalloonPage();
     QWidget* buildMeshPage();
     QWidget* buildAnimatePage();

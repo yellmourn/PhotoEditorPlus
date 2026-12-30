@@ -3356,6 +3356,37 @@
     ]
    ]
   },
+  "Edit Photo Text Tool": {
+   "about": "Turns the words on a sign or label in a photo into text you can change.",
+   "picture": "sign",
+   "steps": [
+    [
+     "This tool finds words with offline AI. The small pack \"Words in photos\" has to be installed: {menu:Edit/Preferences/Local Models}. Blue frames show the words it has found.",
+     "canvas",
+     ""
+    ],
+    [
+     "Click a word on the poster. It becomes text in a font that looks like the one in the photo, and the paper behind it is filled in.",
+     "canvas",
+     "history"
+    ],
+    [
+     "The words are selected, so just type new ones. Press Ctrl+Enter when you are done.",
+     "canvas",
+     "history"
+    ],
+    [
+     "The text and the filled-in background have a layer each. The photo below stays as it was.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Pick the tool again for more. A box around several lines does all of them at once, and helps with small print too.",
+     "tool:Edit Photo Text Tool",
+     ""
+    ]
+   ]
+  },
   "Pen Tool": {
    "about": "Draws exact lines and curves, point by point.",
    "picture": "blank",

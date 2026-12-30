@@ -105,6 +105,7 @@ For print, 300 pixels for every inch looks sharp: a 6 x 4 inch photo needs 1800 
 ## remove | Remove things from a photo | delete person object spot dust wire power line heal clone background clean erase
 - **Specks and pimples**: click them with the {tool:Spot Healing Brush Tool}.
 - **People, signs and other bigger things**: paint over them with the {tool:Remove Tool}.
+- **The words on a sign, for other words**: see {topic:phototext}.
 - **Power lines**: {menu:Edit/Remove Wires and Power Lines}, or the {tool:Remove Wire Brush Tool}.
 - **Anything you have selected**: {menu:Edit/Content-Aware Fill} fills the place from what is around it.
 - **Things you overlooked**: {menu:Edit/Find Distractions} looks for people, cables and spots, and you choose what goes.
@@ -256,6 +257,7 @@ A photo that you make small and then large again gets blurry. Choose {menu:Layer
 - The {panel:Character} and the {panel:Paragraph} have everything about spacing and alignment.
 - {menu:Type/Warp Text} bends it, and {menu:Layer/Layer Style/Drop Shadow} makes it stand out from a photo.
 - {menu:Edit/Check Spelling} looks for mistakes.
+- To change words that are part of a photo, see {topic:phototext}.
 Curved text, finding fonts and more: {topic:textplus}
 Try it: {lesson:type}, {lesson:phototext} or {lesson:badge}
 
@@ -268,13 +270,27 @@ Try it: {lesson:type}, {lesson:phototext} or {lesson:badge}
 - {menu:Type/Convert to Frame} makes letters you can put a photo into.
 ### Fonts
 - {menu:Type/Font Browser} shows your own words in every font.
-- {menu:Type/Match Font} looks for the font in a picture. Drag a box around one line of it.
+- {menu:Type/Match Font} looks for the font in a picture. Drag a box around one line of it. {menu:Type/Edit Text in Photo} does that by itself.
 - {menu:Type/Replace Missing Fonts} helps when a file uses fonts you don't have.
 - The {panel:Glyphs} has all the special characters of a font.
 ### Long and repeated text
 - {menu:Edit/Find and Replace Text} changes a word everywhere.
 - The {panel:Character Styles} and the {panel:Paragraph Styles} keep a look, so that you can change all headings at once.
 - **Type > Insert Dynamic Text** puts in things that update by themselves, such as the date or a page number.
+
+## phototext | Change the words in a photo | sign label poster edit text in photo ocr read recognize replace words translate price
+The {tool:Edit Photo Text Tool} finds words on signs, labels and posters. It turns them into text you can change and fills in what is behind them.
+1. Choose {menu:Type/Edit Text in Photo}. After a moment, the words it has found get blue frames.
+2. Click the words. They become text in a similar font, with the same color, size and slant.
+3. Type the new words and press Ctrl+Enter.
+- Drag a box around several lines to do all of them at once. Each one gets a layer of its own.
+- Small print that has no frame: drag a box around it, and the program looks closer.
+- Something isn't right yet? Font, size and color can be changed like those of any text. **Soften** in the {panel:Properties} makes the letters as soft as the photo.
+- The filled-in background is a layer named "Behind ...", so the photo itself stays as it was. Hide both layers to see it again.
+### Good to know
+- It needs the offline AI pack "Words in photos" (about 31 MB). {menu:Edit/Preferences/Local Models} gets it. It works without internet after that.
+- It can only use fonts that are on this PC. The closest one is chosen. Handwriting and logos get a plain font.
+- It reads Latin letters, Chinese, Japanese and more. Letters on a curve come out straight.
 
 ## paint | Paint and draw | brush color size hardness pen tablet pressure pencil comic line art
 1. Add an empty layer with {menu:Layer/New/Layer}.
@@ -467,6 +483,7 @@ Some tools use AI. It runs on your own computer, and your pictures are not sent 
 ### Select and cut out
 - {menu:Select/Subject} finds the main thing in a photo, and {menu:Layer/Remove Background} hides everything else.
 - The {tool:Object Selection Tool} selects the thing you point at, and the {tool:Remove Tool} takes it away.
+- {menu:Type/Edit Text in Photo} turns the words on a sign into text you can change, see {topic:phototext}.
 ### Make something new
 - {menu:Edit/Generative Fill} paints something new into a selected place.
 - {menu:Image/Generative Expand} makes the picture larger and paints what could be there.

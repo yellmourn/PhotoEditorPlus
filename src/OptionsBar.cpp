@@ -2023,6 +2023,7 @@ QWidget* OptionsBar::page(ToolId id)
     case ToolId::ToneBrush: w = buildMaskBrushPage(id); break;
     case ToolId::AutoColor: w = buildAutoColorPage(); break;
     case ToolId::TileMap: w = buildTilePage(); break;
+    case ToolId::PhotoText: w = buildPhotoTextPage(); break;
     case ToolId::Balloon: w = buildBalloonPage(); break;
     case ToolId::GradientMesh: w = buildMeshPage(); break;
     case ToolId::Animate: w = buildAnimatePage(); break;
@@ -2959,6 +2960,22 @@ QWidget* OptionsBar::buildTilePage()
     lay->addWidget(grid);
     lay->addWidget(commandButton("Pixel Art Panel", "pixel:show", "The palette and the tiles of this picture", w));
     lay->addWidget(hintLabel("Choose tiles in the Pixel Art panel and drag. Shift fills a rectangle, Alt picks tiles up from the picture. Paint on a tile with the Pencil to change it.", w));
+    lay->addStretch();
+    return w;
+}
+
+QWidget* OptionsBar::buildPhotoTextPage()
+{
+    auto* w = new QWidget(this);
+    auto* lay = rowLayout(w);
+    auto* font = boolControl(w, "Match Font", &m_settings->photoTextFont, m_refreshers);
+    font->setToolTip("Looks for the font on this PC that is most like the letters in the photo. Off: the font of the Type tool.");
+    lay->addWidget(font);
+    auto* soft = boolControl(w, "Match Sharpness", &m_settings->photoTextSoft, m_refreshers);
+    soft->setToolTip("Makes the new letters as soft as the ones in the photo. You can change it later: Properties panel, Soften.");
+    lay->addWidget(soft);
+    lay->addWidget(vline(w));
+    lay->addWidget(hintLabel("Click words in the photo to turn them into text you can change. Drag a box to do several lines, or to look closer at small print.", w));
     lay->addStretch();
     return w;
 }

@@ -487,6 +487,18 @@
      ]
     },
     {
+     "name": "PP-OCRv6",
+     "what": "Reads words in photos",
+     "license": "Apache 2.0",
+     "url": "https://github.com/PaddlePaddle/PaddleOCR",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "read-ppocr6"
+     ]
+    },
+    {
      "name": "Depth Anything V2 Small",
      "what": "Depth for Relight",
      "license": "Apache 2.0",
