@@ -465,6 +465,50 @@ QList<Piece> rebuild(const QImage& picture, const QList<QImage>& given, const Op
     return all;
 }
 
+QImage leftBehind(const QList<QImage>& layers)
+{
+    if (layers.size() < 2 || layers.first().isNull())
+        return QImage();
+    const Plane back = planeOf(layers.first());
+    const int w = back.w, h = back.h;
+    std::vector<float> hole(size_t(w) * h, 0.f);
+    bool any = false;
+    for (int i = 1; i < layers.size(); ++i) {
+        if (layers[i].size() != layers.first().size())
+            continue;
+        const Plane l = planeOf(layers[i]);
+        const QList<QImage> things = apart(alphaImage(l), 40);
+        for (const QImage& thing : things) {
+            double solid = 0, same = 0;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const auto &a = l.at(x, y), &b = back.at(x, y);
+                    if (!thing.constScanLine(y)[x] || a[3] < 0.8f)
+                        continue;
+                    ++solid;
+                    same += (std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2])) / 3 < 0.09f;
+                }
+            if (solid < 30 || same < solid * 0.2)
+                continue;
+            any = true;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    if (thing.constScanLine(y)[x] && l.at(x, y)[3] > 0.1f)
+                        hole[size_t(y) * w + x] = 1;
+        }
+    }
+    if (!any)
+        return QImage();
+    hole = spread(std::move(hole), w, h, std::max(2, int(std::lround(std::sqrt(double(w) * h) * 0.008))));
+    if (std::count_if(hole.begin(), hole.end(), [](float v) { return v > 0; }) > qint64(hole.size()) * 9 / 10)
+        return QImage(); // nothing would be left to fill it from
+    QImage out(w, h, QImage::Format_Grayscale8);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            out.scanLine(y)[x] = hole[size_t(y) * w + x] > 0 ? 255 : 0;
+    return out;
+}
+
 double difference(const QImage& picture, const QList<Piece>& pieces)
 {
     QImage stack(picture.size(), QImage::Format_ARGB32_Premultiplied);

@@ -30,6 +30,10 @@ struct Options {
 QList<Piece> rebuild(const QImage& picture, const QList<QImage>& layers, const Options& o = {},
                      const std::function<bool(double)>& progress = {});
 
+// Where the bottom layer still shows a thing that also has a layer of its own: the model cut it out and left a copy behind
+// (with photos it does that often). Grayscale8 of the layers' size, 255 = to be filled in anew; null when all is well.
+QImage leftBehind(const QList<QImage>& layers);
+
 // How far the pieces, stacked up, are from the picture: the mean difference per channel, 0..255.
 double difference(const QImage& picture, const QList<Piece>& pieces);
 

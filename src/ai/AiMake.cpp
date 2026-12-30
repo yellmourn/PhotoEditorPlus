@@ -453,6 +453,22 @@ QList<LayerSplit::Piece> splitLayers(const QImage& picture, const Split& s, cons
     QList<QImage> layers;
     for (int i = 0; i < n; ++i)
         layers << r.image.copy(0, i * r.image.height() / n, r.image.width(), r.image.height() / n);
+    // A copy of a thing that stayed in the background is taken away as the Remove tool does it. Before the layers become full-size
+    // ones: that step gives everything that shows the picture's own pixels, and works out soft edges against what is behind them.
+    const QImage hole = LayerSplit::leftBehind(layers);
+    if (!hole.isNull()) {
+        QString problem;
+        const AiEdit::Patch p = AiEdit::removalPatch(layers.first(), hole, parent, &problem);
+        if (problem == "Cancelled.") {
+            *why = problem;
+            return {};
+        }
+        if (!p.image.isNull()) {
+            QPainter q(&layers.first());
+            q.setCompositionMode(QPainter::CompositionMode_SourceAtop); // clear places stay clear
+            q.drawImage(p.rect.topLeft(), p.image);
+        }
+    }
     LayerSplit::Options o;
     o.separate = s.separate;
     auto made = std::make_shared<QList<LayerSplit::Piece>>();

@@ -518,6 +518,16 @@ void split()
         CHECK(made[1].image.width() < 340 && made[2].image.width() < 160 && made[2].at.x() > 680); // the bigger one first
     o.mostPieces = 2;
     CHECK(LayerSplit::rebuild(picture, layers, o).size() == 2);
+    // A copy of a thing left in the background is noticed; a filled background isn't touched.
+    CHECK(LayerSplit::leftBehind(layers).isNull());
+    {
+        QImage copy = layers[0];
+        QPainter p(&copy);
+        p.drawImage(0, 0, layers[1], 0, 0, 140, 160); // the disc, not the square
+        p.end();
+        const QImage hole = LayerSplit::leftBehind({copy, layers[1]});
+        CHECK(hole.size() == copy.size() && hole.pixelColor(87, 87).red() == 255 && hole.pixelColor(190, 45).red() == 0 && hole.pixelColor(10, 10).red() == 0);
+    }
     // A clear picture stays clear, stopping works, and nothing gives nothing.
     QImage half = picture;
     {
@@ -1086,6 +1096,8 @@ void inApp(const QString& shots)
             if (!count || !about)
                 return;
             count->setValue(3);
+            if (qEnvironmentVariableIsSet("PEP_AI_SHOTS"))
+                dlg->grab().save(qEnvironmentVariable("PEP_AI_SHOTS") + "/split_window.png");
             about->setText("a test picture");
         };
         run("Split into Layers…");
