@@ -370,7 +370,7 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
     }
     if (!boundsOf(gone).isEmpty()) {
         const QImage clean = pieces.isEmpty() ? QImage() : Matting::decontaminate(pic, gone, 1).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        const QImage hole = SelectOps::expand(SelectOps::threshold(gone, 24), std::max(3, side / 110));
+        const QImage hole = SelectOps::expand(SelectOps::threshold(gone, 24), std::max(3, side / 60)); // wide: what the thing left around it (its shadow on the floor) would grow into a stain
         const AiResult r = run(AiCatalog::kInpaint, pic.convertToFormat(QImage::Format_RGBA8888), hole, {}, {});
         if (!r.ok || r.image.isNull()) {
             *why = r.error.isEmpty() ? QString("The gap couldn't be filled.") : r.error;
@@ -461,7 +461,7 @@ static const char* const kStays = "Everything stays exactly where it is, with th
 // (A new color is never mentioned: told of "the green car", the model put a second, huge one into the picture.)
 QString gapSentence(const Draft& d)
 {
-    return QString("Finish this rough photo montage so that it looks like one real photo. %1Repair smudged and unfinished places in the background. ")
+    return QString("Finish this rough photo montage so that it looks like one real photo. %1Repair smudged and unfinished places in the background: where something was taken away, the clean surface goes on, without stains or leftover shadows. ")
                .arg(d.moved ? "The thing that was pasted in gets natural edges and a natural shadow. " : "")
            + kStays;
 }
