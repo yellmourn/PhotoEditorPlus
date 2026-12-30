@@ -241,9 +241,9 @@ Sheet takeApart(const QImage& picture, const Line& line, bool other = false)
         }
     }
     // The paper is the most common color in and right around the line. It may get lighter or darker along the way.
-    const QRect near = s.core.adjusted(-margin / 3, -margin / 4, margin / 3, margin / 4);
+    const QRect nearby = s.core.adjusted(-margin / 3, -margin / 4, margin / 3, margin / 4);
     auto inside = [&s](const QRect& r, int i) { return r.contains(i % s.w, i / s.w); };
-    const Rgb base = commonest(s, [&](int i) { return s.known[size_t(i)] && inside(near, i); }, [&](int i) { return s.px[size_t(i)]; }, 0);
+    const Rgb base = commonest(s, [&](int i) { return s.known[size_t(i)] && inside(nearby, i); }, [&](int i) { return s.px[size_t(i)]; }, 0);
     std::array<std::vector<double>, 3> plane;
     for (size_t c = 0; c < 3; ++c)
         plane[c] = {base[c], 0, 0, 0, 0, 0};
@@ -273,7 +273,7 @@ Sheet takeApart(const QImage& picture, const Line& line, bool other = false)
         int count = 0;
         for (int i = 0; i < int(n); ++i) {
             const float d = length(s.diff[size_t(i)]);
-            if (!s.known[size_t(i)] || !inside(near, i) || d > limit)
+            if (!s.known[size_t(i)] || !inside(nearby, i) || d > limit)
                 continue;
             const auto t = terms(i);
             for (size_t r = 0; r < used; ++r) {
@@ -302,14 +302,14 @@ Sheet takeApart(const QImage& picture, const Line& line, bool other = false)
     }
     // Ink: what differs clearly from the paper, in its most common color.
     const float apart = float(std::clamp(s.noise * 3.5, 22.0, 60.0));
-    std::vector<float> far;
+    std::vector<float> marked;
     for (int i = 0; i < int(n); ++i)
         if (s.known[size_t(i)] && inside(s.core, i) && length(s.diff[size_t(i)]) > apart)
-            far.push_back(length(s.diff[size_t(i)]));
-    if (far.size() < 30)
+            marked.push_back(length(s.diff[size_t(i)]));
+    if (marked.size() < 30)
         return s;
-    std::nth_element(far.begin(), far.begin() + std::ptrdiff_t(far.size() * 6 / 10), far.end());
-    const float strong = far[far.size() * 6 / 10] * 0.9f;
+    std::nth_element(marked.begin(), marked.begin() + std::ptrdiff_t(marked.size() * 6 / 10), marked.end());
+    const float strong = marked[marked.size() * 6 / 10] * 0.9f;
     s.ink = commonest(s, [&](int i) { return s.known[size_t(i)] && inside(s.core, i) && length(s.diff[size_t(i)]) >= strong; },
                       [&](int i) { return s.diff[size_t(i)]; }, 128);
     const Rgb most = s.ink;
@@ -410,7 +410,7 @@ Sheet takeApart(const QImage& picture, const Line& line, bool other = false)
     const Map around = blurred(keep, 3.5);
     double odd = 0, all = 0, sq = 0;
     for (int i = 0; i < int(n); ++i)
-        if (s.known[size_t(i)] && inside(near, i) && around.v[size_t(i)] < 0.02f) {
+        if (s.known[size_t(i)] && inside(nearby, i) && around.v[size_t(i)] < 0.02f) {
             const float d = length(s.diff[size_t(i)]);
             ++all;
             odd += d > std::max(26.0, s.noise * 4);

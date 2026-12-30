@@ -113,7 +113,7 @@ void PhotoTextTool::look()
     m_failed = false;
     const QImage all = picture();
     const double scale = std::min(1.0, double(kLook) / std::max(all.width(), all.height()));
-    const QImage small = scale < 1 ? all.scaled(std::max(1, qRound(all.width() * scale)), std::max(1, qRound(all.height() * scale)), Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : all;
+    const QImage shrunk = scale < 1 ? all.scaled(std::max(1, qRound(all.width() * scale)), std::max(1, qRound(all.height() * scale)), Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : all;
     status("Looking for words in the picture…");
     std::weak_ptr<bool> alive = m_alive;
     auto done = [this, alive, scale](const AiResult& r) {
@@ -138,9 +138,9 @@ void PhotoTextTool::look()
         updateView();
     };
     if (s_reader)
-        done(s_reader(small));
+        done(s_reader(shrunk));
     else
-        AiClient::instance()->run(AiCatalog::kRead, small, QImage(), {}, done);
+        AiClient::instance()->run(AiCatalog::kRead, shrunk, QImage(), {}, done);
 }
 
 void PhotoTextTool::press(const ToolEvent& e)
