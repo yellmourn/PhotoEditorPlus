@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
 
 namespace AiDraw {
 
@@ -490,15 +489,9 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
     if (!boundsOf(gone).isEmpty()) {
         const QImage clean = pieces.isEmpty() ? QImage() : Matting::decontaminate(pic, gone, 1).convertToFormat(QImage::Format_ARGB32_Premultiplied);
         QImage hole = SelectOps::expand(SelectOps::threshold(gone, 24), std::max(3, side / 110));
-        // Wider around the foot of what moves: its shadow on the floor would grow into a stain. Only there: a wide hole
-        // everywhere would eat into whatever is near.
-        for (const Piece& piece : std::as_const(pieces)) {
-            QImage foot = SelectOps::expand(SelectOps::threshold(piece.mask, 24), std::max(3, side / 60));
-            const QRect r = boundsOf(piece.mask);
-            for (int y = 0, from = r.bottom() - r.height() / 3; y < std::min(from, foot.height()); ++y)
-                memset(foot.scanLine(y), 0, size_t(foot.width()));
-            unite(hole, foot);
-        }
+        // Wider around what moves: its shadow on the floor would grow into a stain, and half a wheel stays half a wheel.
+        for (const Piece& piece : std::as_const(pieces))
+            unite(hole, SelectOps::expand(SelectOps::threshold(piece.mask, 24), std::max(3, side / 60)));
         for (int y = 0; y < hole.height(); ++y) {
             uchar* h = hole.scanLine(y);
             const uchar *f = front.constScanLine(y), *g = gone.constScanLine(y);
