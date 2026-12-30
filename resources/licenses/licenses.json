@@ -246,7 +246,7 @@
     },
     {
      "name": "stable-diffusion.cpp and ggml",
-     "what": "Runs Z-Image, Qwen Image Edit and FLUX.2 klein 9B",
+     "what": "Runs Z-Image, Qwen Image Edit, Qwen Image Layered and FLUX.2 klein 9B",
      "license": "MIT",
      "url": "https://github.com/leejet/stable-diffusion.cpp",
      "text": [
@@ -352,6 +352,18 @@
      ],
      "models": [
       "object-sam2"
+     ]
+    },
+    {
+     "name": "SAM 3",
+     "what": "Select by Typing. Only on your PC if you installed it. Free to use, with rules of its own: see the license.",
+     "license": "SAM License",
+     "url": "https://github.com/facebookresearch/sam3",
+     "text": [
+      "sam-license.txt"
+     ],
+     "models": [
+      "find-sam3"
      ]
     },
     {
@@ -463,6 +475,30 @@
      ]
     },
     {
+     "name": "SigLIP 2",
+     "what": "Search by Content in Browse Photos",
+     "license": "Apache 2.0",
+     "url": "https://huggingface.co/google/siglip2-base-patch32-256",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "search-siglip2-b32"
+     ]
+    },
+    {
+     "name": "PP-OCRv6",
+     "what": "Reads words in photos",
+     "license": "Apache 2.0",
+     "url": "https://github.com/PaddlePaddle/PaddleOCR",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "read-ppocr6"
+     ]
+    },
+    {
      "name": "Depth Anything V2 Small",
      "what": "Depth for Relight",
      "license": "Apache 2.0",
@@ -539,6 +575,18 @@
      ]
     },
     {
+     "name": "Qwen Image Layered",
+     "what": "Split into Layers. Comes with Qwen2.5-VL and the Lightning speed-up by LightX2V.",
+     "license": "Apache 2.0",
+     "url": "https://github.com/QwenLM/Qwen-Image-Layered",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "layers-qwen"
+     ]
+    },
+    {
      "name": "Stable Diffusion 1.5",
      "what": "The older Generative Fill",
      "license": "CreativeML Open RAIL-M",
@@ -602,6 +650,15 @@
      "text": [
       "lensfun.txt",
       "cc-by-sa-3.0.txt"
+     ]
+    },
+    {
+     "name": "Craft color codes",
+     "what": "Embroidery thread colors in Craft Pattern, by MakeBead",
+     "license": "CC BY 4.0",
+     "url": "https://makebead.com",
+     "text": [
+      "craft-colors.txt"
      ]
     },
     {

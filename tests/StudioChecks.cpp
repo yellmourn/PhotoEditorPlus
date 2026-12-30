@@ -21,7 +21,10 @@
 #include "minecraft/Addon.h"
 #include "model/ModelView.h"
 #include "panels/VideoTimeline.h"
+#include "dialogs/LithophaneDialog.h"
+#include "dialogs/CraftDialog.h"
 #include "dialogs/ShareDialogs.h"
+#include "dialogs/StickerDialog.h"
 #include "dialogs/TemplatesDialog.h"
 #include "ImageOps.h"
 #include <QClipboard>
@@ -31,6 +34,8 @@
 #include "MainWindow.h"
 #include "PsdFormat.h"
 #include "dialogs/PhotoLayerDialogs.h"
+#include "tools/PhotoTextTool.h"
+#include "tools/TextTool.h"
 #include "tools/ToneBrushTool.h"
 #include "Panorama360.h"
 #include "PhotoLibrary.h"
@@ -1350,6 +1355,30 @@ void StudioChecks::playLessons()
         w.m_coach->stop();
     };
 
+    // The words on the poster, without the AI pack: a stand-in knows where they are.
+    if (!PhotoTextTool::ready()) // (with PEP_AI_WORKER and its friends the real one reads it)
+        PhotoTextTool::setReader([](const QImage&) {
+        AiResult r;
+        r.ok = true;
+        QFont f = QApplication::font();
+        f.setPixelSize(84);
+        f.setBold(true);
+        QTransform t;
+        QTransform::quadToQuad(QPolygonF({{0, 0}, {500, 0}, {500, 640}, {0, 640}}), QPolygonF({{360, 100}, {830, 190}, {800, 640}, {330, 730}}), t);
+        const double half = QFontMetricsF(f).horizontalAdvance("SUMMER") / 2 + 8;
+        QJsonArray q;
+        for (const QPointF& p : {QPointF(250 - half, 32), QPointF(250 + half, 32), QPointF(250 + half, 118), QPointF(250 - half, 118)})
+            q << t.map(p).x() << t.map(p).y();
+        r.info["lines"] = QJsonArray{QJsonObject{{"text", "SUMMER"}, {"score", 1}, {"quad", q}}};
+        return r;
+    });
+    lesson("tool:Edit Photo Text Tool", {tool("Edit Photo Text Tool"), {}, [&] { QTest::qWait(500); click({600, 200}); QTest::qWait(300); }, [&] {
+                                             CHECK(view()->textTool()->isEditing());
+                                             QTest::keyClicks(view()->viewport(), "WINTER");
+                                             keys(Qt::Key_Return, Qt::ControlModifier);
+                                             CHECK(active()->text && active()->text->text == "WINTER");
+                                         }, {}, {}});
+    PhotoTextTool::setReader({});
     const QList<QPointF> onBalloon{{720, 140}, {690, 180}, {750, 200}, {720, 260}, {720, 285}, {720, 335}};
     lesson("cutout", {tool("Quick Selection Tool"), [&] { drag(onBalloon); }, cmd("Layer/Layer Mask/Reveal Selection"),
                       {}, cmd("Layer/New Fill Layer/Gradient"), cmd("Layer/Arrange/Send to Back"), [&] {
@@ -1697,6 +1726,22 @@ void StudioChecks::playLessons()
                             QTest::qWait(300);
                             CHECK(worst(before, view()->document()->composite8()) > 40);
                         }, [&] { view()->document()->setActiveLayer(view()->document()->root()->children.front().get()); if (true) QTest::qWait(50); }, {}, {}});
+    lesson("lithophane", {{}, ask("File/3D Model/Photo to 3D Print (Lithophane)", [&](QDialog* d) {
+                              static_cast<LithophaneDialog*>(d)->waitForTest();
+                              const QString to = QDir::temp().filePath("pep-lesson-lithophane.stl");
+                              QFile::remove(to);
+                              afterwards = [&, to] { answer([to](QDialog* f) { f->findChild<QLineEdit*>()->setText(to); }); };
+                          }), [&] {
+                              const QString to = QDir::temp().filePath("pep-lesson-lithophane.stl");
+                              CHECK(QFileInfo(to).size() > 1000000);
+                              QFile::remove(to);
+                          }});
+    lesson("craft", {ask("File/Automate/Craft Pattern", [&](QDialog* d) {
+                         auto* c = static_cast<CraftDialog*>(d);
+                         c->set("kind", 0);
+                         c->waitForTest();
+                         CHECK(c->pattern()->areas > 3);
+                     }), {}, ask("File/Print"), {}});
     lesson("collage", {ask("File/Automate/Collage", [&](QDialog* d) {
                            answer(files({"Balloon.jpg", "Portrait.jpg", "Sunset.jpg", "Gray day.jpg"}));
                            CHECK(button(d, "Add Photos"));
@@ -1708,6 +1753,11 @@ void StudioChecks::playLessons()
                            type({Qt::Key_H, Qt::Key_I});
                            keys(Qt::Key_Return, Qt::ControlModifier);
                        }, ask("File/Print Layout"), {}});
+    lesson("stickers", {ask("File/Automate/Sticker Maker", [&](QDialog* d) {
+                            CHECK(button(d, "Each Layer Is a Sticker"));
+                            CHECK(static_cast<StickerDialog*>(d)->stickerCount() == 2);
+                            static_cast<StickerDialog*>(d)->waitForTest();
+                        }), [&] { CHECK(top()->name == "Cut Lines"); }, ask("File/Automate/Sticker Maker"), {}});
     lesson("street", {tool("Perspective Guide Tool"), [&] {
                           for (auto* c : w.m_optionsBar->findChildren<QComboBox*>())
                               if (c->isVisible() && c->findText("1 Point") >= 0) {
@@ -1855,6 +1905,8 @@ void StudioChecks::playLessons()
     // (What the AI does itself is in AiChecks; here only the way to it.)
     lesson("aifill", {{}, [&] { w.m_toolBox->selectTool("Lasso Tool"); drag({{720, 640}, {860, 600}, {940, 660}, {860, 730}, {730, 710}, {720, 640}}); },
                       [&] { view()->document()->commit("Generative Fill"); }, {}, cmd("Select/Deselect"), [&] { view()->document()->commit("Describe a Change"); }, {}});
+    lesson("split", {{}, [&] { view()->document()->commit("Split into Layers"); }, {}, [&] { view()->document()->commit("Move"); }, {}});
+    lesson("aidraw", {{}, [&] { view()->document()->commit("Draw a Change"); }, {}, [&] { view()->document()->commit("Draw a Change"); }, {}});
     CHECK(QSettings().value("lastDir").toString() == dirBefore); // file windows open where they did before
 }
 
@@ -2053,7 +2105,7 @@ void StudioChecks::help()
     const QList<std::pair<const char*, const char*>> asks = {{"crop", "crop"}, {"remove background", "cutout"}, {"resize", "size"}, {"undo", "undo"},
                                                              {"can't paint", "trouble"}, {"print", "pages"}, {"autosave", "crash"}, {"jpg", "save"},
                                                              {"cuda", "aimodels"}, {"reference", "ai"}, {"panorama", "combine"}, {"pixel art", "games"},
-                                                             {"mockup", "designs"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
+                                                             {"mockup", "designs"}, {"lithophane", "print3d"}, {"cross stitch", "crafts"}, {"coloring page", "crafts"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
                                                              {"speech bubble", "drawing"}, {"smart object", "layerplus"}, {"stars", "combine"}};
     for (const auto& [words, page] : asks) {
         h->search(words);

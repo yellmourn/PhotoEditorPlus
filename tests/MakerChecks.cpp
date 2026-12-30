@@ -4,7 +4,11 @@
 #include "FilmNegative.h"
 #include "FilterUtil.h"
 #include "Collage.h"
+#include "Lithophane.h"
+#include "CraftPattern.h"
+#include "Pages.h"
 #include "Mockup.h"
+#include "model/ModelImport.h"
 #include "Watermark.h"
 #include "Filters.h"
 #include "PixelArt.h"
@@ -17,9 +21,15 @@
 #include "CanvasView.h"
 #include "Document.h"
 #include "PsdFormat.h"
+#include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
+#include "dialogs/LithophaneDialog.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/ShareDialogs.h"
+#include "dialogs/StickerDialog.h"
+#include "ExportFiles.h"
+#include "ImageOps.h"
+#include "Lessons.h"
 #include "MainWindow.h"
 #include "PhotoRepair.h"
 #include "PhotoSort.h"
@@ -35,16 +45,21 @@
 
 #include <QApplication>
 #include <QBuffer>
+#include <QPushButton>
+#include <QSettings>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QTemporaryDir>
+#include <QSet>
 #include <QTextStream>
 #include <QtTest/QTest>
 
 #include <cmath>
 #include <random>
+#include <unordered_set>
 
 namespace {
 int s_failed = 0;
@@ -124,8 +139,12 @@ public:
     static void repair();
     static void photoWindows();
     static void mockups();
+    static void lithophane();
+    static void craft();
+    static void craftWindow();
     static void qr();
     static void share();
+    static void stickers();
     static void textures();
     static void sprites();
     static void pixels();
@@ -391,6 +410,151 @@ void MakerChecks::mockups()
     }
 }
 
+void MakerChecks::lithophane()
+{
+    using namespace Lithophane;
+    // What a slicer needs: every edge belongs to exactly two triangles that run around it in opposite directions.
+    auto closed = [](const Mesh& m) {
+        std::unordered_set<quint64> edges;
+        edges.reserve(m.triangles.size() * 3);
+        for (const auto& t : m.triangles)
+            for (int i = 0; i < 3; ++i) {
+                if (m.points[t[i]] == m.points[t[(i + 1) % 3]] || !edges.insert(quint64(t[i]) << 32 | t[(i + 1) % 3]).second)
+                    return false;
+            }
+        for (const quint64 e : edges)
+            if (!edges.count(e << 32 | e >> 32))
+                return false;
+        return true;
+    };
+    // Dark on the left, light on the right, see-through (= white) in one corner.
+    QImage steps(300, 200, QImage::Format_ARGB32_Premultiplied);
+    steps.fill(Qt::black);
+    {
+        QPainter p(&steps);
+        p.fillRect(100, 0, 100, 200, QColor(188, 188, 188)); // half as much light as white
+        p.fillRect(200, 0, 100, 200, Qt::white);
+        p.setCompositionMode(QPainter::CompositionMode_Clear);
+        p.fillRect(250, 0, 50, 50, Qt::white);
+    }
+    for (const char* shape : {"flat", "curved", "lamp"})
+        for (int frame : {0, 4})
+            for (int more = 0; more < 2; ++more) {
+                const Settings s = Settings::from({{"shape", shape}, {"width", 60}, {"across", 40}, {"frame", frame}, {"foot", more > 0}, {"lying", true}, {"curve", more ? 180 : 60},
+                                                   {"detail", more ? 1 : 2}, {"sharpen", more ? 100 : 0}, {"smooth", more ? 50 : 0}});
+                const Mesh m = build(steps, s);
+                CHECK(closed(m));
+                CHECK(m.volume > 1 && m.volume < 60);
+                if (s.shape == Lamp)
+                    CHECK(m.size[0] < 40.01 && m.size[0] > (frame ? 39.9 : 35.5) && m.size[2] < 40.01);
+                else if (s.shape == Flat)
+                    CHECK(std::abs(m.size[0] - 60) < 0.01);
+            }
+    const Settings s = Settings::from({{"shape", "flat"}, {"width", 60}, {"frame", 0}, {"foot", false}, {"sharpen", 0}});
+    // As much light as in the photo, on top of the little that always comes through.
+    CHECK(std::abs(thickness(1, s) - 0.8) < 1e-9 && std::abs(thickness(0, s) - 3) < 1e-9);
+    const double least = light(3, s);
+    CHECK(least > 0.02 && least < 0.12 && std::abs((light(thickness(0.5, s), s) - least) / (1 - least) - 0.5) < 1e-6);
+    const Mesh m = build(steps, s);
+    CHECK(std::abs(m.size[1] - 40) < 0.01 && std::abs(m.size[2] - 3) < 0.01);
+    auto deep = [&](double x, double y) { // of the front at this place
+        double best = 1e9, z = 0;
+        for (size_t i = 0; i < m.places.size(); ++i) {
+            const double d = std::hypot(m.points[i][0] - x, m.points[i][1] - y);
+            if (d < best) {
+                best = d;
+                z = m.points[i][2];
+            }
+        }
+        return z;
+    };
+    CHECK(std::abs(deep(-20, 20) - 3) < 0.01 && std::abs(deep(20, 20) - 0.8) < 0.01 && std::abs(deep(25, 35) - 0.8) < 0.01);
+    CHECK(std::abs(deep(0, 20) - thickness(0.503, s)) < 0.03);
+    CHECK(std::abs(m.volume - (3 + 0.8 + thickness(0.503, s)) * 20 * 40 / 1000) < 0.05);
+
+    // A pale photo uses all of the plastic, unless it shouldn't.
+    QImage pale(300, 200, QImage::Format_RGB32);
+    pale.fill(QColor(120, 120, 120));
+    QPainter(&pale).fillRect(0, 0, 150, 200, QColor(160, 160, 160));
+    for (const bool on : {true, false}) {
+        const Mesh q = build(pale, Settings::from({{"width", 60}, {"frame", 0}, {"foot", false}, {"sharpen", 0}, {"stretch", on}}));
+        CHECK(on ? std::abs(q.size[2] - 3) < 0.01 : q.size[2] < 2.5);
+    }
+
+    // Other programs read the files, with the same size and standing up.
+    QTemporaryDir dir;
+    const QImage photo = scene(900, 600);
+    for (const char* ending : {"stl", "3mf"})
+        for (const char* shape : {"flat", "lamp"}) {
+            const Settings one = Settings::from({{"shape", shape}, {"width", 60}, {"across", 50}, {"detail", 2}});
+            const Mesh made = build(photo, one);
+            const QString path = dir.filePath(QString("%1.%2").arg(shape, ending));
+            QFile f(path);
+            CHECK(f.open(QIODevice::WriteOnly));
+            f.write(file(made, one, ending));
+            f.close();
+            QString why;
+            const auto back = ModelImport::read(path, &why);
+            CHECK(back != nullptr);
+            if (!back)
+                continue;
+            CHECK(back->triangles.size() == qsizetype(made.triangles.size()));
+            QVector3D size = back->high - back->low;
+            // (Our reader may stand it up: height is y or z.)
+            const QList<double> got = {size.x(), std::max(size.y(), size.z())};
+            CHECK(std::abs(got[0] / got[1] - made.size[0] / std::max(made.size[1], made.size[2])) < 0.02);
+        }
+
+    // The preview: the light side glows, from the front it isn't mirrored, and the lamp has no gap at its seam.
+    const Preview flat(steps, Settings::from({{"shape", "flat"}, {"frame", 0}, {"foot", false}}));
+    const QImage lit = flat.draw(0, 0, true, QSize(600, 400));
+    CHECK(brightness(lit, QRectF(80, 150, 60, 60)) < 90 && brightness(lit, QRectF(450, 180, 60, 60)) > 200);
+    shot(lit, "lithophane-steps");
+    for (const char* shape : {"flat", "curved", "lamp"}) {
+        QElapsedTimer t;
+        t.start();
+        const Preview p(photo, Settings::from({{"shape", shape}}));
+        const qint64 made = t.restart();
+        const QImage on = p.draw(shape == QString("lamp") ? 160 : -20, 10, true, QSize(1300, 1000));
+        QTextStream(stdout) << "  lithophane " << shape << ": preview " << made << " ms, turned " << t.elapsed() << " ms\n";
+        shot(on, QString("lithophane-") + shape);
+        shot(p.draw(-20, 10, false, QSize(1300, 1000)), QString("lithophane-%1-off").arg(shape));
+    }
+
+    // The window.
+    LithophaneDialog d(photo, dir.path(), "photo");
+    d.show();
+    QTest::qWait(60);
+    for (const char* shape : {"flat", "curved", "lamp"}) {
+        d.set("shape", shape);
+        d.waitForTest();
+        shot(d.grab().toImage(), QString("window-lithophane-") + shape);
+    }
+    d.set("shape", "flat");
+    d.set("thick", 2.4);
+    d.waitForTest();
+    CHECK(std::abs(d.num("thick") - 2.4) < 1e-9);
+    const QImage before = d.canvas()->picture();
+    emit d.canvas()->pressed(QPointF(300, 300), {});
+    emit d.canvas()->dragged(QPointF(500, 300));
+    d.waitForTest();
+    CHECK(d.canvas()->picture() != before);
+    QString why;
+    QElapsedTimer t;
+    t.start();
+    CHECK(d.save(dir.filePath("full.3mf"), &why) && why.isEmpty() && QFileInfo(dir.filePath("full.3mf")).size() > 100000);
+    QTextStream(stdout) << "  lithophane saved in " << t.elapsed() << " ms, " << QFileInfo(dir.filePath("full.3mf")).size() / 1024 << " KB\n";
+    CHECK(!d.save(dir.filePath("no/such/folder.stl"), &why) && !why.isEmpty());
+    // Real files for a real slicer.
+    if (const QString out = qEnvironmentVariable("PEP_LITHOPHANE_FILES"); !out.isEmpty()) {
+        QDir().mkpath(out);
+        for (const char* shape : {"flat", "curved", "lamp"}) {
+            d.set("shape", shape);
+            CHECK(d.save(out + "/" + shape + ".stl", &why) && d.save(out + "/" + shape + ".3mf", &why));
+        }
+    }
+}
+
 void MakerChecks::qr()
 {
     // (Codes in every size and look were read back with another program, zxing.)
@@ -531,6 +695,255 @@ void MakerChecks::share()
         qunsetenv("PEP_TEST_CAMERA");
     }
     CHECK(!Grab::screens().isNull());
+}
+
+void MakerChecks::stickers()
+{
+    using Sticker::Look;
+    auto blank = [](int w, int h) {
+        QImage i(w, h, QImage::Format_ARGB32_Premultiplied);
+        i.fill(Qt::transparent);
+        return i;
+    };
+    auto paint = [](QImage& i, const std::function<void(QPainter&)>& f) {
+        QPainter p(&i);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        f(p);
+    };
+    auto near_ = [](double a, double b, double by) { return std::abs(a - b) <= by; };
+    // How far the cut line is from the picture: every point of it, in millimeters.
+    auto distances = [](const Sticker::Cut& c, const QImage& art) {
+        const double k = 10;
+        QImage m((c.size * k).toSize() + QSize(2, 2), QImage::Format_ARGB32_Premultiplied);
+        m.fill(Qt::transparent);
+        {
+            QPainter p(&m);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.scale(k, k);
+            p.drawImage(c.art, art);
+        }
+        std::vector<QPointF> solid;
+        for (int y = 0; y < m.height(); ++y)
+            for (int x = 0; x < m.width(); ++x)
+                if (qAlpha(m.pixel(x, y)) > 60)
+                    solid.push_back(QPointF(x + 0.5, y + 0.5) / k);
+        double least = 1e9, most = 0;
+        const QPainterPath line = c.area();
+        for (int i = 0; i < 200; ++i) {
+            const QPointF q = line.pointAtPercent(i / 200.0);
+            double d = 1e9;
+            for (const QPointF& s : solid)
+                d = std::min(d, std::hypot(s.x() - q.x(), s.y() - q.y()));
+            least = std::min(least, d);
+            most = std::max(most, d);
+        }
+        return std::pair(least, most);
+    };
+
+    // A circle: size, border and a smooth line.
+    QImage dot = blank(500, 400);
+    paint(dot, [](QPainter& p) { p.setBrush(QColor(200, 60, 40)); p.drawEllipse(QRectF(150, 100, 200, 200)); });
+    Look look;
+    QElapsedTimer clock;
+    clock.start();
+    Sticker::Cut c = Sticker::cut(dot, look, 50);
+    QTextStream(stdout) << "  one cut line: " << clock.elapsed() << " ms\n";
+    CHECK(near_(c.size.width(), 50, 0.2) && near_(c.size.height(), 50, 0.2) && c.path.subs.size() == 1 && c.path.subs[0].closed && c.path.subs[0].pts.size() <= 12);
+    QTextStream(stdout) << "  circle: " << c.size.width() << " x " << c.size.height() << ", " << c.path.subs.size() << " lines, " << (c.isEmpty() ? 0 : c.path.subs[0].pts.size()) << " points\n";
+    auto d = distances(c, dot);
+    CHECK(near_(d.first, 3, 0.25) && near_(d.second, 3, 0.25));
+    // A star: the line stays at the border's distance or further (in its smooth corners), never closer.
+    QImage star = blank(600, 600);
+    paint(star, [](QPainter& p) { p.setBrush(QColor(250, 190, 40)); p.drawPath(Shapes::polygon({40, 40, 520, 520}, 5, 45).toPainterPath()); });
+    for (const double border : {1.0, 3.0, 6.0}) {
+        look.border = border;
+        c = Sticker::cut(star, look, 75);
+        d = distances(c, star);
+        CHECK(near_(std::max(c.size.width(), c.size.height()), 75, 0.01) && d.first > border - 0.3 && d.second < border + 4);
+    }
+    look.border = 0;
+    c = Sticker::cut(star, look, 75);
+    CHECK(!c.isEmpty() && distances(c, star).first < 0.3);
+    look = Look();
+    // Loose parts: one sticker, or one for each.
+    QImage two = blank(900, 300);
+    paint(two, [](QPainter& p) { p.setBrush(Qt::blue); p.drawEllipse(QRectF(20, 50, 200, 200)); p.drawRect(QRectF(600, 80, 250, 150)); p.drawRect(QRectF(400, 5, 1, 1)); });
+    CHECK(Sticker::cut(two, look, 100).path.subs.size() == 1);
+    look.onePiece = false;
+    CHECK(Sticker::cut(two, look, 100).path.subs.size() == 2); // the speck doesn't count
+    // A ring, with and without its hole.
+    QImage ring = blank(600, 600);
+    paint(ring, [](QPainter& p) { p.setPen(QPen(Qt::darkGreen, 60)); p.setBrush(Qt::NoBrush); p.drawEllipse(QRectF(50, 50, 500, 500)); });
+    look = Look();
+    CHECK(Sticker::cut(ring, look, 80).path.subs.size() == 1);
+    look.holes = true;
+    c = Sticker::cut(ring, look, 80);
+    CHECK(c.path.subs.size() == 2 && !c.area().contains(QPointF(40, 40)) && c.area().contains(QPointF(5, 40)));
+    CHECK(qAlpha(Sticker::draw(ring, c, look, 5).pixel(200, 200)) == 0);
+    look = Look();
+    // The other shapes: a drawing is inside, a photo fills it.
+    look.shape = Look::Circle;
+    c = Sticker::cut(star, look, 60);
+    CHECK(near_(c.size.width(), 60, 0.01) && near_(c.size.height(), 60, 0.01) && c.clip.isEmpty() && distances(c, star).first > 2.8);
+    const QImage photo = scene(600, 400).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    c = Sticker::cut(photo, look, 60);
+    QImage done = Sticker::draw(photo, c, look, 10);
+    CHECK(done.size() == QSize(600, 600) && qAlpha(done.pixel(5, 5)) == 0 && done.pixel(300, 15) == qRgb(255, 255, 255) && done.pixel(300, 300) != qRgb(255, 255, 255));
+    look.shape = Look::Rounded;
+    c = Sticker::cut(photo, look, 60);
+    CHECK(near_(c.size.height(), 54 * 400 / 600.0 + 6, 0.05));
+
+    // A plain background goes away, a photo's doesn't.
+    QImage onWhite(500, 400, QImage::Format_ARGB32_Premultiplied);
+    onWhite.fill(QColor(252, 252, 250));
+    paint(onWhite, [](QPainter& p) { p.setBrush(QColor(20, 90, 160)); p.drawEllipse(QRectF(100, 100, 300, 200)); p.setBrush(QColor(252, 252, 250)); p.drawEllipse(QRectF(220, 170, 60, 60)); });
+    const QImage cutOut = Sticker::withoutPlainBackground(onWhite);
+    CHECK(!cutOut.isNull() && qAlpha(cutOut.pixel(5, 5)) == 0 && qAlpha(cutOut.pixel(150, 200)) == 255 && qAlpha(cutOut.pixel(250, 200)) == 255);
+    CHECK(Sticker::withoutPlainBackground(photo).isNull() && Sticker::withoutPlainBackground(star).isNull());
+
+    // Sheets: nothing overlaps, everything is on the paper, and there's no room for one more.
+    const QSizeF area(189, 252);
+    auto sheets = Sticker::arrange(area, 0, 3, {{{50, 50}, 0}});
+    CHECK(sheets.size() == 1 && sheets[0].size() == 12);
+    sheets = Sticker::arrange(area, 0, 3, {{{50, 40}, 0}, {{30, 60}, 0}, {{70, 70}, 2}});
+    std::vector<int> n(3, 0);
+    CHECK(sheets.size() == 1);
+    for (size_t a = 0; a < sheets[0].size(); ++a) {
+        ++n[size_t(sheets[0][a].item)];
+        CHECK(QRectF(-0.01, -0.01, area.width() + 0.02, area.height() + 0.02).contains(sheets[0][a].rect));
+        for (size_t b = 0; b < a; ++b)
+            CHECK(!sheets[0][a].rect.adjusted(-1.4, -1.4, 1.4, 1.4).intersects(sheets[0][b].rect.adjusted(-1.4, -1.4, 1.4, 1.4)));
+    }
+    CHECK(n[2] == 2 && n[0] >= 4 && n[1] >= 4 && std::abs(n[0] - n[1]) <= 6);
+    CHECK(Sticker::arrange(area, 0, 3, {{{50, 50}, 30}}).size() == 3);
+    CHECK(Sticker::arrange(area, 0, 3, {{{500, 50}, 0}}).empty());
+
+    // Files: the size is right, and what a reader finds in them is where the stickers are.
+    look = Look();
+    c = Sticker::cut(star, look, 75);
+    VectorPath line = c.path;
+    line.translate({20, 30});
+    const QByteArray svg = Sticker::svg({line, line}, QRectF(0, 0, 215.9, 279.4));
+    CHECK(svg.contains("width=\"8.5in\" height=\"11in\" viewBox=\"0 0 612 792\"") && svg.count("<path") == 2 && !svg.contains("transform"));
+    const QByteArray dxf = Sticker::dxf({line}, QRectF(0, 0, 215.9, 279.4));
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    const QList<QByteArray> rows = dxf.mid(dxf.indexOf("LWPOLYLINE")).replace("\r", "").split('\n');
+    for (int i = 1; i + 1 < rows.size() && rows[i + 1] != "ENDSEC"; i += 2) {
+        if (rows[i] == "10") {
+            x0 = std::min(x0, rows[i + 1].toDouble());
+            x1 = std::max(x1, rows[i + 1].toDouble());
+        } else if (rows[i] == "20") {
+            y0 = std::min(y0, rows[i + 1].toDouble());
+            y1 = std::max(y1, rows[i + 1].toDouble());
+        }
+    }
+    CHECK(near_(x0, 20, 0.05) && near_(x1 - x0, c.size.width(), 0.05) && near_(y1, 279.4 - 30, 0.05) && near_(y1 - y0, c.size.height(), 0.05));
+
+    // The window.
+    QSettings().remove("dialogs/stickers");
+    QTemporaryDir dir;
+    auto look_ = [](StickerDialog& w, const QString& name) {
+        w.waitForTest();
+        shot(w.grab().toImage(), "window-stickers-" + name);
+    };
+    {
+        StickerDialog w({}, {});
+        w.set("units", 1);
+        w.show();
+        w.addPicture(onWhite, "Badge");
+        look_(w, "one");
+        CHECK(w.stickerCount() == 1 && w.sheetCount() == 1 && near_(w.cutOf(0).size.width(), 75, 0.01));
+        w.addPicture(star, "Star");
+        w.addPicture(photo, "Photo");
+        w.setSize(1, 50);
+        look_(w, "three");
+        QString why;
+        QStringList files = w.saveFiles(dir.filePath("a"), &why);
+        CHECK(files.size() == 1);
+        // Cricut: only the stickers, on nothing, at 300 dpi, and no larger than it can cut.
+        const QImage png(files.value(0));
+        CHECK(!png.isNull() && near_(png.dotsPerMeterX() * 0.0254, 300, 0.5) && png.width() <= 7.44 * 300 + 1 && png.height() <= 9.94 * 300 + 1);
+        CHECK(ExportFiles::visibleRect(png.convertToFormat(QImage::Format_ARGB32)).size().width() >= png.width() - 2);
+        const auto one = w.sheets();
+        // Cut line and picture agree: just inside it is border, just outside nothing.
+        int inside = 0, outside = 0;
+        const QImage flat = one[0].flat();
+        for (const VectorPath& l : one[0].lines) {
+            QPainterPath p;
+            for (int i = 0; i < int(l.subs.size()); ++i)
+                p.addPath(l.outline(i));
+            const QRectF b = p.boundingRect();
+            for (int i = 0; i < 100; ++i) {
+                const QPointF q = p.pointAtPercent(i / 100.0), to = QLineF(q, b.center()).unitVector().p2() - q;
+                const QPoint a = (q + to * 5).toPoint(), z = (q - to * 5).toPoint();
+                inside += qAlpha(flat.rect().contains(a) ? flat.pixel(a) : 0) == 255;
+                outside += qAlpha(flat.rect().contains(z) ? flat.pixel(z) : 0) == 0;
+            }
+        }
+        CHECK(inside > int(one[0].lines.size()) * 97 && outside > int(one[0].lines.size()) * 97);
+        shot(flat.scaledToWidth(1100, Qt::SmoothTransformation), "stickers-cricut-sheet");
+        w.set("paper", 5); // 12 x 12: not for a Cricut
+        w.waitForTest();
+        CHECK(w.sheetCount() == 0 && !w.okButton()->isEnabled());
+        w.set("machine", int(Sticker::Machine::Other));
+        w.set("paper", 1);
+        w.set("color", "#ffd23f");
+        w.setCopies(0, 9);
+        w.setCopies(1, 9);
+        w.setCopies(2, 12);
+        look_(w, "other");
+        CHECK(w.sheetCount() >= 2);
+        files = w.saveFiles(dir.filePath("b"), &why);
+        CHECK(files.size() == 4 * w.sheetCount() && files == w.fileNames(dir.filePath("b")));
+        for (const QString& f : files)
+            CHECK(QFileInfo(f).size() > 500);
+        CHECK(QImage(files.value(0)).size() == QSize(2481, 3508));
+        if (const QString keep = qEnvironmentVariable("PEP_MAKER_SHOTS"); !keep.isEmpty())
+            for (const QString& f : files) {
+                QFile::remove(keep + "/" + QFileInfo(f).fileName());
+                QFile::copy(f, keep + "/" + QFileInfo(f).fileName());
+            }
+        // Nobody can save over the user's file by surprise, and a folder that isn't there says so.
+        CHECK(w.saveFiles(dir.filePath("no/such/b"), &why).isEmpty() && !why.isEmpty());
+    }
+    { // A logo on white: its letters stay together with the rest.
+        StickerDialog w({}, {});
+        w.show();
+        w.addPicture(Lessons::practice("logo")->composite8(), "Logo");
+        w.addPicture(two, "Two parts");
+        look_(w, "logo");
+        CHECK(w.cutOf(0).path.subs.size() == 1 && w.cutOf(1).path.subs.size() == 1);
+    }
+    // From the open picture: its layers, and the finished sheet as a document.
+    MainWindow win;
+    win.resize(1300, 850);
+    win.show();
+    win.addDocument(Lessons::practice("layers").release(), true);
+    int step = 0;
+    QTimer t;
+    QObject::connect(&t, &QTimer::timeout, [&] {
+        auto* w = qobject_cast<StickerDialog*>(QApplication::activeModalWidget());
+        if (!w || step)
+            return;
+        ++step;
+        CHECK(w->stickerCount() == 1);
+        for (auto* b : w->findChildren<QPushButton*>())
+            if (b->text() == "Each Layer Is a Sticker")
+                b->click();
+        w->set("machine", int(Sticker::Machine::ByHand));
+        look_(*w, "layers");
+        CHECK(w->stickerCount() == 2 && w->m_items[1].name == "Balloon");
+        w->accept();
+    });
+    t.start(50);
+    win.makerCommand("stickers");
+    CHECK(step == 1);
+    Document* made = win.currentView()->document();
+    CHECK(made->size() == QSize(2550, 3300) && near_(made->dpi(), 300, 0.1) && made->root()->children.size() > 3);
+    CHECK(made->root()->children.back()->name == "Cut Lines" && made->root()->children.back()->visible && made->root()->children.back()->shape);
+    shot(made->composite8().scaledToWidth(1000, Qt::SmoothTransformation), "stickers-by-hand");
+    QSettings().remove("dialogs/stickers");
 }
 
 void MakerChecks::photoWindows()
@@ -1023,6 +1436,199 @@ void MakerChecks::tiles()
     shot(w.grab().toImage(), "window-tiles");
 }
 
+// Paint by number, coloring pages, cross-stitch charts. PEP_CRAFT_PHOTOS=<a,b> = real photos to look at (with PEP_MAKER_SHOTS).
+void MakerChecks::craft()
+{
+    using namespace Craft;
+    const QImage photo = scene(1200, 800);
+    auto count = [](const QImage& img, const std::function<bool(QRgb)>& is) {
+        int n = 0;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                n += is(img.pixel(x, y));
+        return n;
+    };
+
+    // Every number stands in an area of its color, and the areas leave no gaps.
+    const PatternPtr paint = make(photo, {{"kind", 0}, {"paper", 1}, {"colors", 16}, {"smallest", 5}});
+    CHECK(paint && paint->pages == 1 && paint->paper == QSizeF(297, 210));
+    CHECK(paint->inks.size() > 5 && paint->inks.size() <= 16 && paint->areas >= int(paint->inks.size()));
+    CHECK(int(paint->m_numbers.size()) >= paint->areas);
+    for (const auto& n : paint->m_numbers)
+        CHECK(paint->m_fills[size_t(n.ink)].contains(n.at) && n.height > 0.9 && paint->m_picture.contains(n.at));
+    for (size_t i = 0; i < paint->m_numbers.size(); ++i)
+        for (size_t j = 0; j < paint->m_fills.size(); ++j)
+            CHECK(int(j) == paint->m_numbers[i].ink || !paint->m_fills[j].contains(paint->m_numbers[i].at));
+    const QImage done = paint->finished(900);
+    CHECK(count(done, [](QRgb c) { return c == qRgb(255, 255, 255); }) < 30);
+    double share = 0;
+    for (const Ink& i : paint->inks)
+        share += i.share;
+    CHECK(std::abs(share - 1) < 0.001);
+    // Fewer details when the smallest area is larger; many colors get a page of their own.
+    CHECK(make(photo, {{"kind", 0}, {"paper", 1}, {"colors", 16}, {"smallest", 15}})->areas < paint->areas);
+    CHECK(make(photo, {{"kind", 0}, {"paper", 1}, {"colors", 16}, {"key", 1}})->pages == 2);
+    CHECK(make(photo, {{"kind", 0}, {"paper", 4}, {"colors", 48}, {"smallest", 2}})->pages == 2);
+
+    // What was cut out stays empty.
+    QImage cut(600, 600, QImage::Format_ARGB32_Premultiplied);
+    cut.fill(Qt::transparent);
+    {
+        QPainter p(&cut);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setBrush(QColor(200, 40, 40));
+        p.drawEllipse(100, 100, 400, 400);
+        p.setBrush(QColor(40, 60, 200));
+        p.drawEllipse(220, 220, 160, 160);
+    }
+    const PatternPtr hole = make(cut, {{"kind", 0}, {"paper", 1}, {"colors", 4}});
+    CHECK(hole->finished(600).pixel(20, 20) == qRgb(255, 255, 255) && qRed(hole->finished(600).pixel(150, 300)) > 150);
+    CHECK(hole->areas <= 4);
+
+    // Coloring pages: lines on white, and more of them with more detail.
+    auto dark = [&](const PatternPtr& p) { return count(p->render(0, 100), [](QRgb c) { return qGray(c) < 128; }); };
+    const int few = dark(make(photo, {{"kind", 1}, {"paper", 1}, {"detail", 10}})), many = dark(make(photo, {{"kind", 1}, {"paper", 1}, {"detail", 90}}));
+    CHECK(few > 500 && many > few && many < 1169 * 827 / 3);
+    CHECK(dark(make(photo, {{"kind", 1}, {"paper", 1}, {"style", 1}})) > 500);
+    QImage plain(300, 300, QImage::Format_RGB32);
+    plain.fill(QColor(120, 160, 90));
+    for (int kind = 0; kind < 3; ++kind)
+        for (int style = 0; style < 2; ++style) {
+            const PatternPtr p = make(plain, {{"kind", kind}, {"style", style}});
+            CHECK(p && !p->render(0, 50).isNull());
+        }
+    QImage tiny(3, 200, QImage::Format_RGB32), none(50, 50, QImage::Format_ARGB32_Premultiplied);
+    tiny.fill(Qt::red);
+    none.fill(Qt::transparent);
+    for (int kind = 0; kind < 3; ++kind) {
+        CHECK(make(tiny, {{"kind", kind}}) != nullptr);
+        make(none, {{"kind", kind}}); // (must not crash)
+    }
+
+    // Cross-stitch: real threads, each once, all stitches counted, every one on exactly one chart page.
+    CHECK(threads().size() > 400);
+    const PatternPtr cross = make(photo, {{"kind", 2}, {"paper", 1}, {"stitches", 150}, {"threads", 30}, {"title", "Hills"}});
+    CHECK(cross && cross->stitches == QSize(150, 100) && cross->inks.size() > 10 && cross->inks.size() <= 30);
+    int all = 0;
+    QSet<QString> codes;
+    for (const Ink& i : cross->inks) {
+        all += i.stitches;
+        codes.insert(i.code);
+    }
+    CHECK(all == 150 * 100 && codes.size() == int(cross->inks.size()));
+    CHECK(std::abs(cross->finishedMm.width() - 150 / 14.0 * 25.4) < 0.01);
+    CHECK(cross->m_perPage.width() * cross->m_sheets.width() >= 150 && cross->m_perPage.height() * cross->m_sheets.height() >= 100);
+    CHECK(cross->pages == 1 + cross->keyPages() + cross->m_sheets.width() * cross->m_sheets.height());
+    CHECK(make(photo, {{"kind", 2}, {"stitches", 300}, {"square", 60}})->pages <= kMostPages + 3);
+    // About 1800 to 2400 stitches from one skein at 14 count with two strands.
+    CHECK(skeinsFor(1700, 14, 2) == 1 && skeinsFor(2500, 14, 2) == 2);
+    // No two symbols look alike, and each stays inside its square.
+    std::vector<QImage> signs;
+    for (int i = 0; i < kMostThreads; ++i) {
+        QImage img(24, 24, QImage::Format_Grayscale8);
+        img.fill(255);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.translate(12, 12);
+        p.scale(24, 24);
+        p.fillPath(symbol(i), Qt::black);
+        p.end();
+        CHECK(QRectF(-0.5, -0.5, 1, 1).contains(symbol(i).boundingRect()));
+        for (size_t j = 0; j < signs.size(); ++j) {
+            double d = 0;
+            for (int y = 0; y < 24; ++y)
+                for (int x = 0; x < 24; ++x)
+                    d += std::abs(qGray(img.pixel(x, y)) - qGray(signs[j].pixel(x, y))) / 255.0;
+            if (d < 14)
+                QTextStream(stdout) << "symbols " << j << " and " << i << " differ by only " << d << "\n";
+            CHECK(d >= 14);
+        }
+        signs.push_back(img);
+    }
+    QTemporaryDir dir;
+    for (const PatternPtr& p : {paint, cross}) {
+        QString why;
+        CHECK(p->writePdf(dir.filePath("a.pdf"), &why));
+        QFile f(dir.filePath("a.pdf"));
+        CHECK(f.open(QIODevice::ReadOnly));
+        const QByteArray data = f.readAll();
+        CHECK(data.startsWith("%PDF") && data.contains("/Count " + QByteArray::number(p->pages)));
+    }
+
+    int n = 0;
+    for (const QString& file : qEnvironmentVariable("PEP_CRAFT_PHOTOS").split(',', Qt::SkipEmptyParts)) {
+        const QImage img(file);
+        ++n;
+        const QString out = qEnvironmentVariable("PEP_MAKER_SHOTS");
+        auto look = [&](const QString& name, QJsonObject set) {
+            set["paper"] = 1;
+            set["title"] = "Test";
+            QElapsedTimer t;
+            t.start();
+            const PatternPtr p = make(img, set);
+            const int ms = int(t.elapsed());
+            const QString id = QString("craft%1-%2").arg(n).arg(name);
+            for (int i = 0; i < std::min(p->pages, 4); ++i)
+                shot(p->render(i, 150), id + (i ? QString("-p%1").arg(i + 1) : QString()));
+            if (const QImage f = p->finished(1200); !f.isNull())
+                shot(f, id + "-done");
+            if (!out.isEmpty())
+                p->writePdf(out + "/" + id + ".pdf", nullptr);
+            QTextStream(stdout) << id << ": " << ms << " ms, " << p->inks.size() << " colors, " << p->areas << " areas, " << p->pages << " pages\n";
+        };
+        look("paint", {{"kind", 0}});
+        look("paint-easy", {{"kind", 0}, {"colors", 10}, {"smallest", 12}});
+        look("paint-fine", {{"kind", 0}, {"colors", 36}, {"smallest", 3}, {"smooth", 25}});
+        look("lines", {{"kind", 1}});
+        look("lines-few", {{"kind", 1}, {"detail", 10}, {"thick", 12}});
+        look("lines-many", {{"kind", 1}, {"detail", 90}, {"thick", 4}});
+        look("shapes", {{"kind", 1}, {"style", 1}});
+        look("cross", {{"kind", 2}});
+    }
+}
+
+void MakerChecks::craftWindow()
+{
+    QTemporaryDir dir;
+    const QString photo = qEnvironmentVariable("PEP_CRAFT_PHOTOS").split(',').value(0);
+    const QImage pic = photo.isEmpty() ? scene(1200, 800) : QImage(photo);
+    CraftDialog d(pic, "Hills", dir.path());
+    d.show();
+    for (int kind = 0; kind < 3; ++kind) {
+        d.set("kind", kind);
+        QTest::qWait(60);
+        d.waitForTest();
+        shot(d.grab().toImage(), QString("window-craft-%1").arg(kind));
+        CHECK(d.pattern() && !d.canvas()->picture().isNull());
+    }
+    CHECK(d.pattern()->pages > 1);
+    const QImage first = d.canvas()->picture();
+    d.showPage(d.pattern()->pages - 1);
+    d.waitForTest();
+    CHECK(d.num("page") == d.pattern()->pages - 1 && d.canvas()->picture() != first);
+    d.showPage(99);
+    CHECK(d.num("page") == d.pattern()->pages - 1);
+    CHECK(d.savePdf(dir.filePath("hills.pdf")) && QFileInfo(dir.filePath("hills.pdf")).size() > 10000);
+
+    MainWindow w;
+    w.resize(1300, 850);
+    w.show();
+    const Craft::PatternPtr cross = d.pattern();
+    w.placePattern(*cross, d.kindName());
+    Document* doc = w.currentView()->document();
+    CHECK(Pages::count(doc) == cross->pages && Pages::current(doc) == 0 && doc->root()->children.size() >= 3 && doc->isModified());
+    d.set("kind", 0);
+    d.waitForTest();
+    w.placePattern(*d.pattern(), d.kindName());
+    doc = w.currentView()->document();
+    QStringList names;
+    for (const auto& l : doc->root()->children)
+        names << l->name;
+    CHECK(names.contains("Outlines") && names.contains("Numbers") && names.contains("Colors") && doc->dpi() == 300);
+    QTest::qWait(300);
+    shot(w.grab().toImage(), "window-craft-document");
+}
+
 int runMakerChecks()
 {
     s_failed = 0;
@@ -1043,8 +1649,12 @@ int runMakerChecks()
     part("negative", MakerChecks::negative);
     part("repair", MakerChecks::repair);
     part("mockups", MakerChecks::mockups);
+    part("lithophane", MakerChecks::lithophane);
+    part("craft", MakerChecks::craft);
+    part("craftwindow", MakerChecks::craftWindow);
     part("qr", MakerChecks::qr);
     part("share", MakerChecks::share);
+    part("stickers", MakerChecks::stickers);
     part("textures", MakerChecks::textures);
     part("sprites", MakerChecks::sprites);
     part("pixels", MakerChecks::pixels);

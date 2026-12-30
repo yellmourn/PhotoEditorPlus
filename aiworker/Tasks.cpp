@@ -211,7 +211,7 @@ void Worker::dropSession(const QString& path)
     m_sessions.erase(path.toStdString());
 }
 
-Session* Worker::session(const QString& modelId, const QString& path, QString* why)
+Session* Worker::session(const QString& modelId, const QString& path, QString* why, bool processor)
 {
     // The graphics driver may be unable to run some models (their "engine" in the catalog says so, or a crash did).
     const AiCatalog::Model* cat = AiCatalog::findModel(modelId);
@@ -232,7 +232,7 @@ Session* Worker::session(const QString& modelId, const QString& path, QString* w
     if (it != m_sessions.end())
         return it->second.get();
     QString w;
-    std::unique_ptr<Session> s = m_rt->open(path, &w, cpu);
+    std::unique_ptr<Session> s = m_rt->open(path, &w, cpu || processor);
     if (!s) {
         if (why)
             *why = w;
@@ -257,6 +257,7 @@ void Worker::unloadAll()
 {
     if (m_images)
         m_images->unload();
+    m_searchWords.reset();
     std::lock_guard<std::mutex> lock(m_mutex);
     m_sessions.clear();
     m_activeModel.clear();
@@ -324,12 +325,16 @@ Result Worker::runOnce(Job& job)
         return upscale(job); // noise and JPEG repair are "upscaling" to the same size
     if (job.task == AiCatalog::kScene)
         return scene(job);
+    if (job.task == AiCatalog::kFind)
+        return find(job);
     if (job.task == AiCatalog::kDepth)
         return depth(job);
     if (job.task == AiCatalog::kGenerate)
         return generate(job);
     if (job.task == AiCatalog::kEdit)
         return edit(job);
+    if (job.task == AiCatalog::kLayers)
+        return layers(job);
     if (job.task == AiCatalog::kHarmonize)
         return harmonize(job);
     if (job.task == AiCatalog::kColorize)
@@ -344,6 +349,10 @@ Result Worker::runOnce(Job& job)
         return style(job);
     if (job.task == AiCatalog::kNames)
         return names(job);
+    if (job.task == AiCatalog::kSearch)
+        return search(job);
+    if (job.task == AiCatalog::kRead)
+        return read(job);
     if (job.task == AiCatalog::kObject3d)
         return object3d(job);
     Result r;

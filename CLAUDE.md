@@ -285,6 +285,14 @@
   (`engineInstalled`/`engineIncomplete`), so the catalog names each DLL. onnxruntime.dll loads without them and then runs everything on the processor
   without a word: `Runtime::startCuda` opens a one-step model first, and the helper goes on with DirectML when that fails (`cudaProblem`).
   Checks: `tests/AiChecks.cpp` (`PEP_ONLY_AI=1 layerops`; `PEP_AI_REAL=<folder>` with real models), `aitool --selftest` with tests/ai/make_test_models.py.
+- Draw a Change (`src/ai/AiDraw`, `dialogs/DrawChangeDialog`, `MainWindow::aiDrawChange`): the image models don't follow marks. Tried with FLUX.2 klein 4B (2026-12): an
+  arrow or a color scribble on the picture is only wiped off, or colors the wrong things too. So `AiDraw::draft` carries the marks out itself (outline from "object", gap from
+  "inpaint", `recolored`), and the model only finishes: shadows, the repaired background, a rough drawing made real. That last one works when the sentence is "Replace the
+  <color words> paint with <what the person wrote>" (told of a "sketch" it took the drawing away; without words it stayed a drawing), so words are required. Moved things
+  and drawings go through it in two rounds: asked for both at once it added a second tree and left the painted trunk. A new color never goes
+  through the model. `inFront` = what stands in front of a thing that goes away; the gap stops there (a dog in front of a crossed-out bicycle lost
+  an eye). klein 9B is the same: it ignores an arrow, and
+  finishes well with the same sentences. Not tried with Qwen, nor on a graphics card. Checks: `drawn()` in AiChecks (`PEP_AI_DRAW_SHOT=<png>`).
 - A model with a license of its own to agree to (pack `terms` = its text in :/licenses; FLUX.2 klein 9B = t3k, non-commercial only): only in Local Models
   (`imageModelPacks` leaves it out of setup), `dialogs/ModelTermsDialog` asks, `AiPackInstaller::termsAgreed` holds the line for downloads and imports (setup skips such packs on its own page too).
   How a model is shown the empty area of a fill: spec `gapColor`, `fillPlain`, `fillWith`; `fillAdd` = two rounds, first the scene goes on, then the new thing is added (%2 `placeOf`, %3 `roomOf`).
@@ -300,8 +308,34 @@
   On a graphics card (klein 9B, RTX 4070 Ti, 12 GB): Windows never refuses memory, it puts what doesn't fit outside the card. 9B as Q6_K missed by 500 MB at 1024 and took
   188 s instead of about 20, and turning the numbers into pixels at the end (4 GB) reset the driver even at 768. So: a file that fits (Q4_K_M), `Worker::sideOnCard`
   (spec `workMB` = [MB always, MB per token], measured) makes the picture smaller before it spills, the VAE works in tiles on the card (`PEP_AI_PIECES=1` = also on the
-  processor), and a "DeviceLost" in the engine's log counts as a lost card. Pack `outdated` = files of its earlier version, deleted after an install.
+  processor), and a "DeviceLost" in the engine's log counts as a lost card. Its Windows build doesn't
+  clean up after C++ errors (no /EHsc): after an error in `vk::Queue::submit` a lock stays taken, and even `sd_ctx_free` aborts. `g_stuck` in ImageEngine.cpp = never
+  touch the engine again, a new helper goes on. The stand-in does the same (`touchCard`). Pack `outdated` = files of its earlier version, deleted after an install.
   Z-Image fills with strength 0.8 from the surrounding colors: from pure noise the new part came out paler. `PEP_AI_MAX_RAM=<GB>` for small machines.
+- Search by Content (Browse Photos): `ai/PhotoSearch` looks at every photo of the open folder once (helper task "search", SigLIP 2, pack "t0p", always on the
+  processor) and keeps a row of 16-bit numbers for each in AppLocalData/PhotoSearch/photos.bin (key = hash of name, size and date: no names, no pictures; typed
+  words are never written). It only works while the browser is open, and waits while other AI tools are in use (`AiClient::isQuiet`). `PhotoBrowser::contentSearch` =
+  what is typed is looked for in pictures too; the order "Best match" exists only then. Picture half as q4: the 8-bit file finds only half as much.
+  minScore/nearBest in the catalog = what counts as found (measured on 1000 COCO photos). Checks: `photoSearch` in AiChecks (PEP_AI_TEST), real photos:
+  `PEP_ONLY_AI=1 PEP_SEARCH_PHOTOS=<folder> PEP_SEARCH_WORDS="dog on a beach|red car" PEP_AI_SHOTS=<dir> layerops` with PEP_AI_MODELS/PEP_AI_ENGINES.
+- Select by Typing: task "find" (`aiworker/Find.cpp`, SAM 3, pack "t0f", only in Local Models because of its own license), `AiEdit::phrases/findByWords/fittedMask`,
+  `dialogs/SelectByTypingDialog` (takes a stand-in finder), `MainWindow::selectByTyping`. The pack holds two readers for the picture: `vision` (half precision, graphics card)
+  and `visionProcessor` (8 bits; the other one takes many minutes on a processor), chosen in `find`; the words always run on the processor. Under 5.6 GB of graphics
+  memory the editor asks for the processor. Tried for real on a processor only. Test words in `make_test_models.py`: anything is found, "z" isn't.
+- Words in photos (Type > Edit Text in Photo; checks: `PEP_ONLY_PHOTOTEXT=1 layerops`, pictures `PEP_PHOTOTEXT_SHOTS=<dir>`, real photos `PEP_PHOTOTEXT_REAL=<folder>` with the
+  PEP_AI_* settings): worker task "read" (`aiworker/Reading.cpp`, PP-OCRv6 small, pack t0w) gives lines with four corners. `PhotoText::lift` lays a line flat, tells paper from ink,
+  asks `MatchFont`, moves the font's letters until they cover the photo's (place, then slant, then perspective) and says what has to go; plain paper is filled right there,
+  busy backgrounds through `AiEdit::removalPatch`. Main thread only (font caches). When letters and font don't agree (`match` < 0.42) it settles for upright letters of the right size.
+  `tools/PhotoTextTool` = the canvas side (`setReader` = stand-in for checks); new patches go below type layers that lie on top. `TextData::soften` = blur of a type layer.
+- Split into Layers (Edit menu, `MainWindow::splitIntoLayers`): `AiMake::splitLayers` -> worker task "layers" (`Worker::layers` in Flux.cpp, Qwen Image Layered through
+  stable-diffusion.cpp, pack t2l; answer = one strip, bottom layer first) -> `LayerSplit` (no AI). The model draws at about 640 px and its colors drift, so `rebuild` takes
+  what can be seen from the picture itself and only the hidden parts from the model, works out soft edges against what is behind, and lets only the upper of two
+  layers with the same thing keep it. `leftBehind` finds things the model cut out but also left in the background (common with photos); those places go through
+  `AiEdit::removalPatch` before `rebuild`. Stacked up, the layers must show the picture again: `LayerSplit::difference`.
+  Measured on an RTX 4070 Ti (12 GB) at 640: 20 steps 109 s, "quick" (4 steps with the lora) 52 s, 11 GB. Without a text cfg 4 and cfg 1 give practically the same picture, so
+  ImageEngine leaves the second pass out then. The 8-step lora put things on two layers; more layers didn't separate better.
+  Sides must be multiples of 32 (at 16 the answer came back stretched), and now and then every layer is empty without an error (tried once more with the next seed).
+  Of 9 real pictures 7 came apart well; two flat posters stayed in one piece with 20 steps and did better with "quick".
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
   their own in `dialogs/CloudDialog` (set-up steps there), kept in QSettings `cloud/<id>/*`, tokens locked with DPAPI (`Vault`).
@@ -411,6 +445,15 @@
   Photos: `Portrait` (face mesh pack `aimodels/builtin/facemesh`, works roughly without AI), `DepthTools`, `FilmNegative`, `PhotoRepair`, `PhotoSort`.
   Print and share: `Watermark` (also on every export), `QrCode`, `Collage`, `Mockup`, `dialogs/SheetCanvas` (print layout), `dialogs/GrabDialogs`
   (scanner, webcam, screenshot: Windows parts never tried on real devices).
+  `Lithophane` + `dialogs/LithophaneDialog` (photo -> panel for 3D printers: `Panel` = thickness laid out flat, `meshOf` = one closed surface, flat, curved or
+  round; thickness from how plastic swallows light, `kSwallow` is an estimate; writes .3mf/.stl; `PEP_MAKER=lithophane`, `PEP_LITHOPHANE_FILES=<dir>` writes
+  files to try with `admesh` and `prusa-slicer --export-gcode`). Never printed for real.
+  `CraftPattern` + `dialogs/CraftDialog` (File > Automate > Craft Pattern): paint by number, coloring pages, cross-stitch. A `Craft::Pattern` never changes
+  and draws its pages in mm from shapes (preview, layers and PDF use the same `draw`; `layers(page)` = its parts). Thread colors: resources/craft/floss.csv.
+  Real photos: `PEP_MAKER=craft PEP_CRAFT_PHOTOS=<a,b> PEP_MAKER_SHOTS=<dir>`.
+  Stickers: `Sticker` (cut lines in mm: distance maps -> `ImageTrace` curves, sheets, SVG/DXF, the tables of papers and machines with Cricut's largest
+  areas) + `dialogs/StickerDialog`. Cut line and picture must agree: a Cricut gets only the .png and finds the edge itself, so no bleed there.
+  Checks: `PEP_MAKER=stickers`. Never tried in the machines' own programs.
   Games: `TextureSet`, `SpriteSheet`, `PixelArt` (`Layer::pixelArt` on the root = palette, tiles, locks; `watches`/`afterChange` hook in
   `Document::structureChanged`: tile layers are redrawn when a tile was painted), `tools/TileTool`, `panels/PixelArtPanel`.
   Drawing: `SmartShape` (`PaintTool::toShape` after 650 ms of rest; actions record it as event 3 = `Tool::rest`), `Balloon` + `tools/BalloonTool`

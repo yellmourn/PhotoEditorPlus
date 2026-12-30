@@ -105,6 +105,7 @@ For print, 300 pixels for every inch looks sharp: a 6 x 4 inch photo needs 1800 
 ## remove | Remove things from a photo | delete person object spot dust wire power line heal clone background clean erase
 - **Specks and pimples**: click them with the {tool:Spot Healing Brush Tool}.
 - **People, signs and other bigger things**: paint over them with the {tool:Remove Tool}.
+- **The words on a sign, for other words**: see {topic:phototext}.
 - **Power lines**: {menu:Edit/Remove Wires and Power Lines}, or the {tool:Remove Wire Brush Tool}.
 - **Anything you have selected**: {menu:Edit/Content-Aware Fill} fills the place from what is around it.
 - **Things you overlooked**: {menu:Edit/Find Distractions} looks for people, cables and spots, and you choose what goes.
@@ -114,7 +115,7 @@ For print, 300 pixels for every inch looks sharp: a 6 x 4 inch photo needs 1800 
 Try it: {lesson:remove}
 
 ## cutout | Remove or change the background | transparent cut out isolate subject hair replace sky
-1. Drag around the thing with the {tool:Object Selection Tool} or {tool:Quick Selection Tool}. With the offline AI tools, {menu:Select/Subject} finds it by itself, see {topic:ai}.
+1. Drag around the thing with the {tool:Object Selection Tool} or {tool:Quick Selection Tool}. With the offline AI tools, {menu:Select/Subject} finds it by itself, and with {menu:Select/Select by Typing} you type what you want, see {topic:typing}.
 2. For hair and fur, make the edge better with {menu:Select/Select and Mask}.
 3. Choose {menu:Layer/Layer Mask/Reveal Selection}. The background is hidden now, not deleted.
 4. To keep it see-through, export a PNG. For a new background, put a picture or a color on a layer below.
@@ -163,12 +164,20 @@ Try it: {lesson:portrait} or {lesson:background}
 
 Try it: {lesson:panorama}
 
-## browse | Look through and sort photos | browser organize stars rating keywords labels cull blurry duplicates folder raw metadata
+## browse | Look through and sort photos | find search by content what they show describe browser organize stars rating keywords labels cull blurry duplicates folder raw metadata
 - {menu:File/Browse Photos} shows a folder with small previews. Give photos stars, color labels and keywords there, and search by them. **P** marks a photo as picked, **X** as rejected.
+- **Search by Content** in the photo browser finds photos by what they show, without keywords. Type what you remember, for example "dog on a beach" or "red car at night". The best matches come first.
 - {menu:File/Automate/Sort a Photo Shoot} finds blurry photos, closed eyes and near-duplicates, and suggests the best ones. It only marks them, no file is deleted.
 - {menu:File/Open in Camera Raw} develops photos with all sliders in one window. In the photo browser you can choose several and develop them together.
 - {menu:File/Automate/Contact Sheet} puts small pictures of a whole folder on one page.
 - {menu:File/File Info} shows the camera details and lets you write a title and keywords.
+### Search by Content
+It needs the "Photo search" pack (about 360 MB): click **Search by Content…** next to the search field, or tick the pack in {menu:Edit/Preferences/Local Models}.
+- The photos of a folder are looked at once, while the photo browser is open. The line at the bottom says how many are left. You can search before it is done, more photos turn up as it goes on.
+- **Include folders inside** searches all folders below this one too.
+- A short description works better than a single word. Other languages than English work too.
+- It can be wrong now and then: it goes by the look of a photo, and doesn't know names of people. For those, use keywords.
+- Everything happens on this PC, and no photo is sent anywhere. To switch it off, right-click between the photos and untick **Search by Content**.
 
 Try it: {lesson:browse}
 
@@ -248,6 +257,7 @@ A photo that you make small and then large again gets blurry. Choose {menu:Layer
 - The {panel:Character} and the {panel:Paragraph} have everything about spacing and alignment.
 - {menu:Type/Warp Text} bends it, and {menu:Layer/Layer Style/Drop Shadow} makes it stand out from a photo.
 - {menu:Edit/Check Spelling} looks for mistakes.
+- To change words that are part of a photo, see {topic:phototext}.
 Curved text, finding fonts and more: {topic:textplus}
 Try it: {lesson:type}, {lesson:phototext} or {lesson:badge}
 
@@ -260,13 +270,27 @@ Try it: {lesson:type}, {lesson:phototext} or {lesson:badge}
 - {menu:Type/Convert to Frame} makes letters you can put a photo into.
 ### Fonts
 - {menu:Type/Font Browser} shows your own words in every font.
-- {menu:Type/Match Font} looks for the font in a picture. Drag a box around one line of it.
+- {menu:Type/Match Font} looks for the font in a picture. Drag a box around one line of it. {menu:Type/Edit Text in Photo} does that by itself.
 - {menu:Type/Replace Missing Fonts} helps when a file uses fonts you don't have.
 - The {panel:Glyphs} has all the special characters of a font.
 ### Long and repeated text
 - {menu:Edit/Find and Replace Text} changes a word everywhere.
 - The {panel:Character Styles} and the {panel:Paragraph Styles} keep a look, so that you can change all headings at once.
 - **Type > Insert Dynamic Text** puts in things that update by themselves, such as the date or a page number.
+
+## phototext | Change the words in a photo | sign label poster edit text in photo ocr read recognize replace words translate price
+The {tool:Edit Photo Text Tool} finds words on signs, labels and posters. It turns them into text you can change and fills in what is behind them.
+1. Choose {menu:Type/Edit Text in Photo}. After a moment, the words it has found get blue frames.
+2. Click the words. They become text in a similar font, with the same color, size and slant.
+3. Type the new words and press Ctrl+Enter.
+- Drag a box around several lines to do all of them at once. Each one gets a layer of its own.
+- Small print that has no frame: drag a box around it, and the program looks closer.
+- Something isn't right yet? Font, size and color can be changed like those of any text. **Soften** in the {panel:Properties} makes the letters as soft as the photo.
+- The filled-in background is a layer named "Behind ...", so the photo itself stays as it was. Hide both layers to see it again.
+### Good to know
+- It needs the offline AI pack "Words in photos" (about 31 MB). {menu:Edit/Preferences/Local Models} gets it. It works without internet after that.
+- It can only use fonts that are on this PC. The closest one is chosen. Handwriting and logos get a plain font.
+- It reads Latin letters, Chinese, Japanese and more. Letters on a curve come out straight.
 
 ## paint | Paint and draw | brush color size hardness pen tablet pressure pencil comic line art
 1. Add an empty layer with {menu:Layer/New/Layer}.
@@ -315,9 +339,44 @@ Try it: {lesson:trace} or {lesson:pen}
 ### Finish it
 - {menu:File/Automate/Mockup} shows your design on a shirt, a mug, a phone or in a frame.
 - {menu:File/Automate/Collage} arranges several photos on one page.
+- {menu:File/Automate/Sticker Maker} makes sheets of stickers, also for cutting machines. See {topic:stickers}.
 - {menu:Layer/New/QR Code} makes a code that phones can read, for a link or a text. Double-click its small picture in the {panel:Layers} to change it.
 - {menu:File/Print Layout} prints ID photos, or several photos and sizes on one sheet of paper.
+- {menu:File/Automate/Craft Pattern} turns a photo into something to paint, color in or stitch, see {topic:crafts}.
 Try it: {lesson:mockup}, {lesson:template} or {lesson:collage}
+
+## crafts | Paint by number, coloring pages and cross-stitch | craft pattern paint by numbers number coloring page book color in kids cross stitch cross-stitch embroidery chart thread dmc hobby
+Open a photo and choose {menu:File/Automate/Craft Pattern}. Pick what to make at the top of the window. The preview shows every page and, for painting and stitching, how the finished work will look.
+### Paint by number
+- **Colors** is how many paints you need. **Smallest Area** makes the page easier or finer: small spots join what is around them.
+- Light lines are easier to cover with paint. **Line Darkness** changes that.
+### Coloring page
+- **Lines, like a drawing** follows the edges in the photo. **Simple shapes** gives fewer, larger areas for small children.
+- Too busy? Lower **Detail**. A photo with a calm background works best.
+### Cross-stitch chart
+- **Stitches Across** and **Fabric** decide how large the work gets. The window tells the finished size and how much thread you need.
+- The colors have DMC thread numbers, and the list of them is on the first page. A screen never shows thread exactly, so compare in the shop if a color matters.
+- Large charts go over several pages. The small map at the top right of a page shows which part it is.
+### Good to know
+- Select something first, for example with {menu:Select/Subject}, and only that gets into the pattern.
+- **Save as PDF** is the sharpest way to print or share it. **Make Pattern** opens it as a document with layers instead, to change it or add a name with the {tool:Horizontal Type Tool}.
+- Print at 100 %, not "fit to page", so that the sizes are right.
+Try it: {lesson:craft}
+
+## stickers | Make stickers | sticker label decal cricut silhouette brother scanncut cutting machine cut line border sheet svg dxf print then cut kiss cut
+{menu:File/Automate/Sticker Maker} gives pictures a white border and a cut line, and fills a sheet with them.
+### Make a sheet
+1. Open your picture and choose {menu:File/Automate/Sticker Maker}. The best pictures are drawings and logos on a see-through or plain background. A plain background is left out by itself.
+2. Set the size and how many copies you want. **Add Pictures** puts more stickers on the same sheet, and **Each Layer Is a Sticker** takes the layers of the open picture.
+3. Choose the shape and the border. The pink line is where it gets cut.
+4. Say what you cut with under **Cut With**, and choose your paper.
+### Cut it with a machine
+- **Save the Files** saves what your machine needs. The steps for Cricut, Silhouette and Brother stand below the button.
+- For a Cricut that is one .png file. Upload it in Design Space, and it cuts along the borders. The first Cricut Joy can't cut printed stickers, all newer machines can.
+- Compare the size in the machine's program with the size in our window before you cut.
+### Cut it by hand
+Choose **None, I cut by hand** and press **Make the Sheets**. {menu:File/Print} prints the sheet with thin lines to follow. Print at 100 %, or the sizes will be off.
+Try it: {lesson:stickers}
 
 ## filters | Filters and effects | blur sharpen artistic style shadow glow stroke smart live gmic
 - The Filter menu has blur, sharpen, noise, artistic filters and many more. Most show a preview before you decide.
@@ -405,16 +464,31 @@ Try it: {lesson:pixels} or {lesson:tiles}
 - {menu:File/Minecraft/Try in Minecraft} hands the addon to the game.
 Try it: {lesson:model}, {lesson:materials} or {lesson:addon}
 
+## print3d | Photos for a 3D printer | lithophane 3d print printer stl 3mf slicer filament lampshade lamp light panel plastic
+A lithophane is a thin panel of white plastic. It looks plain in daylight, and shows your photo when light shines through it.
+1. Open a photo and choose {menu:File/3D Model/Photo to 3D Print (Lithophane)}.
+2. Pick a shape: a flat panel, a curved one, or a round lampshade. The preview shows it with a light behind it. Drag it to look at it from the side. On the lampshade, the left and right edges of the photo meet at the back.
+3. Set the size. The window tells how big it gets and how much plastic it takes.
+4. Press Save for Printing, and open the file in the program of your 3D printer (the slicer).
+### For a good print
+- Use white plastic, 100 % infill and thin layers (0.12 to 0.2 mm). Print it standing up: that gives a much finer picture.
+- Photos with clear light and dark parts work best. Too dark? Raise Brightness, or make Thickest smaller.
+- Tall panels stick better to the print bed with a brim. Your slicer has a setting for it.
+- Use an LED light. A candle or a hot bulb melts the plastic.
+Try it: {lesson:lithophane}
+
 # The program
-## ai | Offline AI tools | generative artificial intelligence subject upscale harmonize rotate object reflections neural reference prompt
+## ai | Offline AI tools | generative artificial intelligence subject upscale harmonize rotate object reflections neural reference prompt split flat picture into layers draw arrow scribble sketch
 Some tools use AI. It runs on your own computer, and your pictures are not sent anywhere. The commands are together in the AI menu. It appears once the offline AI tools are installed. A command that needs a pack you don't have offers to get it, see {topic:aimodels}.
 ### Select and cut out
 - {menu:Select/Subject} finds the main thing in a photo, and {menu:Layer/Remove Background} hides everything else.
 - The {tool:Object Selection Tool} selects the thing you point at, and the {tool:Remove Tool} takes it away.
+- {menu:Type/Edit Text in Photo} turns the words on a sign into text you can change, see {topic:phototext}.
 ### Make something new
 - {menu:Edit/Generative Fill} paints something new into a selected place.
 - {menu:Image/Generative Expand} makes the picture larger and paints what could be there.
 - {menu:Edit/Describe a Change} changes the picture the way you write it.
+- {menu:Edit/Draw a Change} changes it the way you draw it, see below.
 - {menu:Edit/Remove Reflections} takes reflections off windows and glasses.
 What you type is not kept: the text boxes start empty every time.
 ### Show the AI what you mean
@@ -422,6 +496,22 @@ What you type is not kept: the text boxes start empty every time.
 1. Put the other picture on a layer of its own. It can be a photo, a logo, a pattern or a drawing, and a group counts as one picture.
 2. Choose it under **Reference layer**. Up to three work.
 3. With more than one, call them "reference 1", "reference 2" and "reference 3" and say what is in each one ("the straw hat from reference 2"), so that they aren't mixed up.
+### Take a flat picture apart
+{menu:Edit/Split into Layers} turns a flat picture, such as a poster, a card or a drawing, into layers: text, people and things come loose from the background, and what was hidden behind them is filled in.
+1. Set how many **Layers** the AI should make. Three or four are enough for most pictures.
+2. Leave **Things that don't touch get their own layers** on to move each of them by itself.
+3. **Quality**: Best takes about 2 minutes on a graphics card with 12 GB of memory, and twice that when you say what the picture shows. It tells things apart cleanly. Quick needs about a minute and is rougher, good for a first look.
+4. If you like, say in a few words what the picture shows, then press Split.
+The layers are in a new group on top, and your picture stays below it. What you could see keeps its own sharp pixels. What was hidden is the AI's guess and can be softer. Text becomes a picture, not type you can edit. Every try comes out a little different, so undo and split again if something is on the wrong layer. If a flat poster stays in one piece with Best, try Quick.
+This needs a pack of its own in {menu:Edit/Preferences/Local Models}, "Split into Layers". It is a download of about 19 GB, for graphics cards with 12 GB of memory and PCs with 32 GB.
+
+### Draw what should change
+{menu:Edit/Draw a Change} opens your picture in a window to draw on. Use one kind of mark or several at once, then press **Make the Change**.
+- **Move with an Arrow**: start in the middle of a thing and draw to where it should go. The gap it leaves is filled in.
+- **New Color**: scribble over a thing with its new color. A few lines are enough, the program finds the outline.
+- **Cross Out**: draw an X over the whole thing, or a circle around it, and it goes away.
+- **Draw Something New**: draw it roughly, in its colors and as large as it should be, and write what it is, with its color ("a red ball"). This needs FLUX.2 or Qwen Image Edit, the others only the Essentials pack.
+**Let the AI model finish it** adds shadows and repairs the background after moving or taking away. Without it you get the plain result, which is much quicker.
 ### Make it fit and make it better
 - {menu:Edit/Harmonize} gives a pasted object the light and color of the picture behind it.
 - {menu:Edit/Rotate Object} turns an object to another side. The AI makes up the sides you couldn't see before.
@@ -429,7 +519,20 @@ What you type is not kept: the text boxes start empty every time.
 - {menu:Image/Upscale} makes a small picture larger and draws in detail.
 Most results go to a new layer or a mask, so your picture stays as it was below.
 
-Try it: {lesson:aifill}
+Try it: {lesson:aifill} or {lesson:aidraw}
+
+## typing | Select by typing what it is | words text find car window people object name describe sam ai pick
+{menu:Select/Select by Typing} finds things in your picture by their name, and selects them.
+1. Type what you want, for example "the red car" or "all the windows", and press Enter.
+2. Everything that fits turns pink. Click something in the picture to take it out or put it back.
+3. Press **Select**. Now you can copy it, change its color, delete it or put it on a layer of its own.
+- Write in English, and keep it short: a thing, and what it looks like. "man with a hat" works, a whole sentence doesn't.
+- Put a comma between different things: "cars, people, traffic lights".
+- **How sure** set lower shows more things, also ones that only look a bit like it.
+- **Make** adds to a selection you already have, or takes something away from it.
+- For hair and fur, make the edge better afterwards with {menu:Select/Select and Mask}.
+It works offline, with a model pack of its own of about 1.8 GB. The first time, the program offers to open {menu:Edit/Preferences/Local Models}: tick **Select by Typing** there and press **Download Ticked**. The model, SAM 3, belongs to Meta. It is free to use, also for paid work, and you see its license before the download.
+With 6 GB of graphics memory or more it is quick. Without that, the processor does the work, which takes 12 GB of memory or more in the PC: the first search in a picture then takes up to a minute, further words a few seconds.
 
 ## aimodels | Choose and set up the AI | local models download pack flux klein 9b non-commercial license z-image turbo qwen image model engine cuda directml nvidia amd intel processor vram slow ai
 {menu:Edit/Preferences/Local Models} shows which AI packs you have. Tick packs there to download or remove them. **Add from Folder** installs packs you copied from another PC, without internet.
@@ -439,7 +542,7 @@ Four can be installed, one of them or all:
 - **Z-Image Turbo** is strong at realistic photos and people, but it can only fill and expand, and needs a description of what to show.
 - **Qwen Image Edit** follows long descriptions closely and takes longer. It is a big download and works best with 32 GB of memory.
 - **FLUX.2 klein 9B** is the bigger version of FLUX.2 klein, on trial. It takes longer and wants a graphics card with 12 GB. Its license allows using the model for **non-commercial purposes only**, so not for paid work. Finished pictures have a rule of their own: section 2d allows any use of them, also commercial, with exceptions, but section 4a isn't fully clear about it. For anything commercial, another image model is the safe choice. Local Models shows the license before the download. Setup doesn't offer it.
-With more than one installed, choose under **AI model** in {menu:Edit/Generative Fill}, {menu:Image/Generative Expand}, {menu:Edit/Describe a Change} and {menu:Edit/Remove Reflections}. Each of them remembers your choice until you pick another one.
+With more than one installed, choose under **AI model** in {menu:Edit/Generative Fill}, {menu:Image/Generative Expand}, {menu:Edit/Describe a Change}, {menu:Edit/Draw a Change} and {menu:Edit/Remove Reflections}. Each of them remembers your choice until you pick another one.
 ### What the AI runs on
 **Run AI with** decides which part of the computer does the work. A change counts from the next AI job on, you don't have to restart the program.
 - **Automatic** picks the best one that is there. Leave it on this if you aren't sure.

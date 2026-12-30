@@ -6,6 +6,7 @@
 #include "Document.h"
 #include "Layer.h"
 #include "Matting.h"
+#include "dialogs/Background.h"
 #include "tools/Tool.h"
 
 #include <QCryptographicHash>
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 namespace AiMake {
@@ -141,6 +143,8 @@ std::vector<float> guided(const std::vector<float>& in, int w, int h, int r, flo
 const char* const kNoAnswer = "The AI gave no usable picture. Try it once more.";
 
 } // namespace
+
+const char* const kNothingChanged = "The AI found nothing to change. Try to describe it in other words, for example what the picture should show afterwards.";
 
 Runner withProgress(QWidget* parent, const QString& title)
 {
@@ -369,7 +373,7 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
     std::array<int, 3> shift{};
     QImage where = changedArea(before, after, &share, &shift);
     if (share < 0.002) {
-        *why = "The AI found nothing to change. Try to describe it in other words, for example what the picture should show afterwards.";
+        *why = kNothingChanged;
         return {};
     }
     if (wish.everywhere || share > 0.6)
@@ -380,6 +384,15 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
             for (int x = 0; x < after.width(); ++x)
                 p[x] = qRgb(std::clamp(qRed(p[x]) - shift[0], 0, 255), std::clamp(qGreen(p[x]) - shift[1], 0, 255), std::clamp(qBlue(p[x]) - shift[2], 0, 255));
         }
+    if (!wish.always.isNull()) {
+        const QImage always = wish.always.copy(area).scaled(where.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+        for (int y = 0; y < where.height(); ++y) {
+            uchar* m = where.scanLine(y);
+            const uchar* a = always.constScanLine(y);
+            for (int x = 0; x < where.width(); ++x)
+                m[x] = std::max(m[x], a[x]);
+        }
+    }
     // Back to the picture's size; much bigger pictures get their detail from the upscaler.
     if (picture.width() > after.width() * 1.4 && AiClient::hasTask(AiCatalog::kUpscale)) {
         const AiResult up = run(AiCatalog::kUpscale, after.convertToFormat(QImage::Format_RGBA8888), QImage(),
@@ -414,6 +427,77 @@ QString reflectionPrompt(const QString& glass)
 {
     const QString where = glass.trimmed().isEmpty() ? QString("the window glass") : glass.trimmed();
     return QString("Remove the reflections of %1 from this photo. Only the scene behind the glass remains, with its natural colors and contrast.").arg(where);
+}
+
+// ================================================================== Split into Layers
+QString nameOf(const QImage& cutout, const Runner& run)
+{
+    if (!AiClient::hasTask(AiCatalog::kNames))
+        return QString();
+    QImage small = cutout;
+    if (std::max(small.width(), small.height()) > 640)
+        small = small.scaled(640, 640, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    const AiResult r = run(AiCatalog::kNames, small.convertToFormat(QImage::Format_RGBA8888), QImage(), {}, {});
+    const QJsonObject best = r.info.value("names").toArray().at(0).toObject();
+    return r.ok && best.value("score").toDouble() >= 0.24 ? best.value("name").toString() : QString();
+}
+
+QList<LayerSplit::Piece> splitLayers(const QImage& picture, const Split& s, const Runner& run, QWidget* parent, QString* why)
+{
+    // The model works on a small copy, so there's no use in sending more.
+    QImage small = picture;
+    if (std::max(small.width(), small.height()) > 2048)
+        small = small.scaled(2048, 2048, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QJsonObject params{{"layers", s.layers}, {"seed", double(s.seed)}, {"prompt", s.about}, {"quick", s.quick}};
+    if (s.steps > 0)
+        params["steps"] = s.steps;
+    const AiResult r = run(AiCatalog::kLayers, small.convertToFormat(QImage::Format_RGBA8888), QImage(), params, {});
+    if (!r.ok) {
+        *why = r.error;
+        return {};
+    }
+    const int n = r.info.value("layers").toInt();
+    if (r.image.isNull() || n < 1 || r.image.height() % n) {
+        *why = kNoAnswer;
+        return {};
+    }
+    QList<QImage> layers;
+    for (int i = 0; i < n; ++i)
+        layers << r.image.copy(0, i * r.image.height() / n, r.image.width(), r.image.height() / n);
+    // A copy of a thing that stayed in the background is taken away as the Remove tool does it. Before the layers become full-size
+    // ones: that step gives everything that shows the picture's own pixels, and works out soft edges against what is behind them.
+    const QImage hole = LayerSplit::leftBehind(layers);
+    if (!hole.isNull()) {
+        QString problem;
+        const AiEdit::Patch p = AiEdit::removalPatch(layers.first(), hole, parent, &problem);
+        if (problem == "Cancelled.") {
+            *why = problem;
+            return {};
+        }
+        if (!p.image.isNull()) {
+            QPainter q(&layers.first());
+            q.setCompositionMode(QPainter::CompositionMode_SourceAtop); // clear places stay clear
+            q.drawImage(p.rect.topLeft(), p.image);
+        }
+    }
+    LayerSplit::Options o;
+    o.separate = s.separate;
+    auto made = std::make_shared<QList<LayerSplit::Piece>>();
+    const bool done = Background::run(parent, "Making full-size layers…", [made, picture, layers, o](const std::shared_ptr<Background::Progress>& p) {
+        *made = LayerSplit::rebuild(picture, layers, o, [&](double v) {
+            p->value = int(v * 100);
+            return !p->stop;
+        });
+    });
+    if (!done) {
+        *why = "Cancelled.";
+        return {};
+    }
+    if (made->size() < 2) {
+        *why = "The AI found nothing to take apart in this picture. Say in a few words what it shows, or try once more: every try comes out a little different.";
+        return {};
+    }
+    return *made;
 }
 
 // ================================================================== Harmonize

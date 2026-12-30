@@ -742,9 +742,11 @@ void MainWindow::createMenus()
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
     automate->addAction("Collage…", this, [this] { makerCommand("collage"); })->setToolTip("Several photos on one page");
+    automate->addAction("Sticker Maker…", this, [this] { makerCommand("stickers"); })->setToolTip("Pictures with a white border and a cut line, on sheets for Cricut and other cutting machines");
     automate->addAction("Sprite Sheet…", this, [this] { spriteSheet(); })->setToolTip("Many pictures on one sheet, with a list for games and web pages");
     docAction(automate->addAction("Split Sprite Sheet…", this, [this] { splitSpriteSheet(); }))->setToolTip("The pictures of a sheet as layers, an animation or files");
     docAction(automate->addAction("Mockup…", this, [this] { makerCommand("mockup"); }))->setToolTip("Shows your design on a shirt, a mug, a phone, a framed poster...");
+    docAction(automate->addAction("Craft Pattern…", this, [this] { makerCommand("craft"); }))->setToolTip("Paint by number, a coloring page or a cross-stitch chart from your picture");
     automate->addAction("Sort a Photo Shoot…", this, [this] { sortShoot(); })->setToolTip("Finds blurry photos, closed eyes and near-duplicates, and suggests the best ones");
     automate->addAction("Stack Night Sky Photos…", this, [this] { stackNightSky(); });
     QMenu* scripts = file->addMenu("Scr&ipts");
@@ -828,6 +830,9 @@ void MainWindow::createMenus()
     m_aiActions << docAction(edit->addAction("Describe a Change…", this, [this] { aiDescribeChange(false); }));
     m_aiActions.last()->setData("runtime");
     m_aiActions.last()->setToolTip("Changes the picture from a sentence, for example \"make the car green\"");
+    m_aiActions << docAction(edit->addAction("Draw a Change…", this, [this] { aiDrawChange(); }));
+    m_aiActions.last()->setData("runtime");
+    m_aiActions.last()->setToolTip("Draw arrows, colors and rough shapes on the picture, and the AI follows them");
     m_aiActions << docAction(edit->addAction("Harmonize", this, [this] { aiHarmonize(); }));
     m_aiActions.last()->setData(QString(AiCatalog::kHarmonize));
     m_aiActions.last()->setToolTip("Matches a pasted object's colors and light to the picture around it");
@@ -836,6 +841,9 @@ void MainWindow::createMenus()
     m_aiActions.last()->setToolTip("Turns a flat object as if it were 3D");
     m_aiActions << docAction(edit->addAction("Remove Reflections…", this, [this] { aiDescribeChange(true); }));
     m_aiActions.last()->setData("runtime");
+    m_aiActions << docAction(edit->addAction("Split into Layers…", this, [this] { splitIntoLayers(); }));
+    m_aiActions.last()->setData("runtime");
+    m_aiActions.last()->setToolTip("Takes a flat picture apart: text, people and things get layers of their own, and what was behind them is filled in");
     docAction(edit->addAction("Find Distractions…", this, [this] { findDistractions(); }))
         ->setToolTip("Finds people in the background, clutter and wires, and takes away the ones you tick");
     docAction(edit->addAction("Remove Wires and Power Lines…", this, [this] { runFilter("removeWires", true); }));
@@ -1151,6 +1159,9 @@ void MainWindow::createMenus()
         }
     }));
     m_aiActions.last()->setData(QString(AiCatalog::kSubject));
+    m_aiActions << docAction(select->addAction("Select by Typing…", this, [this] { selectByTyping(); }));
+    m_aiActions.last()->setData("runtime"); // offers its models when they aren't there yet
+    m_aiActions.last()->setToolTip("Type what you want to select, like \"the red car\" or \"windows\"");
     docAction(select->addAction("Sky", this, [this] { selectSky(); }))->setToolTip("Finds the sky in the picture");
     docAction(select->addAction("Color Range…", this, [this] { colorRange(); }));
     docAction(select->addAction("Focus Area…", this, [this] { focusArea(); }))->setToolTip("Selects what's sharp in the photo");

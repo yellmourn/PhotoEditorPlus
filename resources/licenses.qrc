@@ -8,6 +8,7 @@
         <file alias="cddl-1.0.txt">../third_party/libraw/LICENSE.CDDL</file>
         <file alias="clip.txt">licenses/clip.txt</file>
         <file alias="codecs.txt">../codecs/THIRD-PARTY-NOTICES.txt</file>
+        <file alias="craft-colors.txt">licenses/craft-colors.txt</file>
         <file alias="directml.txt">licenses/directml.txt</file>
         <file alias="document-readers.txt">../installer/licenses/document-readers.txt</file>
         <file alias="esrgan.txt">licenses/esrgan.txt</file>
@@ -19,6 +20,7 @@
         <file alias="gpl-3.0.txt">../LICENSE</file>
         <file alias="hunspell.txt">../third_party/hunspell/license.hunspell</file>
         <file alias="flux-non-commercial.txt">licenses/flux-non-commercial.txt</file>
+        <file alias="sam-license.txt">licenses/sam-license.txt</file>
         <file alias="lcms2.txt">../third_party/lcms2/LICENSE</file>
         <file alias="lensfun.txt">lensfun/README.txt</file>
         <file alias="lgpl-2.1.txt">licenses/lgpl-2.1.txt</file>

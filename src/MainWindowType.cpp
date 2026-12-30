@@ -87,6 +87,15 @@ void MainWindow::applyTypeAntiAlias(int antiAlias)
     refreshTypeUi();
 }
 
+void MainWindow::applyTypeSoften(double px)
+{
+    if (TextTool* t = editingTextTool())
+        t->modifyData([px](TextData& d) { d.soften = px; });
+    else if (Layer* l = activeTypeLayer())
+        TextTool::modifyLayer(currentView()->document(), l, [px](TextData& d) { d.soften = px; }, "Soften Text");
+    refreshTypeUi();
+}
+
 void MainWindow::setTypeOrientation(bool vertical)
 {
     if (TextTool* t = editingTextTool()) {
@@ -280,6 +289,7 @@ void MainWindow::createTypeMenu(QMenuBar* mb)
             d.pathStart = d.path.length() - d.pathStart;
         }, "Flip Type on Path");
     });
+    type->addAction("Edit Text in Photo", this, [this] { photoTextCommand("start"); });
     type->addAction("Match Font…", this, &MainWindow::matchFont);
     type->addAction("Font Browser…", this, [this] {
         const QString f = FontBrowserDialog::pick(m_settings.typeStyle.family, this);

@@ -199,13 +199,16 @@ Filter/Repair Old Photo
 Edit/Generative Fill
 Image/Generative Expand
 Edit/Describe a Change
+Edit/Draw a Change
 -
 Select/Subject
+Select/Select by Typing
 Layer/Remove Background
 Edit/Remove Reflections
 -
 Edit/Harmonize
 Edit/Rotate Object
+Edit/Split into Layers
 -
 Filter/Neural Filters
 Image/Upscale
@@ -272,6 +275,7 @@ Type/Convert to Paragraph Text
   -
   Type/Rasterize Type Layer
 -
+Type/Edit Text in Photo
 Type/Warp Text
 Type/Flip Type on Path
 -

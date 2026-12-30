@@ -97,7 +97,7 @@ endforeach()
 # Everything except main.cpp goes into one object library shared by the app and the dev tools.
 file(GLOB_RECURSE PEP_ALL_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM PEP_ALL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/profiles.qrc resources/ai.qrc resources/aistyles.qrc resources/spell.qrc resources/script.qrc resources/templates.qrc resources/mypaint.qrc resources/lessons.qrc resources/help.qrc resources/licenses.qrc resources/looks.qrc resources/materials3d.qrc)
+add_library(pepcore OBJECT ${PEP_ALL_SOURCES} setup/SystemCheck.cpp resources/shaders.qrc resources/lensfun.qrc resources/profiles.qrc resources/ai.qrc resources/aistyles.qrc resources/spell.qrc resources/script.qrc resources/templates.qrc resources/mypaint.qrc resources/lessons.qrc resources/help.qrc resources/licenses.qrc resources/looks.qrc resources/materials3d.qrc resources/craft.qrc)
 target_include_directories(pepcore PUBLIC src setup)
 target_compile_definitions(pepcore PUBLIC APP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(pepcore PUBLIC lcms2 libraw hunspell mypaint modelread assimp openjpeg Qt6::Widgets Qt6::Svg Qt6::Xml Qt6::Concurrent Qt6::PrintSupport Qt6::Qml Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
@@ -178,7 +178,7 @@ add_custom_target(pyhost ALL DEPENDS ${CMAKE_BINARY_DIR}/python/copied.txt)
 # time from the engine folders (ai/dml, ai/cuda, ai/cpu), so nothing here links against it. The same goes for
 # stable-diffusion.cpp (ai/sdcpp).
 add_executable(PEPAIWorker aiworker/main.cpp aiworker/OrtRuntime.cpp aiworker/Tasks.cpp aiworker/Diffusion.cpp
-               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Object3d.cpp aiworker/ImageEngine.cpp
+               aiworker/Tokenizer.cpp aiworker/Flux.cpp aiworker/Neural.cpp aiworker/Reading.cpp aiworker/Object3d.cpp aiworker/ImageEngine.cpp aiworker/Find.cpp
                src/ai/AiCatalog.cpp src/CrashHandler.cpp resources/ai.qrc aiworker/graphs.qrc)
 set_target_properties(PEPAIWorker PROPERTIES OUTPUT_NAME "PhotoEditorPlus.AIWorker")
 target_include_directories(PEPAIWorker PRIVATE third_party/onnxruntime/include third_party/stable-diffusion src)
@@ -245,7 +245,7 @@ option(PEP_BUILD_TOOLS "Build developer tools" OFF)
 if(PEP_BUILD_TOOLS)
     add_executable(psdtool tests/psdtool.cpp)
     target_link_libraries(psdtool PRIVATE pepcore)
-    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/GmicChecks.cpp tests/MakerChecks.cpp tests/MotionChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp tests/PluginChecks.cpp tests/CrashChecks.cpp)
+    add_executable(layerops resources/resources.qrc tests/layerops.cpp tests/PsdChecks.cpp tests/BasicsChecks.cpp tests/PropertiesChecks.cpp tests/PickerChecks.cpp tests/ColorChecks.cpp tests/PhotoChecks.cpp tests/RawChecks.cpp tests/FileChecks.cpp tests/TypeChecks.cpp tests/WebChecks.cpp tests/AutomationChecks.cpp tests/AiChecks.cpp tests/CloudChecks.cpp tests/PolishChecks.cpp tests/StudioChecks.cpp tests/LooksChecks.cpp tests/PagesChecks.cpp tests/GmicChecks.cpp tests/MakerChecks.cpp tests/MotionChecks.cpp tests/ModelChecks.cpp tests/ModelMaterialChecks.cpp tests/AddonChecks.cpp tests/SaveChecks.cpp tests/FormatChecks.cpp tests/PluginChecks.cpp tests/CrashChecks.cpp tests/PhotoTextChecks.cpp)
     find_package(Qt6 REQUIRED COMPONENTS Test) # simulated fingers
     target_link_libraries(layerops PRIVATE pepcore Qt6::Test)
     target_compile_definitions(layerops PRIVATE PEP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

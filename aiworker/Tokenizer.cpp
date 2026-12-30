@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QtEndian>
 
 #include <algorithm>
 #include <climits>
@@ -223,6 +224,139 @@ std::vector<int64_t> QwenTokenizer::prompt(const QString& text, int length, std:
     mask->assign(size_t(length), 0);
     std::fill_n(mask->begin(), ids.size(), 1);
     ids.resize(size_t(length), pad);
+    return ids;
+}
+
+// ------------------------------------------------------------------ Gemma
+
+namespace {
+// The little of the protobuf format that a SentencePiece file needs.
+struct Proto {
+    const uchar *p, *end;
+    bool ok = true;
+    quint64 number()
+    {
+        quint64 v = 0;
+        for (int shift = 0; shift < 64; shift += 7) {
+            if (p >= end)
+                break;
+            const uchar b = *p++;
+            v |= quint64(b & 127) << shift;
+            if (b < 128)
+                return v;
+        }
+        ok = false;
+        return 0;
+    }
+    // The next field: its number (0 = none left); `value` for numbers, `bytes` for everything else.
+    int next(quint64* value, QByteArrayView* bytes)
+    {
+        if (p >= end || !ok)
+            return 0;
+        const quint64 tag = number();
+        quint64 size = 0;
+        *bytes = {};
+        switch (tag & 7) {
+        case 0: *value = number(); return ok ? int(tag >> 3) : 0;
+        case 1: size = 8; break;
+        case 2: size = number(); break;
+        case 5: size = 4; break;
+        default: ok = false; return 0;
+        }
+        if (!ok || size > quint64(end - p)) {
+            ok = false;
+            return 0;
+        }
+        *bytes = QByteArrayView(p, qsizetype(size));
+        p += size;
+        return int(tag >> 3);
+    }
+};
+} // namespace
+
+bool GemmaTokenizer::load(const QString& path, QString* why)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        *why = "The text model's word list is missing.";
+        return false;
+    }
+    const QByteArray all = f.readAll();
+    m_pieces.clear();
+    m_pieces.reserve(260000);
+    std::fill(std::begin(m_byte), std::end(m_byte), 3); // <unk>
+    const auto* data = reinterpret_cast<const uchar*>(all.constData());
+    Proto file{data, data + all.size()};
+    quint64 value = 0;
+    QByteArrayView bytes;
+    int id = 0;
+    while (const int field = file.next(&value, &bytes)) {
+        if (field != 1)
+            continue;
+        const auto* start = reinterpret_cast<const uchar*>(bytes.data());
+        Proto piece{start, start + bytes.size()};
+        QByteArray text;
+        float score = 0;
+        int kind = 1; // 1 = a normal piece, 6 = a single byte; the others are marks nobody types
+        QByteArrayView part;
+        while (const int k = piece.next(&value, &part)) {
+            if (k == 1)
+                text = part.toByteArray();
+            else if (k == 2 && part.size() == 4)
+                score = qFromLittleEndian<float>(part.data());
+            else if (k == 3)
+                kind = int(value);
+        }
+        if (kind == 1)
+            m_pieces.insert(text, {id, score});
+        else if (kind == 6 && text.size() == 6) // "<0x41>"
+            m_byte[text.mid(3, 2).toInt(nullptr, 16) & 255] = id;
+        ++id;
+    }
+    if (!file.ok || m_pieces.isEmpty()) {
+        *why = "The text model's word list couldn't be read.";
+        return false;
+    }
+    return true;
+}
+
+std::vector<int64_t> GemmaTokenizer::encode(const QString& text, int length) const
+{
+    constexpr int64_t kPad = 0, kEnd = 1;
+    // More than fits is cut off here already: joining is slow for very long texts.
+    const QString clean = text.normalized(QString::NormalizationForm_C).simplified().toLower().left(length * 24).replace(' ', QChar(0x2581));
+    QList<QByteArray> parts;
+    for (qsizetype i = 0; i < clean.size(); ++i) {
+        const int n = clean[i].isHighSurrogate() && i + 1 < clean.size() ? 2 : 1;
+        parts << clean.mid(i, n).toUtf8();
+        i += n - 1;
+    }
+    // Joins the pair whose piece has the best score, until no pair is a piece.
+    while (parts.size() > 1) {
+        qsizetype at = -1;
+        float best = 0;
+        for (qsizetype i = 0; i + 1 < parts.size(); ++i)
+            if (const auto it = m_pieces.constFind(parts[i] + parts[i + 1]); it != m_pieces.constEnd() && (at < 0 || it->score > best)) {
+                at = i;
+                best = it->score;
+            }
+        if (at < 0)
+            break;
+        parts[at] += parts[at + 1];
+        parts.removeAt(at + 1);
+    }
+    std::vector<int64_t> ids;
+    for (const QByteArray& part : std::as_const(parts)) {
+        if (const auto it = m_pieces.constFind(part); it != m_pieces.constEnd())
+            ids.push_back(it->id);
+        else
+            for (const char c : part)
+                ids.push_back(m_byte[uchar(c)]);
+    }
+    if (int(ids.size()) > length - 1)
+        ids.resize(size_t(length - 1));
+    ids.push_back(kEnd);
+    ids.resize(size_t(length), kPad);
     return ids;
 }
 

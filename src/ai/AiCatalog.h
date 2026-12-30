@@ -53,6 +53,7 @@ inline const char* kInpaint = "inpaint";       // remove: fill the masked area
 inline const char* kUpscale = "upscale";       // 2x/4x super resolution
 inline const char* kDepth = "depth";           // depth map (relight)
 inline const char* kScene = "scene";           // everything in the picture: people, cars, sky... (a map + names)
+inline const char* kFind = "find";             // everything that fits a few words ("red car"): a mask of each
 inline const char* kDenoise = "denoise";       // noise removal, same size
 inline const char* kGenerate = "generate";     // generative fill / expand with a prompt
 
@@ -64,7 +65,10 @@ inline const char* kFace = "face";             // expression, gaze and head dire
 inline const char* kRestoreFace = "restoreface"; // blurred or damaged faces made clear
 inline const char* kJpeg = "jpeg";             // JPEG blocks and rings removed, same size
 inline const char* kStyle = "style";           // the look of one picture on another
+inline const char* kLayers = "layers";         // a flat picture as several layers with transparency
 inline const char* kNames = "names";           // what a picture shows, in a word or two
+inline const char* kSearch = "search";         // what photos and a few words mean, as numbers that can be compared
+inline const char* kRead = "read";             // the lines of text in a picture: where they are and what they say
 inline const char* kObject3d = "object3d";     // a flat object as a 3D model, seen from any side
 
 const QList<Pack>& packs();

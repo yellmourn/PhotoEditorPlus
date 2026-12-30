@@ -59,11 +59,11 @@ int main(int argc, char* argv[])
         int fails = 0, ran = 0;
         for (const QString& name : {QString(AiCatalog::kSubject), QString(AiCatalog::kUpscale), QString(AiCatalog::kInpaint), QString(AiCatalog::kDepth),
                                     QString(AiCatalog::kScene), QString(AiCatalog::kDenoise), QString(AiCatalog::kHarmonize), QString(AiCatalog::kFaces),
-                                    QString(AiCatalog::kColorize), QString(AiCatalog::kJpeg), QString(AiCatalog::kStyle), QString(AiCatalog::kNames),
-                                    QString(AiCatalog::kRestoreFace), QString(AiCatalog::kObject), QString(AiCatalog::kGenerate), QString(AiCatalog::kEdit),
+                                    QString(AiCatalog::kColorize), QString(AiCatalog::kJpeg), QString(AiCatalog::kStyle), QString(AiCatalog::kNames), QString(AiCatalog::kSearch), QString("words"),
+                                    QString(AiCatalog::kRestoreFace), QString(AiCatalog::kObject), QString(AiCatalog::kFind), QString(AiCatalog::kGenerate), QString(AiCatalog::kEdit), QString(AiCatalog::kLayers),
                                     QString("reference"), QString("references")}) { // the last two = Describe a Change with one and with three reference pictures
             const bool withReference = name.startsWith("reference");
-            const QString task = withReference ? QString(AiCatalog::kEdit) : name;
+            const QString task = withReference ? QString(AiCatalog::kEdit) : name == "words" ? QString(AiCatalog::kSearch) : name;
             if (!AiCatalog::bestModel(task, 3))
                 continue;
             QElapsedTimer t;
@@ -74,15 +74,24 @@ int main(int argc, char* argv[])
                 params = {{"scale", 2}};
             else if (task == AiCatalog::kRestoreFace)
                 params = {{"points", QJsonArray{30, 20, 60, 20, 45, 32, 34, 44, 56, 44}}};
+            else if (task == AiCatalog::kFind)
+                params = {{"phrases", QJsonArray{"a", "z"}}};
             else if (task == AiCatalog::kObject)
                 params = {{"points", QJsonArray{QJsonArray{48, 32, 1}}}, {"box", QJsonArray{30, 14, 36, 36}}};
             else if (task == AiCatalog::kGenerate || task == AiCatalog::kEdit)
                 params = {{"prompt", "abc def"}};
+            else if (name == "words")
+                params = {{"text", "a red boat"}};
             const AiResult r = AiClient::runWithProgress(nullptr, task, task, img, wantsHole ? hole : QImage(), params, QString(),
                                                          name == "references" ? QList<QImage>{img, img, img} : task == AiCatalog::kStyle || withReference ? QList<QImage>{img} : QList<QImage>());
             ++ran;
             const bool moved = r.info.value("ranOnProcessor").toBool(); // the card failed and the processor took over
             fails += !r.ok || moved || (r.image.isNull() && r.info.isEmpty());
+            if (task == AiCatalog::kFind) { // the yellow square, once, and nothing for the word that isn't there
+                const QJsonArray found = r.info.value("found").toArray();
+                fails += found.size() < 1 || found.size() > 2 || found[0].toObject().value("phrase").toString() != "a" || r.image.height() != r.image.width() * found.size()
+                         || qGray(r.image.pixel(r.image.width() / 2, r.image.width() / 2)) < 200 || qGray(r.image.pixel(1, 1)) > 50;
+            }
             out << (r.ok ? "ok   " : "FAIL ") << name << " in " << t.elapsed() << " ms, engine " << AiClient::instance()->engineInUse()
                 << (r.ok ? QString(moved ? " (the graphics card failed, done on the processor)" : "") : " (" + r.error + ")") << "\n";
             out.flush();

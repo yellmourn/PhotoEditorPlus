@@ -47,6 +47,9 @@ protected:
     void heading(const QString& text);
     QLabel* note(const QString& text);
     void slider(const QString& key, const QString& label, int min, int max, int def, const QString& suffix = {}, const QString& tip = {});
+    void decimal(const QString& key, const QString& label, double min, double max, double def, int digits, const QString& suffix = {}, const QString& tip = {});
+    // The same with one decimal place.
+    void fineSlider(const QString& key, const QString& label, double min, double max, double def, const QString& suffix = {}, const QString& tip = {});
     void combo(const QString& key, const QString& label, const QStringList& names, const QStringList& data, const QString& tip = {});
     void choice(const QString& key, const QString& label, const QStringList& names, int def = 0, const QString& tip = {}); // a number
     void check(const QString& key, const QString& label, bool def, const QString& tip = {});
@@ -71,6 +74,7 @@ protected:
     void again(int delay = 60);                        // work the picture out again
     void showPicture(const QImage& img);
     void done(int result) override;
+    void keepSettings();                               // done(Accepted) does this too
 
     QVBoxLayout* m_side;
 

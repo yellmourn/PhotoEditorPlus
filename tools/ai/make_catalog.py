@@ -145,6 +145,40 @@ models += [
      "input": {"size": 224, "mean": [0.48145466, 0.4578275, 0.40821073], "std": [0.26862954, 0.26130258, 0.27577711]}},
 ]
 
+# Tier 0, fourth pack: Browse Photos finds photos by what they show, from a sentence in any language.
+# The picture half as q4 and not "quantized" (8 bits): that one finds only half as much (tried on 1000 COCO photos, mean average precision for its
+# 80 kinds of things: full size 0.67, q4 0.65, 8 bits 0.40; CLIP ViT-B/32 0.52). The text half loses nothing with 8 bits.
+# A photo counts as found from minScore on (cosine), and when it is at least nearBest as good as the best one.
+SIGLIP = "onnx-community/siglip2-base-patch32-256-ONNX"
+pack("t0p", 0, "Tier 0 - Photo search (processor)",
+     "Finds photos in File > Browse Photos by what they show: type \"dog on a beach\", no keywords needed.", 0, 8192, [
+    F(SIGLIP, "onnx/vision_model_q4.onnx", "siglip2/vision_model_q4.onnx", "Apache-2.0"),
+    F(SIGLIP, "onnx/text_model_quantized.onnx", "siglip2/text_model_quantized.onnx", "Apache-2.0"),
+    F(SIGLIP, "tokenizer.model", "siglip2/tokenizer.model", "Apache-2.0"),
+])
+models += [
+    {"id": "search-siglip2-b32", "pack": "t0p", "task": "search", "label": "SigLIP 2 base", "quality": 10, "vramMB": 500,
+     "engine": "cpu",  # quick there (about 30 ms for a photo), and the graphics card stays free for the editor
+     "files": {"model": "siglip2/vision_model_q4.onnx", "text": "siglip2/text_model_quantized.onnx", "tokenizer": "siglip2/tokenizer.model"},
+     "input": {"size": 256, "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5]}, "words": 64, "vector": "pooler_output",
+     "minScore": 0.07, "nearBest": 0.65},
+]
+
+# Tier 0, fifth pack: Edit Text in Photo. The .yml file has the list of letters the reading model knows.
+OCR = "PaddlePaddle/PP-OCRv6_small_%s_onnx"
+pack("t0w", 0, "Tier 0 - Words in photos (processor)",
+     "Edit Text in Photo: finds and reads the words on signs, labels and posters. Reads about 50 languages.", 0, 4096, [
+    F(OCR % "det", "inference.onnx", "ppocr6/find.onnx", "Apache-2.0"),
+    F(OCR % "rec", "inference.onnx", "ppocr6/read.onnx", "Apache-2.0"),
+    F(OCR % "rec", "inference.yml", "ppocr6/read.yml", "Apache-2.0"),
+])
+models += [
+    {"id": "read-ppocr6", "pack": "t0w", "task": "read", "label": "PP-OCRv6 small", "quality": 10, "vramMB": 500,
+     "engine": "cpu",  # quick there, and every line has another length (a graphics card would prepare anew for each)
+     "files": {"find": "ppocr6/find.onnx", "read": "ppocr6/read.onnx", "alphabet": "ppocr6/read.yml"}, "size": 1600,
+     "input": dict(bgr=True, **IMAGENET), "readInput": {"bgr": True, "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5]}},
+]
+
 # Tier 1: better models for a graphics card with 4 GB or more.
 pack("t1", 1, "Tier 1 - Quality (4 GB graphics card)",
      "Finer subject edges and hair, a stronger SAM 2 object selection and sharper Real-ESRGAN upscaling.", 3584, 8192, [
@@ -288,6 +322,22 @@ models += [{"id": task + "-flux2-9b", "pack": "t3k", "task": task, "engine": "sd
                        "space all around it. Match the light, perspective, shadow and style. Everything else stays exactly the same."}
            for task in ("generate", "edit")] + [depthModel("t3k", 17)]
 
+# A flat picture as layers. The model draws all layers at once, at about 640 x 640; LayerSplit makes full-size ones of them.
+# The speed-up was made for Qwen Image itself; it works here too (tried on real pictures) and nobody has made one for this model.
+# Q3_K_S just fits on a 12 GB card and then spills (190 s a step); Q4_K_M goes through it in pieces (5 s). spareGB leaves room for other programs.
+pack("t2l", 3, "Split into Layers (12 GB graphics card, 32 GB memory)",
+     "Edit > Split into Layers: takes a flat picture apart into text, people, things and background.", 11776, 24576, [
+    F("unsloth/Qwen-Image-Layered-GGUF", "qwen-image-layered-Q4_K_M.gguf", "layered/qwen-image-layered-Q4_K_M.gguf", "Apache-2.0"),
+    F("lightx2v/Qwen-Image-Lightning", "Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors", "layered/lightning-4steps.safetensors", "Apache-2.0"),
+    F("unsloth/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "layered/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "Apache-2.0"),
+    F("Comfy-Org/Qwen-Image-Layered", "split_files/vae/qwen_image_layered_vae.safetensors", "layered/qwen_image_layered_vae.safetensors", "Apache-2.0"),
+], extra=True)
+models += [{"id": "layers-qwen", "pack": "t2l", "task": "layers", "engine": "sdcpp", "label": "Qwen Image Layered", "quality": 10, "vramMB": 11000,
+            "files": {"diffusion": "layered/qwen-image-layered-Q4_K_M.gguf", "lora": "layered/lightning-4steps.safetensors",
+                      "text": "layered/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "vae": "layered/qwen_image_layered_vae.safetensors"},
+            "size": 640, "multiple": 32, "steps": 20, "cfg": 4, "flowShift": 3, "spareGB": 3,
+            "quick": {"steps": 4, "cfg": 1}}] # the lora is for "quick" only
+
 # On its own, because it is big: a flat object as a 3D model.
 pack("t0o", 0, "Extra - Rotate Object (processor)",
      "Edit > Rotate Object: turns a cut-out object in 3D. 3.4 GB; needs 16 GB of memory, a graphics card isn't needed.", 0, 15360, [
@@ -298,6 +348,33 @@ pack("t0o", 0, "Extra - Rotate Object (processor)",
 models += [
     {"id": "object3d-triposr", "pack": "t0o", "task": "object3d", "label": "TripoSR", "quality": 10, "vramMB": 6000,
      "files": {"model": "triposr/triplane.onnx", "field": "triposr/nerf.onnx"}, "size": 512, "level": 25},
+]
+
+# Select by Typing. SAM 3 is free to use and pass on, but under Meta's own license, which has to come with it: "terms" shows it.
+# Two versions of the part that reads the picture: half precision for graphics cards (0.4 s; many minutes on a processor), and
+# 8 bits for processors (about 15 s on 4 cores; outlines 96 to 99 % the same as the full model). The detector fits both.
+SAM3, SAM3Q = "wW-Ww/sam3-ONNX", "danilobukvic/sam3-text-onnx"
+pack("t0f", 0, "Extra - Select by Typing (any PC)",
+     "Select by Typing: finds what you describe, like \"the red car\" or \"windows\". Quickest with 6 GB of graphics memory or more; "
+     "without that the processor does it.", 0, 12288, [ # (measured: 6.5 GB while the processor reads a picture)
+    F(SAM3, "vision_fp16.onnx", "sam3/vision_fp16.onnx", "SAM License"),
+    F(SAM3, "vision_fp16.onnx.data", "sam3/vision_fp16.onnx.data", "SAM License"),
+    F(SAM3, "detector.onnx", "sam3/detector.onnx", "SAM License"),
+    F(SAM3, "detector.onnx.data", "sam3/detector.onnx.data", "SAM License"),
+    F(SAM3Q, "vision_encoder_int8.onnx", "sam3/vision_encoder_int8.onnx", "SAM License"),
+    F(SAM3Q, "text_encoder_int8.onnx", "sam3/text_encoder_int8.onnx", "SAM License"),
+    F("openai/clip-vit-base-patch32", "vocab.json", "sam3/vocab.json", "MIT"),
+    F("openai/clip-vit-base-patch32", "merges.txt", "sam3/merges.txt", "MIT"),
+], extra=True, terms="sam-license.txt")
+FPN = ["fpn_hidden_state_0", "fpn_hidden_state_1", "fpn_hidden_state_2"]
+FEATURES = ["features_288", "features_144", "features_72"]
+models += [
+    # (vramMB: small enough that the processor takes over when the graphics card fails)
+    {"id": "find-sam3", "pack": "t0f", "task": "find", "label": "SAM 3", "quality": 10, "vramMB": 2500,
+     "files": {"vision": "sam3/vision_fp16.onnx", "visionProcessor": "sam3/vision_encoder_int8.onnx", "text": "sam3/text_encoder_int8.onnx",
+               "detector": "sam3/detector.onnx", "vocab": "sam3/vocab.json", "merges": "sam3/merges.txt"},
+     "input": {"size": 1008, "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5]}, "tokens": 32, "minScore": 0.25,
+     "visionOutputs": FEATURES, "visionProcessorOutputs": FPN, "features": FEATURES},
 ]
 
 # CUDA engine (NVIDIA only, Windows). The program checks that every "keep" file is there, so name them all. ONNX Runtime's CUDA build plus NVIDIA's CUDA 12 / cuDNN 9 libraries.

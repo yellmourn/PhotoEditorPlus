@@ -185,6 +185,64 @@
    ]
   },
   {
+   "id": "t0p",
+   "tier": 0,
+   "name": "Tier 0 - Photo search (processor)",
+   "description": "Finds photos in File > Browse Photos by what they show: type \"dog on a beach\", no keywords needed.",
+   "minVramMB": 0,
+   "minRamMB": 8192,
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "siglip2/vision_model_q4.onnx",
+     "url": "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/onnx/vision_model_q4.onnx",
+     "size": 69938403,
+     "sha256": "9e82237d9a1d89948502aff9df02129c28698d793e01f15f62e2267682615499"
+    },
+    {
+     "name": "siglip2/text_model_quantized.onnx",
+     "url": "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/onnx/text_model_quantized.onnx",
+     "size": 283438275,
+     "sha256": "a65f51ba64196b88b58566de1ac8dcc09437701c02094606da70fad27723fbb7"
+    },
+    {
+     "name": "siglip2/tokenizer.model",
+     "url": "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/tokenizer.model",
+     "size": 4241003,
+     "sha256": "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2"
+    }
+   ]
+  },
+  {
+   "id": "t0w",
+   "tier": 0,
+   "name": "Tier 0 - Words in photos (processor)",
+   "description": "Edit Text in Photo: finds and reads the words on signs, labels and posters. Reads about 50 languages.",
+   "minVramMB": 0,
+   "minRamMB": 4096,
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "ppocr6/find.onnx",
+     "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx",
+     "size": 9880512,
+     "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+    },
+    {
+     "name": "ppocr6/read.onnx",
+     "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+     "size": 21159378,
+     "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+    },
+    {
+     "name": "ppocr6/read.yml",
+     "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml",
+     "size": 150579,
+     "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+    }
+   ]
+  },
+  {
    "id": "t1",
    "tier": 1,
    "name": "Tier 1 - Quality (4 GB graphics card)",
@@ -582,6 +640,42 @@
    ]
   },
   {
+   "id": "t2l",
+   "tier": 3,
+   "name": "Split into Layers (12 GB graphics card, 32 GB memory)",
+   "description": "Edit > Split into Layers: takes a flat picture apart into text, people, things and background.",
+   "minVramMB": 11776,
+   "minRamMB": 24576,
+   "extra": true,
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "layered/qwen-image-layered-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen-Image-Layered-GGUF/resolve/4bb0a560b7a8fb190b10498992ea39af5a80ff04/qwen-image-layered-Q4_K_M.gguf",
+     "size": 12843358848,
+     "sha256": "6eedc0c9a08f91f1f39959b9ac991d643d351baf45d1248267c4fdd61645dfd0"
+    },
+    {
+     "name": "layered/lightning-4steps.safetensors",
+     "url": "https://huggingface.co/lightx2v/Qwen-Image-Lightning/resolve/d468c534b360e0754c6bf9e38ed49e1e09cd2e2a/Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors",
+     "size": 849608296,
+     "sha256": "3e43b9796143ef178dba96707a7c4ec6f882b8ca8afa37577186100d11ad67c5"
+    },
+    {
+     "name": "layered/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+     "size": 4683072384,
+     "sha256": "d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503"
+    },
+    {
+     "name": "layered/qwen_image_layered_vae.safetensors",
+     "url": "https://huggingface.co/Comfy-Org/Qwen-Image-Layered/resolve/02130716aaf54a36f84c9fcfa8a373ab06284e2b/split_files/vae/qwen_image_layered_vae.safetensors",
+     "size": 253816616,
+     "sha256": "c5320595fc61859ccdd0282184208f7b781c983b8ce4c6bc3e7723a807d3d28d"
+    }
+   ]
+  },
+  {
    "id": "t0o",
    "tier": 0,
    "name": "Extra - Rotate Object (processor)",
@@ -608,6 +702,67 @@
      "url": "https://huggingface.co/Heliosoph/triposr-onnx/resolve/0dcd0930a76734c7d21cea67ad04121f58effb83/nerf.onnx",
      "size": 180763,
      "sha256": "3800e60cff68c45d6a299154d5daa50831ca3204ee245407da500fc2a01fbe7b"
+    }
+   ]
+  },
+  {
+   "id": "t0f",
+   "tier": 0,
+   "name": "Extra - Select by Typing (any PC)",
+   "description": "Select by Typing: finds what you describe, like \"the red car\" or \"windows\". Quickest with 6 GB of graphics memory or more; without that the processor does it.",
+   "minVramMB": 0,
+   "minRamMB": 12288,
+   "extra": true,
+   "terms": "sam-license.txt",
+   "license": "MIT, SAM License",
+   "files": [
+    {
+     "name": "sam3/vision_fp16.onnx",
+     "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/vision_fp16.onnx",
+     "size": 5780933,
+     "sha256": "e47a46c3facb14675eaafb2841c592897f84d09e80b6e805d4ec3f0eb1084220"
+    },
+    {
+     "name": "sam3/vision_fp16.onnx.data",
+     "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/vision_fp16.onnx.data",
+     "size": 921428992,
+     "sha256": "e7fea269dbebea013537810b1a05affa677b3f5053ef6a93c131726e1ce0608e"
+    },
+    {
+     "name": "sam3/detector.onnx",
+     "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/detector.onnx",
+     "size": 2690377,
+     "sha256": "f90162580a07b018fd2af7db3960b24435d0802b073078b3f8e55e23c1fa9979"
+    },
+    {
+     "name": "sam3/detector.onnx.data",
+     "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/detector.onnx.data",
+     "size": 101799296,
+     "sha256": "9d34bac595f6feffb3f01116aebf01c343e87e711a4852557b440af0d5d0dae7"
+    },
+    {
+     "name": "sam3/vision_encoder_int8.onnx",
+     "url": "https://huggingface.co/danilobukvic/sam3-text-onnx/resolve/fe8f8e123bfa42d4e57d14fa2f4928a4c60f4665/vision_encoder_int8.onnx",
+     "size": 496047770,
+     "sha256": "1a688329a8be3ae32d5f0bbf20657faac5a38e257fa30e8f5469a7e513a0b51c"
+    },
+    {
+     "name": "sam3/text_encoder_int8.onnx",
+     "url": "https://huggingface.co/danilobukvic/sam3-text-onnx/resolve/fe8f8e123bfa42d4e57d14fa2f4928a4c60f4665/text_encoder_int8.onnx",
+     "size": 357021801,
+     "sha256": "c0baf8a4165ecc4039bee9389903723e74a68d617d685a4f1dbfc21c58bb4121"
+    },
+    {
+     "name": "sam3/vocab.json",
+     "url": "https://huggingface.co/openai/clip-vit-base-patch32/resolve/3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268/vocab.json",
+     "size": 862328,
+     "sha256": "5047b556ce86ccaf6aa22b3ffccfc52d391ea4accdab9c2f2407da5b742d4363"
+    },
+    {
+     "name": "sam3/merges.txt",
+     "url": "https://huggingface.co/openai/clip-vit-base-patch32/resolve/3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268/merges.txt",
+     "size": 524657,
+     "sha256": "f526393189112391ce6f9795d4695f704121ce452c3aad1f5335cc41337eba85"
     }
    ]
   },
@@ -1056,6 +1211,78 @@
      0.26862954,
      0.26130258,
      0.27577711
+    ]
+   }
+  },
+  {
+   "id": "search-siglip2-b32",
+   "pack": "t0p",
+   "task": "search",
+   "label": "SigLIP 2 base",
+   "quality": 10,
+   "vramMB": 500,
+   "engine": "cpu",
+   "files": {
+    "model": "siglip2/vision_model_q4.onnx",
+    "text": "siglip2/text_model_quantized.onnx",
+    "tokenizer": "siglip2/tokenizer.model"
+   },
+   "input": {
+    "size": 256,
+    "mean": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "std": [
+     0.5,
+     0.5,
+     0.5
+    ]
+   },
+   "words": 64,
+   "vector": "pooler_output",
+   "minScore": 0.07,
+   "nearBest": 0.65
+  },
+  {
+   "id": "read-ppocr6",
+   "pack": "t0w",
+   "task": "read",
+   "label": "PP-OCRv6 small",
+   "quality": 10,
+   "vramMB": 500,
+   "engine": "cpu",
+   "files": {
+    "find": "ppocr6/find.onnx",
+    "read": "ppocr6/read.onnx",
+    "alphabet": "ppocr6/read.yml"
+   },
+   "size": 1600,
+   "input": {
+    "bgr": true,
+    "mean": [
+     0.485,
+     0.456,
+     0.406
+    ],
+    "std": [
+     0.229,
+     0.224,
+     0.225
+    ]
+   },
+   "readInput": {
+    "bgr": true,
+    "mean": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "std": [
+     0.5,
+     0.5,
+     0.5
     ]
    }
   },
@@ -1570,6 +1797,31 @@
    }
   },
   {
+   "id": "layers-qwen",
+   "pack": "t2l",
+   "task": "layers",
+   "engine": "sdcpp",
+   "label": "Qwen Image Layered",
+   "quality": 10,
+   "vramMB": 11000,
+   "files": {
+    "diffusion": "layered/qwen-image-layered-Q4_K_M.gguf",
+    "lora": "layered/lightning-4steps.safetensors",
+    "text": "layered/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+    "vae": "layered/qwen_image_layered_vae.safetensors"
+   },
+   "size": 640,
+   "multiple": 32,
+   "steps": 20,
+   "cfg": 4,
+   "flowShift": 3,
+   "spareGB": 3,
+   "quick": {
+    "steps": 4,
+    "cfg": 1
+   }
+  },
+  {
    "id": "object3d-triposr",
    "pack": "t0o",
    "task": "object3d",
@@ -1582,6 +1834,52 @@
    },
    "size": 512,
    "level": 25
+  },
+  {
+   "id": "find-sam3",
+   "pack": "t0f",
+   "task": "find",
+   "label": "SAM 3",
+   "quality": 10,
+   "vramMB": 2500,
+   "files": {
+    "vision": "sam3/vision_fp16.onnx",
+    "visionProcessor": "sam3/vision_encoder_int8.onnx",
+    "text": "sam3/text_encoder_int8.onnx",
+    "detector": "sam3/detector.onnx",
+    "vocab": "sam3/vocab.json",
+    "merges": "sam3/merges.txt"
+   },
+   "input": {
+    "size": 1008,
+    "mean": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "std": [
+     0.5,
+     0.5,
+     0.5
+    ]
+   },
+   "tokens": 32,
+   "minScore": 0.25,
+   "visionOutputs": [
+    "features_288",
+    "features_144",
+    "features_72"
+   ],
+   "visionProcessorOutputs": [
+    "fpn_hidden_state_0",
+    "fpn_hidden_state_1",
+    "fpn_hidden_state_2"
+   ],
+   "features": [
+    "features_288",
+    "features_144",
+    "features_72"
+   ]
   }
  ]
 }

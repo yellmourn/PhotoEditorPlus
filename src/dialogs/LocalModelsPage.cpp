@@ -111,7 +111,7 @@ LocalModelsPage::LocalModelsPage(Prefs* prefs, QWidget* parent) : QWidget(parent
     m_packs->setToolTip("Tick packs, then press Download Ticked or Remove Ticked");
     pv->addWidget(m_packs, 1);
     auto* which = new QLabel("<b>Image models:</b> install one or several of FLUX.2, Z-Image, Qwen Image Edit and FLUX.2 klein 9B. Describe a Change, Generative Fill "
-                             "and Generative Expand then ask which one to use.", pk);
+                             "and Generative Expand then ask which one to use. Split into Layers has a pack of its own.", pk);
     which->setWordWrap(true);
     pv->addWidget(which);
     auto* buttons = new QHBoxLayout;

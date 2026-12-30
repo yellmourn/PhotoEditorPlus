@@ -14,6 +14,7 @@
 
 #include <functional>
 
+namespace Craft { class Pattern; }
 namespace ImageTrace { struct Result; }
 struct Model3d;
 class TextSearch;
@@ -99,6 +100,8 @@ private:
     void startPuppetWarp();
     void startCageWarp();
     void balloonCommand(const QString& what);
+    void photoTextCommand(const QString& what); // MainWindowTypeExtras.cpp
+    void applyTypeSoften(double px);
     void meshCommand(const QString& what);
     void poseFigure(Layer* old = nullptr);           // Layer > New > Pose Figure (3D)
     void startAnimate();                     // keyframes on the canvas (MainWindowVideo.cpp)
@@ -109,6 +112,7 @@ private:
     void growSelection(bool contiguous);
     void selectAndMask();
     void selectSky();
+    void selectByTyping();
     void focusArea();
     void skyReplacement();
     void findDistractions();
@@ -254,6 +258,9 @@ private:
     void setTileSize(const QSize& size);
     void makeQr(Layer* old);
     void collage();
+    void craftPattern();
+    void placePattern(const Craft::Pattern& p, const QString& name);
+    void stickers();
     void printLayout();
     void grabPicture(const QString& from); // "screenshot", "webcam", "scanner"
     Layer* placeRecipe(Layer* old, const QImage& img, QPoint at, const QJsonObject& recipe, const QString& name, const QString& step);
@@ -554,10 +561,12 @@ private:
     // MainWindowNeural.cpp
     bool wantsAiPack(const QString& task, const QString& title, const QString& pack);
     void aiDescribeChange(bool reflections);
+    void aiDrawChange();
     void aiHarmonize();
     void aiRotateObject();
     void neuralFilters();
     void cleanUpLayers();
+    void splitIntoLayers();
     // Lens Blur's depth map from one of its sources (document-sized, near = bright; null + *why).
     QImage lensDepth(Document* d, const Layer* l, const QString& source, QWidget* parent, QString* why);
     bool ensureDepthMap(Document* d); // Relight's AI depth map for the document (false when there's none) // AI-only commands show only when their models are installed

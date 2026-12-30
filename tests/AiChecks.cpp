@@ -11,35 +11,50 @@
 #include "Preferences.h"
 #include "SystemCheck.h"
 #include "TextEngine.h"
+#include "Theme.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
+#include "ai/AiEdit.h"
+#include "ai/AiDraw.h"
 #include "ai/AiMake.h"
 #include "ai/AiPacks.h"
 #include "dialogs/AiModelBox.h"
+#include "dialogs/MaskCanvas.h"
+#include "dialogs/DrawChangeDialog.h"
+#include "dialogs/MaskCanvas.h"
 #include "dialogs/ModelTermsDialog.h"
+#include "ai/PhotoSearch.h"
 #include "dialogs/NeuralDialog.h"
+#include "dialogs/PhotoBrowser.h"
 #include "dialogs/RotateObjectDialog.h"
+#include "dialogs/SelectByTypingDialog.h"
+#include "dialogs/SelectDialogs.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QLabel>
+#include <QListView>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTest>
 #include <QAbstractSpinBox>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
+#include <QToolButton>
 
 #include <cmath>
 #include <memory>
@@ -189,6 +204,198 @@ void reference()
     CHECK(sent == whole.size() && many == 3 && prompt.startsWith(w.prompt) && prompt.contains("Image 2 is reference 1.") && prompt.contains("Image 4 is reference 3."));
     const QImage bare = AiMake::pictureWithout(d.get(), {jacket->id(), group->id()});
     CHECK(bare.pixelColor(180, 120) == QColor(Qt::white) && bare.pixelColor(70, 50) == QColor(Qt::white));
+}
+
+// Draw a Change: arrows, scribbles, crosses and rough drawings on a picture with a red and a blue square.
+void drawn()
+{
+    using AiDraw::Mark;
+    const QRect red(40, 60, 60, 60), blue(250, 150, 80, 60);
+    QImage pic = plain({400, 300}, QColor(200, 200, 200));
+    {
+        QPainter p(&pic);
+        p.fillRect(red, QColor(200, 30, 30));
+        p.fillRect(blue, QColor(30, 30, 200));
+    }
+    QStringList jobs;
+    QString prompt;
+    QImage sent;
+    int edits = 0;
+    bool wipes = false; // an image model that wipes a drawing off instead of following it, or changes nothing
+    const AiMake::Runner fake = [&](const QString& task, const QImage& in, const QImage& mask, const QJsonObject& params, const QList<QImage>&) {
+        jobs << task;
+        AiResult r;
+        r.ok = true;
+        if (task == AiCatalog::kObject) {
+            const QJsonArray at = params.value("points")[0].toArray(), b = params.value("box").toArray();
+            const QPointF p = at.isEmpty() ? QRectF(b[0].toDouble(), b[1].toDouble(), b[2].toDouble(), b[3].toDouble()).center() : QPointF(at[0].toDouble(), at[1].toDouble());
+            r.image = QImage(in.size(), QImage::Format_Grayscale8);
+            r.image.fill(0);
+            QPainter q(&r.image);
+            for (const QRect& thing : {red, blue})
+                if (thing.contains(p.toPoint()))
+                    q.fillRect(thing, Qt::white);
+        } else if (task == AiCatalog::kInpaint) {
+            r.image = QImage(in.size(), QImage::Format_RGBA8888);
+            r.image.fill(Qt::transparent);
+            for (int y = 0; y < in.height(); ++y)
+                for (int x = 0; x < in.width(); ++x)
+                    if (mask.constScanLine(y)[x] > 127)
+                        r.image.setPixelColor(x, y, QColor(200, 200, 200));
+        } else {
+            ++edits;
+            sent = in;
+            prompt = params.value("prompt").toString();
+            r.image = in;
+            if (!wipes) {
+                QPainter q(&r.image);
+                q.fillRect(QRect(in.width() / 2 - 15, in.height() / 3 - 15, 30, 30), QColor(20, 160, 60));
+            }
+        }
+        return r;
+    };
+    auto line = [](Mark::Kind k, QList<QPointF> pts, QColor c = Qt::red) {
+        Mark m;
+        m.kind = k;
+        m.line = QPolygonF(pts);
+        m.color = c;
+        return m;
+    };
+    auto after = [&](const AiEdit::Patch& p) {
+        QImage o = pic;
+        QPainter q(&o);
+        q.drawImage(p.rect.topLeft(), p.image);
+        return o;
+    };
+    QString why;
+    // An arrow: the thing stands at its end, by exactly as much, and its old place is filled in.
+    AiDraw::Draft d = AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {120, 100}, {190, 210}})}, fake, &why);
+    CHECK(!d.picture.isNull() && d.moved && jobs.first() == "object" && jobs.last() == "inpaint" && jobs.count("inpaint") == 1);
+    QImage o = after(AiDraw::asPatch(d));
+    CHECK(o.pixelColor(70, 90) == QColor(200, 200, 200) && o.pixelColor(190, 210) == QColor(200, 30, 30));
+    CHECK(o.pixelColor(162, 182) == QColor(200, 30, 30) && o.pixelColor(157, 210) == QColor(200, 200, 200) && o.pixelColor(290, 180) == QColor(30, 30, 200));
+    // A color: only that thing. A cross made of two lines takes away the other one. Both at once, and the arrow takes the new color along.
+    CHECK(AiDraw::crossedOut({line(Mark::Remove, {{245, 145}, {335, 215}}), line(Mark::Remove, {{335, 145}, {245, 215}}), line(Mark::Remove, {{10, 10}, {30, 30}})}, pic.size()).size() == 2);
+    d = AiDraw::draft(pic, {line(Mark::Color, {{50, 80}, {90, 85}, {55, 95}}, QColor(240, 200, 20)), line(Mark::Move, {{70, 90}, {190, 210}}),
+                            line(Mark::Remove, {{245, 145}, {335, 215}}), line(Mark::Remove, {{335, 145}, {245, 215}})}, fake, &why);
+    o = after(AiDraw::asPatch(d));
+    const QColor moved = o.pixelColor(190, 210);
+    CHECK(std::abs(moved.red() - 240) < 6 && std::abs(moved.green() - 200) < 6 && std::abs(moved.blue() - 20) < 6);
+    CHECK(o.pixelColor(70, 90) == QColor(200, 200, 200) && o.pixelColor(290, 180) == QColor(200, 200, 200));
+    // What stands in front of a crossed-out thing keeps every pixel; what is left of the thing behind it still goes.
+    {
+        const QRect board(100, 100, 200, 80), post(180, 90, 40, 150);
+        QImage two = plain({400, 300}, QColor(200, 200, 200));
+        QPainter p(&two);
+        p.fillRect(board, QColor(200, 30, 30));
+        p.fillRect(post, QColor(20, 120, 40));
+        p.end();
+        const AiMake::Runner see = [&](const QString& task, const QImage& in, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras) {
+            if (task != AiCatalog::kObject)
+                return fake(task, in, mask, params, extras);
+            AiResult r;
+            r.ok = true;
+            r.image = QImage(in.size(), QImage::Format_Grayscale8);
+            const QJsonArray at = params.value("points")[0].toArray();
+            const QPoint here = at.isEmpty() ? board.topLeft() : QPoint(int(at[0].toDouble()), int(at[1].toDouble()));
+            const bool ground = !post.contains(here) && !board.contains(here);
+            r.image.fill(ground ? 255 : 0);
+            QPainter q(&r.image);
+            q.fillRect(board, ground || post.contains(here) ? Qt::black : Qt::white);
+            q.fillRect(post, post.contains(here) ? Qt::white : Qt::black);
+            return r;
+        };
+        const AiDraw::Draft f = AiDraw::draft(two, {line(Mark::Remove, {{98, 98}, {302, 182}}), line(Mark::Remove, {{302, 98}, {98, 182}})}, see, &why);
+        CHECK(!f.picture.isNull() && f.picture.copy(post) == two.convertToFormat(f.picture.format()).copy(post));
+        CHECK(f.picture.pixelColor(130, 140) == QColor(200, 200, 200) && f.picture.pixelColor(222, 140) == QColor(200, 200, 200));
+    }
+    // Shading stays: the darker half of a thing is the darker half of the new color.
+    {
+        QImage two = pic, mask(pic.size(), QImage::Format_Grayscale8);
+        mask.fill(0);
+        QPainter(&two).fillRect(QRect(40, 60, 60, 20), QColor(100, 15, 15));
+        QPainter(&mask).fillRect(red, Qt::white);
+        const QImage c = AiDraw::recolored(two, mask, QColor(0, 0, 240));
+        CHECK(std::abs(c.pixelColor(70, 100).blue() - 240) < 6 && std::abs(c.pixelColor(70, 70).blue() - 120) < 12 && c.pixelColor(150, 100) == two.pixelColor(150, 100));
+    }
+    // An arrow that starts at nothing says so.
+    why.clear();
+    CHECK(AiDraw::draft(pic, {line(Mark::Move, {{200, 20}, {300, 40}})}, fake, &why).picture.isNull() && why.contains("arrow"));
+    CHECK(AiDraw::draft(pic, {}, fake, &why).picture.isNull());
+    // A rough drawing goes to the image model, with the words, and only the part around it.
+    jobs.clear();
+    d = AiDraw::draft(pic, {line(Mark::Draw, {{190, 60}, {210, 60}}, QColor(20, 160, 60))}, fake, &why);
+    CHECK(jobs.isEmpty() && after(AiDraw::asPatch(d)).pixelColor(200, 60) == QColor(20, 160, 60));
+    AiEdit::Patch p = AiDraw::finish(d, {"a green ball", 512, 3}, fake, &why);
+    CHECK(!p.image.isNull() && edits == 1 && prompt.contains("Replace the green paint with a green ball") && sent.width() < pic.width());
+    CHECK(after(p).pixelColor(200, 51) == QColor(20, 160, 60) && d.picture.pixelColor(200, 51) == QColor(200, 200, 200)); // more than what was drawn
+    CHECK(p.rect.width() < 200 && after(p).pixelColor(70, 90) == QColor(200, 30, 30));
+    // A move and a drawing: two rounds, each told only about its own, and the first one only when it is wanted.
+    edits = 0;
+    d = AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {190, 210}}), line(Mark::Draw, {{300, 40}, {320, 40}}, QColor(20, 160, 60))}, fake, &why);
+    CHECK(!AiDraw::gapSentence(d).contains("green") && !AiDraw::drawingSentence(d, "a ball").contains("montage"));
+    CHECK(!AiDraw::finish(d, {"a ball", 512, 3}, fake, &why).image.isNull() && edits == 2 && prompt.contains("a ball"));
+    CHECK(!AiDraw::finish(d, {"a ball", 512, 3, false}, fake, &why).image.isNull() && edits == 3);
+    // Nothing changed: fine for a move, a clear word for a drawing.
+    wipes = true;
+    why.clear();
+    CHECK(AiDraw::finish(d, {"a ball", 512, 3}, fake, &why).image.isNull() && why.contains("drawing"));
+    d = AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {190, 210}})}, fake, &why);
+    p = AiDraw::finish(d, {QString(), 512, 3}, fake, &why);
+    CHECK(!p.image.isNull() && after(p).pixelColor(190, 210) == QColor(200, 30, 30));
+    // Cancel ends it without a result.
+    CHECK(AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {190, 210}})}, [](const QString&, const QImage&, const QImage&, const QJsonObject&, const QList<QImage>&) {
+        AiResult r;
+        r.error = "Cancelled.";
+        return r;
+    }, &why).picture.isNull() && why == "Cancelled.");
+
+    // The window: draw with the mouse, take back, and what needs an image model is off without one.
+    DrawChangeDialog dlg(pic, true);
+    dlg.show();
+    QCoreApplication::processEvents();
+    auto* canvas = dlg.findChild<MaskCanvas*>();
+    auto* ok = [&] {
+        for (QPushButton* b : dlg.findChildren<QPushButton*>())
+            if (b->text() == "Make the Change")
+                return b;
+        return static_cast<QPushButton*>(nullptr);
+    }();
+    CHECK(canvas && ok && !ok->isEnabled());
+    auto drag = [&](QPointF a, QPointF b) {
+        QTest::mousePress(canvas, Qt::LeftButton, {}, canvas->toWidget(a).toPoint());
+        QTest::mouseMove(canvas, canvas->toWidget((a + b) / 2).toPoint());
+        QTest::mouseMove(canvas, canvas->toWidget(b).toPoint());
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, canvas->toWidget(b).toPoint());
+    };
+    drag({70, 90}, {190, 210});
+    CHECK(dlg.marks().size() == 1 && dlg.marks()[0].kind == Mark::Move && QLineF(dlg.marks()[0].line.last(), QPointF(190, 210)).length() < 3 && ok->isEnabled());
+    drag({100, 100}, {100, 101}); // a click is no arrow
+    CHECK(dlg.marks().size() == 1);
+    dlg.chooseTool(Mark::Color);
+    drag({260, 160}, {320, 200});
+    CHECK(dlg.finish());
+    dlg.chooseTool(Mark::Draw);
+    auto* what = dlg.findChild<QLineEdit*>("drawing");
+    CHECK(what && what->text().isEmpty() && !what->isEnabled());
+    drag({200, 40}, {240, 40});
+    CHECK(!ok->isEnabled()); // the drawing needs words
+    what->setText("a ball");
+    CHECK(ok->isEnabled());
+    CHECK(dlg.marks().size() == 3 && what->isEnabled() && dlg.finish() && dlg.findChild<QCheckBox*>("finish")->isEnabled());
+    if (const QString shot = qEnvironmentVariable("PEP_AI_DRAW_SHOT"); !shot.isEmpty())
+        dlg.grab().save(shot);
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    CHECK(dlg.marks().size() == 2 && !what->isEnabled());
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    CHECK(dlg.marks().size() == 3);
+    DrawChangeDialog colorOnly(pic, true);
+    colorOnly.addMark(line(Mark::Color, {{260, 160}, {320, 200}}));
+    CHECK(!colorOnly.finish() && colorOnly.variations() == 1);
+    DrawChangeDialog plainOne(pic, false);
+    plainOne.chooseTool(Mark::Draw);
+    plainOne.addMark(line(Mark::Move, {{70, 90}, {190, 210}}));
+    CHECK(!plainOne.finish() && !plainOne.findChild<QToolButton*>("mark3")->isEnabled());
 }
 
 void harmony()
@@ -398,6 +605,7 @@ void packs()
         return std::any_of(AiCatalog::models().begin(), AiCatalog::models().end(), [&](const AiCatalog::Model& m) { return m.pack == pack && m.task == task; });
     };
     CHECK(does("t2z", AiCatalog::kGenerate) && !does("t2z", AiCatalog::kEdit)); // Z-Image only makes pictures
+    CHECK(does("t2l", AiCatalog::kLayers) && !t3.contains("t2l") && !AiCatalog::imageModelPacks(3).contains("t2l")); // one tool only: in Local Models
     CHECK(does("t2q", AiCatalog::kGenerate) && does("t2q", AiCatalog::kEdit));
     // FLUX.2 klein 9B has a license of its own: not in setup, and nothing is installed before it was agreed to.
     const AiCatalog::Pack* k9 = AiCatalog::findPack("t3k");
@@ -444,7 +652,271 @@ void packs()
         CHECK(dlg.result() == QDialog::Accepted && AiPackInstaller::termsAgreed(*k9) && ModelTermsDialog::ask(*k9, nullptr)); // asks only once
     }
     QSettings().remove("ai/terms/t3k");
+    // SAM 3 (Select by Typing) has its own license too, free but with rules.
+    const AiCatalog::Pack* sam = AiCatalog::findPack("t0f");
+    CHECK(sam && !t3.contains("t0f") && does("t0f", AiCatalog::kFind) && sam->choice.isEmpty());
+    if (sam) {
+        QSettings().remove("ai/terms/t0f");
+        CHECK(!AiPackInstaller::termsAgreed(*sam));
+        ModelTermsDialog dlg(*sam);
+        dlg.show();
+        auto* text = dlg.findChild<QPlainTextEdit*>("license");
+        CHECK(dlg.windowTitle().contains("SAM 3") && text && text->toPlainText().contains("SAM License"));
+        for (const QLabel* l : dlg.findChildren<QLabel*>())
+            CHECK(!l->text().contains("non-commercial") && !l->text().contains("Black Forest"));
+        if (qEnvironmentVariableIsSet("PEP_AI_SHOTS")) {
+            QTest::qWait(100);
+            dlg.grab().save(qEnvironmentVariable("PEP_AI_SHOTS") + "/model_terms_sam.png");
+        }
+    }
     CHECK(AiCatalog::findPack("t2e")->choice == AiCatalog::findPack("t3e")->choice); // two versions, one choice
+}
+
+// Select by Typing with a stand-in for the AI: what is asked for, the window, and the mask that comes out.
+void typing()
+{
+    using AiEdit::phrases;
+    CHECK(phrases("all the red cars, and a dog.") == QStringList({"red cars", "dog"}));
+    CHECK(phrases("The black and white cat and the Mouse") == QStringList({"black and white cat", "mouse"}));
+    CHECK(phrases("  \"windows\" ; windows\n") == QStringList{"windows"} && phrases("t-shirt") == QStringList{"t-shirt"});
+    CHECK(phrases(" the , !").isEmpty() && phrases("").isEmpty());
+
+    QImage pic = plain({900, 600}, QColor(60, 90, 60));
+    {
+        QPainter p(&pic);
+        p.fillRect(100, 200, 200, 200, Qt::red);
+        p.fillRect(600, 200, 200, 200, Qt::red);
+        p.fillRect(450, 50, 60, 60, Qt::blue);
+    }
+    auto square = [](const QRectF& r) { // shares of the picture
+        QImage m(288, 288, QImage::Format_Grayscale8);
+        m.fill(0);
+        QPainter p(&m);
+        p.fillRect(QRectF(r.x() * 288, r.y() * 288, r.width() * 288, r.height() * 288), Qt::white);
+        p.end();
+        return m;
+    };
+    const QRectF one(100 / 900., 1 / 3., 200 / 900., 1 / 3.), two(600 / 900., 1 / 3., 200 / 900., 1 / 3.), small(450 / 900., 50 / 600., 60 / 900., 0.1);
+    QStringList asked;
+    QSize seen;
+    const SelectByTypingDialog::Finder fake = [&](const QImage& in, const QStringList& what, QList<AiEdit::Match>* out, QString*) {
+        asked = what;
+        seen = in.size();
+        *out = {{"red box", 0.9, one, square(one)}, {"red box", 0.7, two, square(two)}, {"blue box", 0.35, small, square(small)}};
+        return true;
+    };
+    Document d(pic);
+    SelectByTypingDialog dlg(&d, nullptr, fake);
+    dlg.show();
+    auto* words = dlg.findChild<QLineEdit*>("words");
+    auto* find = dlg.findChild<QPushButton*>("find");
+    auto* list = dlg.findChild<QListWidget*>("found");
+    auto* sure = dlg.findChild<SliderRow*>("sure");
+    auto* message = dlg.findChild<QLabel*>("message");
+    auto* canvas = dlg.findChild<MaskCanvas*>();
+    auto* ok = dlg.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+    CHECK(words && find && list && sure && message && canvas && ok);
+    if (!words || !find || !list || !sure || !message || !canvas || !ok)
+        return;
+    CHECK(words->text().isEmpty() && !find->isEnabled() && !ok->isEnabled() && dlg.mask().isNull());
+    QTest::keyClicks(words, "all the red box, blue box, elephant");
+    CHECK(find->isEnabled());
+    QTest::keyClick(words, Qt::Key_Return); // finds, and doesn't close the window
+    CHECK(dlg.isVisible() && asked == QStringList({"red box", "blue box", "elephant"}) && seen == pic.size());
+    CHECK(list->count() == 2 && ok->isEnabled() && ok->isDefault());
+    CHECK(message->text().contains("Nothing found for \"elephant\"") && message->text().contains("Not sure about \"blue box\""));
+    auto at = [](const QImage& m, int x, int y) { return m.isNull() ? -1 : int(m.constScanLine(y)[x]); };
+    QImage m = dlg.mask();
+    CHECK(m.size() == pic.size() && at(m, 200, 300) > 250 && at(m, 700, 300) > 250 && at(m, 480, 80) < 5 && at(m, 450, 300) < 5);
+    CHECK(at(m, 106, 300) > 200 && at(m, 94, 300) < 55); // the outline is where the picture has it
+    sure->setValue(30);
+    CHECK(list->count() == 3 && !message->text().contains("Not sure") && at(dlg.mask(), 480, 80) > 250);
+    // Clicking a thing in the picture takes it out, and it stays out when the slider moves.
+    emit canvas->pressed(QPointF(700, 300), Qt::NoModifier);
+    CHECK(list->item(1)->checkState() == Qt::Unchecked);
+    sure->setValue(50);
+    m = dlg.mask();
+    CHECK(list->count() == 2 && at(m, 200, 300) > 250 && at(m, 700, 300) < 5);
+    emit canvas->pressed(QPointF(10, 10), Qt::NoModifier); // nothing there
+    CHECK(list->item(0)->checkState() == Qt::Checked);
+    if (qEnvironmentVariableIsSet("PEP_AI_SHOTS")) {
+        QTest::qWait(100);
+        dlg.grab().save(qEnvironmentVariable("PEP_AI_SHOTS") + "/select_by_typing.png");
+    }
+    QTest::keyClicks(words, "x"); // other words: Enter finds again
+    CHECK(find->isDefault());
+    CHECK(dlg.mode() == SelectionMode::New && !dlg.findChild<QComboBox*>("mode")->isEnabled());
+    d.setSelection(m, "Test");
+    SelectByTypingDialog more(&d, nullptr, fake);
+    CHECK(more.findChild<QComboBox*>("mode")->isEnabled() && more.findChild<QComboBox*>("mode")->count() == 4);
+}
+
+// PEP_AI_FIND="photo.jpg|the red car|out.png" (more with ";;" between them): the real model in the real window, and what gets selected.
+void typingReal(const QString& jobs)
+{
+    for (const QString& job : jobs.split(";;", Qt::SkipEmptyParts)) {
+        const QStringList j = job.split('|');
+        const QImage pic(j.value(0));
+        if (pic.isNull() || j.size() < 3)
+            continue;
+        Document d(pic.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+        SelectByTypingDialog dlg(&d);
+        dlg.show();
+        dlg.findChild<QLineEdit*>("words")->setText(j[1]);
+        QElapsedTimer t;
+        t.start();
+        dlg.findChild<QPushButton*>("find")->click();
+        const qint64 find = t.restart();
+        const QImage m = dlg.mask();
+        QTextStream(stdout) << j[1] << ": " << dlg.findChild<QListWidget*>("found")->count() << " found in " << find << " ms, outline " << t.elapsed() << " ms. "
+                            << dlg.findChild<QLabel*>("message")->text() << "\n";
+        QTest::qWait(50);
+        dlg.grab().save(j[2]);
+        QImage cut = plain(pic.size(), Qt::white);
+        for (int y = 0; !m.isNull() && y < cut.height(); ++y)
+            for (int x = 0; x < cut.width(); ++x) {
+                const int k = m.constScanLine(y)[x];
+                const QRgb c = pic.pixel(x, y);
+                cut.setPixel(x, y, qRgb((qRed(c) * k + 255 * (255 - k)) / 255, (qGreen(c) * k + 255 * (255 - k)) / 255, (qBlue(c) * k + 255 * (255 - k)) / 255));
+            }
+        cut.save(QString(j[2]).replace(".png", "-cut.png"));
+    }
+}
+
+// The same through the helper, with the test models.
+void typingWithHelper()
+{
+    QImage pic = plain({320, 200}, QColor(20, 20, 20));
+    {
+        QPainter p(&pic);
+        p.fillRect(80, 50, 80, 100, QColor(250, 20, 20));
+        p.fillRect(200, 50, 80, 100, QColor(20, 20, 250));
+    }
+    QList<AiEdit::Match> found;
+    QString why;
+    CHECK(AiEdit::findByWords(pic, {"a", "z"}, nullptr, &found, &why) && why.isEmpty());
+    CHECK(found.size() == 2); // the third is the first once more, and there is no "z"
+    if (found.size() == 2) {
+        CHECK(found[0].phrase == "a" && found[0].score > 0.9 && found[1].score > 0.3 && found[1].score < 0.5);
+        CHECK(found[0].box == QRectF(0.25, 0.25, 0.25, 0.5));
+        const QImage m = AiEdit::fittedMask({found[0].small}, pic);
+        CHECK(m.size() == pic.size() && m.constScanLine(100)[120] > 250 && m.constScanLine(100)[240] < 5 && m.constScanLine(20)[120] < 5);
+    }
+    CHECK(AiEdit::findByWords(pic, {"z"}, nullptr, &found, &why) && found.isEmpty());
+}
+
+// Split into Layers without any AI: from small, slightly wrong layers to ones that show the picture again.
+void split()
+{
+    // A sky with a hill, a disc in front of both and a square that doesn't touch it.
+    const QSize s(960, 640);
+    auto behind = [s](double k) {
+        QImage i(s * k, QImage::Format_ARGB32_Premultiplied);
+        QPainter p(&i);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(k, k);
+        QLinearGradient g(0, 0, 0, s.height());
+        g.setColorAt(0, QColor(40, 90, 200));
+        g.setColorAt(1, QColor(180, 210, 240));
+        p.fillRect(QRect(QPoint(), s), g);
+        p.fillRect(0, 420, s.width(), 220, QColor(60, 130, 50));
+        return i;
+    };
+    auto things = [s](double k) {
+        QImage i(s * k, QImage::Format_ARGB32_Premultiplied);
+        i.fill(0);
+        QPainter p(&i);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(k, k);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(240, 170, 30));
+        p.drawEllipse(200, 200, 300, 300);
+        p.setBrush(QColor(200, 30, 60));
+        p.drawRect(700, 120, 120, 120);
+        return i;
+    };
+    QImage picture = behind(1);
+    {
+        QPainter p(&picture);
+        p.drawImage(0, 0, things(1));
+        p.setPen(QPen(Qt::black, 1)); // detail that a small copy loses
+        for (int x = 210; x < 490; x += 6)
+            p.drawLine(x, 330, x, 370);
+    }
+    auto off = [](QImage i) { // the model's colors drift
+        for (int y = 0; y < i.height(); ++y)
+            for (int x = 0; x < i.width(); ++x) {
+                const QRgb c = i.pixel(x, y);
+                const int a = qAlpha(c);
+                i.setPixel(x, y, qRgba(std::min(a, qRed(c) + 14 * a / 255), qGreen(c), std::max(0, qBlue(c) - 14 * a / 255), a));
+            }
+        return i;
+    };
+    QImage nothing(s / 4, QImage::Format_ARGB32_Premultiplied);
+    nothing.fill(0);
+    const QList<QImage> layers{off(behind(0.25)), off(things(0.25)), nothing};
+    LayerSplit::Options o;
+    QList<LayerSplit::Piece> made = LayerSplit::rebuild(picture, layers, o);
+    CHECK(made.size() == 2 && LayerSplit::difference(picture, made) < 0.6);
+    if (made.size() == 2) {
+        CHECK(made[0].image.size() == s && made[0].at == QPoint() && !made[1].image.isNull() && made[1].from == 1);
+        // What was hidden: the sky behind the disc, without the drift and without a trace of the disc.
+        const QColor sky = made[0].image.pixelColor(350, 300), was = behind(1).pixelColor(350, 300);
+        CHECK(std::abs(sky.red() - was.red()) < 12 && std::abs(sky.blue() - was.blue()) < 12);
+        // What can be seen has the picture's own pixels, also the fine lines.
+        CHECK(made[1].image.pixel(QPoint(216, 350) - made[1].at) == picture.pixel(216, 350) && made[1].image.pixel(QPoint(219, 350) - made[1].at) == picture.pixel(219, 350));
+        CHECK(qAlpha(made[1].image.pixel(QPoint(600, 300) - made[1].at)) == 0); // clear between the two things
+    }
+    o.separate = true;
+    made = LayerSplit::rebuild(picture, layers, o);
+    CHECK(made.size() == 3 && LayerSplit::difference(picture, made) < 0.6);
+    if (made.size() == 3)
+        CHECK(made[1].image.width() < 340 && made[2].image.width() < 160 && made[2].at.x() > 680); // the bigger one first
+    o.mostPieces = 2;
+    CHECK(LayerSplit::rebuild(picture, layers, o).size() == 2);
+    // The disc on two layers: only the upper one keeps it. The square is on the lower one alone and stays there.
+    {
+        QImage disc = layers[1];
+        QPainter p(&disc);
+        p.setCompositionMode(QPainter::CompositionMode_Clear);
+        p.fillRect(150, 0, 90, 160, Qt::black);
+        p.end();
+        o = {};
+        made = LayerSplit::rebuild(picture, {layers[0], layers[1], disc}, o);
+        CHECK(made.size() == 3 && LayerSplit::difference(picture, made) < 0.6);
+        if (made.size() == 3) {
+            CHECK(made[1].image.width() < 160 && made[1].at.x() > 680 && made[2].image.width() < 340);
+        }
+        CHECK(LayerSplit::rebuild(picture, {layers[0], disc, disc}, o).size() == 2);
+    }
+    // A copy of a thing left in the background is noticed; a filled background isn't touched.
+    CHECK(LayerSplit::leftBehind(layers).isNull());
+    {
+        QImage copy = layers[0];
+        QPainter p(&copy);
+        p.drawImage(0, 0, layers[1], 0, 0, 140, 160); // the disc, not the square
+        p.end();
+        const QImage hole = LayerSplit::leftBehind({copy, layers[1]});
+        CHECK(hole.size() == copy.size() && hole.pixelColor(87, 87).red() == 255 && hole.pixelColor(190, 45).red() == 0 && hole.pixelColor(10, 10).red() == 0);
+        // Only the lower half of it was left: only that is filled in.
+        QImage half = layers[0];
+        QPainter q(&half);
+        q.drawImage(0, 100, layers[1], 0, 100, 140, 60);
+        q.end();
+        const QImage part = LayerSplit::leftBehind({half, layers[1]});
+        CHECK(part.pixelColor(87, 112).red() == 255 && part.pixelColor(87, 70).red() == 0);
+    }
+    // A clear picture stays clear, stopping works, and nothing gives nothing.
+    QImage half = picture;
+    {
+        QPainter p(&half);
+        p.setCompositionMode(QPainter::CompositionMode_Clear);
+        p.fillRect(0, 0, 100, s.height(), Qt::black);
+    }
+    made = LayerSplit::rebuild(half, layers);
+    CHECK(!made.isEmpty() && qAlpha(made[0].image.pixel(50, 300)) == 0 && qAlpha(made[0].image.pixel(150, 300)) == 255);
+    CHECK(LayerSplit::rebuild(picture, layers, {}, [](double) { return false; }).isEmpty());
+    CHECK(LayerSplit::rebuild(picture, {}).isEmpty() && LayerSplit::rebuild(picture, {nothing}).isEmpty());
 }
 
 // Choosing between image models, with a stand-in for the second engine (PEP_AI_SDCPP).
@@ -515,9 +987,23 @@ void imageModels()
     AiClient::chooseModel(kEdit, "editor-edit");
     r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "run out"}, {"size", 1024}});
     CHECK(r.ok && r.image.width() <= 640 && r.image.width() % 32 == 0);
-    // The driver resets the card: a new helper does it again, more carefully (768), and remembers that.
-    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "reset the driver"}, {"size", 1024}});
-    CHECK(r.ok && r.image.width() > 700 && r.image.width() < 900);
+    // The driver resets the card, or doesn't take the work: a new helper does it again, more carefully (768), and remembers that.
+    // The old one must not touch the engine any more, not even to close it: that ends in a crash.
+    if (CrashLog::folder().isEmpty())
+        CrashLog::install();
+    const auto crashes = CrashLog::reports().size();
+    for (const char* prompt : {"reset the driver", "refuse the work"}) {
+        r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", prompt}, {"size", 1024}});
+        CHECK(r.ok && r.image.width() > 700 && r.image.width() < 900);
+        CHECK(QSettings().value("ai/carefulModels").toStringList().size() == 1);
+        CHECK(CrashLog::reports().size() == crashes);
+        QSettings().remove("ai/carefulModels");
+    }
+    // The same while the job is being cancelled: the next job finds out.
+    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "reset the driver and stop"}, {"size", 1024}});
+    CHECK(!r.ok && r.error == "Cancelled.");
+    r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "a red square"}, {"size", 1024}});
+    CHECK(r.ok && CrashLog::reports().size() == crashes);
     QSettings().remove("ai/carefulModels");
     // A size that doesn't fit on the card together with the model comes down until it does (11 GB free in the stand-in).
     r = AiClient::runWithProgress(nullptr, "Describe a Change", kEdit, large, QImage(), {{"prompt", "a red square"}, {"size", 1024}});
@@ -530,8 +1016,6 @@ void imageModels()
     AiClient::instance()->stop();
     // Cancel works too when the helper hangs. Ending it ourselves is no crash: no report, no second try, and the next job runs.
     {
-        if (CrashLog::folder().isEmpty())
-            CrashLog::install();
         const auto reports = CrashLog::reports().size();
         for (bool cancel : {true, false}) {
             QEventLoop loop;
@@ -565,6 +1049,27 @@ void imageModels()
     CHECK(!p.image.isNull() && p.rect.width() < 700 && p.rect.contains(550, 500));
     if (!p.image.isNull())
         CHECK(p.image.pixelColor(QPoint(550, 500) - p.rect.topLeft()).red() > 200);
+    // Split into Layers: the stand-in cuts two rectangles out.
+    {
+        QImage photo = plain({700, 500}, QColor(90, 140, 200)); // with stripes, to see that the layers have the picture's own pixels
+        QPainter q(&photo);
+        for (int x = 0; x < 700; x += 4)
+            q.fillRect(x, 0, 2, 500, QColor(200, 180, 90));
+        q.end();
+        AiMake::Split sp;
+        why.clear();
+        sp.separate = false;
+        QList<LayerSplit::Piece> made = AiMake::splitLayers(photo, sp, AiMake::withProgress(nullptr, "Split into Layers"), nullptr, &why);
+        CHECK(made.size() == 2 && why.isEmpty() && LayerSplit::difference(photo, made) < 2);
+        sp.separate = true;
+        made = AiMake::splitLayers(photo, sp, AiMake::withProgress(nullptr, "Split into Layers"), nullptr, &why);
+        CHECK(made.size() == 3);
+        sp.quick = true;
+        sp.seed = 4242; // comes back empty: it tries once more by itself
+        CHECK(AiMake::splitLayers(photo, sp, AiMake::withProgress(nullptr, "Split into Layers"), nullptr, &why).size() == 3);
+        if (!why.isEmpty())
+            QTextStream(stdout) << "split: " << why << "\n";
+    }
     // Cancel in the middle, and the next job works.
     {
         AiClient* c = AiClient::instance();
@@ -843,6 +1348,25 @@ void inApp(const QString& shots)
         }
         lap("empty boxes");
     }
+    if (wanted("app-draw") && AiClient::hasTask(AiCatalog::kObject) && AiClient::hasTask(AiCatalog::kInpaint)) {
+        const int step = d->historyIndex(), n = d->layerCount();
+        const QSize size = d->size();
+        answer = [size](QDialog* dlg) {
+            auto* draw = qobject_cast<DrawChangeDialog*>(dlg);
+            CHECK(draw && draw->marks().isEmpty() && draw->drawing().isEmpty());
+            if (!draw)
+                return;
+            AiDraw::Mark cross;
+            cross.kind = AiDraw::Mark::Remove;
+            cross.line << QPointF(size.width() * 0.3, size.height() * 0.3) << QPointF(size.width() * 0.6, size.height() * 0.6);
+            draw->addMark(cross);
+        };
+        run("Draw a Change…");
+        CHECK(windows.contains("Draw a Change") && d->historyIndex() == step + 1 && d->layerCount() == n + 1 && d->activeLayer()->name == "Drawn Change");
+        d->undo();
+        CHECK(d->layerCount() == n);
+        lap("draw");
+    }
     if (wanted("app-reference") && AiClient::hasTask(AiCatalog::kEdit)) {
         const QImage own(shots.isEmpty() ? QString() : shots + "/reference.png");
         d->insertLayer(Layer::createPixelLayer("Pattern", own.isNull() ? plain({90, 70}, QColor(220, 60, 60)) : own.convertToFormat(QImage::Format_ARGB32_Premultiplied), {40, 50}));
@@ -973,6 +1497,34 @@ void inApp(const QString& shots)
         CHECK(d->layerCount() == n + 1 && d->activeLayer()->name == "Style Transfer" && d->activeLayer()->bounds() == QRect(QPoint(), d->size()));
         d->undo();
         lap("neural");
+    }
+    if (wanted("app-split") && AiClient::hasTask(AiCatalog::kLayers)) {
+        const int step = d->historyIndex(), n = int(d->root()->children.size());
+        const QImage was = d->composite8();
+        answer = [&](QDialog* dlg) {
+            auto* count = dlg->findChild<QSpinBox*>("splitCount");
+            auto* about = dlg->findChild<QLineEdit*>("splitAbout");
+            CHECK(count && about && dlg->findChild<QCheckBox*>("splitApart") && about->text().isEmpty());
+            if (!count || !about)
+                return;
+            count->setValue(3);
+            if (qEnvironmentVariableIsSet("PEP_AI_SHOTS"))
+                dlg->grab().save(qEnvironmentVariable("PEP_AI_SHOTS") + "/split_window.png");
+            about->setText("a test picture");
+        };
+        run("Split into Layers…");
+        CHECK(windows.contains("Split into Layers") && d->historyIndex() == step + 1 && int(d->root()->children.size()) == n + 1);
+        const Layer* g = d->root()->children.back().get();
+        CHECK(g->isGroup && g->name == "Split Layers" && g->children.size() >= 2 && g->children.front()->name == "Background");
+        const QImage now = d->composite8(); // looks as before
+        double away = 0;
+        for (int y = 0; y < now.height(); ++y)
+            for (int x = 0; x < now.width(); ++x)
+                away += std::abs(qGreen(now.pixel(x, y)) - qGreen(was.pixel(x, y)));
+        CHECK(away / (now.width() * now.height()) < 3);
+        d->undo();
+        CHECK(int(d->root()->children.size()) == n);
+        lap("split");
     }
     if (wanted("app-cleanup")) {
         const int step = d->historyIndex();
@@ -1141,17 +1693,147 @@ static void engineChange()
         qputenv("PEP_AI_ENGINE", forced);
 }
 
+// Search by Content in Browse Photos, with a stand-in model that knows the words "red" and "blue".
+static void photoSearch()
+{
+    QTemporaryDir dir;
+    const QString in = dir.filePath("photos"), store = dir.filePath("store/photos.bin");
+    QDir().mkpath(in + "/more");
+    auto photo = [&](const QString& name, const QColor& c) { CHECK(plain({300, 200}, c).convertToFormat(QImage::Format_RGB32).save(in + "/" + name)); };
+    for (int i = 1; i <= 10; ++i)
+        photo(QString("a%1.png").arg(i), i % 5 ? QColor(20, 20, 240) : QColor(240, 20, 20));
+    photo("pale.png", QColor(240, 90, 90));
+    photo("red notes.png", QColor(20, 20, 240));
+    photo("more/far.png", QColor(240, 20, 20));
+    QFile broken(in + "/broken.png");
+    CHECK(broken.open(QIODevice::WriteOnly) && broken.write("no picture") == 10);
+    broken.close();
+    PhotoSearch& s = PhotoSearch::get();
+    s.setFile(store);
+    QSettings().remove("browser/content");
+    CHECK(PhotoSearch::available());
+    PhotoBrowser b;
+    b.showFolder(in);
+    b.show();
+    auto* list = b.findChild<QListView*>("photos");
+    auto* box = b.findChild<QLineEdit*>("search");
+    auto* sort = b.findChild<QComboBox*>("sort");
+    CHECK(list && box && sort);
+    if (!list || !box || !sort)
+        return;
+    auto wait = [](const std::function<bool()>& done) {
+        for (int i = 0; i < 600 && !done(); ++i)
+            QTest::qWait(25);
+        return done();
+    };
+    auto shown = [&] {
+        QStringList l;
+        for (int i = 0; i < list->model()->rowCount(); ++i)
+            l << list->model()->index(i, 0).data().toString();
+        return l;
+    };
+    // (the list is refreshed once a second while photos are being looked at)
+    CHECK(wait([&] { return s.known() == 12 && s.left() == 0; }) && s.problem().isEmpty());
+    const int orders = sort->count();
+    // The word in a name goes first, then the best matches; the order goes back afterwards.
+    box->setText("Red");
+    CHECK(wait([&] { return shown() == QStringList({"red notes.png", "a5.png", "a10.png", "pale.png"}); }));
+    CHECK(sort->count() == orders + 1 && sort->currentText() == "Best match");
+    box->setText("blue");
+    CHECK(wait([&] { return shown().size() == 9 && !shown().contains("a5.png"); }));
+    sort->setCurrentIndex(0); // another order for these: stays while searching
+    emit sort->activated(0);
+    CHECK(shown().first() == "a1.png" && sort->currentIndex() == 0);
+    box->setText("zebra");
+    CHECK(wait([&] { return s.isReady("zebra") && shown().isEmpty(); }));
+    box->clear();
+    CHECK(wait([&] { return shown().size() == 13; }) && sort->count() == orders);
+    // Folders inside: only the new photo is looked at. A changed photo is looked at again.
+    b.findChild<QCheckBox*>("deep")->setChecked(true);
+    CHECK(wait([&] { return s.known() == 13 && s.left() == 0; }));
+    box->setText("red");
+    CHECK(wait([&] { return shown().contains("far.png"); }));
+    // What is known comes back from the file, also when its last entry was cut off.
+    const qint64 size = QFileInfo(store).size();
+    CHECK(size == 64 + 13 * (20 + 6));
+    QFile::resize(store, size - 5);
+    s.setFile(store);
+    s.prepare({});
+    CHECK(s.known() == 12 && QFileInfo(store).size() == size - 26);
+    // Switched off: names and notes only.
+    QSettings().setValue("browser/content", false);
+    b.hide();
+    b.show();
+    CHECK(wait([&] { return shown() == QStringList{"red notes.png"}; }) && sort->count() == orders);
+    QSettings().remove("browser/content");
+    AiClient::instance()->stop();
+}
+
+// The real model on a folder of real photos: PEP_SEARCH_PHOTOS=<folder> PEP_SEARCH_WORDS="dog on a beach|red car", pictures of
+// the window go to PEP_AI_SHOTS=<folder>.
+static void realPhotoSearch(const QString& folder)
+{
+    Theme::apply(*qApp);
+    PhotoSearch& s = PhotoSearch::get();
+    PhotoBrowser b;
+    b.resize(1280, 800);
+    QElapsedTimer t;
+    t.start();
+    b.showFolder(folder);
+    b.show();
+    auto* list = b.findChild<QListView*>("photos");
+    auto* box = b.findChild<QLineEdit*>("search");
+    for (int i = 0; i < 4000 && (list->model()->rowCount() == 0 || s.left() > 0) && s.problem().isEmpty(); ++i)
+        QTest::qWait(25);
+    QTextStream out(stdout);
+    out << s.known() << " photos looked at in " << t.elapsed() / 1000.0 << " s " << s.problem() << "\n";
+    if (!PhotoSearch::available()) { // how it looks before the model is there
+        b.grab().save(qEnvironmentVariable("PEP_AI_SHOTS") + "/search-offer.png");
+        return;
+    }
+    CHECK(s.known() > 0 && s.left() == 0);
+    int n = 0;
+    const QStringList words = qEnvironmentVariable("PEP_SEARCH_WORDS", "dog on a beach").split('|');
+    for (const QString& w : words) {
+        t.restart();
+        box->setText(w);
+        for (int i = 0; i < 400 && !s.isReady(w); ++i)
+            QTest::qWait(10);
+        const qint64 ms = t.elapsed();
+        QTest::qWait(1200);
+        QStringList first;
+        for (int i = 0; i < std::min(8, list->model()->rowCount()); ++i)
+            first << list->model()->index(i, 0).data().toString();
+        out << w << ": " << list->model()->rowCount() << " photos in " << ms << " ms, " << first.join(" ") << "\n";
+        if (qEnvironmentVariableIsSet("PEP_AI_SHOTS"))
+            b.grab().save(QString("%1/search-%2.png").arg(qEnvironmentVariable("PEP_AI_SHOTS")).arg(++n));
+    }
+}
+
 int runAiChecks()
 {
+    if (qEnvironmentVariableIsSet("PEP_SEARCH_PHOTOS")) {
+        realPhotoSearch(qEnvironmentVariable("PEP_SEARCH_PHOTOS"));
+        return failures;
+    }
     change();
     reference();
+    drawn();
     harmony();
     skin();
     neural();
     solid();
     cleanup();
+    split();
     packs();
+    if (qEnvironmentVariableIsSet("PEP_AI_FIND")) {
+        typingReal(qEnvironmentVariable("PEP_AI_FIND"));
+        return failures;
+    }
+    typing();
     if (qEnvironmentVariableIsSet("PEP_AI_TEST")) {
+        photoSearch();
+        typingWithHelper();
         engineChange();
         crashRetry();
         cardLost();

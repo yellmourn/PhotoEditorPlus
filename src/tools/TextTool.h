@@ -59,6 +59,7 @@ public:
     static TextData currentData(const Layer* layer);
     static TextData drawnData(const Document* doc, const Layer* layer); // as drawn: {date} and the like filled in
     static void renderInto(Document* doc, Layer* layer, TextData& data);
+    Layer* textLayerAt(const QPointF& docPos) const; // the one in front
 
 private:
     enum class Drag { None, Create, Select, Move, Resize };
@@ -85,7 +86,6 @@ private:
     QPointF toText(const QPointF& docPos) const;
     QTransform textToView() const;
     int handleAt(const QPointF& docPos) const;
-    Layer* textLayerAt(const QPointF& docPos) const;
     void stateChanged();
 
     mutable QCursor m_shapeCursor, m_pathCursor;

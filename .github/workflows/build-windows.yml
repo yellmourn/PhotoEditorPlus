@@ -195,6 +195,8 @@ jobs:
 
       - name: Gather files
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $out = "dist\PhotoEditorPlus"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -213,7 +215,8 @@ jobs:
           # FFmpeg (GPL build, like the app) for wider video support: ffmpeg.exe/ffprobe.exe + their DLLs.
           # Pick the newest release-branch build (ffmpeg-nX.Y-...-win64-gpl-shared-X.Y.zip) from the "latest" release. That release is
           # taken down and put up again every day, so the dated ones ("autobuild-...") are the spare.
-          $headers = @{ "User-Agent" = "pep-ci"; Accept = "application/vnd.github+json" }
+          # Signed in, because GitHub's limit for anonymous questions is shared with everyone else's builds on the same address.
+          $headers = @{ "User-Agent" = "pep-ci"; Accept = "application/vnd.github+json"; Authorization = "Bearer $env:GH_TOKEN" }
           $api = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases"
           $urls = @()
           foreach ($from in "$api/tags/latest", "$api`?per_page=10") {

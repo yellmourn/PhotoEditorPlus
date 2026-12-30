@@ -102,6 +102,7 @@ int runRawChecks();                        // RawChecks.cpp
 int runWebChecks();                        // WebChecks.cpp
 int runAutomationChecks();                 // AutomationChecks.cpp
 int runAiChecks();                         // AiChecks.cpp
+int runPhotoTextChecks();                  // PhotoTextChecks.cpp
 int runPolishChecks();
 int runStudioChecks();                     // PolishChecks.cpp
 int runCloudChecks();
@@ -186,6 +187,8 @@ int main(int argc, char* argv[])
         return runPolishChecks() ? 1 : 0;
     if (qEnvironmentVariableIsSet("PEP_ONLY_AI")) // just the newer offline AI tools
         return runAiChecks() ? 1 : 0;
+    if (qEnvironmentVariableIsSet("PEP_ONLY_PHOTOTEXT")) // just Edit Text in Photo
+        return runPhotoTextChecks() ? 1 : 0;
     QTemporaryDir tmp;
 
     Document* doc = Document::createBlank(64, 48, Qt::white, 72, "t");
@@ -3865,7 +3868,7 @@ int main(int argc, char* argv[])
                                     QString(AiCatalog::kUpscale)})
             CHECK(std::any_of(AiCatalog::models().begin(), AiCatalog::models().end(),
                               [&task](const AiCatalog::Model& m) { return m.task == task && AiCatalog::findPack(m.pack)->tier == 0; }));
-        CHECK(Setup::aiTiers().size() == 4 && Setup::aiTiers()[3].packs.size() == 5 && Setup::aiTiers()[0].packs.size() == 3 && !Setup::aiTiers()[0].needsGpu);
+        CHECK(Setup::aiTiers().size() == 4 && Setup::aiTiers()[3].packs.size() == 6 && Setup::aiTiers()[0].packs.size() == 4 && !Setup::aiTiers()[0].needsGpu);
         Setup::SystemInfo weak;
         weak.ramMB = 4096;
         CHECK(!Setup::tierFits(weak, Setup::aiTiers()[0]));
@@ -4005,6 +4008,7 @@ int main(int argc, char* argv[])
     failures += runSaveChecks();
     failures += runCrashChecks();
     failures += runAiChecks();
+    failures += runPhotoTextChecks();
     failures += runPolishChecks();
     failures += runStudioChecks();
     failures += runMakerChecks();

@@ -215,6 +215,10 @@ void MainWindow::createModelMenu(QMenu* file)
     add("Export Textures…", "textures", "Every painted picture as a file: color, roughness, metal, bump, glow");
     add("Export Painted Model…", "export", "The model with its textures, for Blender, 3ds Max, games and others");
     add("Save Textures over the Originals…", "writeBack", "Replaces the picture files the model came with");
+    m_modelMenu->addSeparator();
+    QAction* print = m_modelMenu->addAction("Photo to 3D Print (Lithophane)…", this, [this] { makerCommand("lithophane"); });
+    print->setToolTip("A thin panel for a 3D printer that shows your photo when light shines through it");
+    m_docActions << print; // (needs a picture, not a model)
     // The same behind the button of the 3D view
     m_modelAddMenu = new QMenu(this);
     for (QAction* a : m_modelMenu->actions())

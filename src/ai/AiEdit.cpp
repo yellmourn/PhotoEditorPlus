@@ -13,6 +13,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QProgressDialog>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
@@ -393,6 +394,99 @@ bool sceneThings(const QImage& picture, const QString& title, QWidget* parent, S
         out->things << t;
     }
     return true;
+}
+
+QStringList phrases(const QString& typed)
+{
+    static const QStringList colors{"black", "white", "gray", "grey", "red", "green", "blue", "yellow", "orange", "pink", "purple", "brown", "beige", "gold", "silver"};
+    static const QStringList filler{"please", "select", "find", "all", "of", "every", "each", "both", "any", "the", "a", "an", "my", "and", "or"};
+    static const QRegularExpression parts("[,;\\n&+]"), blank("\\s+"), rim("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$");
+    QStringList out;
+    auto add = [&out](QStringList words) {
+        while (!words.isEmpty() && filler.contains(words.first()))
+            words.removeFirst();
+        const QString p = words.join(' ');
+        if (!p.isEmpty() && !out.contains(p))
+            out << p;
+    };
+    for (const QString& part : typed.toLower().split(parts, Qt::SkipEmptyParts)) {
+        QStringList words;
+        for (QString w : part.split(blank, Qt::SkipEmptyParts))
+            if (!w.remove(rim).isEmpty())
+                words << w;
+        // "cats and dogs" are two things, a "black and white cat" is one.
+        QStringList one;
+        for (int i = 0; i < words.size(); ++i) {
+            if ((words[i] == "and" || words[i] == "or") && !(i > 0 && colors.contains(words[i - 1]) && colors.contains(words.value(i + 1)))) {
+                add(one);
+                one.clear();
+            } else {
+                one << words[i];
+            }
+        }
+        add(one);
+    }
+    return out.mid(0, 8); // each of them takes a moment
+}
+
+bool findByWords(const QImage& picture, const QStringList& phrases, QWidget* parent, QList<Match>* out, QString* why)
+{
+    out->clear();
+    if (!AiClient::hasTask(AiCatalog::kFind)) {
+        *why = "Select by Typing needs its own part of the offline AI add-on (Preferences > Local Models).";
+        return false;
+    }
+    QJsonObject params{{"phrases", QJsonArray::fromStringList(phrases)}};
+    // Reading the picture takes several GB of graphics memory (an estimate: 5). With less, the processor is quicker.
+    const QJsonObject pc = AiCatalog::hardwareProfile();
+    if (pc.contains("vramMB") && pc.value("vramMB").toDouble() < 5632)
+        params["processor"] = true;
+    const AiResult r = AiClient::runWithProgress(parent, "Select by Typing", AiCatalog::kFind, picture, QImage(), params);
+    if (!r.ok) {
+        *why = r.error;
+        return false;
+    }
+    const QJsonArray found = r.info.value("found").toArray();
+    if (found.isEmpty())
+        return true;
+    const QImage masks = r.image.convertToFormat(QImage::Format_Grayscale8);
+    const int h = masks.height() / int(found.size());
+    if (h < 1) {
+        *why = "The AI returned an answer that doesn't fit.";
+        return false;
+    }
+    for (int i = 0; i < found.size(); ++i) {
+        const QJsonObject o = found[i].toObject();
+        const QJsonArray b = o.value("box").toArray();
+        *out << Match{o.value("phrase").toString(), o.value("score").toDouble(), QRectF(b.at(0).toDouble(), b.at(1).toDouble(), b.at(2).toDouble(), b.at(3).toDouble()),
+                      masks.copy(0, i * h, masks.width(), h)};
+    }
+    return true;
+}
+
+QImage fittedMask(const QList<QImage>& small, const QImage& picture)
+{
+    if (small.isEmpty() || picture.isNull())
+        return QImage();
+    QImage all = small.first().copy();
+    for (const QImage& m : small)
+        for (int y = 0; y < std::min(all.height(), m.height()); ++y) {
+            uchar* o = all.scanLine(y);
+            const uchar* s = m.constScanLine(y);
+            for (int x = 0; x < std::min(all.width(), m.width()); ++x)
+                o[x] = std::max(o[x], s[x]);
+        }
+    const QImage full = all.scaled(picture.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+    // One step of the small mask is that many pixels of the picture. Looking further away for the edge, or keeping the faint
+    // parts, leaves a haze around things (compared on photos).
+    const double step = std::max(double(picture.width()) / all.width(), double(picture.height()) / all.height());
+    QImage out = Matting::snapToPicture(picture, full, std::max(3.0, step * 0.6));
+    for (int y = 0; y < out.height(); ++y) {
+        uchar* o = out.scanLine(y);
+        for (int x = 0; x < out.width(); ++x)
+            o[x] = uchar(std::clamp((o[x] - 60) * 255 / 135, 0, 255));
+    }
+    return out;
 }
 
 QImage skyMask(const QImage& picture, QWidget* parent, QString* why, bool* usedAi)

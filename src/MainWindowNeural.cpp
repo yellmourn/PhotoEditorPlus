@@ -1,5 +1,5 @@
 // The second round of offline AI commands: AI > Describe a Change, Harmonize, Remove Reflections and Rotate Object,
-// Filter > Neural Filters, Layer > Clean Up Layers. The pixel work is in ai/AiMake; results go on new layers.
+// AI > Split into Layers, Filter > Neural Filters, Layer > Clean Up Layers. The pixel work is in ai/AiMake; results go on new layers.
 #include "MainWindow.h"
 
 #include "CanvasView.h"
@@ -11,9 +11,11 @@
 #include "QuickThumb.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
+#include "ai/AiDraw.h"
 #include "ai/AiEdit.h"
 #include "ai/AiMake.h"
 #include "dialogs/AiModelBox.h"
+#include "dialogs/DrawChangeDialog.h"
 #include "dialogs/NeuralDialog.h"
 #include "dialogs/PreferencesDialog.h"
 #include "dialogs/RotateObjectDialog.h"
@@ -313,6 +315,53 @@ void MainWindow::aiDescribeChange(bool reflections)
     d->commit(title);
 }
 
+// AI > Draw a Change: arrows, scribbles and rough shapes on the picture say what should change.
+void MainWindow::aiDrawChange()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    const QString title = "Draw a Change";
+    if (!wantsAiPack(AiCatalog::kObject, title, "Tier 0 - Essentials") || !wantsAiPack(AiCatalog::kInpaint, title, "Tier 0 - Essentials"))
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    const QImage picture = d->composite8();
+    DrawChangeDialog dlg(picture, AiClient::hasTask(AiCatalog::kEdit), this);
+    if (dlg.exec() != QDialog::Accepted || dlg.marks().isEmpty())
+        return;
+    dlg.remember();
+    QString why;
+    const AiDraw::Draft draft = AiDraw::draft(picture, dlg.marks(), AiMake::withProgress(this, title), &why);
+    if (draft.picture.isNull()) {
+        sayWhy(this, title, why);
+        return;
+    }
+    QList<AiEdit::Patch> made;
+    const int count = dlg.variations();
+    if (!dlg.finish())
+        made << AiDraw::asPatch(draft);
+    for (int i = 0; dlg.finish() && i < count; ++i) {
+        const AiDraw::Finish f{dlg.drawing(), dlg.quality(), QRandomGenerator::global()->bounded(1u << 30), dlg.finishGaps()};
+        const QString what = count > 1 ? QString("%1 (%2 of %3)").arg(title).arg(i + 1).arg(count) : title;
+        const AiEdit::Patch p = AiDraw::finish(draft, f, AiMake::withProgress(this, what), &why);
+        if (p.image.isNull()) {
+            if (made.isEmpty() || why != "Cancelled.")
+                sayWhy(this, title, why);
+            break;
+        }
+        made << p;
+    }
+    if (made.isEmpty())
+        return;
+    for (int i = int(made.size()) - 1; i >= 0; --i) {
+        LayerPtr layer = Layer::createPixelLayer(made.size() > 1 ? QString("Drawn Change (%1)").arg(i + 1) : QString("Drawn Change"), made[i].image, made[i].rect.topLeft());
+        layer->visible = i == 0;
+        d->insertLayer(layer);
+    }
+    d->commit(title);
+}
+
 // AI > Harmonize: colours for the active layer that fit its surroundings, clipped onto it.
 void MainWindow::aiHarmonize()
 {
@@ -527,6 +576,98 @@ void MainWindow::neuralFilters()
     }
     d->insertLayer(layer);
     d->commit(dlg.filterName());
+}
+
+// AI > Split into Layers: the picture as it looks now, taken apart into a group of layers above everything else.
+void MainWindow::splitIntoLayers()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    const QString title = "Split into Layers";
+    if (!wantsAiPack(AiCatalog::kLayers, title, "Split into Layers"))
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    const QImage picture = d->composite8();
+    if (emptyPicture(picture)) {
+        sayWhy(this, title, "There's nothing in this picture yet.");
+        return;
+    }
+    QSettings st;
+    QDialog dlg(this);
+    dlg.setWindowTitle(title);
+    auto* form = new QFormLayout(&dlg);
+    auto* count = new QSpinBox(&dlg);
+    count->setObjectName("splitCount");
+    count->setRange(2, 8);
+    count->setValue(std::clamp(st.value("ai/splitLayers", 4).toInt(), 2, 8));
+    count->setToolTip("How many layers the AI divides the picture into. More layers take longer.");
+    form->addRow("Layers:", count);
+    auto* quality = new QComboBox(&dlg);
+    quality->setObjectName("splitQuality");
+    quality->addItem("Best (2 to 4 minutes)", false);
+    quality->addItem("Quick (about a minute, rougher)", true);
+    quality->setCurrentIndex(st.value("ai/splitQuick", false).toBool() ? 1 : 0);
+    quality->setToolTip("The times are for a graphics card with 12 GB of memory. Best tells things apart more cleanly.\nIt takes twice as long when you say what the picture shows.");
+    form->addRow("Quality:", quality);
+    auto* apart = new QCheckBox("Things that don't touch get their own layers", &dlg);
+    apart->setObjectName("splitApart");
+    apart->setChecked(st.value("ai/splitApart", true).toBool());
+    form->addRow(QString(), apart);
+    auto* about = new QLineEdit(&dlg); // (never kept, like all texts for the AI)
+    about->setObjectName("splitAbout");
+    about->setPlaceholderText("Optional: what the picture shows, e.g. \"a poster with a title, a cat and a moon\"");
+    about->setMinimumWidth(460);
+    form->addRow("Picture:", about);
+    auto* note = new QLabel("Works offline on this PC. Good for posters, cards, drawings and pictures with clear objects.\n"
+                            "The layers go into a new group. What was hidden behind something is the AI's guess.", &dlg);
+    note->setStyleSheet("color: #9a9a9a;");
+    form->addRow(note);
+    form->addRow(okCancel(&dlg, "Split"));
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    st.setValue("ai/splitLayers", count->value());
+    st.setValue("ai/splitApart", apart->isChecked());
+    st.setValue("ai/splitQuick", quality->currentData().toBool());
+
+    AiMake::Split s;
+    s.layers = count->value();
+    s.about = about->text().simplified();
+    s.separate = apart->isChecked();
+    s.quick = quality->currentData().toBool();
+    s.seed = QRandomGenerator::global()->bounded(1u << 30);
+    QString why;
+    const QList<LayerSplit::Piece> pieces = AiMake::splitLayers(picture, s, AiMake::withProgress(this, title), this, &why);
+    if (pieces.isEmpty()) {
+        sayWhy(this, title, why);
+        return;
+    }
+    // Names from what each layer shows, without a window for every one of them.
+    AiMake::Quiet quiet;
+    LayerPtr group = Layer::createGroup("Split Layers");
+    QStringList used;
+    statusBar()->showMessage("Naming the layers…");
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    setEnabled(false);
+    for (int i = 0; i < pieces.size(); ++i) {
+        const LayerSplit::Piece& p = pieces[i];
+        const QString shows = i == 0 ? QString("Background") : AiMake::nameOf(p.image, quiet.runner());
+        const QString base = shows.isEmpty() ? QString("Part") : shows;
+        QString name = base;
+        for (int k = 2; used.contains(name); ++k)
+            name = QString("%1 %2").arg(base).arg(k);
+        used << name;
+        group->addChild(Layer::createPixelLayer(name, p.image, p.at));
+    }
+    setEnabled(true);
+    QApplication::restoreOverrideCursor();
+    // On top of everything, so the picture looks the same as before.
+    d->root()->addChild(group);
+    d->setActiveLayer(group.get());
+    d->refresh();
+    d->commit(title);
+    statusBar()->showMessage(QString("%1 layers made. They are in the group \"Split Layers\".").arg(pieces.size()), 8000);
 }
 
 // Layer > Clean Up Layers.

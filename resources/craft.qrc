@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/craft">
+        <file alias="floss.csv">craft/floss.csv</file>
+    </qresource>
+</RCC>
