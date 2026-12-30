@@ -24,6 +24,12 @@ QImage empty(const QSize& s)
     return m;
 }
 
+double smoothstep(double a, double b, double v)
+{
+    const double t = std::clamp((v - a) / (b - a), 0.0, 1.0);
+    return t * t * (3 - 2 * t);
+}
+
 QRect boundsOf(const QImage& gray, int above = 0)
 {
     QRect b;
@@ -89,6 +95,59 @@ QList<QPointF> along(const QPolygonF& line, int n)
         gone += part.length();
     }
     return out;
+}
+
+// Only the parts of the mask that the stroke touches: the model sometimes leaves specks elsewhere.
+QImage touching(const QImage& mask, const QPolygonF& line)
+{
+    const int w = mask.width(), h = mask.height();
+    QImage in = empty(mask.size());
+    std::vector<QPoint> todo;
+    auto take = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= w || y >= h || mask.constScanLine(y)[x] < 24 || in.constScanLine(y)[x])
+            return;
+        in.scanLine(y)[x] = 255;
+        todo.emplace_back(x, y);
+    };
+    for (const QPointF& p : along(line, 200))
+        take(int(p.x()), int(p.y()));
+    while (!todo.empty()) {
+        const QPoint p = todo.back();
+        todo.pop_back();
+        take(p.x() - 1, p.y());
+        take(p.x() + 1, p.y());
+        take(p.x(), p.y() - 1);
+        take(p.x(), p.y() + 1);
+    }
+    for (int y = 0; y < h; ++y) {
+        uchar* d = in.scanLine(y);
+        const uchar* s = mask.constScanLine(y);
+        for (int x = 0; x < w; ++x)
+            d[x] = std::min(d[x], s[x]);
+    }
+    return in;
+}
+
+// How well a mask fits what was scribbled over: it has most of the scribble in it, in one piece, with a calm outline.
+double fits(const QImage& mask, const QPolygonF& line)
+{
+    const QList<QPointF> at = along(line, 60);
+    double inside = 0;
+    for (const QPointF& p : at)
+        inside += mask.rect().contains(p.toPoint()) && mask.constScanLine(int(p.y()))[int(p.x())] > 127;
+    const QImage piece = touching(mask, line);
+    double area = 0, all = 0, edge = 0;
+    for (int y = 1; y < mask.height(); ++y) {
+        const uchar *m = mask.constScanLine(y), *s = piece.constScanLine(y), *up = piece.constScanLine(y - 1);
+        for (int x = 1; x < mask.width(); ++x) {
+            all += m[x] > 127;
+            area += s[x] > 127;
+            edge += (s[x] > 127) != (s[x - 1] > 127) || (s[x] > 127) != (up[x] > 127);
+        }
+    }
+    if (area < 1)
+        return -1;
+    return inside / at.size() - 0.5 * (1 - area / all) - 0.01 * edge / std::sqrt(area); // (a circle: 0.045, a speckled one 0.5 and more)
 }
 
 // The thing at these places or in this box, as a soft mask of the picture's size. Null when there's nothing clear.
@@ -195,8 +254,23 @@ QImage recolored(const QImage& pictureIn, const QImage& mask, const QColor& colo
     int middle = 0;
     for (qint64 sum = 0; middle < 255 && (sum += hist[size_t(middle)]) <= n / 2;)
         ++middle;
-    // The thing's middle tone becomes the color. Darker places are that color in shadow, lighter ones go towards white.
-    const double mid = std::max(12, middle), rest = std::max(14.0, 255 - mid);
+    // The thing's middle tone becomes the color. Darker places are that color in shadow, lighter ones go towards white,
+    // the more they stand out: on a white car hardly anything does.
+    const double mid = std::max(12, middle);
+    double sum[3] = {0, 0, 0};
+    for (int y = 0; y < out.height(); ++y) {
+        const QRgb* p = reinterpret_cast<const QRgb*>(out.constScanLine(y));
+        const uchar* m = mask.constScanLine(y);
+        for (int x = 0; x < out.width(); ++x)
+            if (m[x] > 127 && std::abs(light(p[x]) - mid) < mid * 0.25 + 4) {
+                sum[0] += qRed(p[x]);
+                sum[1] += qGreen(p[x]);
+                sum[2] += qBlue(p[x]);
+            }
+    }
+    const double all = std::max(1.0, sum[0] + sum[1] + sum[2]);
+    // On something white or gray, what is much darker is another part (windows, tires) and keeps most of its own color.
+    const bool plain = (std::max({sum[0], sum[1], sum[2]}) - std::min({sum[0], sum[1], sum[2]})) / all < 0.07;
     const int c[3] = {color.red(), color.green(), color.blue()};
     for (int y = 0; y < out.height(); ++y) {
         QRgb* p = reinterpret_cast<QRgb*>(out.scanLine(y));
@@ -204,11 +278,11 @@ QImage recolored(const QImage& pictureIn, const QImage& mask, const QColor& colo
         for (int x = 0; x < out.width(); ++x) {
             if (!m[x])
                 continue;
-            const double l = light(p[x]), k = m[x] / 255.0;
+            const double l = light(p[x]), k = m[x] / 255.0 * (plain ? smoothstep(0.2, 0.6, l / mid) : 1);
             const int old[3] = {qRed(p[x]), qGreen(p[x]), qBlue(p[x])};
             int now[3];
             for (int i = 0; i < 3; ++i) {
-                const double v = l <= mid ? c[i] * l / mid : c[i] + (255 - c[i]) * std::min(1.0, (l - mid) / rest);
+                const double v = l <= mid ? c[i] * l / mid : c[i] + (255 - c[i]) * std::min(1.0, (l - mid) / 200);
                 now[i] = std::clamp(int(std::lround(old[i] * (1 - k) + v * k)), 0, 255);
             }
             p[x] = qRgba(now[0], now[1], now[2], qAlpha(p[x]));
@@ -229,6 +303,25 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
         if (!d.done.contains(k))
             d.done << k;
     };
+    // What is under a scribble. A hand slips over the edge easily, and one place outside spoils the outline: so the model is
+    // asked about a few places in different ways (it looks at the picture only once), and the best answer counts.
+    auto under = [&](const QPolygonF& line, QString* problem) {
+        const QList<QPointF> many = along(line, 40);
+        const QPointF mid = line.boundingRect().center();
+        const QPointF centre = *std::min_element(many.begin(), many.end(), [mid](QPointF a, QPointF b) { return QLineF(a, mid).length() < QLineF(b, mid).length(); });
+        QImage best;
+        double most = 0;
+        for (const QList<QPointF>& at : {QList<QPointF>{centre}, along(line, 3), along(line, 5)}) {
+            const QImage m = outline(original, at, QRect(), run, problem);
+            if (!problem->isEmpty())
+                return QImage();
+            if (const double v = m.isNull() ? 0 : fits(m, line); v > most) {
+                most = v;
+                best = m;
+            }
+        }
+        return best.isNull() ? best : touching(best, line);
+    };
     // All outlines come from the original, so that the marks don't depend on each other.
     struct Piece {
         QImage mask;
@@ -240,7 +333,7 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
             continue;
         const bool move = m.kind == Mark::Move;
         QString problem;
-        const QImage thing = outline(original, move ? QList<QPointF>{m.line.first()} : along(m.line, 5), QRect(), run, &problem);
+        const QImage thing = move ? outline(original, {m.line.first()}, QRect(), run, &problem) : under(m.line, &problem);
         if (thing.isNull()) {
             *why = !problem.isEmpty() ? problem
                    : move             ? "It isn't clear what the arrow should move. Start it in the middle of the thing."
@@ -251,8 +344,10 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
             pieces << Piece{thing, (m.line.last() - m.line.first()).toPoint()};
             unite(gone, thing);
         } else {
-            pic = recolored(pic, thing, m.color).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-            mark(d.touched, thing);
+            // Fur and hair at the rim get the color too. (Not for a move: they would bring bits of the old background along.)
+            const QImage fine = Matting::detectEdges(original, thing, std::max(3.0, side / 90.0), true, QImage());
+            pic = recolored(pic, fine, m.color).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            mark(d.touched, fine);
         }
         did(m.kind);
     }
@@ -347,12 +442,11 @@ QString sentence(const Draft& d, const QString& drawing)
         paint += (paint.isEmpty() ? "" : " and ") + d.paints.value(d.paints.size() - 1);
         s << QString("Replace the %1 paint with %2, photorealistic, in the same place and of the same size.").arg(paint, drawing.isEmpty() ? QString("the real thing that it shows") : drawing);
     }
-    if (d.has(Mark::Move) || d.has(Mark::Remove) || d.has(Mark::Color))
+    // (Colors are never mentioned: told of "the green car", the model put a second, huge one into the picture.)
+    if (d.has(Mark::Move) || d.has(Mark::Remove))
         s << "Finish this rough photo montage so that it looks like one real photo.";
     if (d.has(Mark::Move))
         s << "The thing that was pasted in gets natural edges and a natural shadow.";
-    if (d.has(Mark::Color))
-        s << "The recolored thing has clean, even color with natural reflections.";
     if (d.has(Mark::Move) || d.has(Mark::Remove))
         s << "Repair smudged and unfinished places in the background.";
     s << "Everything stays exactly where it is, with the same size and pose.";

@@ -1,6 +1,6 @@
 // AI > Draw a Change: arrows, scribbles and rough drawings on the picture say what should change.
-// Tried with the real models (2026-12): shown a picture with arrows or color marks on it, the image models only wipe the
-// marks off. So the program does what the marks say by itself (outlines from the object model, gaps from the inpainting
+// Tried with the real FLUX.2 klein 4B (2026-12): shown a picture with a color scribble on it, it only wipes the
+// scribble off. So the program does what the marks say by itself (outlines from the object model, gaps from the inpainting
 // model), exactly where they were drawn, and the image model turns that draft, with the rough drawings in it, into one photo.
 #pragma once
 

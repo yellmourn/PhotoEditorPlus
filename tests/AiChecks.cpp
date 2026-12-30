@@ -329,6 +329,7 @@ void drawn()
     CHECK(dlg.marks().size() == 1);
     dlg.chooseTool(Mark::Color);
     drag({260, 160}, {320, 200});
+    CHECK(dlg.finish());
     dlg.chooseTool(Mark::Draw);
     auto* what = dlg.findChild<QLineEdit*>("drawing");
     CHECK(what && what->text().isEmpty() && !what->isEnabled());
@@ -340,6 +341,9 @@ void drawn()
     CHECK(dlg.marks().size() == 2 && !what->isEnabled());
     QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
     CHECK(dlg.marks().size() == 3);
+    DrawChangeDialog colorOnly(pic, true);
+    colorOnly.addMark(line(Mark::Color, {{260, 160}, {320, 200}}));
+    CHECK(!colorOnly.finish() && colorOnly.variations() == 1);
     DrawChangeDialog plainOne(pic, false);
     plainOne.chooseTool(Mark::Draw);
     plainOne.addMark(line(Mark::Move, {{70, 90}, {190, 210}}));

@@ -175,7 +175,7 @@ DrawChangeDialog::DrawChangeDialog(const QImage& picture, bool canFinish, QWidge
         changed();
     });
     side->addLayout(steps);
-    side->addStretch();
+    side->addSpacing(12);
 
     QSettings st;
     m_form = new QFormLayout;
@@ -204,6 +204,7 @@ DrawChangeDialog::DrawChangeDialog(const QImage& picture, bool canFinish, QWidge
     m_form->addRow("Quality:", m_quality);
     connect(m_finish, &QCheckBox::toggled, this, &DrawChangeDialog::changed);
     side->addLayout(m_form);
+    side->addStretch();
     side->addWidget(gray("Works offline on this PC. The result goes on a new layer; your picture stays as it is below.", this));
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -230,10 +231,14 @@ QString DrawChangeDialog::drawing() const { return m_what->text().simplified(); 
 int DrawChangeDialog::quality() const { return m_quality->currentData().toInt(); }
 int DrawChangeDialog::variations() const { return finish() ? m_count->value() : 1; }
 
+bool DrawChangeDialog::has(Mark::Kind k) const
+{
+    return std::any_of(m_marks.begin(), m_marks.end(), [k](const Mark& m) { return m.kind == k; });
+}
+
 bool DrawChangeDialog::finish() const
 {
-    const bool drew = std::any_of(m_marks.begin(), m_marks.end(), [](const Mark& m) { return m.kind == Mark::Draw; });
-    return m_canFinish && (drew || m_finish->isChecked()); // a rough drawing always needs it
+    return m_canFinish && (has(Mark::Draw) || (m_finish->isChecked() && (has(Mark::Move) || has(Mark::Remove))));
 }
 
 void DrawChangeDialog::remember() const
@@ -282,7 +287,7 @@ void DrawChangeDialog::toolChanged()
 
 void DrawChangeDialog::changed()
 {
-    const bool drew = std::any_of(m_marks.begin(), m_marks.end(), [](const Mark& m) { return m.kind == Mark::Draw; });
+    const bool drew = has(Mark::Draw), gap = has(Mark::Move) || has(Mark::Remove);
     m_undo->setEnabled(!m_marks.isEmpty());
     m_redo->setEnabled(!m_undone.isEmpty());
     m_clear->setEnabled(!m_marks.isEmpty());
@@ -290,10 +295,10 @@ void DrawChangeDialog::changed()
     m_what->setEnabled(drew);
     m_form->setRowVisible(m_what, m_canFinish);
     m_form->setRowVisible(m_finish, m_canFinish);
-    m_finish->setEnabled(!drew);
+    m_finish->setEnabled(gap && !drew); // a rough drawing always needs it, a new color never does
     for (QWidget* w : {static_cast<QWidget*>(m_model), static_cast<QWidget*>(m_count), static_cast<QWidget*>(m_quality)}) {
         m_form->setRowVisible(w, m_canFinish);
-        w->setEnabled(drew || m_finish->isChecked());
+        w->setEnabled(finish());
     }
     m_status->setText(m_marks.isEmpty() ? QString("Wheel zooms, Space moves the picture") : m_marks.size() == 1 ? QString("1 mark") : QString("%1 marks").arg(m_marks.size()));
     m_canvas->update();

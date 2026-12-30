@@ -39,6 +39,7 @@ protected:
     void keyPressEvent(QKeyEvent* e) override;
 
 private:
+    bool has(AiDraw::Mark::Kind k) const;
     void undo();
     void redo();
     void changed();
