@@ -17,6 +17,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QSettings>
 #include <QRandomGenerator>
 #include <QScopedValueRollback>
 #include <QSpinBox>
@@ -247,7 +248,13 @@ void SheetDialog::photoButtons()
         row->addWidget(b);
     }
     widget(w);
-    connect(add, &QPushButton::clicked, this, [this] { addPhotos(QFileDialog::getOpenFileNames(this, "Add Photos", {}, kPictures.join(";;"))); });
+    connect(add, &QPushButton::clicked, this, [this] {
+        QSettings s;
+        const QStringList files = QFileDialog::getOpenFileNames(this, "Add Photos", s.value("lastDir").toString(), kPictures.join(";;"));
+        if (!files.isEmpty())
+            s.setValue("lastDir", QFileInfo(files.first()).absolutePath());
+        addPhotos(files);
+    });
     connect(less, &QPushButton::clicked, this, [this] {
         const int c = m_sheet->selected;
         if (c < 0 || c >= int(m_sheet->cells.size()))

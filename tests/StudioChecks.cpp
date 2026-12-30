@@ -13,6 +13,21 @@
 #include "ToolBox.h"
 #include "Layer.h"
 #include "LiveFilter.h"
+#include "Audio.h"
+#include "Balloon.h"
+#include "Perspective.h"
+#include "PyPlugins.h"
+#include "Video.h"
+#include "minecraft/Addon.h"
+#include "model/ModelView.h"
+#include "panels/VideoTimeline.h"
+#include "dialogs/ShareDialogs.h"
+#include "dialogs/TemplatesDialog.h"
+#include "ImageOps.h"
+#include <QClipboard>
+#include <QFileDialog>
+#include <QMessageBox>
+#include <QWindow>
 #include "MainWindow.h"
 #include "PsdFormat.h"
 #include "dialogs/PhotoLayerDialogs.h"
@@ -112,6 +127,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <utility>
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
@@ -1120,9 +1136,11 @@ void StudioChecks::lessons()
     w.show();
     for (const QString& p : Lessons::pictures()) {
         std::unique_ptr<Document> d = Lessons::practice(p);
-        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == (p == "pixels" ? QSize(32, 32) : QSize(1200, 800))));
+        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == (p == "pixels" ? QSize(32, 32) : p == "tiles" ? QSize(320, 192) : QSize(1200, 800))));
         s_shot(d->composite8(), qPrintable("lesson-" + p));
     }
+    for (const QString& set : Lessons::fileSets())
+        CHECK(!Lessons::practiceFolder(set).isEmpty() && !QDir(Lessons::practiceFolder(set)).entryList(QDir::Files).isEmpty());
     w.startLesson(*Lessons::find("first"), true);
     QTest::qWait(50);
     LessonCoach* c = w.m_coach;
@@ -1136,7 +1154,7 @@ void StudioChecks::lessons()
     const QRegularExpression re("\\{(\\w+):([^}]*)\\}");
     for (const QList<Lesson>* list : {&Lessons::lessons(), &Lessons::tools()})
         for (const Lesson& l : *list) {
-            CHECK(!l.title.isEmpty() && !l.about.isEmpty() && l.steps.size() >= 2 && Lessons::pictures().contains(l.picture));
+            CHECK(!l.title.isEmpty() && !l.about.isEmpty() && l.steps.size() >= 2 && Lessons::pictures().contains(l.picture) && (l.files.isEmpty() || Lessons::fileSets().contains(l.files)));
             if (!l.tool.isEmpty() && !w.m_toolBox->selectTool(l.tool))
                 for (const ToolInfo& t : allTools())
                     if (t.name == l.tool)
@@ -1246,6 +1264,7 @@ void StudioChecks::playLessons()
     auto click = [&](QPointF p) { QTest::mouseClick(view()->viewport(), Qt::LeftButton, {}, at(p)); };
     auto keys = [&](Qt::Key k, Qt::KeyboardModifiers mods = {}) { QTest::keyClick(view()->viewport(), k, mods); };
     // What to do in the window that a command opens; it is closed with OK afterwards.
+    std::function<void()> afterwards; // when the window has closed: another one follows
     auto answer = [&](std::function<void(QDialog*)> fn = {}) {
         auto* t = new QTimer(&w);
         QObject::connect(t, &QTimer::timeout, &w, [&, t, fn] {
@@ -1258,6 +1277,8 @@ void StudioChecks::playLessons()
                 fn(dlg);
             QTest::qWait(700);
             s_shot(dlg->grab().toImage(), qPrintable(shot + "-window"));
+            if (afterwards)
+                std::exchange(afterwards, {})();
             dlg->accept();
             t->deleteLater(); // (last: it owns this function)
         });
@@ -1551,6 +1572,290 @@ void StudioChecks::playLessons()
                            CHECK(button(w.m_panelArea->content("Actions"), "Play selection")); QTest::qWait(300); CHECK(view()->document()->width() == 600); }, {}});
     am.sets = sets;
     am.notifyChanged();
+    // ---- lessons with practice files, or with something of their own
+    // Chooses files in a file window, which has to stand in the folder of the practice files.
+    auto files = [&](const QStringList& names, std::function<void()> next = {}) {
+        return [&, names, next](QDialog* d) {
+            auto* f = qobject_cast<QFileDialog*>(d);
+            CHECK(f && f->directory().absolutePath().contains("/Lessons/"));
+            if (!f)
+                return;
+            QStringList quoted;
+            for (const QString& n : names) {
+                CHECK(QFileInfo::exists(f->directory().filePath(n)));
+                quoted << '"' + n + '"';
+            }
+            f->findChild<QLineEdit*>()->setText(names.size() == 1 ? names.first() : quoted.join(' '));
+            afterwards = next;
+        };
+    };
+    auto type = [&](const QList<Qt::Key>& all) {
+        for (Qt::Key k : all)
+            keys(k);
+    };
+    auto tick = [&](const QString& words, bool on) {
+        for (auto* b : w.m_optionsBar->findChildren<QCheckBox*>())
+            if (b->isVisible() && b->text() == words) {
+                b->setChecked(on);
+                return true;
+            }
+        return false;
+    };
+    const QString dirBefore = QSettings().value("lastDir").toString();
+    lesson("background", {tool("Quick Selection Tool"), [&] { drag(onBalloon); }, cmd("Select/Inverse"), ask("Filter/Blur/Lens Blur"), cmd("Select/Deselect"), [&] {
+                              const std::unique_ptr<Document> was = Lessons::practice("scene");
+                              const QImage a = was->composite8(), b = view()->document()->composite8();
+                              CHECK(worst(a, b, QRect(700, 170, 40, 60)) == 0);   // the balloon
+                              CHECK(worst(a, b, QRect(410, 530, 240, 140)) > 40); // the house
+                          }});
+    lesson("straighten", {tool("Perspective Crop Tool"), [&] {
+                              drag({{360, 100}, {820, 700}});
+                              for (const auto& [from, to] : std::initializer_list<std::pair<QPointF, QPointF>>{{{820, 100}, {830, 190}}, {{820, 700}, {800, 640}}, {{360, 700}, {330, 730}}})
+                                  drag({from, to});
+                          }, [&] { keys(Qt::Key_Return); CHECK(view()->document()->width() < 700 && pixel(8, 8).blue() > pixel(8, 8).red()); },
+                          {}, cmd("Image/Auto Tone"), {}});
+    lesson("panorama", {[&] { ask("File/Automate/Photomerge", files({"Wide view 1.jpg", "Wide view 2.jpg", "Wide view 3.jpg"}, [&] { answer(); }))(); QTest::qWait(300);
+                              CHECK(view()->document()->width() > 2380 && view()->document()->width() < 2420 && view()->document()->root()->children.size() == 3); },
+                        {}, [&] { w.m_toolBox->selectTool("Crop Tool"); drag({{20, 60}, {2380, 1430}}); keys(Qt::Key_Return); CHECK(view()->document()->height() < 1420); },
+                        [&] { ask("File/Automate/Merge to HDR", files({"Light 1 dark.jpg", "Light 2 normal.jpg", "Light 3 bright.jpg"}, [&] { answer(); }))(); QTest::qWait(300);
+                              const QColor sky = pixel(300, 60), grass = pixel(800, 740);
+                              CHECK(sky.blue() - sky.red() > 25 && grass.green() > 60); },
+                        {}, {}});
+    lesson("browse", {[&] { run("File/Browse Photos"); QTest::qWait(1500); CHECK(w.m_coach && w.m_browser); },
+                      [&] {
+                          auto* b = static_cast<PhotoBrowser*>(w.m_browser.data());
+                          CHECK(b->m_filter->rowCount() == 7 && w.m_coach->m_onBrowser);
+                          b->m_view->setCurrentIndex(b->m_filter->index(1, 0));
+                          QTest::keyClick(b->m_view, Qt::Key_4);
+                          QTest::keyClick(b->m_view, Qt::Key_Left);
+                          CHECK(b->m_view->currentIndex().row() == 0);
+                          s_shot(b->grab().toImage(), "play-browse-window");
+                      },
+                      [&] {
+                          auto* b = static_cast<PhotoBrowser*>(w.m_browser.data());
+                          QTest::keyClick(b->m_view, Qt::Key_Space);
+                          QTest::qWait(300);
+                          CHECK(b->m_big && b->m_big->isVisible());
+                          QTest::keyClick(b->m_big, Qt::Key_Space);
+                          CHECK(b->selected().size() == 1 && b->selected().first().contains("blurry"));
+                          QTest::keyClick(b->m_view, Qt::Key_X);
+                      },
+                      [&] {
+                          auto* b = static_cast<PhotoBrowser*>(w.m_browser.data());
+                          b->m_stars->setCurrentIndex(3);
+                          b->refilter();
+                          CHECK(b->m_filter->rowCount() == 1);
+                          b->m_stars->setCurrentIndex(0);
+                          b->refilter();
+                      },
+                      [&] {
+                          auto* b = static_cast<PhotoBrowser*>(w.m_browser.data());
+                          b->m_search->setText("sunset");
+                          QTest::qWait(400);
+                          CHECK(b->m_filter->rowCount() == 1);
+                          b->m_search->clear();
+                          QTest::qWait(300);
+                      },
+                      [&] {
+                          auto* b = static_cast<PhotoBrowser*>(w.m_browser.data());
+                          b->m_view->setCurrentIndex(b->m_filter->index(0, 0));
+                          emit b->openRequested(b->selected());
+                          b->close();
+                          CHECK(view()->document()->filePath().contains("/Lessons/"));
+                      }});
+    lesson("template", {ask("File/New from Template", [&](QDialog* d) {
+                            auto* t = static_cast<TemplatesDialog*>(d);
+                            for (auto* list : t->findChildren<QListWidget*>())
+                                if (!list->findItems("Social Posts", Qt::MatchExactly).isEmpty())
+                                    list->setCurrentItem(list->findItems("Social Posts", Qt::MatchExactly).first());
+                            QTest::qWait(300);
+                            bool found = false;
+                            for (auto* list : t->findChildren<QListWidget*>())
+                                for (auto* i : list->findItems("Photo with Title", Qt::MatchStartsWith)) {
+                                    list->setCurrentItem(i);
+                                    found = true;
+                                }
+                            CHECK(found);
+                        }), [&] {
+                            const Layer* words = nullptr;
+                            ImageOps::forEachLayer(view()->document()->root(), [&](Layer* l) { if (l->text && (!words || l->bounds().height() > words->bounds().height())) words = l; });
+                            CHECK(words);
+                            w.m_toolBox->selectTool("Horizontal Type Tool");
+                            const quint64 id = words->id();
+                            const QString was = words->text->text;
+                            click(QRectF(words->bounds()).center());
+                            keys(Qt::Key_A, Qt::ControlModifier);
+                            type({Qt::Key_H, Qt::Key_I});
+                            keys(Qt::Key_Return, Qt::ControlModifier);
+                            CHECK(view()->document()->findLayer(id) && view()->document()->findLayer(id)->text->text == "hi" && was != "hi");
+                        }, [&] {
+                            w.m_toolBox->selectTool("Move Tool");
+                            const QImage before = view()->document()->composite8();
+                            answer(files({"Sunset.jpg"}));
+                            click({540, 500});
+                            click({540, 500});
+                            QTest::qWait(300);
+                            CHECK(worst(before, view()->document()->composite8()) > 40);
+                        }, [&] { view()->document()->setActiveLayer(view()->document()->root()->children.front().get()); if (true) QTest::qWait(50); }, {}, {}});
+    lesson("collage", {ask("File/Automate/Collage", [&](QDialog* d) {
+                           answer(files({"Balloon.jpg", "Portrait.jpg", "Sunset.jpg", "Gray day.jpg"}));
+                           CHECK(button(d, "Add Photos"));
+                           CHECK(static_cast<CollageDialog*>(d)->photoCount() == 4);
+                       }), {}, [&] {
+                           CHECK(view()->document()->root()->children.size() >= 4);
+                           w.m_toolBox->selectTool("Horizontal Type Tool");
+                           click({200, 200});
+                           type({Qt::Key_H, Qt::Key_I});
+                           keys(Qt::Key_Return, Qt::ControlModifier);
+                       }, ask("File/Print Layout"), {}});
+    lesson("street", {tool("Perspective Guide Tool"), [&] {
+                          for (auto* c : w.m_optionsBar->findChildren<QComboBox*>())
+                              if (c->isVisible() && c->findText("1 Point") >= 0) {
+                                  c->setCurrentIndex(c->findText("1 Point"));
+                                  emit c->activated(c->currentIndex());
+                              }
+                          CHECK(Perspective::load(view()->document()).points == 1);
+                      }, [&] { const QPointF p = Perspective::load(view()->document()).vp[0]; drag({p, {600, 300}}); CHECK(QLineF(Perspective::load(view()->document()).vp[0], {600, 300}).length() < 4); },
+                      [&] { CHECK(tick("Strokes follow the lines", true)); },
+                      [&] {
+                          w.m_toolBox->selectTool("Brush Tool");
+                          w.m_settings.foreground = Qt::black;
+                          brush(8);
+                          drag({{200, 790}, {440, 540}, {560, 350}});
+                          drag({{1000, 790}, {780, 560}, {640, 350}});
+                          CHECK(qGray(pixel(400, 545).rgb()) < 128 || qGray(pixel(400, 546).rgb()) < 128); // exactly on the way to the point
+                      }, [&] {
+                          drag({{850, 520}, {857, 200}});
+                          drag({{1050, 640}, {1040, 60}});
+                          drag({{850, 200}, {1050, 115}});
+                          drag({{850, 520}, {1050, 700}});
+                          CHECK(qGray(pixel(850, 300).rgb()) < 128 && qGray(pixel(1050, 300).rgb()) < 128);
+                      }, [&] { run("View/Show/Perspective Guides"); CHECK(!CanvasView::viewOptions().perspective); run("View/Show/Perspective Guides"); }, {}});
+    lesson("mandala", {tool("Brush Tool"), [&] {
+                           bool found = false;
+                           for (auto* b : w.m_optionsBar->findChildren<QToolButton*>())
+                               if (b->isVisible() && b->toolTip().startsWith("Paint Symmetry"))
+                                   for (QAction* a : b->menu()->actions())
+                                       if (a->text() == "Mandala") {
+                                           a->trigger();
+                                           found = true;
+                                       }
+                           CHECK(found && w.m_settings.symmetry == 10);
+                       }, [&] { w.m_settings.foreground = QColor(190, 40, 70); brush(16); drag({{640, 380}, {720, 330}, {760, 360}}); CHECK(pixel(480, 330) != QColor(Qt::white) || pixel(480, 470) != QColor(Qt::white)); },
+                       [&] { w.m_settings.foreground = QColor(30, 110, 160); },
+                       [&] { drag({{800, 330}, {860, 300}, {830, 250}}); click({700, 200}); }, [&] { w.m_settings.symmetry = 0; }});
+    lesson("balloon", {tool("Speech Balloon Tool"), [&] {
+                           answer([&](QDialog* d) { d->findChild<QPlainTextEdit*>()->setPlainText("What a view!"); });
+                           drag({{840, 80}, {1100, 200}});
+                           CHECK(Balloon::all(view()->document()).size() == 1);
+                       }, [&] { const Balloon::Data b = Balloon::data(Balloon::all(view()->document()).front()); CHECK(!b.tails.empty()); drag({b.tails[0].tip, {745, 330}}); },
+                       [&] {
+                           answer([&](QDialog* d) { d->findChild<QPlainTextEdit*>()->setPlainText("Who said that?"); });
+                           drag({{300, 300}, {520, 400}});
+                           for (auto* c : w.m_optionsBar->findChildren<QComboBox*>())
+                               if (c->isVisible() && c->findText("Thought") >= 0) {
+                                   c->setCurrentIndex(c->findText("Thought"));
+                                   emit c->activated(c->currentIndex());
+                               }
+                           CHECK(Balloon::all(view()->document()).size() == 2 && Balloon::data(Balloon::shapeOf(active())).style == Balloon::Thought);
+                       }, [&] { CHECK(button(w.m_optionsBar, "Fit to Text")); }, {}});
+    lesson("tiles", {cmd("View/Fit on Screen"), [&] { CHECK(button(w.m_panelArea->content("Pixel Art"), "From Layer")); CHECK(PixelArt::of(view()->document()).tiles.size() == 9); },
+                     tool("Tile Map Tool"), [&] {
+                         w.m_settings.tiles = {PixelArt::mapOf(active()).at(8, 5)};
+                         w.m_settings.tilesWide = 1;
+                         drag({{232, 72}, {296, 72}});
+                         CHECK(pixel(264, 70) == pixel(136, 86));
+                     }, [&] {
+                         w.m_toolBox->selectTool("Pencil Tool");
+                         brush(1);
+                         w.m_settings.foreground = Qt::black;
+                         const QColor was = pixel(8 + 32, 8 * 16 + 9);
+                         click({8.5, 8 * 16 + 9.5});
+                         CHECK(was != QColor(Qt::black) && pixel(8, 8 * 16 + 9) == QColor(Qt::black) && pixel(8 + 32, 8 * 16 + 9) == QColor(Qt::black));
+                     }, {}});
+    auto clipEnd = [&](const QString& name, double to) { // drags the right end of a clip in the Timeline
+        VideoTimeline* t = line->findChild<VideoTimeline*>();
+        Document* d = view()->document();
+        Layer* l = nullptr;
+        for (const auto& c : d->root()->children)
+            l = c->name == name ? c.get() : l;
+        CHECK(l && t);
+        const int row = int(std::find(t->tracks().begin(), t->tracks().end(), l) - t->tracks().begin());
+        Q_UNUSED(row);
+        int track = 0;
+        const auto all = t->tracks();
+        while (all[size_t(track)] != l)
+            ++track;
+        const double y = t->clipRect(track, Video::clip(d, l), Video::clipEnd(d, l)).center().y();
+        const QPoint from(int(t->timeToX(Video::clipEnd(d, l))) - 2, int(y)), end(int(t->timeToX(to)) - 2, int(y));
+        QTest::mousePress(t, Qt::LeftButton, {}, from);
+        for (int k = 1; k <= 5; ++k) {
+            const QPoint p = from + (end - from) * k / 5;
+            QMouseEvent e(QEvent::MouseMove, p, t->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, {});
+            QApplication::sendEvent(t, &e);
+        }
+        QTest::mouseRelease(t, Qt::LeftButton, {}, end);
+        CHECK(std::abs(Video::clipEnd(d, l) - to) < 0.1);
+    };
+    lesson("film", {[&] { CHECK(button(line, "Create Video Timeline")); QTest::qWait(200); }, [&] { clipEnd("Morning", 1.5); }, [&] { clipEnd("Noon", 3); }, [&] {
+                        Document* d = view()->document();
+                        for (int i : {2, 1}) {
+                            Layer* l = d->root()->children[size_t(i)].get();
+                            Video::Clip c = Video::clip(d, l);
+                            c.outType = i == 2 ? Video::Transition::Fade : Video::Transition::Iris;
+                            c.fadeOut = 1;
+                            Video::setClip(d, l, c, "End Transition");
+                        }
+                        auto look = [&](double t) { Video::setTime(d, t); Video::apply(d); d->refresh(); return d->composite8(); };
+                        const QImage one = look(0.2), mix = look(1.1), two = look(1.9), three = look(4);
+                        s_shot(mix, "play-film-mix");
+                        CHECK(worst(one, two) > 60 && worst(two, three) > 60 && worst(mix, one) > 20 && worst(mix, two) > 20);
+                        Video::setTime(d, 0);
+                    }, ask("File/Import/Audio", files({"Practice Tune.wav"})), [&] {
+                        CHECK(Audio::clips(view()->document()).size() == 1);
+                        CHECK(std::abs(Video::duration(view()->document()) - 5) < 0.05);
+                    }, {}});
+    lesson("addon", {[&] { ask("File/Minecraft/Open Addon, Resource Pack or Mod", files({"Berry Crate.mcaddon"}))(); QTest::qWait(400); CHECK(view()->document()->model() && ModelView::of(view())); },
+                     {}, [&] { w.m_settings.foreground = QColor(255, 0, 255); }, [&] {
+                         w.m_toolBox->selectTool("Pencil Tool");
+                         brush(1);
+                         click({5.5, 5.5});
+                         CHECK(pixel(5, 5) == QColor(255, 0, 255));
+                     }, [&] {
+                         auto* list = w.m_panelArea->content("Minecraft Addon")->findChild<QListWidget*>("AddonTextures");
+                         CHECK(list && list->count() >= 2);
+                     }, [&] {
+                         run("File/Save");
+                         QString why;
+                         const auto a = Addon::open(w.m_lessonFolder + "/Berry Crate.mcaddon", &why);
+                         CHECK(a && a->changed().size() == 1 && a->picture(a->changed().first()).pixelColor(5, 5) == QColor(255, 0, 255));
+                     }, {}});
+    const QString clipboard = QApplication::clipboard()->text();
+    if (PyPlugins::available())
+        lesson("plugin", {{}, ask("Plug-ins/Make a Plug-in", [&](QDialog* d) {
+                              d->findChild<QPlainTextEdit*>()->setPlainText("A filter that turns the picture into round colored dots, with a slider for their size.");
+                              CHECK(button(d, "Copy Request") && QApplication::clipboard()->text().contains("round colored dots"));
+                          }), {}, ask("Plug-ins/Make a Plug-in", [&](QDialog* d) {
+                              QApplication::clipboard()->setText("Here it is:\n```python\nimport pep\nimport numpy as np\n\npep.plugin(\"Play Dots\", author=\"Test\", about=\"A check\")\n\n\n@pep.filter(\"Play Dots\", settings=[pep.slider(\"size\", \"Size\", 4, 100, 12)])\ndef dots(image, s):\n    a = image.rgba.copy()\n    a[..., 0] = 1 - a[..., 0]\n    return a\n```\n");
+                              auto* yes = new QTimer(d);
+                              QObject::connect(yes, &QTimer::timeout, d, [] {
+                                  if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                                      for (QAbstractButton* b : box->buttons())
+                                          if (b->text() == "Turn On" || b->text() == "Use New Version")
+                                              b->click();
+                              });
+                              yes->start(100);
+                              CHECK(button(d, "Paste Plug-in"));
+                              QTest::qWait(200);
+                              yes->stop();
+                          }), [&] { ask("Plug-ins/Play Dots")(); QTest::qWait(500); }, {}});
+    else
+        QTextStream(stdout) << "  plugin: not played, there is no Python here (PEP_PYTHON)\n";
+    QApplication::clipboard()->setText(clipboard);
+    // (What the AI does itself is in AiChecks; here only the way to it.)
+    lesson("aifill", {{}, [&] { w.m_toolBox->selectTool("Lasso Tool"); drag({{720, 640}, {860, 600}, {940, 660}, {860, 730}, {730, 710}, {720, 640}}); },
+                      [&] { view()->document()->commit("Generative Fill"); }, {}, cmd("Select/Deselect"), [&] { view()->document()->commit("Describe a Change"); }, {}});
+    CHECK(QSettings().value("lastDir").toString() == dirBefore); // file windows open where they did before
 }
 
 // F1: general help for the whole program. Every page must be complete, and every link must lead somewhere.

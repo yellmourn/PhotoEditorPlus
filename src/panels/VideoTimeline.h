@@ -39,6 +39,7 @@ protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
 
 private:
+    friend class StudioChecks; // tests/StudioChecks.cpp
     enum Drag { None, Scrub, Move, TrimStart, TrimEnd, KeyMove };
     std::vector<Layer*> tracks() const;
     double pxPerSec() const;

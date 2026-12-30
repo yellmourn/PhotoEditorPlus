@@ -41,6 +41,7 @@ public:
         std::function<QString(const QString& kind, const QString& what)> word; // {menu:...}, {keys:...}, {tool:...}, {key:...}
         std::function<QRect()> canvas;                   // on the screen
         std::function<QWidget*()> canvasWidget;
+        std::function<QWidget*()> browser;               // the window of the photo browser, if there is one
     };
 
     LessonCoach(QMainWindow* window, Host host);
@@ -58,6 +59,7 @@ public:
 
 signals:
     void finished(const QString& id);
+    void stopped();
     void anotherRequested();
 
 protected:
@@ -70,12 +72,14 @@ private:
     friend class StudioChecks; // tests/StudioChecks.cpp
     void place();
     void placeRing();
+    void follow();           // stays in front of the photo browser while a step is about it
 
     Host m_host;
     Lesson m_lesson;
     int m_step = 0;
     int m_clicks = 0;
     bool m_done = false;
+    bool m_onBrowser = false;
     bool m_moved = false;    // dragged by the person: stays there
     QPoint m_grab;
     State m_before;

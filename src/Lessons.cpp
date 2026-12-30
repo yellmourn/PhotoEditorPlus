@@ -1,13 +1,20 @@
 #include "Lessons.h"
 
+#include "Audio.h"
 #include "Document.h"
+#include "PhotoLibrary.h"
+#include "SafeFile.h"
+#include "minecraft/AddonFiles.h"
 #include "model/ModelDoc.h"
 #include "model/ModelImport.h"
 #include "model/ModelUnwrap.h"
 #include "Tools.h"
 #include "VectorPath.h"
 
+#include <QBuffer>
+#include <QDir>
 #include <QSet>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QFile>
 #include <QJsonArray>
@@ -44,14 +51,14 @@ struct Data {
         for (const QJsonValue& v : all["lessons"].toArray()) {
             const QJsonObject o = v.toObject();
             lessons << Lesson{o["id"].toString(), o["title"].toString(), o["about"].toString(), o["picture"].toString(),
-                              {}, o["minutes"].toInt(), stepsOf(o["steps"].toArray()), o["group"].toString()};
+                              {}, o["minutes"].toInt(), stepsOf(o["steps"].toArray()), o["group"].toString(), o["files"].toString()};
         }
         const QJsonObject byName = all["tools"].toObject();
         auto add = [&](const QString& name) {
             const QJsonObject o = byName[name].toObject();
             if (o.isEmpty())
                 return;
-            Lesson l{"tool:" + name, name, o["about"].toString(), o["picture"].toString(), name, 1, stepsOf(o["steps"].toArray()), {}};
+            Lesson l{"tool:" + name, name, o["about"].toString(), o["picture"].toString(), name, 1, stepsOf(o["steps"].toArray()), {}, {}};
             const QString start = o["start"].toString();
             if (start.isEmpty())
                 l.steps.prepend({"Pick the {tool:" + name + "} in the tool bar{key:" + name + "}.", "tool:" + name, "tool:" + name});
@@ -117,11 +124,12 @@ void balloon(QPainter& p, QPointF at, double r, bool cool = false)
 }
 
 // A summer landscape. The extras are there to be repaired: specks and a power line.
-QImage scene(bool withBalloon, bool withFaults, bool overcast = false)
+QImage scene(bool withBalloon, bool withFaults, bool overcast = false, int scale = 1)
 {
-    QImage img = canvas(Qt::white);
+    QImage img = scale == 1 ? canvas(Qt::white) : canvas(Qt::white).scaled(kW * scale, kH * scale);
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing);
+    p.scale(scale, scale);
     QLinearGradient sky(0, 0, 0, 560);
     sky.setColorAt(0, QColor(74, 140, 210));
     sky.setColorAt(1, QColor(196, 226, 244));
@@ -187,9 +195,9 @@ QImage scene(bool withBalloon, bool withFaults, bool overcast = false)
     p.end();
     // A little grain, so that repairs have something to match.
     QRandomGenerator rng(7);
-    for (int y = 0; y < kH; ++y) {
+    for (int y = 0; y < img.height(); ++y) {
         QRgb* row = reinterpret_cast<QRgb*>(img.scanLine(y));
-        for (int x = 0; x < kW; ++x) {
+        for (int x = 0; x < img.width(); ++x) {
             const int n = int(rng.bounded(9)) - 4;
             row[x] = qRgb(qBound(0, qRed(row[x]) + n, 255), qBound(0, qGreen(row[x]) + n, 255), qBound(0, qBlue(row[x]) + n, 255));
         }
@@ -432,6 +440,290 @@ QImage lines()
     return img;
 }
 
+// ------------------------------------------------------------------ for lessons with practice files
+
+QImage graded(QImage img, const std::function<QRgb(int r, int g, int b, QPoint at)>& f)
+{
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb* row = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < img.width(); ++x)
+            row[x] = f(qRed(row[x]), qGreen(row[x]), qBlue(row[x]), {x, y});
+    }
+    return img;
+}
+
+int byte(double v) { return qBound(0, int(std::lround(v)), 255); }
+
+// The landscape in the morning (0), at noon (1) and in the evening (2), with the balloon somewhere else.
+QImage daytime(int when, QPointF at)
+{
+    QImage img = scene(false, false);
+    {
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        cloud(p, {when == 1 ? 260.0 : 420.0, 150}, 1.1);
+        balloon(p, at, 84);
+    }
+    if (when == 1)
+        return img;
+    return graded(img, [when](int r, int g, int b, QPoint) {
+        return when == 0 ? qRgb(byte(40 + r * 0.82), byte(34 + g * 0.76), byte(44 + b * 0.74)) : qRgb(byte(24 + r * 0.86), byte(g * 0.56), byte(26 + b * 0.5));
+    });
+}
+
+struct Photo {
+    QString name;
+    QImage image;
+};
+
+// Photos for a collage, a template and the photo browser. One is blurry on purpose.
+QList<Photo> photos()
+{
+    const QImage day = daytime(1, {720, 210});
+    return {{"Balloon", day},
+            {"Balloon blurry", day.scaled(kW / 14, kH / 14, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).scaled(kW, kH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)},
+            {"Early morning", daytime(0, {330, 260})},
+            {"Festival poster", sign()},
+            {"Gray day", scene(true, false, true)},
+            {"Portrait", face().copy(300, 0, 600, 800)},
+            {"Sunset", daytime(2, {860, 260})}};
+}
+
+// Three photos that overlap, and one view taken dark, normal and bright.
+QList<Photo> wide()
+{
+    const QImage all = scene(true, false, false, 2);
+    QList<Photo> out;
+    const QRect parts[3] = {{0, 60, 1040, 1440}, {680, 90, 1040, 1440}, {1360, 40, 1040, 1440}};
+    for (int i = 0; i < 3; ++i)
+        out << Photo{QString("Wide view %1").arg(i + 1), all.copy(parts[i])};
+    // The sky is much brighter than the land: no single photo shows both.
+    const QImage day = scene(true, false);
+    const char* const names[3] = {"Light 1 dark", "Light 2 normal", "Light 3 bright"};
+    const double light[3] = {0.75, 1.5, 3.4};
+    for (int i = 0; i < 3; ++i)
+        out << Photo{names[i], graded(day, [k = light[i]](int r, int g, int b, QPoint at) {
+                        const double hill = 500 - 60 * std::sin(at.x() * 0.0042 + 0.6) - 18 * std::sin(at.x() * 0.011 + 1.2); // as in scene()
+                        const double land = at.y() < hill ? 1 : 0.28;
+                        return qRgb(byte(r * k * land), byte(g * k * land), byte(b * k * land));
+                    })};
+    return out;
+}
+
+// Photos as prints on a table.
+QImage prints(const QList<Photo>& all)
+{
+    QImage img = canvas(QColor(96, 74, 58));
+    QPainter p(&img);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    const int n = int(all.size()), columns = n > 3 ? 4 : n, rows = (n + columns - 1) / columns;
+    const double w = double(kW) / columns, h = double(kH) / rows;
+    for (int i = 0; i < n; ++i) {
+        const int row = i / columns, inRow = row == rows - 1 ? n - row * columns : columns;
+        const QSizeF s = QSizeF(all[i].image.size()).scaled(w * 0.8, h * 0.78, Qt::KeepAspectRatio);
+        p.save();
+        p.translate(kW / 2.0 + (i % columns - (inRow - 1) / 2.0) * w, (row + 0.5) * h);
+        p.rotate((i * 5) % 9 - 4);
+        const QRectF r(-s.width() / 2, -s.height() / 2, s.width(), s.height());
+        p.fillRect(r.adjusted(-6, -4, 14, 16), QColor(0, 0, 0, 70));
+        p.fillRect(r.adjusted(-10, -10, 10, 10), QColor(250, 248, 242));
+        p.drawImage(r, all[i].image.scaled(s.toSize() * 2, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+        p.restore();
+    }
+    return img;
+}
+
+// ---- squares of 16 x 16 pixels
+
+QImage square(const QColor& ground, int seed, int specks, const QColor& speck)
+{
+    QImage t(16, 16, QImage::Format_ARGB32_Premultiplied);
+    t.fill(ground);
+    QRandomGenerator rng{quint32(seed)};
+    for (int i = 0; i < specks; ++i)
+        t.setPixelColor(int(rng.bounded(16)), int(rng.bounded(16)), speck);
+    return t;
+}
+
+// A small level of a jumping game, made of 20 x 12 squares.
+QImage level()
+{
+    const QColor sky(126, 200, 236);
+    QHash<QChar, QImage> t;
+    t['.'] = square(sky, 1, 0, sky);
+    t['d'] = square(QColor(142, 92, 56), 3, 26, QColor(116, 72, 44));
+    t['g'] = square(QColor(142, 92, 56), 5, 18, QColor(116, 72, 44));
+    t['w'] = square(QColor(44, 110, 190), 7, 0, sky);
+    t['b'] = square(QColor(178, 84, 62), 9, 0, sky);
+    t['c'] = t['f'] = t['l'] = t['r'] = t['.'];
+    auto draw = [&](QChar which, const std::function<void(QPainter&)>& f) {
+        QPainter p(&t[which]);
+        f(p);
+    };
+    draw('g', [](QPainter& p) {
+        p.fillRect(0, 0, 16, 4, QColor(88, 176, 72));
+        p.fillRect(0, 0, 16, 1, QColor(140, 212, 100));
+        for (int x = 1; x < 16; x += 4)
+            p.fillRect(x, 4, 2, 2, QColor(88, 176, 72));
+    });
+    draw('w', [](QPainter& p) {
+        for (int x = 0; x < 16; x += 8) {
+            p.fillRect(x, 3, 4, 1, QColor(130, 190, 236));
+            p.fillRect(x + 4, 10, 4, 1, QColor(90, 154, 220));
+        }
+    });
+    draw('b', [](QPainter& p) {
+        const QColor gap(110, 50, 40);
+        for (int y = 3; y < 16; y += 4)
+            p.fillRect(0, y, 16, 1, gap);
+        for (int y = 0; y < 16; y += 4)
+            p.fillRect(y % 8 ? 11 : 3, y, 1, 3, gap);
+    });
+    draw('c', [](QPainter& p) {
+        p.fillRect(5, 3, 6, 10, QColor(250, 200, 50));
+        p.fillRect(4, 5, 8, 6, QColor(250, 200, 50));
+        p.fillRect(7, 5, 2, 6, QColor(206, 140, 24));
+    });
+    draw('f', [](QPainter& p) {
+        p.fillRect(7, 9, 2, 7, QColor(56, 140, 60));
+        p.fillRect(4, 5, 8, 3, QColor(232, 72, 96));
+        p.fillRect(6, 3, 4, 7, QColor(232, 72, 96));
+        p.fillRect(7, 5, 2, 3, QColor(255, 226, 90));
+    });
+    draw('l', [](QPainter& p) { p.fillRect(4, 6, 12, 6, Qt::white); });
+    draw('r', [](QPainter& p) { p.fillRect(0, 4, 11, 8, Qt::white); });
+    static const char* const rows[12] = {"....................", "..lr..........lr....", "....................", "........ccc.........", "....................", "........bbb.........",
+                                         "....................", ".f............f.....", "gggg.........ggggg..", "dddd.........ddddd..", "ddddwwwwwwwwwdddddww", "ddddwwwwwwwwwdddddww"};
+    QImage img(320, 192, QImage::Format_ARGB32_Premultiplied);
+    QPainter p(&img);
+    for (int y = 0; y < 12; ++y)
+        for (int x = 0; x < 20; ++x)
+            p.drawImage(x * 16, y * 16, t[QLatin1Char(rows[y][x])]);
+    return img;
+}
+
+// The sides (or the top) of a wooden crate for Minecraft.
+QImage crateTexture(bool top)
+{
+    QImage t = square(QColor(176, 126, 74), top ? 21 : 22, 30, QColor(160, 110, 62));
+    QPainter p(&t);
+    const QColor dark(104, 70, 40), edge(134, 92, 52);
+    if (top) {
+        p.fillRect(3, 3, 10, 10, QColor(150, 28, 52));
+        for (int y = 3; y < 13; y += 3)
+            for (int x = 3; x < 13; x += 3) {
+                p.fillRect(x, y, 2, 2, QColor(204, 48, 72));
+                t.setPixelColor(x, y, QColor(246, 128, 140));
+            }
+    } else {
+        for (int y = 4; y < 15; y += 4)
+            p.fillRect(1, y, 14, 1, dark);
+    }
+    p.setPen(edge);
+    p.drawRect(0, 0, 15, 15);
+    p.drawRect(1, 1, 13, 13);
+    for (const QPoint& c : {QPoint(1, 1), QPoint(14, 1), QPoint(1, 14), QPoint(14, 14)})
+        p.fillRect(QRect(c, QSize(1, 1)), dark);
+    return t;
+}
+
+QImage crate()
+{
+    QImage img = canvas(QColor(118, 178, 216));
+    QPainter p(&img);
+    p.fillRect(0, 560, kW, kH - 560, QColor(96, 158, 74));
+    const double a = 230, h = 260;
+    const QPointF m(600, 390); // the corner in front, at the top
+    const QPolygonF faces[3] = {QPolygonF({m + QPointF(0, -a), m + QPointF(a, -a / 2), m, m + QPointF(-a, -a / 2)}),
+                                QPolygonF({m + QPointF(-a, -a / 2), m, m + QPointF(0, h), m + QPointF(-a, h - a / 2)}),
+                                QPolygonF({m, m + QPointF(a, -a / 2), m + QPointF(a, h - a / 2), m + QPointF(0, h)})};
+    for (int i = 0; i < 3; ++i) {
+        QImage t = crateTexture(i == 0);
+        QPainter q(&t);
+        q.fillRect(t.rect(), QColor(0, 0, 0, i * 34)); // light from above
+        q.end();
+        QTransform turn;
+        QTransform::quadToQuad(QPolygonF({{0, 0}, {16, 0}, {16, 16}, {0, 16}}), faces[i], turn);
+        p.setTransform(turn);
+        p.drawImage(0, 0, t);
+    }
+    return img;
+}
+
+// Five seconds of a small tune for the film.
+bool tune(const QString& file)
+{
+    std::vector<float> s(size_t(Audio::kRate) * 2 * 5, 0.f);
+    static const double notes[] = {392, 523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 587.33, 523.25, 659.25, 523.25, 392, 440, 493.88, 523.25, 523.25};
+    for (size_t n = 0; n < std::size(notes); ++n)
+        for (size_t i = 0; i < size_t(Audio::kRate) * 3 / 2; ++i) {
+            const size_t at = size_t(double(n) * 0.29 * Audio::kRate) + i;
+            if (at * 2 + 1 >= s.size())
+                break;
+            const double t = double(i) / Audio::kRate, w = 2 * 3.14159265358979 * notes[n] * t;
+            const double v = 0.2 * std::min(1.0, t * 200) * std::exp(-3.6 * t) * (std::sin(w) + 0.4 * std::sin(2 * w) + 0.15 * std::sin(3 * w));
+            s[at * 2] += float(v);
+            s[at * 2 + 1] += float(v);
+        }
+    for (size_t i = 0; i < size_t(Audio::kRate) * 2 / 5; ++i) // no click at the end
+        s[s.size() - 1 - i] *= float(i) / (Audio::kRate * 2 / 5);
+    return Audio::writeWav(file, s, nullptr);
+}
+
+// A block of our own for Minecraft (Bedrock): a crate of berries.
+QByteArray addon()
+{
+    auto png = [](const QImage& i) {
+        QByteArray b;
+        QBuffer to(&b);
+        to.open(QIODevice::WriteOnly);
+        i.save(&to, "PNG");
+        return b;
+    };
+    QMap<QString, QByteArray> looks, rules;
+    looks["manifest.json"] = R"({
+  "format_version": 2,
+  "header": { "name": "Berry Crate Textures", "description": "Practice addon of PhotoEditorPlus", "uuid": "5d0c4a52-3f0e-4c39-9a53-6f0b7c1d2e01", "version": [1, 0, 0], "min_engine_version": [1, 21, 0] },
+  "modules": [ { "type": "resources", "uuid": "5d0c4a52-3f0e-4c39-9a53-6f0b7c1d2e02", "version": [1, 0, 0] } ]
+}
+)";
+    looks["pack_icon.png"] = png(crateTexture(true).scaled(128, 128));
+    looks["texts/en_US.lang"] = "tile.practice:berry_crate.name=Berry Crate\n";
+    looks["textures/terrain_texture.json"] = R"({
+  "resource_pack_name": "practice",
+  "texture_name": "atlas.terrain",
+  "texture_data": {
+    "practice_crate_side": { "textures": "textures/blocks/berry_crate_side" },
+    "practice_crate_top": { "textures": "textures/blocks/berry_crate_top" }
+  }
+}
+)";
+    looks["textures/blocks/berry_crate_side.png"] = png(crateTexture(false));
+    looks["textures/blocks/berry_crate_top.png"] = png(crateTexture(true));
+    rules["manifest.json"] = R"({
+  "format_version": 2,
+  "header": { "name": "Berry Crate", "description": "Practice addon of PhotoEditorPlus", "uuid": "5d0c4a52-3f0e-4c39-9a53-6f0b7c1d2e03", "version": [1, 0, 0], "min_engine_version": [1, 21, 0] },
+  "modules": [ { "type": "data", "uuid": "5d0c4a52-3f0e-4c39-9a53-6f0b7c1d2e04", "version": [1, 0, 0] } ],
+  "dependencies": [ { "uuid": "5d0c4a52-3f0e-4c39-9a53-6f0b7c1d2e01", "version": [1, 0, 0] } ]
+}
+)";
+    rules["blocks/berry_crate.json"] = R"({
+  "format_version": "1.21.0",
+  "minecraft:block": {
+    "description": { "identifier": "practice:berry_crate", "menu_category": { "category": "construction" } },
+    "components": {
+      "minecraft:geometry": "minecraft:geometry.full_block",
+      "minecraft:material_instances": {
+        "*": { "texture": "practice_crate_side", "render_method": "opaque" },
+        "up": { "texture": "practice_crate_top", "render_method": "opaque" }
+      }
+    }
+  }
+}
+)";
+    return AddonFiles::makeZip({{"textures.mcpack", AddonFiles::makeZip(looks)}, {"block.mcpack", AddonFiles::makeZip(rules)}});
+}
+
 } // namespace
 
 namespace Lessons {
@@ -455,7 +747,8 @@ const Lesson* forTool(const QString& name)
 
 QStringList pictures()
 {
-    return {"scene", "overcast", "dull", "layers", "face", "old", "sign", "logo", "lines", "shape", "pixels", "blank", "robot"};
+    return {"scene", "overcast", "dull", "layers", "face", "old", "sign", "logo", "lines", "shape", "pixels", "blank", "robot",
+            "prints", "wide", "film", "tiles", "crate"};
 }
 
 // The robot of the lesson about 3D models, with a texture layout where every spot is used only once.
@@ -496,6 +789,11 @@ std::unique_ptr<Document> practice(const QString& picture)
                   : picture == "sign"   ? sign()
                   : picture == "logo"   ? logo()
                   : picture == "lines"  ? lines()
+                  : picture == "prints" ? prints(photos())
+                  : picture == "wide"   ? prints(wide().mid(0, 3))
+                  : picture == "film"   ? daytime(2, {330, 330})
+                  : picture == "tiles"  ? level()
+                  : picture == "crate"  ? crate()
                                         : canvas(Qt::white);
     auto doc = std::make_unique<Document>(back);
     doc->setUntitledName("Practice picture");
@@ -517,6 +815,13 @@ std::unique_ptr<Document> practice(const QString& picture)
         doc->root()->addChild(top);
         doc->setActiveLayer(top.get());
         doc->refresh(QRect(QPoint(), doc->size()));
+    } else if (picture == "film") {
+        doc->root()->children.front()->name = "Evening";
+        doc->root()->addChild(Layer::createPixelLayer("Noon", daytime(1, {600, 200})));
+        auto top = Layer::createPixelLayer("Morning", daytime(0, {880, 330}));
+        doc->root()->addChild(top);
+        doc->setActiveLayer(top.get());
+        doc->refresh(QRect(QPoint(), doc->size()));
     } else if (picture == "shape") {
         ShapeData d;
         QPainterPath p;
@@ -532,6 +837,27 @@ std::unique_ptr<Document> practice(const QString& picture)
         doc->refresh(QRect(QPoint(), doc->size()));
     }
     return doc;
+}
+
+QStringList fileSets() { return {"photos", "wide", "film", "addon"}; }
+
+QString practiceFolder(const QString& set)
+{
+    const QString name = set == "photos" ? "Practice Photos" : set == "wide" ? "Photos to Combine" : set == "film" ? "Practice Sound" : set == "addon" ? "Practice Addon" : "";
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Lessons/" + name;
+    if (name.isEmpty() || !QDir().mkpath(dir))
+        return {};
+    bool ok = true;
+    for (const QString& f : QDir(dir).entryList(QDir::Files)) // stars from the last time
+        PhotoLibrary::Marks::get().removed(dir + "/" + f);
+    if (set == "film")
+        ok = tune(dir + "/Practice Tune.wav");
+    else if (set == "addon")
+        ok = SafeFile::write(dir + "/Berry Crate.mcaddon", addon());
+    else
+        for (const Photo& p : set == "photos" ? photos() : wide())
+            ok = SafeFile::save(p.image, dir + "/" + p.name + ".jpg", "JPG", 92) && ok;
+    return ok ? dir : QString();
 }
 
 bool isDone(const QString& id) { return QSettings().value("lessons/done").toStringList().contains(id); }

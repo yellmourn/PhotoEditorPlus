@@ -16,10 +16,12 @@ struct Alignment {
 };
 
 // Same-size images (brackets, focus stacks, stacks): small shift and rotation.
-Alignment alignStack(const QImage& reference, const QImage& image, bool allowRotation);
+// `exposures`: one is brighter than the other; it stays where it is unless moving it clearly helps.
+Alignment alignStack(const QImage& reference, const QImage& image, bool allowRotation, bool exposures = false);
 // Panorama neighbours: where `image` overlaps `reference` (offset of image's top-left in reference coords).
 // Returns false if no convincing overlap was found.
-bool findOverlap(const QImage& reference, const QImage& image, QPoint* offset);
+// `difference`: how well they fit there (0 = perfectly), to choose between neighbours.
+bool findOverlap(const QImage& reference, const QImage& image, QPoint* offset, double* difference = nullptr);
 
 // Exposure fusion of aligned brackets (well-exposed, contrasty, saturated pixels win), blended smoothly.
 QImage fuseExposures(const std::vector<QImage>& images);

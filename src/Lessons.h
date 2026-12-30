@@ -15,7 +15,7 @@ class Document;
 // A step has a text, a spot to point at and a sign that it is done:
 //   text: {menu:Edit/Fill} = where that command is now, {keys:Edit/Fill} = its shortcut, {tool:Brush Tool} = the tool's
 //         name, {key:Brush Tool} = " (its key is B)" when it has one
-//   spot: canvas, tools, swatches, tool:<name>, panel:<name>, menu:<command id>, option:<words in the options bar>
+//   spot: canvas, tools, swatches, browser (the photo browser), tool:<name>, panel:<name>, menu:<command id>, option:<words in the options bar>
 //         (option:0 = the first control there), or nothing
 //   done: history (a new step in the document), undo, selection, noselection, zoom, view, color, layer (another one is
 //         active), meta (guides, notes, slices...), paths (clicks on the canvas), tool:<name>, viewtool:<name>; empty =
@@ -33,6 +33,7 @@ struct Lesson {
     int minutes = 0;
     QList<LessonStep> steps;
     QString group;    // heading in the list of lessons
+    QString files;    // practice files it needs besides, see practiceFolder
 };
 
 namespace Lessons {
@@ -42,9 +43,13 @@ const Lesson* find(const QString& id);
 const Lesson* forTool(const QString& name);
 
 // Practice pictures, drawn by the program: scene, overcast, dull, layers, face, old, sign, logo, lines, shape,
-// pixels (32 x 32), blank, robot.
+// pixels (32 x 32), blank, robot, prints, wide, film, tiles (320 x 192), crate.
 QStringList pictures();
 std::unique_ptr<Document> practice(const QString& picture);
+// Practice files, for lessons that open several photos, a sound or an addon: photos, wide, film, addon. Writes them anew
+// into a folder in the program's own data and tells which; empty when that isn't possible.
+QStringList fileSets();
+QString practiceFolder(const QString& set);
 
 bool isDone(const QString& id);
 void setDone(const QString& id);

@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QScreen>
 #include <QTimer>
+#include <QWindow>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -144,7 +145,9 @@ void LessonCoach::stop()
     m_advance->stop();
     if (m_ring)
         m_ring->hide();
+    follow();
     hide();
+    emit stopped();
 }
 
 void LessonCoach::go(int step)
@@ -186,6 +189,7 @@ void LessonCoach::go(int step)
     layout()->activate();
     adjustSize();
     place();
+    follow();
     placeRing();
 }
 
@@ -238,6 +242,7 @@ bool LessonCoach::isDone(const QString& done, const State& a, const State& b, in
 
 void LessonCoach::look()
 {
+    follow();
     placeRing();
     if (m_step >= m_lesson.steps.size() || m_done || QGuiApplication::mouseButtons() != Qt::NoButton)
         return;
@@ -249,15 +254,32 @@ void LessonCoach::look()
     }
 }
 
+// The photo browser is a window beside the editor and would cover the card, which belongs to the editor.
+void LessonCoach::follow()
+{
+    QWidget* b = m_host.browser ? m_host.browser() : nullptr;
+    const bool on = b && b->isVisible() && !b->isMinimized() && b->windowHandle() && m_timer->isActive() && m_step < m_lesson.steps.size()
+                    && m_lesson.steps[m_step].spot == "browser";
+    if (on == m_onBrowser || !windowHandle())
+        return;
+    m_onBrowser = on;
+    windowHandle()->setTransientParent(on ? b->windowHandle() : parentWidget()->window()->windowHandle());
+    m_moved = false;
+    place();
+    if (isVisible())
+        raise();
+}
+
 void LessonCoach::place()
 {
     if (m_moved)
         return;
     // A corner of the canvas that doesn't cover what the step is about.
-    const QRect c = m_host.canvas().adjusted(20, 20, -20, -20);
+    const QRect c = m_onBrowser ? m_host.rect("browser").adjusted(20, 20, -20, -70) // (above its bottom row)
+                                : m_host.canvas().adjusted(20, 20, -20, -20);
     if (c.isEmpty())
         return;
-    const QRect spot = m_step < m_lesson.steps.size() ? m_host.rect(m_lesson.steps[m_step].spot) : QRect();
+    const QRect spot = !m_onBrowser && m_step < m_lesson.steps.size() ? m_host.rect(m_lesson.steps[m_step].spot) : QRect();
     QRect r(QPoint(), size());
     for (int corner = 0; corner < 4; ++corner) {
         if (corner == 0)
@@ -285,7 +307,7 @@ void LessonCoach::placeRing()
         return;
     const QString spot = m_step < m_lesson.steps.size() ? m_lesson.steps[m_step].spot : QString();
     const bool on = isVisible();
-    const QRect r = !on || spot.isEmpty() || spot == "canvas" || QApplication::activeModalWidget() || parentWidget()->isMinimized()
+    const QRect r = !on || spot.isEmpty() || spot == "canvas" || spot == "browser" || QApplication::activeModalWidget() || parentWidget()->isMinimized()
                         ? QRect()
                         : m_host.rect(spot);
     if (r.isEmpty()) {

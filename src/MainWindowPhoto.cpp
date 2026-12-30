@@ -32,6 +32,7 @@
 #include <QStatusBar>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -270,28 +271,31 @@ void MainWindow::photomerge()
     std::vector<QPoint> pos(imgs.size());
     std::vector<bool> placed(imgs.size(), false);
     placed[0] = true;
-    for (size_t round = 1; round < imgs.size(); ++round) {
-        bool any = false;
-        for (size_t i = 0; i < imgs.size() && !any; ++i) {
+    struct Fit {
+        QPoint at;
+        double difference = 1e18;
+    };
+    std::vector<Fit> fits(imgs.size()); // the best place so far of each photo that waits
+    progress.setMaximum(int(imgs.size() + imgs.size() * (imgs.size() - 1) / 2));
+    for (size_t last = 0;;) {
+        for (size_t i = 0; i < imgs.size(); ++i) {
             if (placed[i])
                 continue;
-            for (size_t j = 0; j < imgs.size(); ++j) {
-                if (!placed[j])
-                    continue;
-                QPoint off;
-                if (PhotoMerge::findOverlap(imgs[j], imgs[i], &off)) {
-                    pos[i] = pos[j] + off;
-                    placed[i] = true;
-                    any = true;
-                    break;
-                }
-            }
+            QPoint off;
+            double difference = 0;
+            if (PhotoMerge::findOverlap(imgs[last], imgs[i], &off, &difference) && difference < fits[i].difference)
+                fits[i] = {pos[last] + off, difference};
             progress.setValue(progress.value() + 1);
             if (progress.wasCanceled())
                 return;
         }
-        if (!any)
+        const auto best = std::min_element(fits.begin(), fits.end(), [](const Fit& a, const Fit& b) { return a.difference < b.difference; });
+        if (best->difference > 1e17)
             break;
+        last = size_t(best - fits.begin());
+        pos[last] = best->at;
+        placed[last] = true;
+        *best = Fit();
     }
     // Photos without a match go to the right of the others.
     QRect bounds;
@@ -373,8 +377,17 @@ void MainWindow::mergeToHdr()
         imgs.push_back(img);
     }
     if (align->isChecked()) {
-        for (size_t i = 1; i < imgs.size(); ++i) {
-            const PhotoMerge::Alignment a = PhotoMerge::alignStack(imgs[0], imgs[i], true);
+        // Everything lines up with the photo of medium brightness: it has the most in common with the others.
+        std::vector<std::pair<int, size_t>> light;
+        for (size_t i = 0; i < imgs.size(); ++i)
+            light.push_back({qGray(imgs[i].scaled(1, 1, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).pixel(0, 0)), i});
+        std::sort(light.begin(), light.end());
+        const size_t middle = light[light.size() / 2].second;
+        const QImage steady = imgs[middle];
+        for (size_t i = 0; i < imgs.size(); ++i) {
+            if (i == middle)
+                continue;
+            const PhotoMerge::Alignment a = PhotoMerge::alignStack(steady, imgs[i], true, true);
             Layer tmp;
             tmp.image = imgs[i];
             applyAlignment(&tmp, a, imgs[0].size());
@@ -386,7 +399,7 @@ void MainWindow::mergeToHdr()
             // Fill uncovered edges from the reference so the merge doesn't darken them.
             QPainter q(&c);
             q.setCompositionMode(QPainter::CompositionMode_DestinationOver);
-            q.drawImage(0, 0, imgs[0]);
+            q.drawImage(0, 0, steady);
             imgs[i] = c;
         }
     }

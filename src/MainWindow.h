@@ -6,6 +6,8 @@
 #include "ToolSettings.h"
 #include "Tools.h"
 
+#include <QHash>
+#include <QVariant>
 #include <QMainWindow>
 #include <QJsonObject>
 #include <QPointer>
@@ -387,8 +389,11 @@ private:
     void showHelp(const QString& page = {}); // empty = the start page
     LessonCoach::Host lessonHost();
     class HelpWindow* m_help = nullptr;
+    void lessonFiles(const QString& set); // practice files: windows that open files start there; empty = as before
     void startLesson(const struct Lesson& lesson, bool practice);
     class LessonCoach* m_coach = nullptr;
+    QHash<QString, QVariant> m_lessonDirs; // where file windows opened before a lesson with practice files
+    QString m_lessonFolder;
     void saveTimeLapse();
     bool openPdf(const QString& path);
     // MainWindowModel.cpp: painting on 3D models

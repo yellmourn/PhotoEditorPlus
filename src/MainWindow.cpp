@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "LessonCoach.h"
 #include "cloud/CloudSync.h"
 #include "ExportFiles.h"
 #include "tools/FillTools.h"
@@ -2733,6 +2734,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
     s.setValue("panels/layout", QJsonDocument(m_panelArea->layoutJson()).toJson(QJsonDocument::Compact));
     m_panelArea->closeFlyout();
     m_autoSave->cleanupOnExit();
+    if (m_coach)
+        m_coach->stop();
     delete m_browser.data(); // (a window of its own: it would keep the program running)
     event->accept();
 }

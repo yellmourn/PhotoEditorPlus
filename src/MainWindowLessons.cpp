@@ -14,13 +14,17 @@
 #include "ToolBox.h"
 #include "dialogs/HelpWindow.h"
 #include "dialogs/LessonsDialog.h"
+#include "dialogs/PhotoBrowser.h"
 
 #include <QAbstractButton>
+#include <QApplication>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QDockWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMenuBar>
+#include <QSettings>
 #include <QStackedWidget>
 #include <QTimer>
 
@@ -154,6 +158,8 @@ LessonCoach::Host MainWindow::lessonHost()
             return onScreen(ModelView::of(currentView()));
         if (spot == "swatches")
             return onScreen(m_toolBox->swatches());
+        if (spot == "browser")
+            return onScreen(m_browser);
         if (spot.startsWith("tool:"))
             return onScreen(m_toolBox->slotOf(what));
         if (spot.startsWith("option:"))
@@ -220,6 +226,7 @@ LessonCoach::Host MainWindow::lessonHost()
         return names.join(" > ");
     };
     h.canvas = [this] { return currentView() ? onScreen(currentView()->viewport()) : onScreen(this); };
+    h.browser = [this]() -> QWidget* { return m_browser; };
     h.canvasWidget = [this]() -> QWidget* { return currentView() ? currentView()->viewport() : nullptr; };
     return h;
 }
@@ -252,6 +259,36 @@ void MainWindow::showHelp(const QString& page)
     m_help->activateWindow();
 }
 
+void MainWindow::lessonFiles(const QString& set)
+{
+    QSettings s;
+    // Back to where the person was, unless they went somewhere else in the meantime.
+    for (auto it = m_lessonDirs.cbegin(); it != m_lessonDirs.cend(); ++it)
+        if (s.value(it.key()).toString() == m_lessonFolder) {
+            if (it.value().isValid())
+                s.setValue(it.key(), it.value());
+            else
+                s.remove(it.key());
+        }
+    m_lessonDirs.clear();
+    m_lessonFolder.clear();
+    if (set.isEmpty())
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    m_lessonFolder = Lessons::practiceFolder(set);
+    QApplication::restoreOverrideCursor();
+    if (m_lessonFolder.isEmpty()) {
+        QMessageBox::information(this, "Lessons", "The practice files could not be written. You can still do this lesson with files of your own.");
+        return;
+    }
+    for (const char* key : {"lastDir", "browser/folder", "minecraft/dir", "lastAudioDir"}) {
+        m_lessonDirs.insert(key, s.value(key));
+        s.setValue(key, m_lessonFolder);
+    }
+    if (m_browser)
+        static_cast<PhotoBrowser*>(m_browser.data())->showFolder(m_lessonFolder);
+}
+
 void MainWindow::startLesson(const Lesson& lesson, bool practice)
 {
     if (CanvasView* v = currentView())
@@ -261,9 +298,12 @@ void MainWindow::startLesson(const Lesson& lesson, bool practice)
         currentView()->document()->setModified(false);
     }
     showHome(false);
+    lessonFiles({});
+    lessonFiles(lesson.files);
     if (!m_coach) {
         m_coach = new LessonCoach(this, lessonHost());
         connect(m_coach, &LessonCoach::anotherRequested, this, &MainWindow::showLessons);
+        connect(m_coach, &LessonCoach::stopped, this, [this] { lessonFiles({}); });
     }
     const Lesson copy = lesson;
     QTimer::singleShot(0, this, [this, copy] { m_coach->start(copy); }); // after the picture has its place

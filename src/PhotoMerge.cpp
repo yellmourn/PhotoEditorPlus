@@ -56,6 +56,25 @@ Gray grayOf(const QImage& img, int side, double forcedScale = 0)
     return g;
 }
 
+// For photos of different brightness: every pixel becomes its place among all of them from dark to bright, which stays the
+// same whatever the exposure was. Black and white areas hold no detail and are left out.
+void byRank(Gray& g, const QImage& img)
+{
+    const QImage s = img.scaled(g.w, g.h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    std::vector<double> below(257, 0);
+    for (int y = 0; y < g.h; ++y)
+        for (int x = 0; x < g.w; ++x)
+            ++below[size_t(qGray(s.pixel(x, y))) + 1];
+    for (size_t i = 1; i < below.size(); ++i)
+        below[i] += below[i - 1];
+    for (int y = 0; y < g.h; ++y)
+        for (int x = 0; x < g.w; ++x) {
+            const int v = qGray(s.pixel(x, y));
+            float& f = g.v[size_t(y) * g.w + x];
+            f = v < 6 || v > 249 || std::isnan(f) ? NAN : float((below[size_t(v)] + below[size_t(v) + 1]) / below.back());
+        }
+}
+
 // Mean absolute difference of b shifted by (dx, dy) against a, over their overlap (sampling every `step`).
 double diff(const Gray& a, const Gray& b, double dx, double dy, double angle, int step, long* count)
 {
@@ -202,13 +221,17 @@ std::vector<float> blurGray(const std::vector<float>& v, int w, int h, int radiu
 
 } // namespace
 
-Alignment alignStack(const QImage& reference, const QImage& image, bool allowRotation)
+Alignment alignStack(const QImage& reference, const QImage& image, bool allowRotation, bool exposures)
 {
     Alignment best;
     // Coarse: small images, wide search; then finer levels refine around the best.
-    double bx = 0, by = 0, ba = 0;
+    double bx = 0, by = 0, ba = 0, found = 0, still = 0;
     for (int side : {96, 256, 640, 1400}) {
-        const Gray a = grayOf(reference, side), b = grayOf(image, side);
+        Gray a = grayOf(reference, side), b = grayOf(image, side);
+        if (exposures) {
+            byRank(a, reference);
+            byRank(b, image);
+        }
         const double k = a.scale;
         const bool first = side == 96;
         const int range = first ? std::max(4, a.w / 6) : 3;
@@ -225,7 +248,7 @@ Alignment alignStack(const QImage& reference, const QImage& image, bool allowRot
                 for (int dx = -range; dx <= range; ++dx) {
                     long n = 0;
                     const double s = diff(a, b, cx + dx, cy + dy, ang * 3.14159265 / 180, step, &n);
-                    if (n < long(a.w) * a.h / (step * step) / 4)
+                    if (n < long(a.w) * a.h / (step * step) / (exposures ? 12 : 4))
                         continue;
                     if (s < bestScore) {
                         bestScore = s;
@@ -237,15 +260,19 @@ Alignment alignStack(const QImage& reference, const QImage& image, bool allowRot
         bx = nbx;
         by = nby;
         ba = nba;
+        found = bestScore;
+        still = diff(a, b, 0, 0, 0, step, nullptr);
         if (std::max(reference.width(), reference.height()) <= side)
             break;
     }
+    if (exposures && found > still * 0.8)
+        return best;
     best.shift = QPointF(bx, by);
     best.angle = ba;
     return best;
 }
 
-bool findOverlap(const QImage& reference, const QImage& image, QPoint* offset)
+bool findOverlap(const QImage& reference, const QImage& image, QPoint* offset, double* difference)
 {
     auto scaleFor = [&](int side) {
         return std::min(1.0, double(side) / std::max({reference.width(), reference.height(), image.width(), image.height()}));
@@ -276,7 +303,7 @@ bool findOverlap(const QImage& reference, const QImage& image, QPoint* offset)
     if (bestScore > 0.9)
         return false;
     // Refine at full scale around the coarse answer.
-    double fx = bdx / k, fy = bdy / k;
+    double fx = bdx / k, fy = bdy / k, fits = bestScore;
     for (int side : {640, 1600}) {
         const double kk = scaleFor(side);
         const Gray A = grayOf(reference, 0, kk), B = grayOf(image, 0, kk);
@@ -294,10 +321,13 @@ bool findOverlap(const QImage& reference, const QImage& image, QPoint* offset)
             }
         fx = nx;
         fy = ny;
+        fits = best2;
         if (kk >= 1.0)
             break;
     }
     *offset = QPoint(int(std::lround(fx)), int(std::lround(fy)));
+    if (difference)
+        *difference = fits;
     return true;
 }
 
@@ -343,7 +373,7 @@ QImage fuseExposures(const std::vector<QImage>& images)
             weights[i].d[k] /= std::max(1e-12f, s);
     }
     // Laplacian pyramid blend.
-    const int levels = std::max(1, int(std::log2(std::min(w, h))) - 3);
+    const int levels = std::max(1, int(std::log2(std::min(w, h))) - 1); // down to a few pixels: fewer levels leave bright rims around things
     std::vector<Plane> result;
     for (size_t i = 0; i < n; ++i) {
         std::vector<Plane> gi{imgs[i]}, gw{weights[i]};
