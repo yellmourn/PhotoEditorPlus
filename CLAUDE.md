@@ -302,6 +302,12 @@
   (spec `workMB` = [MB always, MB per token], measured) makes the picture smaller before it spills, the VAE works in tiles on the card (`PEP_AI_PIECES=1` = also on the
   processor), and a "DeviceLost" in the engine's log counts as a lost card. Pack `outdated` = files of its earlier version, deleted after an install.
   Z-Image fills with strength 0.8 from the surrounding colors: from pure noise the new part came out paler. `PEP_AI_MAX_RAM=<GB>` for small machines.
+- Search by Content (Browse Photos): `ai/PhotoSearch` looks at every photo of the open folder once (helper task "search", SigLIP 2, pack "t0p", always on the
+  processor) and keeps a row of 16-bit numbers for each in AppLocalData/PhotoSearch/photos.bin (key = hash of name, size and date: no names, no pictures; typed
+  words are never written). It only works while the browser is open, and waits while other AI tools are in use (`AiClient::isQuiet`). `PhotoBrowser::contentSearch` =
+  what is typed is looked for in pictures too; the order "Best match" exists only then. Picture half as q4: the 8-bit file finds only half as much.
+  minScore/nearBest in the catalog = what counts as found (measured on 1000 COCO photos). Checks: `photoSearch` in AiChecks (PEP_AI_TEST), real photos:
+  `PEP_ONLY_AI=1 PEP_SEARCH_PHOTOS=<folder> PEP_SEARCH_WORDS="dog on a beach|red car" PEP_AI_SHOTS=<dir> layerops` with PEP_AI_MODELS/PEP_AI_ENGINES.
 - Cloud storage: `cloud/CloudService` (shared sign-in with PKCE + local address, requests with retries, downloads, uploads in 10 MiB
   pieces) + `CloudProviders` (Google Drive, Dropbox, OneDrive personal). No keys are in the repo (it is public): the person enters
   their own in `dialogs/CloudDialog` (set-up steps there), kept in QSettings `cloud/<id>/*`, tokens locked with DPAPI (`Vault`).

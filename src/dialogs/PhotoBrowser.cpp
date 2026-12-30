@@ -2,6 +2,8 @@
 
 #include "ExtraFormats.h"
 #include "PsdFormat.h"
+#include "ai/AiCatalog.h"
+#include "ai/PhotoSearch.h"
 #include "formats/LayeredFiles.h"
 
 #include <QApplication>
@@ -207,6 +209,7 @@ void PhotoModel::setFolder(const QString& folder, bool deep)
             i.name = f.fileName();
             i.bytes = f.size();
             i.changed = f.lastModified();
+            i.key = PhotoSearch::keyOf(i.name, i.bytes, i.changed.toMSecsSinceEpoch());
             found.push_back(i);
         }
         QMetaObject::invokeMethod(qApp, [self, found = std::move(found), round]() mutable {
@@ -283,6 +286,17 @@ void PhotoModel::removeRowsOf(const QStringList& paths)
     for (size_t k = 0; k < m_items.size(); ++k)
         m_rows.insert(m_items[k].path, int(k));
     endResetModel();
+}
+
+bool PhotoModel::setMatches(const std::vector<float>& matches)
+{
+    bool changed = false;
+    for (size_t k = 0; k < m_items.size(); ++k) {
+        const float v = k < matches.size() ? matches[k] : 0.f;
+        changed |= m_items[k].match != v;
+        m_items[k].match = v;
+    }
+    return changed;
 }
 
 QVariant PhotoModel::data(const QModelIndex& i, int role) const
@@ -366,6 +380,11 @@ bool PhotoFilter::filterAcceptsRow(int row, const QModelIndex&) const
         if ((kind == 1 && !raw) || (kind == 2 && !photo) || (kind == 3 && !layered))
             return false;
     }
+    return i.match > 0 || fitsWords(i);
+}
+
+bool PhotoFilter::fitsWords(const PhotoModel::Item& i) const
+{
     if (text.trimmed().isEmpty())
         return true;
     const QString all = i.name + " " + i.facts.title + " " + i.facts.words + " " + i.facts.author + " " + i.facts.camera + " " +
@@ -387,6 +406,12 @@ bool PhotoFilter::lessThan(const QModelIndex& a, const QModelIndex& b) const
     case Size: if (x.bytes != y.bytes) return x.bytes < y.bytes; break;
     case Stars: if (x.mark.stars != y.mark.stars) return x.mark.stars < y.mark.stars; break;
     case Kind: if (const int c = QFileInfo(x.name).suffix().compare(QFileInfo(y.name).suffix(), Qt::CaseInsensitive)) return c < 0; break;
+    case Match: // those with the words in their name or notes first, then the pictures that show it best
+        if (const bool p = fitsWords(x), q = fitsWords(y); p != q)
+            return p;
+        if (x.match != y.match)
+            return x.match > y.match;
+        break;
     default: break;
     }
     return natural(x.name, y.name) < 0;
@@ -414,13 +439,20 @@ PhotoBrowser::PhotoBrowser(QWidget* parent) : QWidget(parent, Qt::Window)
     m_path->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     top->addWidget(m_path, 1);
     m_deep = new QCheckBox("Include folders inside", this);
+    m_deep->setObjectName("deep");
     m_deep->setToolTip("Also shows and searches the photos in all folders below this one");
     top->addWidget(m_deep);
     m_search = new QLineEdit(this);
-    m_search->setPlaceholderText("Search names, titles, keywords, cameras");
+    m_search->setObjectName("search");
     m_search->setClearButtonEnabled(true);
-    m_search->setFixedWidth(270);
+    m_search->setFixedWidth(300);
     top->addWidget(m_search);
+    m_getContent = new QToolButton(this);
+    m_getContent->setText("Search by Content…");
+    m_getContent->setToolTip("Find photos by what they show, for example \"dog on a beach\", without keywords. Needs a download of about 360 MB, "
+                             "then it works offline");
+    connect(m_getContent, &QToolButton::clicked, this, &PhotoBrowser::contentPackRequested);
+    top->addWidget(m_getContent);
 
     auto* second = new QHBoxLayout;
     all->addLayout(second);
@@ -439,6 +471,7 @@ PhotoBrowser::PhotoBrowser(QWidget* parent) : QWidget(parent, Qt::Window)
     m_kind = combo("Kind:", {"All", "Camera RAW", "JPEG and HEIC", "With layers"}, "Only files of this kind");
     second->addStretch();
     m_sort = combo("Sort by:", {"Name", "Date taken", "Date changed", "File size", "Stars", "Kind"}, "Order of the photos");
+    m_sort->setObjectName("sort");
     auto* dir = new QToolButton(this);
     dir->setText("↑");
     dir->setToolTip("Turn the order around");
@@ -461,6 +494,7 @@ PhotoBrowser::PhotoBrowser(QWidget* parent) : QWidget(parent, Qt::Window)
     m_filter = new PhotoFilter(this);
     m_filter->setSourceModel(m_model);
     m_view = new QListView(m_split);
+    m_view->setObjectName("photos");
     m_view->setModel(m_filter);
     m_view->setViewMode(QListView::IconMode);
     m_view->setMovement(QListView::Static);
@@ -547,7 +581,28 @@ PhotoBrowser::PhotoBrowser(QWidget* parent) : QWidget(parent, Qt::Window)
         QSettings().setValue("browser/size", v);
     });
     m_size->setValue(st.value("browser/size", 180).toInt());
-    connect(m_model, &PhotoModel::listed, this, [this] { refilter(); });
+    connect(m_model, &PhotoModel::listed, this, [this] {
+        contentPrepare();
+        refilter();
+    });
+    // While photos are still being looked at, new finds come in every second.
+    m_matchTimer = new QTimer(this);
+    m_matchTimer->setSingleShot(true);
+    m_matchTimer->setInterval(1000);
+    connect(m_matchTimer, &QTimer::timeout, this, [this] {
+        if (contentSearch())
+            applyMatches(true);
+        else
+            count();
+    });
+    connect(&PhotoSearch::get(), &PhotoSearch::progressed, this, [this] {
+        if (!m_matchTimer->isActive())
+            m_matchTimer->start();
+    });
+    connect(&PhotoSearch::get(), &PhotoSearch::found, this, [this] {
+        if (contentSearch())
+            applyMatches();
+    });
     connect(m_model, &PhotoModel::factsRead, m_refilter, qOverload<>(&QTimer::start));
     connect(m_model, &QAbstractItemModel::modelReset, this, &PhotoBrowser::count);
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
@@ -571,6 +626,7 @@ PhotoBrowser::PhotoBrowser(QWidget* parent) : QWidget(parent, Qt::Window)
             places();
         }
     });
+    contentSetup();
     places();
     QThreadPool::globalInstance()->start([] { PhotoLibrary::tidyThumbnails(); });
 }
@@ -626,6 +682,23 @@ void PhotoBrowser::showEvent(QShowEvent* e)
         m_view->setFocus();
     }
     QWidget::showEvent(e);
+    contentSetup();
+    contentPace();
+}
+
+void PhotoBrowser::hideEvent(QHideEvent* e)
+{
+    QWidget::hideEvent(e);
+    contentPace();
+}
+
+void PhotoBrowser::changeEvent(QEvent* e)
+{
+    QWidget::changeEvent(e);
+    if (e->type() == QEvent::ActivationChange && isActiveWindow())
+        contentSetup(); // the model may have been installed or removed meanwhile
+    if (e->type() == QEvent::ActivationChange || e->type() == QEvent::WindowStateChange)
+        contentPace();
 }
 
 void PhotoBrowser::closeEvent(QCloseEvent* e)
@@ -672,8 +745,79 @@ void PhotoBrowser::refilter()
     m_filter->label = m_label->currentIndex() - 1;
     m_filter->flag = std::array<int, 4>{2, 1, 0, -1}[size_t(std::max(0, m_flag->currentIndex()))];
     m_filter->kind = m_kind->currentIndex();
+    // "Best match" is there, and chosen, for as long as pictures are searched.
+    const bool search = contentSearch();
+    if (search && m_sortBefore < 0) {
+        m_sortBefore = m_sort->currentIndex();
+        m_sort->addItem("Best match");
+        m_sort->setCurrentIndex(PhotoFilter::Match);
+    } else if (!search && m_sortBefore >= 0) {
+        if (m_sort->currentIndex() == PhotoFilter::Match)
+            m_sort->setCurrentIndex(m_sortBefore);
+        m_sort->removeItem(PhotoFilter::Match);
+        m_sortBefore = -1;
+    }
     m_filter->sort = PhotoFilter::Sort(m_sort->currentIndex());
+    if (search) {
+        PhotoSearch::get().find(m_search->text()); // applyMatches() follows, at once when these words are known
+        if (!PhotoSearch::get().isReady(m_search->text()))
+            applyMatches();
+        return;
+    }
+    m_model->setMatches({});
     m_filter->refresh(m_down);
+    count();
+}
+
+// ------------------------------------------------------------------ search by content
+
+bool PhotoBrowser::looksAtPhotos()
+{
+    return QSettings().value("browser/content", true).toBool();
+}
+
+bool PhotoBrowser::contentSearch() const
+{
+    return m_content && m_search->text().trimmed().size() > 1;
+}
+
+void PhotoBrowser::contentSetup()
+{
+    const bool there = PhotoSearch::available(), on = there && looksAtPhotos();
+    m_getContent->setVisible(!there && AiCatalog::runtimeInstalled());
+    m_search->setPlaceholderText(on ? "Search, for example: dog on a beach" : "Search names, titles, keywords, cameras");
+    m_search->setToolTip(on ? "Finds photos that show what you type, and those with the words in their name, title, keywords or camera"
+                            : "Finds photos with these words in their name, title, keywords or camera");
+    if (on == m_content)
+        return;
+    m_content = on;
+    contentPrepare();
+    refilter();
+}
+
+void PhotoBrowser::contentPrepare()
+{
+    std::vector<PhotoSearch::Photo> photos;
+    if (m_content && !m_model->isReading())
+        for (int i = 0; i < m_model->rowCount(); ++i)
+            photos.push_back({m_model->item(i).path, m_model->item(i).key});
+    PhotoSearch::get().prepare(photos);
+    contentPace();
+}
+
+void PhotoBrowser::contentPace()
+{
+    PhotoSearch::get().setPace(!m_content || !isVisible() || isMinimized() ? PhotoSearch::Stopped : isActiveWindow() ? PhotoSearch::Full : PhotoSearch::Gentle);
+}
+
+void PhotoBrowser::applyMatches(bool onlyNew)
+{
+    std::vector<QByteArray> keys;
+    keys.reserve(size_t(m_model->rowCount()));
+    for (int i = 0; i < m_model->rowCount(); ++i)
+        keys.push_back(m_model->item(i).key);
+    if (m_model->setMatches(PhotoSearch::get().scores(m_search->text(), keys)) || !onlyNew)
+        m_filter->refresh(m_down);
     count();
 }
 
@@ -686,6 +830,15 @@ void PhotoBrowser::count()
                                      : QString(all == 1 ? "%1 photo" : "%1 photos").arg(all);
     if (chosen)
         t += QString(", %1 chosen").arg(chosen);
+    if (m_content && all) {
+        const PhotoSearch& s = PhotoSearch::get();
+        if (!s.problem().isEmpty())
+            t += ".   Search by content doesn't work right now: " + s.problem().section('\n', 0, 0);
+        else if (contentSearch() && !s.isReady(m_search->text()))
+            t += ".   Searching…";
+        else if (s.left() > 0)
+            t += QString(s.left() == 1 ? ".   Still looking at %1 photo for the search" : ".   Still looking at %1 photos for the search").arg(s.left());
+    }
     m_state->setText(t + (all ? ".   1 to 5 = stars, 6 to 9 = label, P = pick, X = reject, Space = large" : ""));
 }
 
@@ -1026,6 +1179,15 @@ void PhotoBrowser::contextMenu(const QPoint& global)
     QAction* side = m.addAction("Also Write Stars Into .xmp Files", this, [](bool on) { Marks::setWritesSidecars(on); });
     side->setCheckable(true);
     side->setChecked(Marks::writesSidecars());
+    if (PhotoSearch::available()) {
+        QAction* look = m.addAction("Search by Content", this, [this](bool on) {
+            QSettings().setValue("browser/content", on);
+            contentSetup();
+        });
+        look->setCheckable(true);
+        look->setChecked(looksAtPhotos());
+        look->setToolTip("Looks at the photos of every folder you open here, so that you can find them by what they show. Everything stays on this PC");
+    }
     side->setToolTip("Puts a small file beside each photo you give stars, so that other photo programs see them too");
     m.setToolTipsVisible(true);
     m.exec(global);

@@ -250,7 +250,7 @@ const QList<AiTier>& aiTiers()
     const QStringList names = {"Basic", "Standard", "Advanced", "Maximum"};
     const QList<QStringList> tools = {
         {"Select Subject, Select Sky and Object Selection", "Remove tool, noise removal and AI Upscale",
-         "Harmonize and Neural Filters (colorize, faces, styles, photo repair)", "Clean Up Layers"},
+         "Harmonize and Neural Filters (colorize, faces, styles, photo repair)", "Clean Up Layers", "Find photos by what they show"},
         {"Everything in Basic", "Finer edges and hair in selections", "A stronger Object Selection", "Sharper AI Upscale"},
         {"Everything in Standard", "Describe a Change", "Generative Fill and Generative Expand", "Remove Reflections",
          "Relight that understands depth"},

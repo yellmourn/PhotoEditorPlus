@@ -15,6 +15,7 @@
 #include "dialogs/UpdateDialog.h"
 #include "Pages.h"
 #include "dialogs/PdfDialog.h"
+#include "ai/AiCatalog.h"
 #include "dialogs/PhotoBrowser.h"
 #include "dialogs/SkyDialogs.h"
 
@@ -76,6 +77,10 @@ void MainWindow::browsePhotos(const QString& folder)
             openInCameraRaw(paths);
         });
         connect(b, &PhotoBrowser::sortRequested, this, [this](const QStringList& paths) { sortShoot(paths); });
+        connect(b, &PhotoBrowser::contentPackRequested, this, [this, front] {
+            front();
+            wantsAiPack(AiCatalog::kSearch, "Search by Content", "Photo search");
+        });
         connect(b, &PhotoBrowser::stackRequested, this, [this, front](const QStringList& paths) {
             front();
             stackNightSky(paths);

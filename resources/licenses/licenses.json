@@ -463,6 +463,18 @@
      ]
     },
     {
+     "name": "SigLIP 2",
+     "what": "Search by Content in Browse Photos",
+     "license": "Apache 2.0",
+     "url": "https://huggingface.co/google/siglip2-base-patch32-256",
+     "text": [
+      "apache-2.0.txt"
+     ],
+     "models": [
+      "search-siglip2-b32"
+     ]
+    },
+    {
      "name": "Depth Anything V2 Small",
      "what": "Depth for Relight",
      "license": "Apache 2.0",

@@ -23,6 +23,7 @@ class QSlider;
 class QSplitter;
 class QThreadPool;
 class QTimer;
+class QToolButton;
 class QTreeView;
 
 // The files of a folder (and the folders in it, when asked for).
@@ -37,6 +38,8 @@ public:
         PhotoLibrary::Mark mark;
         bool marked = false;            // the person's own mark, not the file's
         PhotoLibrary::Facts facts;
+        QByteArray key;                 // for Search by Content (PhotoSearch)
+        float match = 0;                // how well it shows what was typed
     };
     enum { PathRole = Qt::UserRole + 1 };
     explicit PhotoModel(QObject* parent = nullptr);
@@ -55,6 +58,7 @@ public:
     QPixmap thumbnail(int row, bool* hopeless = nullptr) const;
     bool isReading() const { return m_reading; }
     void removeRowsOf(const QStringList& paths);
+    bool setMatches(const std::vector<float>& matches); // one for each row; true when any changed
 
 signals:
     void listed();                      // the folder has been read
@@ -77,7 +81,7 @@ class PhotoFilter : public QSortFilterProxyModel
 {
     Q_OBJECT
 public:
-    enum Sort { Name, Taken, Changed, Size, Stars, Kind };
+    enum Sort { Name, Taken, Changed, Size, Stars, Kind, Match };
     explicit PhotoFilter(QObject* parent = nullptr) : QSortFilterProxyModel(parent) {}
     QString text;
     int stars = 0;          // at least
@@ -86,6 +90,7 @@ public:
     int kind = 0;           // 0 all, 1 camera RAW, 2 JPEG/HEIC, 3 layered (PSD, XCF, Krita...)
     Sort sort = Name;
     void refresh(bool down);
+    bool fitsWords(const PhotoModel::Item& i) const; // the text is in its name, notes, camera or label
 
 protected:
     bool filterAcceptsRow(int row, const QModelIndex&) const override;
@@ -107,15 +112,25 @@ signals:
     void cameraRawRequested(const QStringList& paths);
     void sortRequested(const QStringList& paths);
     void stackRequested(const QStringList& paths);
+    void contentPackRequested();        // the model for Search by Content is wanted
 
 protected:
     bool eventFilter(QObject* o, QEvent* e) override;
     void closeEvent(QCloseEvent* e) override;
     void showEvent(QShowEvent* e) override;
+    void hideEvent(QHideEvent* e) override;
+    void changeEvent(QEvent* e) override;
 
 private:
     friend class StudioChecks;
     void refilter();
+    // Search by Content: photos that show what was typed are found too (PhotoSearch.h).
+    static bool looksAtPhotos();        // the person's switch for it
+    void contentSetup();                // after the model was installed or removed, or the switch was used
+    void contentPrepare();              // the photos of this folder
+    void contentPace();
+    bool contentSearch() const;         // what is typed is looked for in the pictures too
+    void applyMatches(bool onlyNew = false); // onlyNew: leaves the list alone when nothing more was found
     void count();
     void showInfo();
     void contextMenu(const QPoint& global);
@@ -137,6 +152,10 @@ private:
     QComboBox *m_stars, *m_label, *m_flag, *m_kind, *m_sort;
     QSlider* m_size;
     QLabel *m_preview, *m_info, *m_state, *m_path;
+    QToolButton* m_getContent;
+    QTimer* m_matchTimer;
+    bool m_content = false;
+    int m_sortBefore = -1;              // the order to go back to after a search by content
     QLabel* m_big = nullptr;
     QSplitter* m_split;
     QTimer *m_infoTimer, *m_refilter;

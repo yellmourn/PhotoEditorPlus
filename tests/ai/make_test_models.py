@@ -45,6 +45,25 @@ save(h.make_graph([h.make_node('ReduceMean',['style'],['m'],axes=[1,2],keepdims=
 # (allowzero=1 with a -1: DirectML trips over that, the helper has to work around it)
 save(h.make_graph([h.make_node('Reshape',['pixel_values','sh'],['x'],allowzero=1),h.make_node('Slice',['x','s','e','ax'],['image_embeds'])],'names',
   [vi('pixel_values',[1,3,32,32])],[vi('image_embeds',[1,512])],[cst('sh',[1,-1]),cst('s',[1000]),cst('e',[1512]),cst('ax',[1])]),'names.onnx')
+# search: a photo is its mean colour, the words "red" and "blue" are those colours, everything else is grey. The word list is a tiny
+# SentencePiece file; "re" + "d" has to win over "r" + "ed" (its score is better).
+import struct
+def varint(n):
+    out=b''
+    while n>127: out+=bytes([n&127|128]); n>>=7
+    return out+bytes([n])
+def piece(text,score,kind):
+    b=text.encode(); b=b'\x0a'+varint(len(b))+b+b'\x15'+struct.pack('<f',score)+b'\x18'+varint(kind)
+    return b'\x0a'+varint(len(b))+b
+pieces=[('<pad>',0,3),('<eos>',0,3),('<bos>',0,3),('<unk>',0,2)]+[('<0x%02X>'%i,0,6) for i in range(256)]
+pieces+=[(t,-i,1) for i,t in enumerate(['\u2581','re','red','ed','bl','ue','blue']+list('abcdefghijklmnopqrstuvwxyz'))]
+open(os.path.join(d,'words.model'),'wb').write(b''.join(piece(*p) for p in pieces)+b'\x12\x02\x18\x01')
+table=[[0.01,0.01,0.01] for _ in pieces]; table[0]=table[1]=[0,0,0]
+table[[p[0] for p in pieces].index('red')]=[1,-1,-1]; table[[p[0] for p in pieces].index('blue')]=[-1,-1,1]
+save(h.make_graph([h.make_node('Gather',['table','input_ids'],['g'],axis=0),h.make_node('ReduceSum',['g','ax'],['pooler_output'],keepdims=0)],'words',
+  [vi('input_ids',[1,8],T.INT64)],[vi('pooler_output',[1,3])],[h.make_tensor('table',T.FLOAT,[len(pieces),3],[v for r in table for v in r]),cst('ax',[1])]),'words.onnx')
+save(h.make_graph([h.make_node('ReduceMean',['pixel_values'],['pooler_output'],axes=[2,3],keepdims=0)],'look',
+  [vi('pixel_values',[1,3,32,32])],[vi('pooler_output',[1,3])]),'look.onnx')
 # FLUX.2: half precision like the real one. The text model repeats the mask, the image model steers towards the first picture it is given.
 save(h.make_graph([h.make_node('Cast',['attention_mask'],['m'],to=T.FLOAT16),h.make_node('Unsqueeze',['m','ax'],['u']),h.make_node('Tile',['u','r'],['out'])],'text',
   [vi('input_ids',[1,512],T.INT64),vi('attention_mask',[1,512],T.INT64)],[vi('out',[1,512,7680],T.FLOAT16)],[cst('ax',[2]),cst('r',[1,1,7680])]),'text.onnx')
@@ -88,7 +107,9 @@ cat={"version":1,"packs":[{"id":"test","tier":0,"name":"Test pack","files":files
   {"id":"t-jpeg","pack":"test","task":"jpeg","scale":1,"tile":64,"overlap":8,"multiple":8,"files":{"model":"jpeg.onnx"},"input":{},"output":{"range":1}},
   {"id":"t-restoreface","pack":"test","task":"restoreface","files":{"model":"restoreface.onnx"}},
   {"id":"t-style","pack":"test","task":"style","tile":256,"files":{"model":"style.onnx"}},
-  {"id":"t-names","pack":"test","task":"names","files":{"model":"names.onnx"},"input":{"size":32}}]
+  {"id":"t-names","pack":"test","task":"names","files":{"model":"names.onnx"},"input":{"size":32}},
+  {"id":"t-search","pack":"test","task":"search","engine":"cpu","files":{"model":"look.onnx","text":"words.onnx","tokenizer":"words.model"},
+   "input":{"size":32,"mean":[0.5,0.5,0.5],"std":[0.5,0.5,0.5]},"words":8,"minScore":0.5,"nearBest":0.65}]
   +[{"id":"t-"+k,"pack":"test","task":k,"engine":"flux2","label":"FLUX test","vramMB":10000,"size":256,"steps":2,"files":{"tokenizer":"tokenizer.json","text":"text.onnx",
      "transformer":"transformer.onnx","vaeEncoder":"vae_encoder.onnx","vaeDecoder":"vae_decoder.onnx"}} for k in ("generate","edit")]
   +more_models+[m for m in real["models"] if m["pack"]=="builtin"]}

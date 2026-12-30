@@ -811,7 +811,7 @@
      ""
     ],
     [
-     "Type a word into the search field, for example sunset. It finds names, titles and keywords.",
+     "Type a word into the search field, for example sunset. It finds names, titles and keywords. With the \"Photo search\" pack from {menu:Edit/Preferences/Local Models} it also finds photos by what they show, like \"dog on a beach\".",
      "browser",
      ""
     ],

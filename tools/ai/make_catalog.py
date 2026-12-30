@@ -145,6 +145,25 @@ models += [
      "input": {"size": 224, "mean": [0.48145466, 0.4578275, 0.40821073], "std": [0.26862954, 0.26130258, 0.27577711]}},
 ]
 
+# Tier 0, fourth pack: Browse Photos finds photos by what they show, from a sentence in any language.
+# The picture half as q4 and not "quantized" (8 bits): that one finds only half as much (tried on 1000 COCO photos, mean average precision for its
+# 80 kinds of things: full size 0.67, q4 0.65, 8 bits 0.40; CLIP ViT-B/32 0.52). The text half loses nothing with 8 bits.
+# A photo counts as found from minScore on (cosine), and when it is at least nearBest as good as the best one.
+SIGLIP = "onnx-community/siglip2-base-patch32-256-ONNX"
+pack("t0p", 0, "Tier 0 - Photo search (processor)",
+     "Finds photos in File > Browse Photos by what they show: type \"dog on a beach\", no keywords needed.", 0, 8192, [
+    F(SIGLIP, "onnx/vision_model_q4.onnx", "siglip2/vision_model_q4.onnx", "Apache-2.0"),
+    F(SIGLIP, "onnx/text_model_quantized.onnx", "siglip2/text_model_quantized.onnx", "Apache-2.0"),
+    F(SIGLIP, "tokenizer.model", "siglip2/tokenizer.model", "Apache-2.0"),
+])
+models += [
+    {"id": "search-siglip2-b32", "pack": "t0p", "task": "search", "label": "SigLIP 2 base", "quality": 10, "vramMB": 500,
+     "engine": "cpu",  # quick there (about 30 ms for a photo), and the graphics card stays free for the editor
+     "files": {"model": "siglip2/vision_model_q4.onnx", "text": "siglip2/text_model_quantized.onnx", "tokenizer": "siglip2/tokenizer.model"},
+     "input": {"size": 256, "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5]}, "words": 64, "vector": "pooler_output",
+     "minScore": 0.07, "nearBest": 0.65},
+]
+
 # Tier 1: better models for a graphics card with 4 GB or more.
 pack("t1", 1, "Tier 1 - Quality (4 GB graphics card)",
      "Finer subject edges and hair, a stronger SAM 2 object selection and sharper Real-ESRGAN upscaling.", 3584, 8192, [

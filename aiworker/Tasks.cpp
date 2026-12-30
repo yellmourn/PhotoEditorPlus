@@ -257,6 +257,7 @@ void Worker::unloadAll()
 {
     if (m_images)
         m_images->unload();
+    m_searchWords.reset();
     std::lock_guard<std::mutex> lock(m_mutex);
     m_sessions.clear();
     m_activeModel.clear();
@@ -344,6 +345,8 @@ Result Worker::runOnce(Job& job)
         return style(job);
     if (job.task == AiCatalog::kNames)
         return names(job);
+    if (job.task == AiCatalog::kSearch)
+        return search(job);
     if (job.task == AiCatalog::kObject3d)
         return object3d(job);
     Result r;

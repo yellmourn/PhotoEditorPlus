@@ -11,13 +11,16 @@
 #include "Preferences.h"
 #include "SystemCheck.h"
 #include "TextEngine.h"
+#include "Theme.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiMake.h"
 #include "ai/AiPacks.h"
 #include "dialogs/AiModelBox.h"
 #include "dialogs/ModelTermsDialog.h"
+#include "ai/PhotoSearch.h"
 #include "dialogs/NeuralDialog.h"
+#include "dialogs/PhotoBrowser.h"
 #include "dialogs/RotateObjectDialog.h"
 
 #include <QAction>
@@ -28,6 +31,7 @@
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QLabel>
+#include <QListView>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -1141,8 +1145,129 @@ static void engineChange()
         qputenv("PEP_AI_ENGINE", forced);
 }
 
+// Search by Content in Browse Photos, with a stand-in model that knows the words "red" and "blue".
+static void photoSearch()
+{
+    QTemporaryDir dir;
+    const QString in = dir.filePath("photos"), store = dir.filePath("store/photos.bin");
+    QDir().mkpath(in + "/more");
+    auto photo = [&](const QString& name, const QColor& c) { CHECK(plain({300, 200}, c).convertToFormat(QImage::Format_RGB32).save(in + "/" + name)); };
+    for (int i = 1; i <= 10; ++i)
+        photo(QString("a%1.png").arg(i), i % 5 ? QColor(20, 20, 240) : QColor(240, 20, 20));
+    photo("pale.png", QColor(240, 90, 90));
+    photo("red notes.png", QColor(20, 20, 240));
+    photo("more/far.png", QColor(240, 20, 20));
+    QFile broken(in + "/broken.png");
+    CHECK(broken.open(QIODevice::WriteOnly) && broken.write("no picture") == 10);
+    broken.close();
+    PhotoSearch& s = PhotoSearch::get();
+    s.setFile(store);
+    QSettings().remove("browser/content");
+    CHECK(PhotoSearch::available());
+    PhotoBrowser b;
+    b.showFolder(in);
+    b.show();
+    auto* list = b.findChild<QListView*>("photos");
+    auto* box = b.findChild<QLineEdit*>("search");
+    auto* sort = b.findChild<QComboBox*>("sort");
+    CHECK(list && box && sort);
+    if (!list || !box || !sort)
+        return;
+    auto wait = [](const std::function<bool()>& done) {
+        for (int i = 0; i < 600 && !done(); ++i)
+            QTest::qWait(25);
+        return done();
+    };
+    auto shown = [&] {
+        QStringList l;
+        for (int i = 0; i < list->model()->rowCount(); ++i)
+            l << list->model()->index(i, 0).data().toString();
+        return l;
+    };
+    // (the list is refreshed once a second while photos are being looked at)
+    CHECK(wait([&] { return s.known() == 12 && s.left() == 0; }) && s.problem().isEmpty());
+    const int orders = sort->count();
+    // The word in a name goes first, then the best matches; the order goes back afterwards.
+    box->setText("Red");
+    CHECK(wait([&] { return shown() == QStringList({"red notes.png", "a5.png", "a10.png", "pale.png"}); }));
+    CHECK(sort->count() == orders + 1 && sort->currentText() == "Best match");
+    box->setText("blue");
+    CHECK(wait([&] { return shown().size() == 9 && !shown().contains("a5.png"); }));
+    sort->setCurrentIndex(0); // another order for these: stays while searching
+    emit sort->activated(0);
+    CHECK(shown().first() == "a1.png" && sort->currentIndex() == 0);
+    box->setText("zebra");
+    CHECK(wait([&] { return s.isReady("zebra") && shown().isEmpty(); }));
+    box->clear();
+    CHECK(wait([&] { return shown().size() == 13; }) && sort->count() == orders);
+    // Folders inside: only the new photo is looked at. A changed photo is looked at again.
+    b.findChild<QCheckBox*>("deep")->setChecked(true);
+    CHECK(wait([&] { return s.known() == 13 && s.left() == 0; }));
+    box->setText("red");
+    CHECK(wait([&] { return shown().contains("far.png"); }));
+    // What is known comes back from the file, also when its last entry was cut off.
+    const qint64 size = QFileInfo(store).size();
+    CHECK(size == 64 + 13 * (20 + 6));
+    QFile::resize(store, size - 5);
+    s.setFile(store);
+    s.prepare({});
+    CHECK(s.known() == 12 && QFileInfo(store).size() == size - 26);
+    // Switched off: names and notes only.
+    QSettings().setValue("browser/content", false);
+    b.hide();
+    b.show();
+    CHECK(wait([&] { return shown() == QStringList{"red notes.png"}; }) && sort->count() == orders);
+    QSettings().remove("browser/content");
+    AiClient::instance()->stop();
+}
+
+// The real model on a folder of real photos: PEP_SEARCH_PHOTOS=<folder> PEP_SEARCH_WORDS="dog on a beach|red car", pictures of
+// the window go to PEP_AI_SHOTS=<folder>.
+static void realPhotoSearch(const QString& folder)
+{
+    Theme::apply(*qApp);
+    PhotoSearch& s = PhotoSearch::get();
+    PhotoBrowser b;
+    b.resize(1280, 800);
+    QElapsedTimer t;
+    t.start();
+    b.showFolder(folder);
+    b.show();
+    auto* list = b.findChild<QListView*>("photos");
+    auto* box = b.findChild<QLineEdit*>("search");
+    for (int i = 0; i < 4000 && (list->model()->rowCount() == 0 || s.left() > 0) && s.problem().isEmpty(); ++i)
+        QTest::qWait(25);
+    QTextStream out(stdout);
+    out << s.known() << " photos looked at in " << t.elapsed() / 1000.0 << " s " << s.problem() << "\n";
+    if (!PhotoSearch::available()) { // how it looks before the model is there
+        b.grab().save(qEnvironmentVariable("PEP_AI_SHOTS") + "/search-offer.png");
+        return;
+    }
+    CHECK(s.known() > 0 && s.left() == 0);
+    int n = 0;
+    const QStringList words = qEnvironmentVariable("PEP_SEARCH_WORDS", "dog on a beach").split('|');
+    for (const QString& w : words) {
+        t.restart();
+        box->setText(w);
+        for (int i = 0; i < 400 && !s.isReady(w); ++i)
+            QTest::qWait(10);
+        const qint64 ms = t.elapsed();
+        QTest::qWait(1200);
+        QStringList first;
+        for (int i = 0; i < std::min(8, list->model()->rowCount()); ++i)
+            first << list->model()->index(i, 0).data().toString();
+        out << w << ": " << list->model()->rowCount() << " photos in " << ms << " ms, " << first.join(" ") << "\n";
+        if (qEnvironmentVariableIsSet("PEP_AI_SHOTS"))
+            b.grab().save(QString("%1/search-%2.png").arg(qEnvironmentVariable("PEP_AI_SHOTS")).arg(++n));
+    }
+}
+
 int runAiChecks()
 {
+    if (qEnvironmentVariableIsSet("PEP_SEARCH_PHOTOS")) {
+        realPhotoSearch(qEnvironmentVariable("PEP_SEARCH_PHOTOS"));
+        return failures;
+    }
     change();
     reference();
     harmony();
@@ -1152,6 +1277,7 @@ int runAiChecks()
     cleanup();
     packs();
     if (qEnvironmentVariableIsSet("PEP_AI_TEST")) {
+        photoSearch();
         engineChange();
         crashRetry();
         cardLost();

@@ -185,6 +185,35 @@
    ]
   },
   {
+   "id": "t0p",
+   "tier": 0,
+   "name": "Tier 0 - Photo search (processor)",
+   "description": "Finds photos in File > Browse Photos by what they show: type \"dog on a beach\", no keywords needed.",
+   "minVramMB": 0,
+   "minRamMB": 8192,
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "siglip2/vision_model_q4.onnx",
+     "url": "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/onnx/vision_model_q4.onnx",
+     "size": 69938403,
+     "sha256": "9e82237d9a1d89948502aff9df02129c28698d793e01f15f62e2267682615499"
+    },
+    {
+     "name": "siglip2/text_model_quantized.onnx",
+     "url": "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/onnx/text_model_quantized.onnx",
+     "size": 283438275,
+     "sha256": "a65f51ba64196b88b58566de1ac8dcc09437701c02094606da70fad27723fbb7"
+    },
+    {
+     "name": "siglip2/tokenizer.model",
+     "url": "https://huggingface.co/onnx-community/siglip2-base-patch32-256-ONNX/resolve/7efccb86b5b6601bfe9e14326e1c11b40b68d44c/tokenizer.model",
+     "size": 4241003,
+     "sha256": "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2"
+    }
+   ]
+  },
+  {
    "id": "t1",
    "tier": 1,
    "name": "Tier 1 - Quality (4 GB graphics card)",
@@ -1058,6 +1087,37 @@
      0.27577711
     ]
    }
+  },
+  {
+   "id": "search-siglip2-b32",
+   "pack": "t0p",
+   "task": "search",
+   "label": "SigLIP 2 base",
+   "quality": 10,
+   "vramMB": 500,
+   "engine": "cpu",
+   "files": {
+    "model": "siglip2/vision_model_q4.onnx",
+    "text": "siglip2/text_model_quantized.onnx",
+    "tokenizer": "siglip2/tokenizer.model"
+   },
+   "input": {
+    "size": 256,
+    "mean": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "std": [
+     0.5,
+     0.5,
+     0.5
+    ]
+   },
+   "words": 64,
+   "vector": "pooler_output",
+   "minScore": 0.07,
+   "nearBest": 0.65
   },
   {
    "id": "subject-birefnet",
