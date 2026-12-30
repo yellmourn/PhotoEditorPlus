@@ -3,6 +3,7 @@
 // callers use their classic (non-AI) versions.
 #pragma once
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QJsonObject>
 #include <QList>
@@ -51,6 +52,8 @@ public:
     int run(const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, Callback done,
             const QString& modelId = QString(), const QList<QImage>& extras = {});
     void cancel(int id);
+    // Nothing is running, and nothing has for `ms`, except jobs of the task `besides` (work in the background asks first).
+    bool isQuiet(int ms, const QString& besides) const;
     void stop();                                // ends the worker (it restarts on the next job)
     QString engineInUse() const { return m_engine; }
     QString cudaProblem() const { return m_cudaProblem; } // why the helper couldn't use CUDA (empty = it could, or wasn't asked to)
@@ -98,5 +101,6 @@ private:
     QStringList m_workerSettings; // what the running helper was started with
     QString m_engine;
     QString m_cudaProblem;
+    std::map<QString, QElapsedTimer> m_lastUse; // task -> its last job came or ended
     int m_nextId = 1;
 };

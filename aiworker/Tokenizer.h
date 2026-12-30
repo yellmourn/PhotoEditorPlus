@@ -41,4 +41,20 @@ private:
     QString m_byteChar[256];
 };
 
+// Gemma's tokenizer (the text half of Search by Content), read from a SentencePiece model file.
+class GemmaTokenizer {
+public:
+    bool load(const QString& modelFile, QString* why);
+    // In small letters, as the model learned it, with the end mark, cut or padded to `length`.
+    std::vector<int64_t> encode(const QString& text, int length) const;
+
+private:
+    struct Piece {
+        int id = 0;
+        float score = 0;
+    };
+    QHash<QByteArray, Piece> m_pieces;
+    int m_byte[256] = {}; // for characters that aren't in the list
+};
+
 } // namespace Ai

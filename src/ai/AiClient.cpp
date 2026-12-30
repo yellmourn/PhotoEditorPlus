@@ -321,12 +321,24 @@ int AiClient::run(const QString& task, const QImage& image, const QImage& mask, 
     p.blobs = blobs;
     p.model = model;
     m_pending.emplace(id, std::move(p));
+    m_lastUse[task].start();
     if (m_ready && m_sock)
         send(id);
     else
         m_queue << id;
     CrashLog::note(QString("AI job %1 (%2)").arg(task, model));
     return id;
+}
+
+bool AiClient::isQuiet(int ms, const QString& besides) const
+{
+    for (const auto& [id, p] : m_pending)
+        if (p.json.value("task").toString() != besides)
+            return false;
+    for (const auto& [task, clock] : m_lastUse)
+        if (task != besides && !clock.hasExpired(ms))
+            return false;
+    return true;
 }
 
 void AiClient::cancel(int id)
@@ -431,6 +443,7 @@ void AiClient::onData()
                     return; // the job is still waiting: retryAnotherWay() goes on with it
             }
             Callback done = std::move(it->second.done);
+            m_lastUse[it->second.json.value("task").toString()].start();
             m_pending.erase(it);
             AiResult r;
             r.ok = msg.json.value("ok").toBool();

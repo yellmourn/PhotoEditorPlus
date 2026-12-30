@@ -163,12 +163,20 @@ Try it: {lesson:portrait} or {lesson:background}
 
 Try it: {lesson:panorama}
 
-## browse | Look through and sort photos | browser organize stars rating keywords labels cull blurry duplicates folder raw metadata
+## browse | Look through and sort photos | find search by content what they show describe browser organize stars rating keywords labels cull blurry duplicates folder raw metadata
 - {menu:File/Browse Photos} shows a folder with small previews. Give photos stars, color labels and keywords there, and search by them. **P** marks a photo as picked, **X** as rejected.
+- **Search by Content** in the photo browser finds photos by what they show, without keywords. Type what you remember, for example "dog on a beach" or "red car at night". The best matches come first.
 - {menu:File/Automate/Sort a Photo Shoot} finds blurry photos, closed eyes and near-duplicates, and suggests the best ones. It only marks them, no file is deleted.
 - {menu:File/Open in Camera Raw} develops photos with all sliders in one window. In the photo browser you can choose several and develop them together.
 - {menu:File/Automate/Contact Sheet} puts small pictures of a whole folder on one page.
 - {menu:File/File Info} shows the camera details and lets you write a title and keywords.
+### Search by Content
+It needs the "Photo search" pack (about 360 MB): click **Search by Content…** next to the search field, or tick the pack in {menu:Edit/Preferences/Local Models}.
+- The photos of a folder are looked at once, while the photo browser is open. The line at the bottom says how many are left. You can search before it is done, more photos turn up as it goes on.
+- **Include folders inside** searches all folders below this one too.
+- A short description works better than a single word. Other languages than English work too.
+- It can be wrong now and then: it goes by the look of a photo, and doesn't know names of people. For those, use keywords.
+- Everything happens on this PC, and no photo is sent anywhere. To switch it off, right-click between the photos and untick **Search by Content**.
 
 Try it: {lesson:browse}
 

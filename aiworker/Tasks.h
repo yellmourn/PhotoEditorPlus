@@ -3,6 +3,7 @@
 #pragma once
 
 #include "OrtRuntime.h"
+#include "Tokenizer.h"
 
 #include <QImage>
 #include <QJsonObject>
@@ -89,6 +90,7 @@ private:
     Result restoreFace(Job& job);
     Result style(Job& job);
     Result names(Job& job);
+    Result search(Job& job);
     // Object3d.cpp
     Result object3d(Job& job);
 
@@ -105,6 +107,7 @@ private:
     // Describe a Change: the last sentence, so more versions of it start sooner.
     QByteArray m_textKey;
     Tensor m_text;
+    std::unique_ptr<GemmaTokenizer> m_searchWords;
     std::unique_ptr<Object3d> m_object;
     std::unique_ptr<ImageEngine> m_images;
 };

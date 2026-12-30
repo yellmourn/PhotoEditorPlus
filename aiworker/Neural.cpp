@@ -885,4 +885,71 @@ Result Worker::names(Job& job)
     return r;
 }
 
+// Search by Content: a sentence (params "text") or photos (the picture and the extra ones) as rows of numbers. The closer
+// two rows point the same way, the better the sentence fits the photo. info "vectors": one row for each, as 16-bit numbers in base64.
+// (8 bits are too few: one number in each row is far bigger than the others, which would end up as 0 to 5.)
+Result Worker::search(Job& job)
+{
+    Result r;
+    const AiCatalog::Model* m = AiCatalog::findModel(job.modelId);
+    if (!m) {
+        r.error = "The selected model isn't in the catalog.";
+        return r;
+    }
+    const QString text = job.params.value("text").toString();
+    const bool words = !text.isEmpty();
+    Session* s = session(m->id, AiCatalog::modelFile(*m, words ? "text" : "model"), &r.error);
+    if (!s)
+        return r;
+    r.error.clear();
+    const std::string output = m->spec.value("vector").toString("pooler_output").toStdString();
+    QJsonArray vectors;
+    auto run = [&](const Tensor& in) {
+        std::vector<Tensor> out;
+        if (!s->run({{s->inputs().front().name, in}}, out, &r.error, {output}))
+            return false;
+        float most = 0;
+        if (!out.empty())
+            for (const float v : out[0].f)
+                most = std::max(most, std::abs(v));
+        if (!(most > 0) || !std::isfinite(most)) {
+            r.error = kOddShape;
+            return false;
+        }
+        QByteArray row(qsizetype(out[0].f.size()) * 2, 0);
+        for (size_t i = 0; i < out[0].f.size(); ++i)
+            qToLittleEndian<qint16>(qint16(std::lround(out[0].f[i] / most * 32767)), row.data() + i * 2);
+        vectors.append(QString::fromLatin1(row.toBase64()));
+        return true;
+    };
+    if (words) {
+        if (!m_searchWords) {
+            auto list = std::make_unique<GemmaTokenizer>();
+            if (!list->load(AiCatalog::modelFile(*m, "tokenizer"), &r.error))
+                return r;
+            m_searchWords = std::move(list);
+        }
+        const int length = m->spec.value("words").toInt(64);
+        if (!run(Tensor::ints({1, length}, m_searchWords->encode(text, length))))
+            return r;
+    } else {
+        const QJsonObject input = m->spec.value("input").toObject();
+        const QSize size = inputSize(input, QSize(256, 256));
+        const QList<QImage> photos = QList<QImage>{job.image} + job.extras;
+        for (const QImage& photo : photos) {
+            if (job.cancelled && job.cancelled->load()) {
+                r.error = "Cancelled.";
+                return r;
+            }
+            // (Squeezed to a square, not cut: that's how the model learned.)
+            if (!run(toTensor(photo.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), input)))
+                return r;
+        }
+    }
+    r.info["vectors"] = vectors;
+    r.image = QImage(1, 1, QImage::Format_Grayscale8);
+    r.image.fill(0);
+    return r;
+}
+
 } // namespace Ai
