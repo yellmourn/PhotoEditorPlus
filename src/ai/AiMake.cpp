@@ -144,6 +144,8 @@ const char* const kNoAnswer = "The AI gave no usable picture. Try it once more."
 
 } // namespace
 
+const char* const kNothingChanged = "The AI found nothing to change. Try to describe it in other words, for example what the picture should show afterwards.";
+
 Runner withProgress(QWidget* parent, const QString& title)
 {
     return [parent, title](const QString& task, const QImage& image, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras) {
@@ -371,7 +373,7 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
     std::array<int, 3> shift{};
     QImage where = changedArea(before, after, &share, &shift);
     if (share < 0.002) {
-        *why = "The AI found nothing to change. Try to describe it in other words, for example what the picture should show afterwards.";
+        *why = kNothingChanged;
         return {};
     }
     if (wish.everywhere || share > 0.6)
@@ -382,6 +384,15 @@ AiEdit::Patch describeChange(const QImage& pictureIn, const Wish& wish, const Ru
             for (int x = 0; x < after.width(); ++x)
                 p[x] = qRgb(std::clamp(qRed(p[x]) - shift[0], 0, 255), std::clamp(qGreen(p[x]) - shift[1], 0, 255), std::clamp(qBlue(p[x]) - shift[2], 0, 255));
         }
+    if (!wish.always.isNull()) {
+        const QImage always = wish.always.copy(area).scaled(where.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+        for (int y = 0; y < where.height(); ++y) {
+            uchar* m = where.scanLine(y);
+            const uchar* a = always.constScanLine(y);
+            for (int x = 0; x < where.width(); ++x)
+                m[x] = std::max(m[x], a[x]);
+        }
+    }
     // Back to the picture's size; much bigger pictures get their detail from the upscaler.
     if (picture.width() > after.width() * 1.4 && AiClient::hasTask(AiCatalog::kUpscale)) {
         const AiResult up = run(AiCatalog::kUpscale, after.convertToFormat(QImage::Format_RGBA8888), QImage(),

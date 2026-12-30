@@ -15,9 +15,12 @@
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiEdit.h"
+#include "ai/AiDraw.h"
 #include "ai/AiMake.h"
 #include "ai/AiPacks.h"
 #include "dialogs/AiModelBox.h"
+#include "dialogs/MaskCanvas.h"
+#include "dialogs/DrawChangeDialog.h"
 #include "dialogs/MaskCanvas.h"
 #include "dialogs/ModelTermsDialog.h"
 #include "ai/PhotoSearch.h"
@@ -51,6 +54,7 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
+#include <QToolButton>
 
 #include <cmath>
 #include <memory>
@@ -200,6 +204,198 @@ void reference()
     CHECK(sent == whole.size() && many == 3 && prompt.startsWith(w.prompt) && prompt.contains("Image 2 is reference 1.") && prompt.contains("Image 4 is reference 3."));
     const QImage bare = AiMake::pictureWithout(d.get(), {jacket->id(), group->id()});
     CHECK(bare.pixelColor(180, 120) == QColor(Qt::white) && bare.pixelColor(70, 50) == QColor(Qt::white));
+}
+
+// Draw a Change: arrows, scribbles, crosses and rough drawings on a picture with a red and a blue square.
+void drawn()
+{
+    using AiDraw::Mark;
+    const QRect red(40, 60, 60, 60), blue(250, 150, 80, 60);
+    QImage pic = plain({400, 300}, QColor(200, 200, 200));
+    {
+        QPainter p(&pic);
+        p.fillRect(red, QColor(200, 30, 30));
+        p.fillRect(blue, QColor(30, 30, 200));
+    }
+    QStringList jobs;
+    QString prompt;
+    QImage sent;
+    int edits = 0;
+    bool wipes = false; // an image model that wipes a drawing off instead of following it, or changes nothing
+    const AiMake::Runner fake = [&](const QString& task, const QImage& in, const QImage& mask, const QJsonObject& params, const QList<QImage>&) {
+        jobs << task;
+        AiResult r;
+        r.ok = true;
+        if (task == AiCatalog::kObject) {
+            const QJsonArray at = params.value("points")[0].toArray(), b = params.value("box").toArray();
+            const QPointF p = at.isEmpty() ? QRectF(b[0].toDouble(), b[1].toDouble(), b[2].toDouble(), b[3].toDouble()).center() : QPointF(at[0].toDouble(), at[1].toDouble());
+            r.image = QImage(in.size(), QImage::Format_Grayscale8);
+            r.image.fill(0);
+            QPainter q(&r.image);
+            for (const QRect& thing : {red, blue})
+                if (thing.contains(p.toPoint()))
+                    q.fillRect(thing, Qt::white);
+        } else if (task == AiCatalog::kInpaint) {
+            r.image = QImage(in.size(), QImage::Format_RGBA8888);
+            r.image.fill(Qt::transparent);
+            for (int y = 0; y < in.height(); ++y)
+                for (int x = 0; x < in.width(); ++x)
+                    if (mask.constScanLine(y)[x] > 127)
+                        r.image.setPixelColor(x, y, QColor(200, 200, 200));
+        } else {
+            ++edits;
+            sent = in;
+            prompt = params.value("prompt").toString();
+            r.image = in;
+            if (!wipes) {
+                QPainter q(&r.image);
+                q.fillRect(QRect(in.width() / 2 - 15, in.height() / 3 - 15, 30, 30), QColor(20, 160, 60));
+            }
+        }
+        return r;
+    };
+    auto line = [](Mark::Kind k, QList<QPointF> pts, QColor c = Qt::red) {
+        Mark m;
+        m.kind = k;
+        m.line = QPolygonF(pts);
+        m.color = c;
+        return m;
+    };
+    auto after = [&](const AiEdit::Patch& p) {
+        QImage o = pic;
+        QPainter q(&o);
+        q.drawImage(p.rect.topLeft(), p.image);
+        return o;
+    };
+    QString why;
+    // An arrow: the thing stands at its end, by exactly as much, and its old place is filled in.
+    AiDraw::Draft d = AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {120, 100}, {190, 210}})}, fake, &why);
+    CHECK(!d.picture.isNull() && d.moved && jobs.first() == "object" && jobs.last() == "inpaint" && jobs.count("inpaint") == 1);
+    QImage o = after(AiDraw::asPatch(d));
+    CHECK(o.pixelColor(70, 90) == QColor(200, 200, 200) && o.pixelColor(190, 210) == QColor(200, 30, 30));
+    CHECK(o.pixelColor(162, 182) == QColor(200, 30, 30) && o.pixelColor(157, 210) == QColor(200, 200, 200) && o.pixelColor(290, 180) == QColor(30, 30, 200));
+    // A color: only that thing. A cross made of two lines takes away the other one. Both at once, and the arrow takes the new color along.
+    CHECK(AiDraw::crossedOut({line(Mark::Remove, {{245, 145}, {335, 215}}), line(Mark::Remove, {{335, 145}, {245, 215}}), line(Mark::Remove, {{10, 10}, {30, 30}})}, pic.size()).size() == 2);
+    d = AiDraw::draft(pic, {line(Mark::Color, {{50, 80}, {90, 85}, {55, 95}}, QColor(240, 200, 20)), line(Mark::Move, {{70, 90}, {190, 210}}),
+                            line(Mark::Remove, {{245, 145}, {335, 215}}), line(Mark::Remove, {{335, 145}, {245, 215}})}, fake, &why);
+    o = after(AiDraw::asPatch(d));
+    const QColor moved = o.pixelColor(190, 210);
+    CHECK(std::abs(moved.red() - 240) < 6 && std::abs(moved.green() - 200) < 6 && std::abs(moved.blue() - 20) < 6);
+    CHECK(o.pixelColor(70, 90) == QColor(200, 200, 200) && o.pixelColor(290, 180) == QColor(200, 200, 200));
+    // What stands in front of a crossed-out thing keeps every pixel; what is left of the thing behind it still goes.
+    {
+        const QRect board(100, 100, 200, 80), post(180, 90, 40, 150);
+        QImage two = plain({400, 300}, QColor(200, 200, 200));
+        QPainter p(&two);
+        p.fillRect(board, QColor(200, 30, 30));
+        p.fillRect(post, QColor(20, 120, 40));
+        p.end();
+        const AiMake::Runner see = [&](const QString& task, const QImage& in, const QImage& mask, const QJsonObject& params, const QList<QImage>& extras) {
+            if (task != AiCatalog::kObject)
+                return fake(task, in, mask, params, extras);
+            AiResult r;
+            r.ok = true;
+            r.image = QImage(in.size(), QImage::Format_Grayscale8);
+            const QJsonArray at = params.value("points")[0].toArray();
+            const QPoint here = at.isEmpty() ? board.topLeft() : QPoint(int(at[0].toDouble()), int(at[1].toDouble()));
+            const bool ground = !post.contains(here) && !board.contains(here);
+            r.image.fill(ground ? 255 : 0);
+            QPainter q(&r.image);
+            q.fillRect(board, ground || post.contains(here) ? Qt::black : Qt::white);
+            q.fillRect(post, post.contains(here) ? Qt::white : Qt::black);
+            return r;
+        };
+        const AiDraw::Draft f = AiDraw::draft(two, {line(Mark::Remove, {{98, 98}, {302, 182}}), line(Mark::Remove, {{302, 98}, {98, 182}})}, see, &why);
+        CHECK(!f.picture.isNull() && f.picture.copy(post) == two.convertToFormat(f.picture.format()).copy(post));
+        CHECK(f.picture.pixelColor(130, 140) == QColor(200, 200, 200) && f.picture.pixelColor(222, 140) == QColor(200, 200, 200));
+    }
+    // Shading stays: the darker half of a thing is the darker half of the new color.
+    {
+        QImage two = pic, mask(pic.size(), QImage::Format_Grayscale8);
+        mask.fill(0);
+        QPainter(&two).fillRect(QRect(40, 60, 60, 20), QColor(100, 15, 15));
+        QPainter(&mask).fillRect(red, Qt::white);
+        const QImage c = AiDraw::recolored(two, mask, QColor(0, 0, 240));
+        CHECK(std::abs(c.pixelColor(70, 100).blue() - 240) < 6 && std::abs(c.pixelColor(70, 70).blue() - 120) < 12 && c.pixelColor(150, 100) == two.pixelColor(150, 100));
+    }
+    // An arrow that starts at nothing says so.
+    why.clear();
+    CHECK(AiDraw::draft(pic, {line(Mark::Move, {{200, 20}, {300, 40}})}, fake, &why).picture.isNull() && why.contains("arrow"));
+    CHECK(AiDraw::draft(pic, {}, fake, &why).picture.isNull());
+    // A rough drawing goes to the image model, with the words, and only the part around it.
+    jobs.clear();
+    d = AiDraw::draft(pic, {line(Mark::Draw, {{190, 60}, {210, 60}}, QColor(20, 160, 60))}, fake, &why);
+    CHECK(jobs.isEmpty() && after(AiDraw::asPatch(d)).pixelColor(200, 60) == QColor(20, 160, 60));
+    AiEdit::Patch p = AiDraw::finish(d, {"a green ball", 512, 3}, fake, &why);
+    CHECK(!p.image.isNull() && edits == 1 && prompt.contains("Replace the green paint with a green ball") && sent.width() < pic.width());
+    CHECK(after(p).pixelColor(200, 51) == QColor(20, 160, 60) && d.picture.pixelColor(200, 51) == QColor(200, 200, 200)); // more than what was drawn
+    CHECK(p.rect.width() < 200 && after(p).pixelColor(70, 90) == QColor(200, 30, 30));
+    // A move and a drawing: two rounds, each told only about its own, and the first one only when it is wanted.
+    edits = 0;
+    d = AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {190, 210}}), line(Mark::Draw, {{300, 40}, {320, 40}}, QColor(20, 160, 60))}, fake, &why);
+    CHECK(!AiDraw::gapSentence(d).contains("green") && !AiDraw::drawingSentence(d, "a ball").contains("montage"));
+    CHECK(!AiDraw::finish(d, {"a ball", 512, 3}, fake, &why).image.isNull() && edits == 2 && prompt.contains("a ball"));
+    CHECK(!AiDraw::finish(d, {"a ball", 512, 3, false}, fake, &why).image.isNull() && edits == 3);
+    // Nothing changed: fine for a move, a clear word for a drawing.
+    wipes = true;
+    why.clear();
+    CHECK(AiDraw::finish(d, {"a ball", 512, 3}, fake, &why).image.isNull() && why.contains("drawing"));
+    d = AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {190, 210}})}, fake, &why);
+    p = AiDraw::finish(d, {QString(), 512, 3}, fake, &why);
+    CHECK(!p.image.isNull() && after(p).pixelColor(190, 210) == QColor(200, 30, 30));
+    // Cancel ends it without a result.
+    CHECK(AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {190, 210}})}, [](const QString&, const QImage&, const QImage&, const QJsonObject&, const QList<QImage>&) {
+        AiResult r;
+        r.error = "Cancelled.";
+        return r;
+    }, &why).picture.isNull() && why == "Cancelled.");
+
+    // The window: draw with the mouse, take back, and what needs an image model is off without one.
+    DrawChangeDialog dlg(pic, true);
+    dlg.show();
+    QCoreApplication::processEvents();
+    auto* canvas = dlg.findChild<MaskCanvas*>();
+    auto* ok = [&] {
+        for (QPushButton* b : dlg.findChildren<QPushButton*>())
+            if (b->text() == "Make the Change")
+                return b;
+        return static_cast<QPushButton*>(nullptr);
+    }();
+    CHECK(canvas && ok && !ok->isEnabled());
+    auto drag = [&](QPointF a, QPointF b) {
+        QTest::mousePress(canvas, Qt::LeftButton, {}, canvas->toWidget(a).toPoint());
+        QTest::mouseMove(canvas, canvas->toWidget((a + b) / 2).toPoint());
+        QTest::mouseMove(canvas, canvas->toWidget(b).toPoint());
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, canvas->toWidget(b).toPoint());
+    };
+    drag({70, 90}, {190, 210});
+    CHECK(dlg.marks().size() == 1 && dlg.marks()[0].kind == Mark::Move && QLineF(dlg.marks()[0].line.last(), QPointF(190, 210)).length() < 3 && ok->isEnabled());
+    drag({100, 100}, {100, 101}); // a click is no arrow
+    CHECK(dlg.marks().size() == 1);
+    dlg.chooseTool(Mark::Color);
+    drag({260, 160}, {320, 200});
+    CHECK(dlg.finish());
+    dlg.chooseTool(Mark::Draw);
+    auto* what = dlg.findChild<QLineEdit*>("drawing");
+    CHECK(what && what->text().isEmpty() && !what->isEnabled());
+    drag({200, 40}, {240, 40});
+    CHECK(!ok->isEnabled()); // the drawing needs words
+    what->setText("a ball");
+    CHECK(ok->isEnabled());
+    CHECK(dlg.marks().size() == 3 && what->isEnabled() && dlg.finish() && dlg.findChild<QCheckBox*>("finish")->isEnabled());
+    if (const QString shot = qEnvironmentVariable("PEP_AI_DRAW_SHOT"); !shot.isEmpty())
+        dlg.grab().save(shot);
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+    CHECK(dlg.marks().size() == 2 && !what->isEnabled());
+    QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    CHECK(dlg.marks().size() == 3);
+    DrawChangeDialog colorOnly(pic, true);
+    colorOnly.addMark(line(Mark::Color, {{260, 160}, {320, 200}}));
+    CHECK(!colorOnly.finish() && colorOnly.variations() == 1);
+    DrawChangeDialog plainOne(pic, false);
+    plainOne.chooseTool(Mark::Draw);
+    plainOne.addMark(line(Mark::Move, {{70, 90}, {190, 210}}));
+    CHECK(!plainOne.finish() && !plainOne.findChild<QToolButton*>("mark3")->isEnabled());
 }
 
 void harmony()
@@ -1152,6 +1348,25 @@ void inApp(const QString& shots)
         }
         lap("empty boxes");
     }
+    if (wanted("app-draw") && AiClient::hasTask(AiCatalog::kObject) && AiClient::hasTask(AiCatalog::kInpaint)) {
+        const int step = d->historyIndex(), n = d->layerCount();
+        const QSize size = d->size();
+        answer = [size](QDialog* dlg) {
+            auto* draw = qobject_cast<DrawChangeDialog*>(dlg);
+            CHECK(draw && draw->marks().isEmpty() && draw->drawing().isEmpty());
+            if (!draw)
+                return;
+            AiDraw::Mark cross;
+            cross.kind = AiDraw::Mark::Remove;
+            cross.line << QPointF(size.width() * 0.3, size.height() * 0.3) << QPointF(size.width() * 0.6, size.height() * 0.6);
+            draw->addMark(cross);
+        };
+        run("Draw a Change…");
+        CHECK(windows.contains("Draw a Change") && d->historyIndex() == step + 1 && d->layerCount() == n + 1 && d->activeLayer()->name == "Drawn Change");
+        d->undo();
+        CHECK(d->layerCount() == n);
+        lap("draw");
+    }
     if (wanted("app-reference") && AiClient::hasTask(AiCatalog::kEdit)) {
         const QImage own(shots.isEmpty() ? QString() : shots + "/reference.png");
         d->insertLayer(Layer::createPixelLayer("Pattern", own.isNull() ? plain({90, 70}, QColor(220, 60, 60)) : own.convertToFormat(QImage::Format_ARGB32_Premultiplied), {40, 50}));
@@ -1603,6 +1818,7 @@ int runAiChecks()
     }
     change();
     reference();
+    drawn();
     harmony();
     skin();
     neural();

@@ -903,6 +903,41 @@
    ]
   },
   {
+   "id": "aidraw",
+   "title": "Show a change by drawing it",
+   "group": "Photos",
+   "minutes": 4,
+   "about": "Move, recolor and add things with an arrow, a scribble and a rough drawing.",
+   "picture": "scene",
+   "steps": [
+    [
+     "This lesson needs the offline AI tools. {menu:Edit/Preferences/Local Models} shows what you have. The Essentials pack is enough for moving, coloring and taking away. Drawing something new needs FLUX.2 or Qwen Image Edit too.",
+     "menu:Edit/Preferences/Local Models",
+     ""
+    ],
+    [
+     "Choose {menu:Edit/Draw a Change}. In the window, pick New Color and a color, then scribble over the wall of the house. A few lines are enough. Press Make the Change.",
+     "menu:Edit/Draw a Change",
+     "history"
+    ],
+    [
+     "The new color is on its own layer. Click its eye in the Layers panel to compare it with your picture.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Now something new. Choose {menu:Edit/Draw a Change} again and pick Draw Something New. Draw a rough tree on the grass, brown below and green on top, and write \"a tree\" next to You drew. Press Make the Change.",
+     "menu:Edit/Draw a Change",
+     "history"
+    ],
+    [
+     "The same window moves things with an arrow and takes away what you cross out. You can use several marks at once, and Undo in the window takes back the last one.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "type",
    "title": "Put words on a picture",
    "group": "Text, shapes and design",

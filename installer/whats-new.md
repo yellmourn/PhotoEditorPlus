@@ -50,6 +50,15 @@
 - What you could see keeps its own sharp pixels. What was hidden is the AI's guess, and text becomes a picture, not type you can edit
 - It works offline and needs a pack of its own, "Split into Layers", in Edit > Preferences > Local Models: about 19 GB, for graphics cards with 12 GB of memory or more
 
+
+**New: Draw a Change**
+- AI > Draw a Change opens your picture in a window to draw on, and the program does what you drew. Everything runs offline on your PC
+- Draw an arrow, and the thing at its start moves to its end. The gap is filled in
+- Scribble over a thing with a color, and it gets that color. Its light and shade stay
+- Cross something out, and it goes away
+- Draw something new roughly, write what it is, and FLUX.2 or Qwen Image Edit turns it into the real thing, in the place and size you drew it
+- There is a lesson for it: Help > Lessons, "Show a change by drawing it"
+
 **New: FLUX.2 klein 9B, on trial**
 - The bigger version of FLUX.2 klein can be added in Edit > Preferences > Local Models. Then choose it under "AI model" in Describe a Change, Remove Reflections, Generative Fill and Generative Expand
 - It is a download of about 11 GB, made for graphics cards with 12 GB of memory, and slower than the version you have

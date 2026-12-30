@@ -11,9 +11,11 @@
 #include "QuickThumb.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
+#include "ai/AiDraw.h"
 #include "ai/AiEdit.h"
 #include "ai/AiMake.h"
 #include "dialogs/AiModelBox.h"
+#include "dialogs/DrawChangeDialog.h"
 #include "dialogs/NeuralDialog.h"
 #include "dialogs/PreferencesDialog.h"
 #include "dialogs/RotateObjectDialog.h"
@@ -310,6 +312,53 @@ void MainWindow::aiDescribeChange(bool reflections)
     }
     if (!w.references.isEmpty())
         d->refresh();
+    d->commit(title);
+}
+
+// AI > Draw a Change: arrows, scribbles and rough shapes on the picture say what should change.
+void MainWindow::aiDrawChange()
+{
+    CanvasView* v = currentView();
+    if (!v)
+        return;
+    const QString title = "Draw a Change";
+    if (!wantsAiPack(AiCatalog::kObject, title, "Tier 0 - Essentials") || !wantsAiPack(AiCatalog::kInpaint, title, "Tier 0 - Essentials"))
+        return;
+    v->finishTool();
+    Document* d = v->document();
+    const QImage picture = d->composite8();
+    DrawChangeDialog dlg(picture, AiClient::hasTask(AiCatalog::kEdit), this);
+    if (dlg.exec() != QDialog::Accepted || dlg.marks().isEmpty())
+        return;
+    dlg.remember();
+    QString why;
+    const AiDraw::Draft draft = AiDraw::draft(picture, dlg.marks(), AiMake::withProgress(this, title), &why);
+    if (draft.picture.isNull()) {
+        sayWhy(this, title, why);
+        return;
+    }
+    QList<AiEdit::Patch> made;
+    const int count = dlg.variations();
+    if (!dlg.finish())
+        made << AiDraw::asPatch(draft);
+    for (int i = 0; dlg.finish() && i < count; ++i) {
+        const AiDraw::Finish f{dlg.drawing(), dlg.quality(), QRandomGenerator::global()->bounded(1u << 30), dlg.finishGaps()};
+        const QString what = count > 1 ? QString("%1 (%2 of %3)").arg(title).arg(i + 1).arg(count) : title;
+        const AiEdit::Patch p = AiDraw::finish(draft, f, AiMake::withProgress(this, what), &why);
+        if (p.image.isNull()) {
+            if (made.isEmpty() || why != "Cancelled.")
+                sayWhy(this, title, why);
+            break;
+        }
+        made << p;
+    }
+    if (made.isEmpty())
+        return;
+    for (int i = int(made.size()) - 1; i >= 0; --i) {
+        LayerPtr layer = Layer::createPixelLayer(made.size() > 1 ? QString("Drawn Change (%1)").arg(i + 1) : QString("Drawn Change"), made[i].image, made[i].rect.topLeft());
+        layer->visible = i == 0;
+        d->insertLayer(layer);
+    }
     d->commit(title);
 }
 
