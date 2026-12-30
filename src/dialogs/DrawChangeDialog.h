@@ -27,7 +27,8 @@ public:
 
     QList<AiDraw::Mark> marks() const { return m_marks; }
     QString drawing() const;   // what the rough drawing shows
-    bool finish() const;       // let the image model finish it
+    bool finish() const;       // the image model has something to do
+    bool finishGaps() const;   // let it go over what was moved and taken away
     int quality() const;       // working size in pixels
     int variations() const;
     void remember() const;     // the model, quality and number for the next time; never what was typed

@@ -25,12 +25,11 @@ struct Mark {
 };
 
 struct Draft {
-    QImage picture;      // the picture with the marks carried out, rough drawings painted on; opaque or as the original
+    QImage picture;      // the picture with the marks carried out, still without the rough drawing
     QImage touched;      // Grayscale8: where it isn't the original any more
     QImage filled;       // Grayscale8: the gaps that were filled in (null = none)
-    QList<Mark::Kind> done; // the kinds of marks in it
-    QStringList paints;  // the colors of the rough drawing, in words
-    bool has(Mark::Kind k) const { return done.contains(k); }
+    QList<Mark> drawing; // the strokes of the rough drawing
+    bool moved = false;  // something has another place now
 };
 
 // Carries out the marks. Null picture + *why when it can't, or was cancelled.
@@ -40,9 +39,12 @@ struct Finish {
     QString drawing;     // what the rough drawing shows; without these words the model leaves it a drawing
     int size = 768;
     quint32 seed = 1;
+    bool gaps = true;    // also go over what was moved and taken away
 };
-QString sentence(const Draft& d, const QString& drawing); // what the image model is told
-// Lets the image model finish the draft. The patch holds only what is different from the original.
+QString gapSentence(const Draft& d);                              // what the image model is told, for each of the two
+QString drawingSentence(const Draft& d, const QString& what);
+// Lets the image model finish the draft: what was moved and taken away first, then the drawing. In one go it mixed them up
+// (a second tree in the gap, a horse in the color of the trunk). The patch holds only what is different from the original.
 AiEdit::Patch finish(const Draft& d, const Finish& f, const AiMake::Runner& run, QString* why);
 // The draft as it is, as a patch.
 AiEdit::Patch asPatch(const Draft& d);

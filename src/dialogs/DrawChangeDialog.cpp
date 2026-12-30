@@ -237,6 +237,8 @@ bool DrawChangeDialog::has(Mark::Kind k) const
     return std::any_of(m_marks.begin(), m_marks.end(), [k](const Mark& m) { return m.kind == k; });
 }
 
+bool DrawChangeDialog::finishGaps() const { return m_canFinish && m_finish->isChecked(); }
+
 bool DrawChangeDialog::finish() const
 {
     return m_canFinish && (has(Mark::Draw) || (m_finish->isChecked() && (has(Mark::Move) || has(Mark::Remove))));
@@ -297,7 +299,7 @@ void DrawChangeDialog::changed()
     m_what->setEnabled(drew);
     m_form->setRowVisible(m_what, m_canFinish);
     m_form->setRowVisible(m_finish, m_canFinish);
-    m_finish->setEnabled(gap && !drew); // a rough drawing always needs it, a new color never does
+    m_finish->setEnabled(gap); // a rough drawing always needs the model, a new color never does
     for (QWidget* w : {static_cast<QWidget*>(m_model), static_cast<QWidget*>(m_count), static_cast<QWidget*>(m_quality)}) {
         m_form->setRowVisible(w, m_canFinish);
         w->setEnabled(finish());

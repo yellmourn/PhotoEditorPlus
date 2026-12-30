@@ -259,7 +259,7 @@ void drawn()
     QString why;
     // An arrow: the thing stands at its end, by exactly as much, and its old place is filled in.
     AiDraw::Draft d = AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {120, 100}, {190, 210}})}, fake, &why);
-    CHECK(!d.picture.isNull() && d.has(Mark::Move) && jobs == QStringList({"object", "inpaint"}));
+    CHECK(!d.picture.isNull() && d.moved && jobs == QStringList({"object", "inpaint"}));
     QImage o = after(AiDraw::asPatch(d));
     CHECK(o.pixelColor(70, 90) == QColor(200, 200, 200) && o.pixelColor(190, 210) == QColor(200, 30, 30));
     CHECK(o.pixelColor(162, 182) == QColor(200, 30, 30) && o.pixelColor(157, 210) == QColor(200, 200, 200) && o.pixelColor(290, 180) == QColor(30, 30, 200));
@@ -287,11 +287,17 @@ void drawn()
     // A rough drawing goes to the image model, with the words, and only the part around it.
     jobs.clear();
     d = AiDraw::draft(pic, {line(Mark::Draw, {{190, 60}, {210, 60}}, QColor(20, 160, 60))}, fake, &why);
-    CHECK(jobs.isEmpty() && d.picture.pixelColor(200, 60) == QColor(20, 160, 60));
+    CHECK(jobs.isEmpty() && after(AiDraw::asPatch(d)).pixelColor(200, 60) == QColor(20, 160, 60));
     AiEdit::Patch p = AiDraw::finish(d, {"a green ball", 512, 3}, fake, &why);
     CHECK(!p.image.isNull() && edits == 1 && prompt.contains("Replace the green paint with a green ball") && sent.width() < pic.width());
     CHECK(after(p).pixelColor(200, 51) == QColor(20, 160, 60) && d.picture.pixelColor(200, 51) == QColor(200, 200, 200)); // more than what was drawn
     CHECK(p.rect.width() < 200 && after(p).pixelColor(70, 90) == QColor(200, 30, 30));
+    // A move and a drawing: two rounds, each told only about its own, and the first one only when it is wanted.
+    edits = 0;
+    d = AiDraw::draft(pic, {line(Mark::Move, {{70, 90}, {190, 210}}), line(Mark::Draw, {{300, 40}, {320, 40}}, QColor(20, 160, 60))}, fake, &why);
+    CHECK(!AiDraw::gapSentence(d).contains("green") && !AiDraw::drawingSentence(d, "a ball").contains("montage"));
+    CHECK(!AiDraw::finish(d, {"a ball", 512, 3}, fake, &why).image.isNull() && edits == 2 && prompt.contains("a ball"));
+    CHECK(!AiDraw::finish(d, {"a ball", 512, 3, false}, fake, &why).image.isNull() && edits == 3);
     // Nothing changed: fine for a move, a clear word for a drawing.
     wipes = true;
     why.clear();
@@ -338,7 +344,7 @@ void drawn()
     CHECK(!ok->isEnabled()); // the drawing needs words
     what->setText("a ball");
     CHECK(ok->isEnabled());
-    CHECK(dlg.marks().size() == 3 && what->isEnabled() && dlg.finish() && !dlg.findChild<QCheckBox*>("finish")->isEnabled());
+    CHECK(dlg.marks().size() == 3 && what->isEnabled() && dlg.finish() && dlg.findChild<QCheckBox*>("finish")->isEnabled());
     if (const QString shot = qEnvironmentVariable("PEP_AI_DRAW_SHOT"); !shot.isEmpty())
         dlg.grab().save(shot);
     QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
@@ -1005,6 +1011,25 @@ void inApp(const QString& shots)
                 d->undo();
         }
         lap("empty boxes");
+    }
+    if (wanted("app-draw") && AiClient::hasTask(AiCatalog::kObject) && AiClient::hasTask(AiCatalog::kInpaint)) {
+        const int step = d->historyIndex(), n = d->layerCount();
+        const QSize size = d->size();
+        answer = [size](QDialog* dlg) {
+            auto* draw = qobject_cast<DrawChangeDialog*>(dlg);
+            CHECK(draw && draw->marks().isEmpty() && draw->drawing().isEmpty());
+            if (!draw)
+                return;
+            AiDraw::Mark cross;
+            cross.kind = AiDraw::Mark::Remove;
+            cross.line << QPointF(size.width() * 0.3, size.height() * 0.3) << QPointF(size.width() * 0.6, size.height() * 0.6);
+            draw->addMark(cross);
+        };
+        run("Draw a Change…");
+        CHECK(windows.contains("Draw a Change") && d->historyIndex() == step + 1 && d->layerCount() == n + 1 && d->activeLayer()->name == "Drawn Change");
+        d->undo();
+        CHECK(d->layerCount() == n);
+        lap("draw");
     }
     if (wanted("app-reference") && AiClient::hasTask(AiCatalog::kEdit)) {
         const QImage own(shots.isEmpty() ? QString() : shots + "/reference.png");

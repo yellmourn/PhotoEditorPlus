@@ -342,7 +342,7 @@ void MainWindow::aiDrawChange()
     if (!dlg.finish())
         made << AiDraw::asPatch(draft);
     for (int i = 0; dlg.finish() && i < count; ++i) {
-        const AiDraw::Finish f{dlg.drawing(), dlg.quality(), QRandomGenerator::global()->bounded(1u << 30)};
+        const AiDraw::Finish f{dlg.drawing(), dlg.quality(), QRandomGenerator::global()->bounded(1u << 30), dlg.finishGaps()};
         const QString what = count > 1 ? QString("%1 (%2 of %3)").arg(title).arg(i + 1).arg(count) : title;
         const AiEdit::Patch p = AiDraw::finish(draft, f, AiMake::withProgress(this, what), &why);
         if (p.image.isNull()) {

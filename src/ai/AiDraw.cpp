@@ -307,10 +307,6 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
     Draft d;
     d.touched = empty(size);
     QImage pic = original, gone = empty(size);
-    auto did = [&d](Mark::Kind k) {
-        if (!d.done.contains(k))
-            d.done << k;
-    };
     // What is under a scribble. A hand slips over the edge easily, and one place outside spoils the outline: so the model is
     // asked about a few places in different ways (it looks at the picture only once), and the best answer counts.
     auto under = [&](const QPolygonF& line, QString* problem) {
@@ -357,7 +353,6 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
             pic = recolored(pic, fine, m.color).convertToFormat(QImage::Format_ARGB32_Premultiplied);
             mark(d.touched, fine);
         }
-        did(m.kind);
     }
     for (const QRect& box : crossedOut(marks, size)) {
         QString problem;
@@ -372,7 +367,6 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
             QPainter p(&gone);
             p.fillRect(box, Qt::white);
         }
-        did(Mark::Remove);
     }
     if (!boundsOf(gone).isEmpty()) {
         const QImage clean = pieces.isEmpty() ? QImage() : Matting::decontaminate(pic, gone, 1).convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -415,19 +409,11 @@ Draft draft(const QImage& pictureIn, const QList<Mark>& marks, const AiMake::Run
             }
         }
     }
-    for (const Mark& m : marks) {
-        if (m.kind != Mark::Draw || m.line.isEmpty())
-            continue;
-        QPainter p(&pic);
-        p.setRenderHint(QPainter::Antialiasing);
-        stroke(p, m.line, m.color, m.width);
-        QPainter t(&d.touched);
-        stroke(t, m.line, Qt::white, m.width + 2);
-        if (const QString word = colorWord(m.color); !d.paints.contains(word))
-            d.paints << word;
-        did(Mark::Draw);
-    }
-    if (d.done.isEmpty()) {
+    for (const Mark& m : marks)
+        if (m.kind == Mark::Draw && !m.line.isEmpty())
+            d.drawing << m;
+    d.moved = !pieces.isEmpty();
+    if (d.drawing.isEmpty() && boundsOf(d.touched).isEmpty()) {
         *why = "Draw on the picture first.";
         return {};
     }
@@ -451,36 +437,52 @@ static AiEdit::Patch patchOf(const QImage& picture, const QImage& touched)
     return {out, used};
 }
 
-AiEdit::Patch asPatch(const Draft& d) { return patchOf(d.picture, d.touched); }
-
-QString sentence(const Draft& d, const QString& drawing)
+// Paints the rough drawing on and says where it is.
+static void paintDrawing(const Draft& d, QImage& picture, QImage& where)
 {
-    QStringList s;
-    // The wording matters (tried): told to turn a "sketch" into a real thing, the model wiped it off; "replace the red paint with a red ball" works.
-    if (d.has(Mark::Draw)) {
-        QString paint = d.paints.mid(0, d.paints.size() - 1).join(", ");
-        paint += (paint.isEmpty() ? "" : " and ") + d.paints.value(d.paints.size() - 1);
-        s << QString("Replace the %1 paint with %2, photorealistic, in the same place and of the same size.").arg(paint, drawing.isEmpty() ? QString("the real thing that it shows") : drawing);
+    for (const Mark& m : d.drawing) {
+        QPainter p(&picture);
+        p.setRenderHint(QPainter::Antialiasing);
+        stroke(p, m.line, m.color, m.width);
+        QPainter t(&where);
+        stroke(t, m.line, Qt::white, m.width + 2);
     }
-    // (Colors are never mentioned: told of "the green car", the model put a second, huge one into the picture.)
-    if (d.has(Mark::Move) || d.has(Mark::Remove))
-        s << "Finish this rough photo montage so that it looks like one real photo.";
-    if (d.has(Mark::Move))
-        s << "The thing that was pasted in gets natural edges and a natural shadow.";
-    if (d.has(Mark::Move) || d.has(Mark::Remove))
-        s << "Repair smudged and unfinished places in the background.";
-    s << "Everything stays exactly where it is, with the same size and pose.";
-    return s.join(' ');
 }
 
-AiEdit::Patch finish(const Draft& d, const Finish& f, const AiMake::Runner& run, QString* why)
+AiEdit::Patch asPatch(const Draft& d)
 {
-    const QRect all = d.picture.rect(), used = boundsOf(d.touched);
-    AiMake::Wish w;
-    w.prompt = sentence(d, f.drawing);
-    w.size = f.size;
-    w.seed = f.seed;
-    w.always = d.filled; // the model saw the whole scene and fills a gap better: left halfway, a faint shadow stayed on the floor
+    QImage picture = d.picture, touched = d.touched;
+    paintDrawing(d, picture, touched);
+    return patchOf(picture, touched);
+}
+
+static const char* const kStays = "Everything stays exactly where it is, with the same size and pose.";
+
+// (A new color is never mentioned: told of "the green car", the model put a second, huge one into the picture.)
+QString gapSentence(const Draft& d)
+{
+    return QString("Finish this rough photo montage so that it looks like one real photo. %1Repair smudged and unfinished places in the background. ")
+               .arg(d.moved ? "The thing that was pasted in gets natural edges and a natural shadow. " : "")
+           + kStays;
+}
+
+// The wording matters (tried): told to turn a "sketch" into a real thing, the model wiped it off; "replace the red paint with a red ball" works.
+QString drawingSentence(const Draft& d, const QString& what)
+{
+    QStringList colors;
+    for (const Mark& m : d.drawing)
+        if (const QString word = colorWord(m.color); !colors.contains(word))
+            colors << word;
+    const QString last = colors.isEmpty() ? QString() : colors.takeLast();
+    return QString("Replace the %1 paint with %2, photorealistic, in the same place and of the same size. ")
+               .arg(colors.isEmpty() ? last : colors.join(", ") + " and " + last, what.isEmpty() ? QString("the real thing that it shows") : what)
+           + kStays;
+}
+
+// One round: the model works on `picture` around `where`; what it changed there goes into the picture and is added to `where`.
+static bool improve(QImage& picture, QImage& where, AiMake::Wish w, const AiMake::Runner& run, QString* why)
+{
+    const QRect all = picture.rect(), used = boundsOf(where);
     // Only around the marks: in a big photo the AI then sees them larger, and nothing far away changes.
     const int more = std::max(24, std::max(used.width(), used.height()) / 4);
     const QRect near = used.adjusted(-more, -more, more, more) & all;
@@ -492,25 +494,15 @@ AiEdit::Patch finish(const Draft& d, const Finish& f, const AiMake::Runner& run,
         }
         w.limit = SelectOps::feather(limit, more / 4.0);
     }
-    QString problem;
-    const AiEdit::Patch p = AiMake::describeChange(d.picture, w, run, &problem);
-    if (p.image.isNull() && problem != AiMake::kNothingChanged) {
-        *why = problem;
-        return {};
-    }
-    if (p.image.isNull()) {
-        if (d.has(Mark::Draw)) {
-            *why = "The AI left your drawing as it is. Write what it shows, or draw it a little clearer.";
-            return {};
-        }
-        return asPatch(d); // it had nothing to improve
-    }
+    const AiEdit::Patch p = AiMake::describeChange(picture, w, run, why);
+    if (p.image.isNull())
+        return false;
     // What it changed around the marks stays (a shadow, the repaired floor). Elsewhere it wasn't asked to: once it painted a tower red.
     QImage alpha = p.image.convertToFormat(QImage::Format_Alpha8);
     alpha.reinterpretAsFormat(QImage::Format_Grayscale8);
     const QImage change = touching(alpha, [&](const std::function<void(int, int)>& take) {
         for (int y = 0; y < p.rect.height(); ++y) {
-            const uchar* t = d.touched.constScanLine(p.rect.y() + y) + p.rect.x();
+            const uchar* t = where.constScanLine(p.rect.y() + y) + p.rect.x();
             for (int x = 0; x < p.rect.width(); ++x)
                 if (t[x])
                     take(x, y);
@@ -524,13 +516,42 @@ AiEdit::Patch finish(const Draft& d, const Finish& f, const AiMake::Runner& run,
             if (!c[x])
                 o[x] = 0;
     }
-    QImage out = d.picture, touched = d.touched;
     {
-        QPainter q(&out);
+        QPainter q(&picture);
         q.drawImage(p.rect.topLeft(), patch);
     }
-    mark(touched, change, p.rect.topLeft());
-    return patchOf(out, touched);
+    mark(where, change, p.rect.topLeft());
+    return true;
+}
+
+AiEdit::Patch finish(const Draft& d, const Finish& f, const AiMake::Runner& run, QString* why)
+{
+    QImage picture = d.picture, touched = d.touched;
+    AiMake::Wish w;
+    w.size = f.size;
+    w.seed = f.seed;
+    if (f.gaps && !d.filled.isNull()) {
+        w.prompt = gapSentence(d);
+        w.always = d.filled; // the model saw the whole scene and fills a gap better: left halfway, a faint shadow stayed on the floor
+        QString problem;
+        if (!improve(picture, touched, w, run, &problem) && problem != AiMake::kNothingChanged) { // (nothing to improve is fine)
+            *why = problem;
+            return {};
+        }
+    }
+    if (!d.drawing.isEmpty()) {
+        QImage where = empty(picture.size());
+        paintDrawing(d, picture, where);
+        w.prompt = drawingSentence(d, f.drawing);
+        w.always = QImage();
+        QString problem;
+        if (!improve(picture, where, w, run, &problem)) {
+            *why = problem == AiMake::kNothingChanged ? "The AI left your drawing as it is. Write what it shows in other words, or draw it a little clearer." : problem;
+            return {};
+        }
+        mark(touched, where);
+    }
+    return patchOf(picture, touched);
 }
 
 void paint(QPainter& p, const QList<Mark>& marks, const std::function<QPointF(QPointF)>& toView, double scale)
