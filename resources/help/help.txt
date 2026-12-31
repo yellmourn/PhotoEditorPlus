@@ -456,6 +456,7 @@ Try it: {lesson:pixels} or {lesson:tiles}
 - {menu:File/3D Model/Detail from a Finer Model} moves wrinkles, screws and other fine shapes from a detailed model onto a simple one.
 - {menu:File/3D Model/Export Textures} saves the files for Unity, Unreal, Godot and others.
 - {menu:File/3D Model/Export Painted Model} saves the result.
+- {menu:File/3D Model/Paper Model} unfolds the model into parts to print, cut out and glue. See {topic:papermodel}.
 ### Minecraft
 - {menu:File/Minecraft/Open Addon, Resource Pack or Mod} opens addons, resource packs and mods. The {panel:Minecraft Addon} lists their textures: double-click one to paint it, also right on the block or mob.
 - {menu:File/Save} puts the texture back into the addon. The original is kept, so you can go back.
@@ -463,6 +464,27 @@ Try it: {lesson:pixels} or {lesson:tiles}
 - {menu:File/Minecraft/Make Resource Pack from Changes} saves only what you changed and leaves a Java mod alone.
 - {menu:File/Minecraft/Try in Minecraft} hands the addon to the game.
 Try it: {lesson:model}, {lesson:materials} or {lesson:addon}
+
+## papermodel | Paper models | papercraft paper craft unfold unwrap net template cut out glue tabs fold pepakura cardboard cardstock origami 3d
+A paper model is a 3D model made of paper: printed, cut out, folded and glued together.
+1. Open a model with {menu:File/3D Model/Open 3D Model}, and paint it if you like. The paint gets printed.
+2. Choose {menu:File/3D Model/Paper Model}. The preview shows the pages. Under **Show** you can also see which part goes where, and the finished model. Drag it to turn it.
+3. Set how large it gets with **Longest Side**, and how much work it is with **Most Faces**. Fewer faces are quicker to build, more faces are closer to the 3D model.
+4. Press Save as PDF or Print. Print at 100 %, not "fit to page".
+### Build it
+- The last page shows where every part goes. Start with part 1 and go by the numbers: each part goes onto those before it.
+- Edges with the same number belong together. Glue the tab behind the other edge.
+- A dashed line folds away from you, a line of dashes and dots folds toward you. Go over the lines with a ruler and an empty pen first, then they fold cleanly.
+- Heavy paper of 120 to 200 grams holds its shape best.
+### Change the parts
+- Click a fold line to cut the part there, or a cut edge to join it to the part it belongs to. The program says when two parts don't fit beside each other.
+- **Parts** makes them larger or smaller. Large parts need less glue, small ones are easier to fold.
+- Tiny pieces such as screws are left out. **Leave Out Below** decides how small is tiny.
+### Good to know
+- Simple, closed shapes such as animals, houses and cars work best. Models made of many loose pieces need more faces and more patience.
+- **Save for a Cutting Machine** saves cut lines and fold lines as SVG or DXF, one file for each page. The paint is not in there, so it suits colored card stock.
+- **Open as Document** puts the pages into a document with layers, to change or add something.
+Try it: {lesson:papermodel}
 
 ## print3d | Photos for a 3D printer | lithophane 3d print printer stl 3mf slicer filament lampshade lamp light panel plastic
 A lithophane is a thin panel of white plastic. It looks plain in daylight, and shows your photo when light shines through it.

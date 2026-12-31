@@ -39,6 +39,7 @@
 #include "dialogs/PhotoHelpers.h"
 #include "dialogs/PhotoSortDialog.h"
 #include "MotionChecks.h"
+#include "PaperChecks.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiMake.h"
@@ -1660,5 +1661,5 @@ int runMakerChecks()
     part("pixels", MakerChecks::pixels);
     part("tiles", MakerChecks::tiles);
     part("photowindows", MakerChecks::photoWindows);
-    return s_failed + MotionChecks::run();
+    return s_failed + PaperCheck::run() + MotionChecks::run();
 }

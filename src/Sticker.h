@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QColor>
 #include <QImage>
+#include <QLineF>
 #include <QPainterPath>
 #include <QString>
 #include <QStringList>
@@ -74,7 +75,8 @@ Sheets arrange(const QSizeF& area, double margin, double gap, const std::vector<
 QTransform placed(const Collage::Placed& p, const QSizeF& sticker);
 
 // Files with cut lines, at their real size. `frame`: the part of the sheet that the file shows.
-QByteArray svg(const std::vector<VectorPath>& lines, const QRectF& frame);
-QByteArray dxf(const std::vector<VectorPath>& lines, const QRectF& frame);
+// `folds`: lines to score, in a color / on a layer of their own.
+QByteArray svg(const std::vector<VectorPath>& lines, const QRectF& frame, const std::vector<QLineF>& folds = {});
+QByteArray dxf(const std::vector<VectorPath>& lines, const QRectF& frame, const std::vector<QLineF>& folds = {});
 
 } // namespace Sticker

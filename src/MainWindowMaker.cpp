@@ -21,6 +21,8 @@
 #include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
 #include "dialogs/LithophaneDialog.h"
+#include "dialogs/PaperModelDialog.h"
+#include "model/ModelDoc.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/PhotoHelpers.h"
 #include "dialogs/PhotoSortDialog.h"
@@ -314,6 +316,13 @@ void MainWindow::collage()
     QApplication::restoreOverrideCursor();
 }
 
+// A layer with this picture, without the empty space around it; null = there is nothing in it.
+static LayerPtr trimmedLayer(const QString& name, const QImage& img)
+{
+    const QRect r = ExportFiles::visibleRect(img);
+    return r.isEmpty() ? nullptr : Layer::createPixelLayer(name, img.copy(r), r.topLeft());
+}
+
 // Paint by number, coloring page or cross-stitch chart: a new document, its pages made of layers.
 void MainWindow::craftPattern()
 {
@@ -346,20 +355,27 @@ void MainWindow::craftPattern()
 
 void MainWindow::placePattern(const Craft::Pattern& p, const QString& name)
 {
-    const double dpi = p.pages > 8 ? 200 : 300;
+    placePages(p.paper, p.pages, name, [&p](int page, double dpi) {
+        std::vector<LayerPtr> out;
+        for (const Craft::Pattern::Layer& part : p.layers(page))
+            if (LayerPtr l = trimmedLayer(part.name, p.render(page, dpi, part.part))) {
+                l->visible = part.visible;
+                out.push_back(l);
+            }
+        return out;
+    });
+}
+
+// Pages to print, as a new document. `layers`: what lies on a page above the white paper, bottom to top.
+void MainWindow::placePages(const QSizeF& paper, int pages, const QString& name, const std::function<std::vector<LayerPtr>(int page, double dpi)>& layers)
+{
+    const double dpi = pages > 8 ? 200 : 300;
     std::vector<std::unique_ptr<Document>> docs;
-    for (int i = 0; i < p.pages; ++i) {
-        const QSize px(int(std::lround(p.paper.width() * dpi / 25.4)), int(std::lround(p.paper.height() * dpi / 25.4)));
+    for (int i = 0; i < pages; ++i) {
+        const QSize px(int(std::lround(paper.width() * dpi / 25.4)), int(std::lround(paper.height() * dpi / 25.4)));
         std::unique_ptr<Document> d(Document::createBlank(px.width(), px.height(), Qt::white, dpi, QString("%1-%2").arg(name).arg(m_untitledCounter + 1)));
-        for (const Craft::Pattern::Layer& part : p.layers(i)) {
-            const QImage img = p.render(i, dpi, part.part);
-            const QRect r = ExportFiles::visibleRect(img);
-            if (r.isEmpty())
-                continue;
-            LayerPtr l = Layer::createPixelLayer(part.name, img.copy(r), r.topLeft());
-            l->visible = part.visible;
+        for (const LayerPtr& l : layers(i, dpi))
             d->root()->addChild(l);
-        }
         d->setActiveLayer(d->root()->children.back().get());
         d->refresh();
         d->resetHistory(name);
@@ -378,8 +394,42 @@ void MainWindow::placePattern(const Craft::Pattern& p, const QString& name)
     }
     first->setModified(true);
     addDocument(first, true);
-    if (p.pages > 1)
-        statusBar()->showMessage(QString("%1 pages. Window > Pages shows them all.").arg(p.pages), 8000);
+    if (pages > 1)
+        statusBar()->showMessage(QString("%1 pages. Window > Pages shows them all.").arg(pages), 8000);
+}
+
+// 3D > Paper Model: the model of the document in front, with its paint.
+void MainWindow::paperModel()
+{
+    Document* from = currentView()->document();
+    const ModelPtr model = from->model();
+    PaperModel::SourcePtr source;
+    {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        std::vector<QImage> colors;
+        for (int i = 0; i < model->materials.size(); ++i)
+            colors.push_back(ModelDoc::texture(from, i, Model3d::Color));
+        source = std::make_shared<PaperModel::Source>(model, colors);
+        QApplication::restoreOverrideCursor();
+    }
+    PaperModelDialog dlg(source, ExportFiles::safeName(ExportFiles::docBase(from)), ExportFiles::docDir(from), this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const PaperModel::PlanPtr p = dlg.plan();
+    if (!p)
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    placePages(p->paper, p->pages, "Paper Model", [&p](int page, double dpi) {
+        std::vector<LayerPtr> out;
+        for (const auto& [part, name] : std::vector<std::pair<int, QString>>{{PaperModel::Plan::Colors, "Paint"}, {PaperModel::Plan::Folds, "Fold Lines"},
+                                                                             {PaperModel::Plan::Lines, p->isGuide(page) ? "How It Goes Together" : "Cut Lines"}, {PaperModel::Plan::Marks, "Numbers"}})
+            if (LayerPtr l = trimmedLayer(name, p->render(page, dpi, part)))
+                out.push_back(l);
+        return out;
+    });
+    QApplication::restoreOverrideCursor();
+    if (dlg.wantsPrint())
+        printDocument(false);
 }
 
 void MainWindow::stickers()

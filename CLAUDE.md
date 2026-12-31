@@ -451,6 +451,11 @@
   `CraftPattern` + `dialogs/CraftDialog` (File > Automate > Craft Pattern): paint by number, coloring pages, cross-stitch. A `Craft::Pattern` never changes
   and draws its pages in mm from shapes (preview, layers and PDF use the same `draw`; `layers(page)` = its parts). Thread colors: resources/craft/floss.csv.
   Real photos: `PEP_MAKER=craft PEP_CRAFT_PHOTOS=<a,b> PEP_MAKER_SHOTS=<dir>`.
+  `PaperModel` (parts in `PaperModelData.h`) + `dialogs/PaperModelDialog` (3D > Paper Model, for documents with a model): `Source::mesh` tidies the model up and
+  collapses edges until few enough faces are left, `Maker` joins faces to parts (never overlapping, always fitting the paper), then tabs, numbers, packing by outline.
+  A reduced shape has no texture places of its own: `Plan::Data::paint` looks up the nearest place on the original surface. A click on an edge turns every fold into a
+  list ("joins"/"cuts" + `shape`, `Plan::changed`), and nothing is joined automatically from then on. Checks: `tests/PaperChecks.cpp` (`PEP_MAKER=paper`; `sound()` =
+  what must hold for every paper model, own models with `PEP_PAPER_MODELS=<folder>`). Never built from real paper.
   Stickers: `Sticker` (cut lines in mm: distance maps -> `ImageTrace` curves, sheets, SVG/DXF, the tables of papers and machines with Cricut's largest
   areas) + `dialogs/StickerDialog`. Cut line and picture must agree: a Cricut gets only the .png and finds the edge itself, so no bleed there.
   Checks: `PEP_MAKER=stickers`. Never tried in the machines' own programs.

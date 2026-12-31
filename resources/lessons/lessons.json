@@ -2087,6 +2087,36 @@
    ]
   },
   {
+   "id": "papermodel",
+   "title": "Build a 3D model out of paper",
+   "group": "Movement and 3D",
+   "minutes": 4,
+   "about": "Unfold a model into parts to print, cut out and glue.",
+   "picture": "robot",
+   "steps": [
+    [
+     "This little robot can stand on your desk, made of paper. If you want it in color, pick the {tool:Brush Tool} and paint on it first: the paint gets printed.",
+     "model",
+     ""
+    ],
+    [
+     "Choose {menu:File/3D Model/Paper Model}. The pages show the parts, flat on the paper. Under Show, pick The parts on the model to see where each one goes, and drag to turn it. Try Most Faces too: fewer faces are quicker to build. Click a fold line on a page to cut a part there. Then press Open as Document.",
+     "menu:File/3D Model/Paper Model",
+     "history"
+    ],
+    [
+     "The pages are a document now, with the paint, the lines and the numbers on layers of their own. The {panel:Pages} panel shows them all. The last page shows how the robot goes together.",
+     "panel:Pages",
+     ""
+    ],
+    [
+     "{keys:File/Print} prints it. Choose 100 % and heavy paper. Cut along the solid lines, fold the dashed ones, and glue the edges with the same number together, starting with part 1.",
+     "menu:File/Print",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "lithophane",
    "title": "Turn a photo into a 3D print",
    "group": "Movement and 3D",
