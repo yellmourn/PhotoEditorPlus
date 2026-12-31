@@ -112,7 +112,23 @@ For print, 300 pixels for every inch looks sharp: a 6 x 4 inch photo needs 1800 
 - **Something in the wrong place**: the {tool:Content-Aware Move Tool} moves it and fills the hole.
 - **Reflections in glass**: {menu:Edit/Remove Reflections}. It needs an AI image model, see {topic:aimodels}.
 - **By hand**: the {tool:Clone Stamp Tool} copies one place over another.
+- **Something to blur instead**, such as faces and license plates: see {topic:private}.
 Try it: {lesson:remove}
+
+## private | Hide faces, license plates and words | privacy blur censor pixelate anonymize face license number plate address phone redact black out share online
+{menu:Edit/Hide Private Things} makes a photo ready to share: it finds faces, license plates and words, and you choose what gets hidden.
+1. Open the photo and choose {menu:Edit/Hide Private Things}. It takes a few seconds to look through the photo.
+2. Pink things get hidden, blue ones stay. Click one in the picture to change it. The boxes in the list on the right switch a whole kind on or off.
+3. Was something missed? Drag a box around it.
+4. Choose **Blur**, **Large pixels** or **Solid color**, and press **Hide**.
+5. Share it with {menu:File/Export/Export As}, as a JPEG or PNG.
+- Faces and license plates are hidden from the start. Of the words, only those that look like a phone number, a mail address or another long number are.
+- What is hidden goes on a layer called "Hidden". To show one thing again, erase that place on the layer.
+- **Don't share the PSD file**: the photo below the layer is still in it.
+- Photos can also say where they were taken. {menu:File/File Info} has the button **Remove Location** for that.
+- Always look over the whole photo yourself. Faces from the side, very small ones and people seen from behind can be missed.
+Faces and license plates come with the offline AI tools. Words need the pack "Words in photos" (about 31 MB), see {topic:aimodels}. Without any of them, you can still drag boxes. Nothing leaves your PC.
+Try it: {lesson:private}
 
 ## cutout | Remove or change the background | transparent cut out isolate subject hair replace sky
 1. Drag around the thing with the {tool:Object Selection Tool} or {tool:Quick Selection Tool}. With the offline AI tools, {menu:Select/Subject} finds it by itself, and with {menu:Select/Select by Typing} you type what you want, see {topic:typing}.
@@ -484,6 +500,7 @@ Some tools use AI. It runs on your own computer, and your pictures are not sent 
 - {menu:Select/Subject} finds the main thing in a photo, and {menu:Layer/Remove Background} hides everything else.
 - The {tool:Object Selection Tool} selects the thing you point at, and the {tool:Remove Tool} takes it away.
 - {menu:Type/Edit Text in Photo} turns the words on a sign into text you can change, see {topic:phototext}.
+- {menu:Edit/Hide Private Things} finds faces, license plates and words to blur, see {topic:private}.
 ### Make something new
 - {menu:Edit/Generative Fill} paints something new into a selected place.
 - {menu:Image/Generative Expand} makes the picture larger and paints what could be there.

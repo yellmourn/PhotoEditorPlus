@@ -58,7 +58,7 @@ int main(int argc, char* argv[])
                 hole.setPixel(x, y, 255);
         int fails = 0, ran = 0;
         for (const QString& name : {QString(AiCatalog::kSubject), QString(AiCatalog::kUpscale), QString(AiCatalog::kInpaint), QString(AiCatalog::kDepth),
-                                    QString(AiCatalog::kScene), QString(AiCatalog::kDenoise), QString(AiCatalog::kHarmonize), QString(AiCatalog::kFaces),
+                                    QString(AiCatalog::kScene), QString(AiCatalog::kDenoise), QString(AiCatalog::kHarmonize), QString(AiCatalog::kFaces), QString(AiCatalog::kPlates),
                                     QString(AiCatalog::kColorize), QString(AiCatalog::kJpeg), QString(AiCatalog::kStyle), QString(AiCatalog::kNames), QString(AiCatalog::kSearch), QString("words"),
                                     QString(AiCatalog::kRestoreFace), QString(AiCatalog::kObject), QString(AiCatalog::kFind), QString(AiCatalog::kGenerate), QString(AiCatalog::kEdit), QString(AiCatalog::kLayers),
                                     QString("reference"), QString("references")}) { // the last two = Describe a Change with one and with three reference pictures

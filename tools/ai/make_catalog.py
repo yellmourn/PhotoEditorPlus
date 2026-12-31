@@ -46,16 +46,20 @@ def B(name, lic):
         data = f.read()
     return {"name": name, "url": "", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "license": lic}
 
-pack("builtin", 0, "Built in", "Harmonize and finding faces.", 0, 4096, [
+pack("builtin", 0, "Built in", "Harmonize, and finding faces and license plates.", 0, 4096, [
     B("pctnet/pctnet.onnx", "MPL-2.0"),  # github.com/rakutentech/PCT-Net-Image-Harmonization, exported by tools/ai/export_pctnet.py
     B("yunet/yunet.onnx", "MIT"),        # github.com/opencv/opencv_zoo, face_detection_yunet_2023mar
     B("facemesh/facemesh.onnx", "Apache-2.0"), # Google MediaPipe Face Mesh V2, huggingface.co/naklitechie/face-landmarks-onnx
+    B("plates/plates.onnx", "MIT"),      # github.com/ankandrew/open-image-models, yolo-v9-s-608; made smaller by tools/ai/half_weights.py
 ], bundled=True)
 models += [
     {"id": "harmonize-pctnet", "pack": "builtin", "task": "harmonize", "label": "PCT-Net", "quality": 10, "vramMB": 300, "size": 256,
      "files": {"model": "pctnet/pctnet.onnx"}},
     {"id": "faces-yunet", "pack": "builtin", "task": "faces", "label": "YuNet", "quality": 10, "vramMB": 200, "size": 640,
      "files": {"model": "yunet/yunet.onnx", "mesh": "facemesh/facemesh.onnx"}},
+    {"id": "plates-yolo9s", "pack": "builtin", "task": "plates", "label": "YOLOv9 s plates", "quality": 10, "vramMB": 300, "size": 608, "minScore": 0.3,
+     "engine": "cpu",  # quick there; the last step (how many plates) isn't work for a graphics card
+     "files": {"model": "plates/plates.onnx"}},
 ]
 
 # Tier 0: runs on the processor.

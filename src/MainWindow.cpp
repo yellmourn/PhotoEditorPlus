@@ -846,6 +846,8 @@ void MainWindow::createMenus()
     m_aiActions.last()->setToolTip("Takes a flat picture apart: text, people and things get layers of their own, and what was behind them is filled in");
     docAction(edit->addAction("Find Distractions…", this, [this] { findDistractions(); }))
         ->setToolTip("Finds people in the background, clutter and wires, and takes away the ones you tick");
+    docAction(edit->addAction("Hide Private Things…", this, [this] { makerCommand("hide"); }))
+        ->setToolTip("Finds faces, license plates and words in a photo, and blurs the ones you choose before you share it");
     docAction(edit->addAction("Remove Wires and Power Lines…", this, [this] { runFilter("removeWires", true); }));
     QAction* clear = docAction(edit->addAction("Clear", this, [this] {
         if (auto* v = currentView()) {

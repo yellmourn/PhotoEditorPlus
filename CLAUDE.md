@@ -327,6 +327,11 @@
   asks `MatchFont`, moves the font's letters until they cover the photo's (place, then slant, then perspective) and says what has to go; plain paper is filled right there,
   busy backgrounds through `AiEdit::removalPatch`. Main thread only (font caches). When letters and font don't agree (`match` < 0.42) it settles for upright letters of the right size.
   `tools/PhotoTextTool` = the canvas side (`setReader` = stand-in for checks); new patches go below type layers that lie on top. `TextData::soften` = blur of a type layer.
+- Hide Private Things (Edit menu, `makerCommand("hide")`, checks `PEP_MAKER=hide`): `Privacy` = finding (tasks "faces" with "thorough", "plates" =
+  open-image-models' YOLOv9 s in aimodels/builtin/plates, "read") and `cover()` = what goes over one thing: few colors, taken from slightly wrong places, never
+  an ordinary blur (that can be undone). `dialogs/HidePrivateDialog` takes a stand-in finder. The helper looks at photos part by part (`closerLooks` in Neural.cpp),
+  or small faces are missed. The command also drops previews from the photo's notes (`PhotoInfo::withoutPreviews`): they would still show the faces.
+  Real photos: `PEP_ONLY_MAKER=1 PEP_MAKER=hide PEP_HIDE_PHOTOS=<a,b> PEP_MAKER_SHOTS=<dir>` with the PEP_AI_* settings.
 - Split into Layers (Edit menu, `MainWindow::splitIntoLayers`): `AiMake::splitLayers` -> worker task "layers" (`Worker::layers` in Flux.cpp, Qwen Image Layered through
   stable-diffusion.cpp, pack t2l; answer = one strip, bottom layer first) -> `LayerSplit` (no AI). The model draws at about 640 px and its colors drift, so `rebuild` takes
   what can be seen from the picture itself and only the hidden parts from the model, works out soft edges against what is behind, and lets only the upper of two

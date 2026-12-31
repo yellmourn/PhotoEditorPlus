@@ -616,6 +616,21 @@ std::vector<PsdKeep::Resource> withoutLocation(const std::vector<PsdKeep::Resour
     return withDetails(out, d);
 }
 
+std::vector<PsdKeep::Resource> withoutPreviews(const std::vector<PsdKeep::Resource>& info)
+{
+    std::vector<PsdKeep::Resource> out;
+    for (const PsdKeep::Resource& r : info)
+        if (r.id != 1033 && r.id != 1036) // thumbnails of a Photoshop file
+            out.push_back(r);
+    // Rebuilt: camera makers' private notes can hold a picture too.
+    if (const QByteArray e = get(info, kExif); !e.isEmpty())
+        put(out, kExif, ExifData::build(ExifData::parse(e)));
+    if (const QByteArray x = get(info, kXmp); !x.isEmpty())
+        put(out, kXmp, editXmp(x, [](const QString& n) { return n.startsWith("xmp:Thumbnails") || n.startsWith("xap:Thumbnails") || n.startsWith("GImage:"); },
+                               [](QXmlStreamWriter&) {}));
+    return out;
+}
+
 std::vector<PsdKeep::Resource> copyrightOnly(const std::vector<PsdKeep::Resource>& info)
 {
     const Details all = details(info);

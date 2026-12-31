@@ -336,8 +336,112 @@ QJsonArray faceMesh(Session* s, const QImage& rgb, const QRectF& box, const QPoi
     return list;
 }
 
+namespace {
+
+// The parts of a picture to look at one by one, so that small things are large enough for a model that sees `side` pixels: smaller and
+// smaller overlapping squares, until one is at most `finest` times as large as the model's picture.
+std::vector<QRect> closerLooks(QSize s, int side, double finest)
+{
+    std::vector<QRect> out;
+    for (int size = std::max(s.width(), s.height()), first = 1; first || size > side * finest; first = 0) {
+        size = std::max(1, int(size * 0.58));
+        auto starts = [size](int all) {
+            std::vector<int> at;
+            const int n = all <= size ? 1 : int(std::ceil((all - size * 0.2) / (size * 0.8)));
+            for (int i = 0; i < n; ++i)
+                at.push_back(n == 1 ? 0 : int(std::lround(double(i) * (all - size) / (n - 1))));
+            return at;
+        };
+        for (const int y : starts(s.height()))
+            for (const int x : starts(s.width()))
+                out.push_back(QRect(x, y, size, size) & QRect(QPoint(), s));
+    }
+    return out;
+}
+
+// Cut off at the edge of a part that isn't the edge of the picture: another part shows all of it.
+bool cutOff(const QRectF& box, const QRect& part, QSize all)
+{
+    const double e = std::max(part.width(), part.height()) * 0.01;
+    return (part.left() > 0 && box.left() < part.left() + e) || (part.top() > 0 && box.top() < part.top() + e)
+           || (part.right() + 1 < all.width() && box.right() > part.right() + 1 - e) || (part.bottom() + 1 < all.height() && box.bottom() > part.bottom() + 1 - e);
+}
+
+// The same thing, seen twice.
+bool sameThing(const QRectF& a, const QRectF& b)
+{
+    const QRectF i = a & b;
+    return i.width() * i.height() > 0.4 * std::min(a.width() * a.height(), b.width() * b.height());
+}
+
+} // namespace
+
+// License plates: info "plates" = [{"score", "box":[x,y,w,h]}], the surest first.
+Result Worker::plates(Job& job)
+{
+    Result r;
+    const AiCatalog::Model* m = AiCatalog::findModel(job.modelId);
+    Session* s = m ? session(m->id, AiCatalog::modelFile(*m, "model"), &r.error) : nullptr;
+    if (!s) {
+        if (r.error.isEmpty())
+            r.error = "The selected model isn't in the catalog.";
+        return r;
+    }
+    r.error.clear();
+    const int side = m->spec.value("size").toInt(608);
+    const double minScore = job.params.value("minScore").toDouble(m->spec.value("minScore").toDouble(0.3));
+    const QImage rgb = onColor(job.image, Qt::white);
+    std::vector<QRect> parts = closerLooks(rgb.size(), side, 3.5);
+    parts.insert(parts.begin(), rgb.rect());
+    std::vector<std::pair<float, QRectF>> found, keep;
+    for (size_t n = 0; n < parts.size(); ++n) {
+        if (job.cancelled && *job.cancelled) {
+            r.error = "Cancelled.";
+            return r;
+        }
+        const QRect& part = parts[n];
+        const double k = double(side) / std::max(part.width(), part.height());
+        const QSize size(std::max(1, int(std::lround(part.width() * k))), std::max(1, int(std::lround(part.height() * k))));
+        const QPoint at((side - size.width()) / 2, (side - size.height()) / 2);
+        QImage page(side, side, QImage::Format_RGB888);
+        page.fill(QColor(114, 114, 114));
+        {
+            QPainter p(&page);
+            p.drawImage(at, rgb.copy(part).scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+        }
+        std::vector<Tensor> out;
+        if (!s->run({{s->inputs().front().name, toTensor(page, {})}}, out, &r.error))
+            return r;
+        if (out.empty() || out[0].f.size() % 7) {
+            r.error = kOddShape;
+            return r;
+        }
+        for (size_t i = 0; i + 7 <= out[0].f.size(); i += 7) { // picture number, left, top, right, bottom, kind, score
+            const float* v = out[0].f.data() + i;
+            const QRectF box = QRectF(QPointF((v[1] - at.x()) / k + part.x(), (v[2] - at.y()) / k + part.y()),
+                                      QPointF((v[3] - at.x()) / k + part.x(), (v[4] - at.y()) / k + part.y())) & QRectF(rgb.rect());
+            // Smaller than this nobody can read it.
+            if (v[6] >= minScore && box.width() >= 8 && box.height() >= 4 && !cutOff(box, part, rgb.size()))
+                found.push_back({v[6], box});
+        }
+        if (job.progress)
+            job.progress(double(n + 1) / double(parts.size()));
+    }
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& f : found)
+        if (std::none_of(keep.begin(), keep.end(), [&](const auto& o) { return sameThing(f.second, o.second); }))
+            keep.push_back(f);
+    QJsonArray list;
+    for (const auto& [score, b] : keep)
+        list.append(QJsonObject{{"score", score}, {"box", QJsonArray{b.x(), b.y(), b.width(), b.height()}}});
+    r.info["plates"] = list;
+    r.image = QImage(1, 1, QImage::Format_Grayscale8); // an answer always carries a picture
+    r.image.fill(0);
+    return r;
+}
+
 // Where the faces are: info "faces" = [{"score", "box":[x,y,w,h], "points":[10 numbers]}], biggest first.
-// params "mesh": true adds "mesh" to each face, see faceMesh().
+// params "mesh": true adds "mesh" to each face, see faceMesh(). "thorough": true also looks for small ones, part by part.
 Result Worker::faces(Job& job)
 {
     Result r;
@@ -358,13 +462,24 @@ Result Worker::faces(Job& job)
     std::vector<Face> found;
     const QImage rgb = onColor(job.image, Qt::white);
     // Faces that fill the picture are found better small, so it is looked at in two sizes.
-    for (const double fill : {1.0, 0.4}) {
-        const double k = side * fill / std::max(rgb.width(), rgb.height());
+    std::vector<std::pair<QRect, double>> looks{{rgb.rect(), 1.0}, {rgb.rect(), 0.4}};
+    const bool thorough = job.params.value("thorough").toBool();
+    if (thorough)
+        for (const QRect& part : closerLooks(rgb.size(), side, 1.8))
+            looks.push_back({part, 1.0});
+    const float minScore = float(job.params.value("minScore").toDouble(0.7));
+    for (size_t n = 0; n < looks.size(); ++n) {
+        if (job.cancelled && *job.cancelled) {
+            r.error = "Cancelled.";
+            return r;
+        }
+        const auto& [part, fill] = looks[n];
+        const double k = side * fill / std::max(part.width(), part.height());
         QImage page(side, side, QImage::Format_RGB888);
         page.fill(Qt::black);
         {
             QPainter p(&page);
-            p.drawImage(0, 0, rgb.scaled(std::max(1, int(std::lround(rgb.width() * k))), std::max(1, int(std::lround(rgb.height() * k))),
+            p.drawImage(0, 0, (part == rgb.rect() ? rgb : rgb.copy(part)).scaled(std::max(1, int(std::lround(part.width() * k))), std::max(1, int(std::lround(part.height() * k))),
                                          Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
         }
         std::vector<Tensor> out;
@@ -387,29 +502,26 @@ Result Worker::faces(Job& job)
             }
             for (size_t i = 0; i < cells; ++i) {
                 const float score = std::sqrt(std::clamp(cls->f[i], 0.f, 1.f) * std::clamp(obj->f[i], 0.f, 1.f));
-                if (score < 0.7f)
+                if (score < minScore)
                     continue;
                 const double cx = double(i % size_t(cols)), cy = double(i / size_t(cols)), u = stride / k;
                 Face f;
                 f.score = score;
                 const double bw = std::exp(box->f[i * 4 + 2]) * u, bh = std::exp(box->f[i * 4 + 3]) * u;
-                f.box = QRectF((cx + box->f[i * 4]) * u - bw / 2, (cy + box->f[i * 4 + 1]) * u - bh / 2, bw, bh);
+                f.box = QRectF(part.x() + (cx + box->f[i * 4]) * u - bw / 2, part.y() + (cy + box->f[i * 4 + 1]) * u - bh / 2, bw, bh);
                 for (size_t j = 0; j < 5; ++j)
-                    f.pts[j] = QPointF((cx + kps->f[i * 10 + j * 2]) * u, (cy + kps->f[i * 10 + j * 2 + 1]) * u);
-                if (f.box.width() >= 12)
+                    f.pts[j] = QPointF(part.x() + (cx + kps->f[i * 10 + j * 2]) * u, part.y() + (cy + kps->f[i * 10 + j * 2 + 1]) * u);
+                if (f.box.width() >= 12 && !cutOff(f.box, part, rgb.size()))
                     found.push_back(f);
             }
         }
+        if (thorough && job.progress)
+            job.progress(double(n + 1) / double(looks.size()));
     }
     std::sort(found.begin(), found.end(), [](const Face& a, const Face& b) { return a.score > b.score; });
     std::vector<Face> keep;
     for (const Face& f : found) {
-        const bool seen = std::any_of(keep.begin(), keep.end(), [&](const Face& o) {
-            const QRectF i = f.box & o.box;
-            const double both = i.width() * i.height();
-            return both > 0.4 * std::min(f.box.width() * f.box.height(), o.box.width() * o.box.height());
-        });
-        if (!seen)
+        if (std::none_of(keep.begin(), keep.end(), [&](const Face& o) { return sameThing(f.box, o.box); }))
             keep.push_back(f);
     }
     std::sort(keep.begin(), keep.end(), [](const Face& a, const Face& b) { return a.box.width() * a.box.height() > b.box.width() * b.box.height(); });

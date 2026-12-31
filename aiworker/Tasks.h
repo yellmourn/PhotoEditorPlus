@@ -88,6 +88,7 @@ private:
     Result harmonize(Job& job);
     Result colorize(Job& job);
     Result faces(Job& job);
+    Result plates(Job& job);
     Result face(Job& job);
     Result restoreFace(Job& job);
     Result style(Job& job);

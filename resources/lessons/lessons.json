@@ -661,6 +661,31 @@
    ]
   },
   {
+   "id": "private",
+   "title": "Hide what nobody should see",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Blur faces, license plates and words before you share a photo.",
+   "picture": "sign",
+   "steps": [
+    [
+     "Choose {menu:Edit/Hide Private Things}. With the offline AI tools, the program looks for faces, license plates and words by itself. Click one in the picture to hide it, click again to show it. Now drag a box around the sign: that works for everything, found or not. Then press Hide.",
+     "menu:Edit/Hide Private Things",
+     "history"
+    ],
+    [
+     "The photo below is unchanged. What hides the sign is a layer of its own, called Hidden. Click the eye next to it in the {panel:Layers} to compare, then switch it on again.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Share it with {menu:File/Export/Export As}, as a JPEG or PNG. Don't pass on the PSD file: there anyone can switch the layer off.",
+     "menu:File/Export/Export As",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "background",
    "title": "Blur the background",
    "group": "Photos",

@@ -1905,6 +1905,12 @@ void StudioChecks::playLessons()
     // (What the AI does itself is in AiChecks; here only the way to it.)
     lesson("aifill", {{}, [&] { w.m_toolBox->selectTool("Lasso Tool"); drag({{720, 640}, {860, 600}, {940, 660}, {860, 730}, {730, 710}, {720, 640}}); },
                       [&] { view()->document()->commit("Generative Fill"); }, {}, cmd("Select/Deselect"), [&] { view()->document()->commit("Describe a Change"); }, {}});
+    lesson("private", {ask("Edit/Hide Private Things", [&](QDialog* d) {
+                           auto* c = d->findChild<MaskCanvas*>();
+                           emit c->pressed({200, 150}, Qt::NoModifier);
+                           emit c->dragged({700, 450});
+                           emit c->released({700, 450});
+                       }), [&] { CHECK(top()->name == "Hidden"); }, {}});
     lesson("split", {{}, [&] { view()->document()->commit("Split into Layers"); }, {}, [&] { view()->document()->commit("Move"); }, {}});
     lesson("aidraw", {{}, [&] { view()->document()->commit("Draw a Change"); }, {}, [&] { view()->document()->commit("Draw a Change"); }, {}});
     CHECK(QSettings().value("lastDir").toString() == dirBefore); // file windows open where they did before

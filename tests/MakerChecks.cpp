@@ -23,6 +23,7 @@
 #include "PsdFormat.h"
 #include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
+#include "dialogs/HidePrivateDialog.h"
 #include "dialogs/LithophaneDialog.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/ShareDialogs.h"
@@ -31,6 +32,7 @@
 #include "ImageOps.h"
 #include "Lessons.h"
 #include "MainWindow.h"
+#include "PhotoInfo.h"
 #include "PhotoRepair.h"
 #include "PhotoSort.h"
 #include "Theme.h"
@@ -45,7 +47,10 @@
 
 #include <QApplication>
 #include <QBuffer>
+#include <QComboBox>
+#include <QFileInfo>
 #include <QPushButton>
+#include <QTreeWidget>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
@@ -142,6 +147,7 @@ public:
     static void lithophane();
     static void craft();
     static void craftWindow();
+    static void hide();
     static void qr();
     static void share();
     static void stickers();
@@ -1629,6 +1635,165 @@ void MakerChecks::craftWindow()
     shot(w.grab().toImage(), "window-craft-document");
 }
 
+// Hide Private Things. PEP_HIDE_PHOTOS=<a,b> = real photos through the real AI (with PEP_MAKER_SHOTS).
+void MakerChecks::hide()
+{
+    using namespace Privacy;
+    CHECK(looksPrivate("Call +1 (555) 010-4477") && looksPrivate("jane.doe@example.com") && looksPrivate("No. 4929 1234 5678 9012") && looksPrivate("DE12 5001 0517 0648 4898 90"));
+    CHECK(!looksPrivate("Bakery") && !looksPrivate("Open 9:00 - 18:00") && !looksPrivate("$ 1299.00") && !looksPrivate("Route 66"));
+    auto box = [](Kind kind, const QRectF& r, const QString& text = {}, bool on = true) { return Thing{kind, {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()}, text, 1, on}; };
+
+    // The same words seen twice, and the words on a plate.
+    QList<Thing> some{box(Face, {10, 10, 50, 60}), box(Plate, {300, 300, 100, 30}), box(Words, {305, 303, 88, 22}, "AB 123"), box(Words, {100, 200, 80, 20}, "Main Str"),
+                      box(Words, {100, 200, 130, 21}, "Main Street"), box(Words, {400, 50, 90, 20}, "Hotel")};
+    tidy(&some);
+    CHECK(some.size() == 4 && some[2].text == "Hotel" && some[3].text == "Main Street");
+
+    // Covered means covered: no pixel of the place shows, the rest is untouched, and the letters are gone.
+    QImage words(900, 300, QImage::Format_ARGB32_Premultiplied);
+    words.fill(QColor(230, 225, 210));
+    {
+        QPainter p(&words);
+        p.setPen(QColor(20, 30, 60));
+        QFont f("DejaVu Sans");
+        f.setPixelSize(60);
+        p.setFont(f);
+        p.drawText(QRect(100, 100, 700, 100), Qt::AlignCenter, "Secret 5550104477");
+    }
+    const Thing line = box(Words, {110, 115, 680, 70}, "Secret");
+    auto applied = [](const QImage& on, const Cover& c) {
+        QImage out = on;
+        QPainter p(&out);
+        p.drawImage(c.rect.topLeft(), c.image);
+        p.end();
+        return out;
+    };
+    // The largest jump between two neighbors in the place: letters have large ones.
+    auto jump = [](const QImage& img, const QRect& r) {
+        int most = 0;
+        for (int y = r.top(); y < r.bottom(); ++y)
+            for (int x = r.left(); x < r.right(); ++x)
+                most = std::max(most, std::abs(qGray(img.pixel(x, y)) - qGray(img.pixel(x + 1, y))));
+        return most;
+    };
+    CHECK(jump(words, {120, 120, 660, 60}) > 90);
+    for (const Style style : {Blur, Pixels, Solid})
+        for (const int strength : {0, 50, 100}) {
+            const Cover c = cover(words, line, {style, strength, QColor(200, 30, 30), 7});
+            const QImage out = applied(words, c);
+            CHECK(!c.image.isNull() && words.rect().contains(c.rect) && c.rect.contains(QRect(110, 115, 680, 70)));
+            for (const QPoint at : {QPoint(112, 117), QPoint(450, 150), QPoint(786, 182)})
+                CHECK(qAlpha(c.image.pixel(at - c.rect.topLeft())) == 255);
+            CHECK(out.pixel(20, 20) == words.pixel(20, 20) && out.pixel(450, 260) == words.pixel(450, 260));
+            CHECK(jump(out, {120, 120, 660, 60}) < (style == Blur ? 12 : 80));
+            if (style == Solid)
+                CHECK(out.pixelColor(450, 150) == QColor(200, 30, 30));
+            shot(out, QString("hide-words-%1-%2").arg(int(style)).arg(strength));
+        }
+    CHECK(cover(words, line, {Blur, 50, Qt::black, 1}).image != cover(words, line, {Blur, 50, Qt::black, 2}).image);
+    CHECK(cover(words, box(Own, {-500, -500, 100, 100}), {}).image.isNull());
+    CHECK(!cover(words, box(Own, {880, 280, 400, 400}), {}).image.isNull()); // over the edge
+
+    // The window, with a stand-in for the AI.
+    const QImage pic = scene(1200, 800);
+    QList<Kind> asked;
+    auto fake = [&](Kind kind, const QImage&, QList<Thing>* out, QString*) {
+        asked << kind;
+        if (kind == Face)
+            *out = {box(Face, {200, 200, 120, 150}), box(Face, {700, 250, 100, 130})};
+        else if (kind == Plate)
+            *out = {box(Plate, {500, 600, 160, 40})};
+        else
+            *out = {box(Words, {900, 100, 200, 40}, "Bakery", false), box(Words, {900, 160, 200, 40}, "555 010 4477")};
+        return true;
+    };
+    QSettings().remove("hidePrivate");
+    {
+        HidePrivateDialog d(pic, nullptr, fake);
+        d.show();
+        for (int i = 0; i < 50 && (asked.size() < 3 || d.isLooking()); ++i)
+            QTest::qWait(20);
+        auto* list = d.findChild<QTreeWidget*>("found");
+        CHECK(asked == QList<Kind>({Face, Plate, Words}) && list && list->topLevelItemCount() == 3 && d.hidden() == 4);
+        auto alphaAt = [&](int x, int y) {
+            const Cover c = d.result();
+            return c.rect.contains(x, y) ? qAlpha(c.image.pixel(QPoint(x, y) - c.rect.topLeft())) : 0;
+        };
+        CHECK(alphaAt(260, 270) == 255 && alphaAt(580, 620) == 255 && alphaAt(1000, 120) == 0 && alphaAt(1000, 180) == 255);
+        auto click = [&](QPointF at) {
+            emit d.canvas()->pressed(at, Qt::NoModifier);
+            emit d.canvas()->released(at);
+        };
+        click({260, 270}); // shown again
+        click({1000, 120});
+        CHECK(d.hidden() == 4 && alphaAt(260, 270) == 0 && alphaAt(1000, 120) == 255);
+        emit d.canvas()->pressed({50, 500}, Qt::NoModifier);
+        emit d.canvas()->dragged({250, 700});
+        emit d.canvas()->released({250, 700});
+        CHECK(list->topLevelItemCount() == 4 && d.hidden() == 5 && alphaAt(150, 600) == 255);
+        QTest::qWait(100);
+        shot(d.grab().toImage(), "window-hide");
+        list->topLevelItem(0)->setCheckState(0, Qt::Checked); // all faces
+        CHECK(d.hidden() == 6);
+        list->topLevelItem(2)->setCheckState(0, Qt::Unchecked);
+        CHECK(d.hidden() == 4 && alphaAt(1000, 180) == 0);
+        d.findChild<QComboBox*>("style")->setCurrentIndex(Solid);
+        const Cover c = d.result();
+        CHECK(c.image.pixelColor(QPoint(150, 600) - c.rect.topLeft()) == QColor(Qt::black));
+        d.reject();
+    }
+
+    // The command: a layer on top, the photo as it was, one history step, and no small copies left in the photo's notes.
+    MainWindow w;
+    auto* doc = new Document(pic, &w);
+    const QByteArray note = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" "
+                            "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:xmpGImg=\"http://ns.adobe.com/xap/1.0/g/img/\" xmp:CreatorTool=\"Camera\"><xmp:Thumbnails><rdf:Alt><rdf:li "
+                            "rdf:parseType=\"Resource\"><xmpGImg:image>SMALLCOPY</xmpGImg:image></rdf:li></rdf:Alt></xmp:Thumbnails></rdf:Description></rdf:RDF></x:xmpmeta>";
+    auto keep = std::make_shared<PsdKeep>();
+    keep->resources.push_back({PhotoInfo::kXmp, {}, note});
+    keep->resources.push_back({1036, {}, "SMALLCOPY"});
+    doc->root()->psdKeep = keep;
+    doc->commit("Notes");
+    w.addDocument(doc, true);
+    const size_t layers = doc->root()->children.size();
+    QTimer::singleShot(250, [&] {
+        auto* d = qobject_cast<HidePrivateDialog*>(QApplication::activeModalWidget());
+        CHECK(d);
+        if (!d)
+            return;
+        emit d->canvas()->pressed({300, 300}, Qt::NoModifier);
+        emit d->canvas()->dragged({600, 500});
+        emit d->canvas()->released({600, 500});
+        d->accept();
+    });
+    w.makerCommand("hide");
+    CHECK(doc->root()->children.size() == layers + 1 && doc->root()->children.back()->name == "Hidden" && doc->composite8().pixel(450, 400) != pic.pixel(450, 400));
+    CHECK(doc->composite8().pixel(900, 700) == pic.pixel(900, 700) && doc->root()->children.front()->image.pixel(450, 400) == pic.pixel(450, 400));
+    bool small = false, camera = false;
+    for (const auto& r : doc->root()->psdKeep->resources) {
+        small = small || r.data.contains("SMALLCOPY");
+        camera = camera || r.data.contains("Camera");
+    }
+    CHECK(!small && camera);
+    doc->undo();
+    CHECK(doc->root()->children.size() == layers && doc->root()->psdKeep->resources.size() == 2);
+    QSettings().remove("hidePrivate");
+
+    for (const QString& file : qEnvironmentVariable("PEP_HIDE_PHOTOS").split(',', Qt::SkipEmptyParts)) {
+        const QImage photo = QImage(file).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        HidePrivateDialog d(photo);
+        d.show();
+        QElapsedTimer t;
+        t.start();
+        QTest::qWait(50);
+        while (d.isLooking())
+            QTest::qWait(20);
+        QTextStream(stdout) << QFileInfo(file).fileName() << " " << photo.width() << " x " << photo.height() << ": " << t.elapsed() << " ms, " << d.hidden() << " hidden\n";
+        QTest::qWait(100);
+        shot(d.grab().toImage(), "hide-" + QFileInfo(file).completeBaseName());
+    }
+}
+
 int runMakerChecks()
 {
     s_failed = 0;
@@ -1652,6 +1817,7 @@ int runMakerChecks()
     part("lithophane", MakerChecks::lithophane);
     part("craft", MakerChecks::craft);
     part("craftwindow", MakerChecks::craftWindow);
+    part("hide", MakerChecks::hide);
     part("qr", MakerChecks::qr);
     part("share", MakerChecks::share);
     part("stickers", MakerChecks::stickers);
