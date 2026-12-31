@@ -9,7 +9,10 @@
 #include "DocArea.h"
 #include "Document.h"
 #include "ExportFiles.h"
+#include "Channels.h"
+#include "ColorProfiles.h"
 #include "Layer.h"
+#include "Lessons.h"
 #include "Pages.h"
 #include "PhotoInfo.h"
 #include "PhotoRepair.h"
@@ -22,6 +25,7 @@
 #include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
 #include "dialogs/HidePrivateDialog.h"
+#include "dialogs/GroupShotDialog.h"
 #include "dialogs/LithophaneDialog.h"
 #include "dialogs/PhoneHdrDialog.h"
 #include "dialogs/MockupDialog.h"
@@ -32,6 +36,9 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QSettings>
 #include <QMessageBox>
 #include <QPainter>
 #include <QStatusBar>
@@ -234,6 +241,124 @@ void MainWindow::sortShoot(const QStringList& files)
         dlg.setPhotos(files);
     if (dlg.exec() == QDialog::Accepted && dlg.wantsOpen())
         openFiles(dlg.chosen(1));
+}
+
+namespace {
+
+// The faces of a group photo. In a large group they are small: then the photo is looked at in four parts too.
+std::vector<GroupShot::Face> groupFaces(const QImage& photo, AiMake::Quiet& quiet, QString* why)
+{
+    QList<AiMake::Face> all;
+    auto look = [&](const QRect& part) {
+        const double k = std::min(1.0, 3000.0 / std::max(part.width(), part.height()));
+        const QImage img = k < 1 ? photo.copy(part).scaled(part.size() * k, Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : photo.copy(part);
+        const double back = double(part.width()) / img.width();
+        for (AiMake::Face f : AiMake::findFaces(img, quiet.runner(), why, true)) {
+            auto place = [&](const QPointF& p) { return p * back + QPointF(part.topLeft()); };
+            f.box = QRectF(place(f.box.topLeft()), f.box.size() * back);
+            for (QPointF& p : f.points)
+                p = place(p);
+            for (QPointF& p : f.mesh)
+                p = place(p);
+            // Cut through by the edge of the part: another part has all of it.
+            if (part != photo.rect() && !QRectF(part).adjusted(3, 3, -3, -3).contains(f.box))
+                continue;
+            if (std::none_of(all.begin(), all.end(), [&](const AiMake::Face& o) { return o.box.contains(f.box.center()) || f.box.contains(o.box.center()); }))
+                all << f;
+        }
+    };
+    look(photo.rect());
+    double large = 0;
+    for (const AiMake::Face& f : all)
+        large = std::max(large, f.box.height());
+    if (large < std::max(photo.width(), photo.height()) * 0.06) {
+        const int w = photo.width() * 3 / 5, h = photo.height() * 3 / 5;
+        for (const QPoint& at : {QPoint(0, 0), QPoint(photo.width() - w, 0), QPoint(0, photo.height() - h), QPoint(photo.width() - w, photo.height() - h)})
+            look(QRect(at, QSize(w, h)));
+    }
+    std::vector<GroupShot::Face> faces;
+    for (const AiMake::Face& f : all)
+        if (f.box.height() > large * 0.3) // (people far behind the group don't count)
+            faces.push_back(GroupShot::faceOf(f.box, f.points, f.mesh));
+    return faces;
+}
+
+} // namespace
+
+void MainWindow::groupPhoto(QStringList files)
+{
+    if (files.isEmpty()) {
+        QSettings st;
+        files = QFileDialog::getOpenFileNames(this, "Best Faces: choose several shots of the same people", st.value("lastDir").toString(),
+                                              "Images (*.jpg *.jpeg *.png *.heic *.avif *.webp *.tif *.tiff *.psd *.psb *.bmp *.jxl "
+                                              "*.cr2 *.cr3 *.nef *.arw *.dng *.orf *.rw2 *.raf *.pef);;All files (*)");
+        if (files.isEmpty())
+            return;
+        st.setValue("lastDir", QFileInfo(files.first()).absolutePath());
+    }
+    if (files.size() < 2) {
+        QMessageBox::information(this, "Best Faces for Group Photo", "Choose two or more photos of the same people: hold Ctrl and click them one after the other.");
+        return;
+    }
+    // The photos keep their color profile when all have the same one.
+    struct Notes {
+        QByteArray icc;
+        std::shared_ptr<const PsdKeep> keep; // camera notes and author
+        double dpi = 72;
+    };
+    QHash<QString, Notes> notes;
+    QByteArray icc;
+    const auto load = [&](const QString& path, QString* why) {
+        GroupShotDialog::Photo p{path, QFileInfo(path).completeBaseName(), {}};
+        const std::unique_ptr<Document> d(Document::load(path, why, nullptr));
+        if (!d)
+            return p;
+        p.image = d->composite8().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        Notes n{Channels::setup(d.get()).icc, d->root()->psdKeep, d->dpi()};
+        if (notes.isEmpty())
+            icc = n.icc;
+        else if (n.icc != icc)
+            if (const auto t = ColorProfiles::transform(n.icc, icc, ColorProfiles::RelativeColorimetric, true))
+                ColorProfiles::convertImage(p.image, *t);
+        notes.insert(path, n);
+        return p;
+    };
+    const bool ai = AiClient::hasTask(AiCatalog::kFaces);
+    AiMake::Quiet quiet;
+    const auto find = [&](const GroupShotDialog::Photo& p, QString* why) {
+        std::vector<GroupShot::Face> drawn = Lessons::practiceFaces(p.path);
+        return !drawn.empty() ? drawn : ai ? groupFaces(p.image, quiet, why) : std::vector<GroupShot::Face>();
+    };
+    GroupShotDialog dlg(load, find, this);
+    if (!dlg.addPhotos(files) || dlg.exec() != QDialog::Accepted)
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const GroupShotDialog::Photo& main = dlg.photos()[size_t(dlg.mainPhoto())];
+    // (a photo without see-through parts becomes a Background)
+    bool opaque = true;
+    for (int y = 0; y < main.image.height() && opaque; ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(main.image.constScanLine(y));
+        opaque = std::all_of(row, row + main.image.width(), [](QRgb c) { return qAlpha(c) == 255; });
+    }
+    auto* d = new Document(opaque ? main.image.convertToFormat(QImage::Format_RGB32) : main.image, this);
+    ColorSetup colors = Channels::setup(d);
+    colors.icc = icc;
+    Channels::setSetup(d, colors);
+    d->root()->psdKeep = notes.value(main.path).keep;
+    d->setDpi(notes.value(main.path).dpi);
+    for (const GroupShotDialog::Part& p : dlg.parts()) {
+        LayerPtr l = Layer::createPixelLayer(p.name, p.swap.image, p.swap.at);
+        l->mask.image = p.swap.mask;
+        l->mask.offset = p.swap.at;
+        l->mask.defaultColor = 0;
+        d->root()->addChild(l);
+        d->setActiveLayer(l.get());
+    }
+    d->setUntitledName(QString("Group Photo-%1").arg(++m_untitledCounter));
+    d->refresh();
+    addDocument(d, true);
+    d->commit("Best Faces");
+    QApplication::restoreOverrideCursor();
 }
 
 // A layer that one of our windows made: new, or `old` with new contents where it is now.

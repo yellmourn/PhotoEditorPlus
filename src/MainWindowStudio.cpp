@@ -77,6 +77,10 @@ void MainWindow::browsePhotos(const QString& folder)
             openInCameraRaw(paths);
         });
         connect(b, &PhotoBrowser::sortRequested, this, [this](const QStringList& paths) { sortShoot(paths); });
+        connect(b, &PhotoBrowser::groupRequested, this, [this, front](const QStringList& paths) {
+            front();
+            groupPhoto(paths);
+        });
         connect(b, &PhotoBrowser::contentPackRequested, this, [this, front] {
             front();
             wantsAiPack(AiCatalog::kSearch, "Search by Content", "Photo search");

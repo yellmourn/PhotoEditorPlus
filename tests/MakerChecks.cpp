@@ -4,6 +4,7 @@
 #include "FilmNegative.h"
 #include "FilterUtil.h"
 #include "Collage.h"
+#include "GroupShot.h"
 #include "Lithophane.h"
 #include "CraftPattern.h"
 #include "Pages.h"
@@ -24,6 +25,7 @@
 #include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
 #include "dialogs/HidePrivateDialog.h"
+#include "dialogs/GroupShotDialog.h"
 #include "dialogs/LithophaneDialog.h"
 #include "dialogs/PhoneHdrDialog.h"
 #include "Channels.h"
@@ -145,6 +147,7 @@ class MakerChecks
 public:
     static void portrait();
     static void sorting();
+    static void group();
     static void fog();
     static void negative();
     static void repair();
@@ -1970,6 +1973,138 @@ void MakerChecks::hide()
     }
 }
 
+// Best faces for group photos. PEP_GROUP_PHOTOS=<a,b,c> tries real photos (with the PEP_AI_* settings).
+void MakerChecks::group()
+{
+    const QString dir = Lessons::practiceFolder("group");
+    QStringList files;
+    std::vector<GroupShot::Shot> shots;
+    std::vector<QImage> photos;
+    for (int i = 1; i < 4; ++i) {
+        files << QString("%1/Group %2.jpg").arg(dir).arg(i);
+        photos.push_back(QImage(files.back()).convertToFormat(QImage::Format_ARGB32_Premultiplied));
+        shots.push_back(GroupShot::makeShot(files.back(), photos.back(), Lessons::practiceFaces(files.back())));
+    }
+    // How the camera moved, and who is who, even when a photo lists its faces in another order.
+    const QTransform moved = GroupShot::camera(shots[1], shots[0]);
+    CHECK(QLineF(moved.map(QPointF(600, 400)), QPointF(606, 396)).length() < 3);
+    std::swap(shots[1].faces[0], shots[1].faces[2]);
+    const auto who = GroupShot::people(shots);
+    CHECK(who.size() == 3);
+    if (who.size() != 3)
+        return;
+    CHECK(who[0].face == std::vector<int>({0, 2, 0}) && who[2].face == std::vector<int>({2, 0, 2}));
+    for (const auto& p : who)
+        GroupShot::judge(shots, p);
+    CHECK(shots[0].faces[0].why.contains("Eyes closed") && shots[1].faces[2].score > shots[0].faces[0].score + 20 && shots[2].faces[0].why.isEmpty());
+    // Open eyes for the first person; the photo they come from is darker.
+    auto level = [](const QImage& img, const QRect& r) {
+        double sum = 0;
+        for (int y = r.top(); y <= r.bottom(); ++y)
+            for (int x = r.left(); x <= r.right(); ++x)
+                sum += qGray(img.pixel(x, y));
+        return sum / (r.width() * r.height());
+    };
+    QImage dark = photos[1];
+    for (int y = 0; y < dark.height(); ++y)
+        for (int x = 0; x < dark.width(); ++x) {
+            const QRgb c = dark.pixel(x, y);
+            dark.setPixel(x, y, qRgb(qRed(c) * 7 / 10, qGreen(c) * 7 / 10, qBlue(c) * 8 / 10));
+        }
+    const GroupShot::Face &here = shots[0].faces[0], &there = shots[1].faces[2];
+    const std::vector<GroupShot::Face> others{shots[0].faces[1], shots[0].faces[2]}, othersThere{shots[1].faces[0], shots[1].faces[1]};
+    for (const QImage* from : {&photos[1], &dark}) {
+        const GroupShot::Swap s = GroupShot::swap(photos[0], here, others, *from, there, othersThere, moved, {});
+        CHECK(s.error.isEmpty() && !s.image.isNull() && s.misfit < GroupShot::kPoor);
+        QImage out = photos[0];
+        GroupShot::put(out, s);
+        shot(out, from == &dark ? "group-from-dark" : "group-swapped");
+        const QPoint c = here.box.center().toPoint(), t = there.box.center().toPoint();
+        // The white of the eye is there, the cheek is as bright as before, and nobody else changed.
+        CHECK(std::fabs(level(out, QRect(c + QPoint(-30, -20), QSize(60, 24))) - level(photos[1], QRect(t + QPoint(-30, -20), QSize(60, 24)))) < 14);
+        CHECK(std::fabs(level(out, QRect(c + QPoint(-7, -26), QSize(14, 12))) - level(photos[0], QRect(c + QPoint(-7, -26), QSize(14, 12)))) < 9);
+        CHECK(out.copy(500, 0, 700, 800) == photos[0].copy(500, 0, 700, 800));
+    }
+    // A face at the edge of the other photo can't be used.
+    const QImage cut = photos[1].copy(there.box.center().toPoint().x(), 0, 1200 - there.box.center().toPoint().x(), 800);
+    GroupShot::Face half = there;
+    half.box.translate(-(photos[1].width() - cut.width()), 0);
+    half.marks.oval.translate(-(photos[1].width() - cut.width()), 0);
+    for (QPointF& p : half.marks.points)
+        p.rx() -= photos[1].width() - cut.width();
+    CHECK(GroupShot::swap(photos[0], here, others, cut, half, {}, QTransform::fromTranslate(photos[1].width() - cut.width(), 0) * moved, {}).image.isNull());
+    // A face somebody drew around is found in the other photos.
+    const GroupShot::Face byHand = GroupShot::faceByHand(shots[0].faces[1].box);
+    const GroupShot::Face found = GroupShot::follow(shots[0], byHand, shots[2], GroupShot::camera(shots[0], shots[2]));
+    CHECK(QLineF(found.box.center(), shots[2].faces[1].box.center()).length() < 8);
+
+    // The window: with faces found by themselves, and with none.
+    const auto load = [](const QString& path, QString*) { return GroupShotDialog::Photo{path, QFileInfo(path).completeBaseName(), QImage(path).convertToFormat(QImage::Format_ARGB32_Premultiplied)}; };
+    {
+        GroupShotDialog d(load, [](const GroupShotDialog::Photo& p, QString*) { return Lessons::practiceFaces(p.path); });
+        CHECK(d.addPhotos(files) && d.people() == 3);
+        d.show();
+        d.waitForTest();
+        // Only faces with open eyes are left.
+        const bool awake[3][3] = {{false, true, true}, {true, false, true}, {true, true, false}}; // person, photo
+        for (int i = 0; i < 3; ++i)
+            CHECK(awake[i][d.chosen(i)]);
+        shot(d.grab().toImage(), "window-group");
+        const int main = d.mainPhoto(), other = (main + 1) % 3;
+        QTest::mouseClick(d.table()->viewport(), Qt::LeftButton, {}, d.table()->cellRect(2, other).center());
+        d.waitForTest();
+        CHECK(d.chosen(2) == other && !d.parts().empty());
+        QTest::mouseClick(d.table()->viewport(), Qt::LeftButton, {}, d.table()->headRect(other).center());
+        d.waitForTest();
+        CHECK(d.mainPhoto() == other && d.chosen(2) == other && d.canvas()->picture().size() == QSize(1200, 800));
+        emit d.table()->leaveOut((other + 1) % 3);
+        d.waitForTest();
+        CHECK(d.photos().size() == 2 && d.people() == 3 && d.chosen(0) < 2);
+        CHECK(d.addPhotos(files) && d.photos().size() == 3);
+        d.waitForTest();
+    }
+    {
+        GroupShotDialog d(load, {});
+        CHECK(d.addPhotos(files) && d.people() == 0);
+        d.show();
+        d.markFace(shots[0].faces[0].box);
+        CHECK(d.people() == 1);
+        d.pick(0, 1);
+        d.waitForTest();
+        CHECK(d.parts().size() == 1);
+        shot(d.grab().toImage(), "window-group-by-hand");
+        CHECK(!d.addPhotos({}) || d.photos().size() == 3);
+    }
+    const QStringList real = qEnvironmentVariable("PEP_GROUP_PHOTOS").split(',', Qt::SkipEmptyParts);
+    if (real.size() > 1) {
+        MainWindow w;
+        w.resize(1400, 900);
+        w.show();
+        QTimer t;
+        QObject::connect(&t, &QTimer::timeout, &w, [&] {
+            auto* d = qobject_cast<GroupShotDialog*>(QApplication::activeModalWidget());
+            if (!d)
+                return;
+            t.stop();
+            d->waitForTest();
+            if (d->parts().empty())
+                d->pick(0, d->mainPhoto() ? 0 : 1);
+            d->waitForTest();
+            QTest::qWait(200);
+            shot(d->grab().toImage(), "window-group-real");
+            shot(d->canvas()->picture(), "group-real");
+            d->accept();
+        });
+        t.start(100);
+        w.groupPhoto(real);
+        QTest::qWait(200);
+        shot(w.grab().toImage(), "window-group-document");
+        CHECK(w.currentView() && w.currentView()->document()->root()->children.size() > 1);
+        if (w.currentView())
+            shot(w.currentView()->document()->composite8(), "group-real-document");
+    }
+}
+
 int runMakerChecks()
 {
     s_failed = 0;
@@ -1986,6 +2121,7 @@ int runMakerChecks()
     };
     part("portrait", MakerChecks::portrait);
     part("sorting", MakerChecks::sorting);
+    part("group", MakerChecks::group);
     part("fog", MakerChecks::fog);
     part("negative", MakerChecks::negative);
     part("repair", MakerChecks::repair);

@@ -21,6 +21,7 @@
 #include "minecraft/Addon.h"
 #include "model/ModelView.h"
 #include "panels/VideoTimeline.h"
+#include "dialogs/GroupShotDialog.h"
 #include "dialogs/LithophaneDialog.h"
 #include "dialogs/PhoneHdrDialog.h"
 #include "dialogs/CraftDialog.h"
@@ -1651,6 +1652,21 @@ void StudioChecks::playLessons()
                               const QColor sky = pixel(300, 60), grass = pixel(800, 740);
                               CHECK(sky.blue() - sky.red() > 25 && grass.green() > 60); },
                         {}, {}});
+    lesson("groupfaces", {[&] { ask("File/Automate/Best Faces for Group Photo", files({"Group 1.jpg", "Group 2.jpg", "Group 3.jpg"}, [&] {
+                                    answer([&](QDialog* d) {
+                                        auto* g = qobject_cast<GroupShotDialog*>(d);
+                                        CHECK(g && g->people() == 3);
+                                        if (!g)
+                                            return;
+                                        for (int i = 0; i < 3; ++i) // the best ones: awake and smiling
+                                            CHECK(g->chosen(i) == g->mainPhoto() || !g->parts().empty());
+                                        g->pick(0, (g->mainPhoto() + 1) % 3);
+                                        g->waitForTest();
+                                    });
+                                }))();
+                                QTest::qWait(300);
+                                CHECK(view()->document()->root()->children.size() >= 2 && view()->document()->activeLayer()->mask.image.isNull() == false); },
+                          {}, {}, {}});
     lesson("browse", {[&] { run("File/Browse Photos"); QTest::qWait(1500); CHECK(w.m_coach && w.m_browser); },
                       [&] {
                           auto* b = static_cast<PhotoBrowser*>(w.m_browser.data());
