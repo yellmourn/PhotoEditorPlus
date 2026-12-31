@@ -434,7 +434,7 @@ void MakerChecks::phoneHdr()
         const QImage f = UltraHdr::shown(QImage(path), UltraHdr::read(bytes(path)));
         return double(reinterpret_cast<const float*>(f.constScanLine(r.center().y()))[r.center().x() * 4 + c]);
     };
-    auto near = [](double a, double b, double by) { return std::abs(a - b) <= by; };
+    auto close = [](double a, double b, double by) { return std::abs(a - b) <= by; };
 
     // Grey steps, white and a strong red.
     QImage img(2000, 1200, QImage::Format_RGB32);
@@ -454,25 +454,25 @@ void MakerChecks::phoneHdr()
     QJsonObject v{{"source", "glow"}, {"times", 4.}, {"start", 75}};
     const int size = UltraHdr::mapSize(img.size());
     UltraHdr::GainMap g = UltraHdr::make(photo, v, size);
-    CHECK(g.map.size() == QSize(1000, 600) && g.map.isGrayscale() && near(g.full, 2, 0.01));
+    CHECK(g.map.size() == QSize(1000, 600) && g.map.isGrayscale() && close(g.full, 2, 0.01));
     std::vector<PsdKeep::Resource> info = PhotoInfo::withDetails({}, [] { PhotoInfo::Details d; d.author = "Someone"; d.title = "Steps"; return d; }());
     QString error;
     const QString file = dir.filePath("steps.jpg");
     CHECK(UltraHdr::save(photo, g, file, {92, 0, 240, info}, &error));
     // Older programs see the same photo, with its notes.
     const QImage plain(file);
-    CHECK(plain.size() == img.size() && near(qRed(plain.pixel(mid.center())), 150, 2) && qRed(plain.pixel(white.center())) >= 254);
-    CHECK(near(plain.dotsPerMeterX(), 240 / 0.0254, 40));
+    CHECK(plain.size() == img.size() && close(qRed(plain.pixel(mid.center())), 150, 2) && qRed(plain.pixel(white.center())) >= 254);
+    CHECK(close(plain.dotsPerMeterX(), 240 / 0.0254, 40));
     CHECK(PhotoInfo::details(PhotoInfo::read(file)).author == "Someone" && PhotoInfo::details(PhotoInfo::read(file)).title == "Steps");
     CHECK(ColorProfiles::isSrgb(ColorProfiles::readEmbedded(file)));
     const UltraHdr::GainMap back = UltraHdr::read(bytes(file));
-    CHECK(back.map.size() == g.map.size() && near(back.full, g.full, 1e-4) && near(back.max[0], g.max[0], 1e-4) && near(back.offsetHdr[2], 1 / 64., 1e-5));
-    CHECK(near(lit(file, white), 4, 0.1) && near(lit(file, mid), 0.305, 0.02) && lit(file, pale) > 0.95 && lit(file, pale) < 1.4 && lit(file, red, 0) < 1.1);
+    CHECK(back.map.size() == g.map.size() && close(back.full, g.full, 1e-4) && close(back.max[0], g.max[0], 1e-4) && close(back.offsetHdr[2], 1 / 64., 1e-5));
+    CHECK(close(lit(file, white), 4, 0.1) && close(lit(file, mid), 0.305, 0.02) && lit(file, pale) > 0.95 && lit(file, pale) < 1.4 && lit(file, red, 0) < 1.1);
     // The same from the notes for Android 14 alone (without the ISO ones).
     QByteArray xmpOnly = bytes(file);
     xmpOnly.replace("urn:iso:std:iso:ts", "urn:xxx:std:iso:ts");
     const UltraHdr::GainMap other = UltraHdr::read(xmpOnly);
-    CHECK(near(other.full, back.full, 1e-4) && near(other.max[0], back.max[0], 1e-4) && other.map == back.map);
+    CHECK(close(other.full, back.full, 1e-4) && close(other.max[0], back.max[0], 1e-4) && other.map == back.map);
     CHECK(UltraHdr::read(bytes(file).left(3000)).isNull() && UltraHdr::read({}).isNull());
 
     v["colored"] = true;
@@ -489,7 +489,7 @@ void MakerChecks::phoneHdr()
     v = {{"source", "glow"}, {"times", 8.}, {"start", 75}, {"inside", true}};
     const QString inside = dir.filePath("inside.jpg");
     CHECK(UltraHdr::save(photo, UltraHdr::make(photo, v, size), inside, {90, 1000, 72, {}}, &error) && QImage(inside).size() == QSize(1000, 600));
-    CHECK(near(lit(inside, QRect(white.topLeft() / 2, white.size() / 2)), 8, 0.3) && near(lit(inside, QRect(white2.topLeft() / 2, white2.size() / 2)), 1, 0.03));
+    CHECK(close(lit(inside, QRect(white.topLeft() / 2, white.size() / 2)), 8, 0.3) && close(lit(inside, QRect(white2.topLeft() / 2, white2.size() / 2)), 1, 0.03));
     // Nothing bright: no glow.
     QImage dark(300, 200, QImage::Format_RGB32);
     dark.fill(QColor(90, 80, 70));
@@ -503,7 +503,7 @@ void MakerChecks::phoneHdr()
     photo = UltraHdr::of(*opened);
     const QString again = dir.filePath("again.jpg");
     CHECK(UltraHdr::save(photo, UltraHdr::make(photo, {{"source", "kept"}}, size), again, {92, 0, 72, opened->root()->psdKeep->resources}, &error));
-    CHECK(near(lit(again, white), 4, 0.1) && PhotoInfo::details(PhotoInfo::read(again)).title == "Steps" && bytes(again).count("<Container:Directory") == 1);
+    CHECK(close(lit(again, white), 4, 0.1) && PhotoInfo::details(PhotoInfo::read(again)).title == "Steps" && bytes(again).count("<Container:Directory") == 1);
     ImageOps::flipCanvas(opened.get(), true);
     CHECK(UltraHdr::of(*opened).kept.isNull());
 
@@ -515,7 +515,7 @@ void MakerChecks::phoneHdr()
         photo = UltraHdr::of(*opened);
         const QImage f = UltraHdr::shown(photo.sdr, photo.kept);
         auto at = [&](int x, int y) { return double(reinterpret_cast<const float*>(f.constScanLine(y))[x * 4 + 1]); };
-        CHECK(near(at(119, 50), 4, 0.3) && near(at(40, 200), 0.2, 0.03) && near(at(40, 50), 0.2, 0.03));
+        CHECK(close(at(119, 50), 4, 0.3) && close(at(40, 200), 0.2, 0.03) && close(at(40, 50), 0.2, 0.03));
     }
 
     // 32 bits: real values above white, every color with its own glow.
@@ -542,12 +542,12 @@ void MakerChecks::phoneHdr()
     const QString range = dir.filePath("range.jpg");
     CHECK(UltraHdr::save(photo, UltraHdr::make(photo, {{"source", "range"}, {"times", 8.}}, 1200), range, {95, 0, 72, {}}, &error));
     auto strip = [](int i) { return QRect(i * 300, 200, 300, 300); };
-    CHECK(near(lit(range, strip(1)), 3, 0.15) && near(lit(range, strip(2), 0), 4, 0.25) && near(lit(range, strip(2), 1), 1.5, 0.12) && lit(range, strip(2), 2) < 0.16);
-    CHECK(near(lit(range, strip(0)), 0.2, 0.02));
+    CHECK(close(lit(range, strip(1)), 3, 0.15) && close(lit(range, strip(2), 0), 4, 0.25) && close(lit(range, strip(2), 1), 1.5, 0.12) && lit(range, strip(2), 2) < 0.16);
+    CHECK(close(lit(range, strip(0)), 0.2, 0.02));
     wide(hdr, deep); // far too bright for the screen: squeezed, in order
     photo = UltraHdr::of(hdr);
     CHECK(UltraHdr::save(photo, UltraHdr::make(photo, {{"source", "range"}, {"times", 8.}}, 1200), range, {95, 0, 72, {}}, &error));
-    CHECK(near(lit(range, strip(3)), 8, 0.4) && lit(range, strip(1)) > 1.8 && lit(range, strip(1)) < 3);
+    CHECK(close(lit(range, strip(3)), 8, 0.4) && lit(range, strip(1)) > 1.8 && lit(range, strip(1)) < 3);
 
     // Other color profiles become Display P3.
     Document adobe(img);
