@@ -79,7 +79,7 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, double dpi, const QImage&
     m_fit->addItem("7 x 5 in, 300 ppi", QVariantList{2100, 1500, 300});
     m_fit->addItem("10 x 8 in, 300 ppi", QVariantList{3000, 2400, 300});
     m_fit->addItem("A4, 300 ppi", QVariantList{3508, 2480, 300});
-    m_constrain = new QCheckBox("Keep proportions", this);
+    m_constrain = new QCheckBox("Constrain proportions", this);
     m_constrain->setChecked(true);
     m_resampleOn = new QCheckBox("Resample:", this);
     m_resampleOn->setChecked(true);
@@ -337,7 +337,12 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, double dpi, const QColo
     m_unit = new QComboBox(this);
     m_unit->addItems({"Pixels", "Percent", "Inches", "Centimeters", "Millimeters", "Points", "Picas"});
     m_unit->setCurrentIndex(std::clamp(QSettings().value("canvasSize/unit", 0).toInt(), 0, m_unit->count() - 1));
+    m_constrain = new QCheckBox("Constrain proportions", this);
+    m_constrain->setObjectName("canvasConstrain");
+    m_constrain->setToolTip("Change the width or the height, and the other one follows so that the canvas keeps its shape");
+    m_constrain->setChecked(QSettings().value("canvasSize/constrain", false).toBool());
     m_relative = new QCheckBox("Relative", this);
+    m_relative->setObjectName("canvasRelative");
     m_relative->setToolTip("Type how much to add (or, with a minus sign, to take away) instead of the new size");
     m_color = new QComboBox(this);
     m_color->addItems({"Foreground", "Background", "White", "Black", "Gray", "Other…"});
@@ -376,6 +381,7 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, double dpi, const QColo
     wide->addWidget(m_unit);
     form->addRow("Width:", wide);
     form->addRow("Height:", m_h);
+    form->addRow("", m_constrain);
     form->addRow("", m_relative);
     form->addRow("Anchor:", anchorBox);
     form->addRow("Canvas extension color:", m_color);
@@ -389,17 +395,15 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, double dpi, const QColo
         refresh();
     });
     connect(m_relative, &QCheckBox::toggled, this, [this] { refresh(); });
-    auto typed = [this] {
-        if (m_updating)
-            return;
-        const double addW = m_relative->isChecked() ? m_current.width() : 0, addH = m_relative->isChecked() ? m_current.height() : 0;
-        m_pw = std::clamp(addW + m_w->value() * perUnit(false), 1.0, double(kMax));
-        m_ph = std::clamp(addH + m_h->value() * perUnit(true), 1.0, double(kMax));
-        m_info->setText(QString("%1 × %2 px").arg(newSize().width()).arg(newSize().height()));
-        drawAnchor();
-    };
-    connect(m_w, &QDoubleSpinBox::valueChanged, this, typed);
-    connect(m_h, &QDoubleSpinBox::valueChanged, this, typed);
+    connect(m_w, &QDoubleSpinBox::valueChanged, this, [this] { typed(false); });
+    connect(m_h, &QDoubleSpinBox::valueChanged, this, [this] { typed(true); });
+    connect(m_constrain, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue("canvasSize/constrain", on);
+        if (on) {
+            follow(false);
+            refresh();
+        }
+    });
     connect(m_color, &QComboBox::activated, this, [this](int i) {
         if (i != 5)
             return;
@@ -425,6 +429,49 @@ double CanvasSizeDialog::perUnit(bool vertical) const
     }
 }
 
+// A number was typed: works out the new size, and the other side of it when the proportions are kept.
+void CanvasSizeDialog::typed(bool vertical)
+{
+    if (m_updating)
+        return;
+    const QDoubleSpinBox* s = vertical ? m_h : m_w;
+    const double add = m_relative->isChecked() ? (vertical ? m_current.height() : m_current.width()) : 0;
+    (vertical ? m_ph : m_pw) = std::clamp(add + s->value() * perUnit(vertical), 1.0, double(kMax));
+    if (m_constrain->isChecked()) {
+        const bool limited = follow(vertical);
+        showSide(!vertical); // the box being typed in stays as it is...
+        if (limited)
+            showSide(vertical); // ...unless the other side would get too large
+    }
+    m_info->setText(QString("%1 × %2 px").arg(newSize().width()).arg(newSize().height()));
+    drawAnchor();
+}
+
+// Gives the other side the size that keeps the proportions. True: both had to be made smaller to fit the largest canvas.
+bool CanvasSizeDialog::follow(bool vertical)
+{
+    const double ratio = double(m_current.height()) / m_current.width();
+    if (vertical)
+        m_pw = std::max(1.0, m_ph / ratio);
+    else
+        m_ph = std::max(1.0, m_pw * ratio);
+    const double over = std::max(m_pw, m_ph) / kMax;
+    if (over <= 1)
+        return false;
+    m_pw = std::max(1.0, m_pw / over);
+    m_ph = std::max(1.0, m_ph / over);
+    return true;
+}
+
+void CanvasSizeDialog::showSide(bool vertical)
+{
+    const bool before = m_updating;
+    m_updating = true;
+    const double from = m_relative->isChecked() ? (vertical ? m_current.height() : m_current.width()) : 0;
+    (vertical ? m_h : m_w)->setValue(((vertical ? m_ph : m_pw) - from) / perUnit(vertical));
+    m_updating = before;
+}
+
 // Shows the size in the chosen unit, as a whole or as the difference.
 void CanvasSizeDialog::refresh()
 {
@@ -436,7 +483,7 @@ void CanvasSizeDialog::refresh()
         const int cur = v ? m_current.height() : m_current.width();
         s->setDecimals(digits);
         s->setRange((rel ? 1 - cur : 1) / perUnit(v), (rel ? kMax - cur : kMax) / perUnit(v));
-        s->setValue(((v ? m_ph : m_pw) - (rel ? cur : 0)) / perUnit(v));
+        showSide(v);
     }
     m_info->setText(QString("%1 × %2 px").arg(newSize().width()).arg(newSize().height()));
     m_updating = false;

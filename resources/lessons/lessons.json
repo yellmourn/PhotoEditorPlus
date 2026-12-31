@@ -749,7 +749,7 @@
      "history"
     ],
     [
-     "Does it look too wide or too narrow? Choose {menu:Image/Image Size}, untick Keep proportions and change the width or the height.",
+     "Does it look too wide or too narrow? Choose {menu:Image/Image Size}, untick Constrain proportions and change the width or the height.",
      "menu:Image/Image Size",
      ""
     ],

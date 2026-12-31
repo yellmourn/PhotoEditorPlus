@@ -71,6 +71,9 @@ public:
 private:
     double perUnit(bool vertical) const; // pixels in one of the chosen unit
     void refresh();
+    void typed(bool vertical);
+    bool follow(bool vertical);
+    void showSide(bool vertical);
     void drawAnchor();
 
     QSize m_current;
@@ -80,6 +83,7 @@ private:
     QDoubleSpinBox* m_w;
     QDoubleSpinBox* m_h;
     QComboBox* m_unit;
+    QCheckBox* m_constrain;
     QCheckBox* m_relative;
     QComboBox* m_color;
     QLabel* m_info;

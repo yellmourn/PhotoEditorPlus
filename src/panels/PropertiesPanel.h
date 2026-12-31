@@ -18,6 +18,7 @@ class QVBoxLayout;
 class AdjustmentEditor;
 class QAction;
 class QToolButton;
+class QCheckBox;
 class CharacterPanel;
 class ParagraphPanel;
 struct CharStyle;
@@ -80,6 +81,7 @@ private:
     QToolButton* iconButton(const QString& icon, const QString& tip, bool checkable = true);
     void runCommand(const QString& path);
     void buildDocument();
+    QCheckBox* proportionBox(const QString& key, bool standard);
     QWidget* section(const QString& name, QVBoxLayout*& content, const QString& title = {}); // collapsible, like the reference app
     void buildMaskSection(Layer* l);
     void buildMaskSliders(Layer* l, bool vector); // Density and Feather

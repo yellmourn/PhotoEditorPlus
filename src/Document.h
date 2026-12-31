@@ -111,6 +111,7 @@ public:
     void ungroupSelected();
     void setSelectedVisible(bool visible);
     void setSelectedLocks(int flags, bool on);
+    void layerFromBackground(Layer* layer); // makes the Background a normal layer, "Layer 0"
     // True (and a notice says why) when the layer, or a group around it, is locked with "lock all".
     bool refusesEdit(const Layer* layer);
     // Changes to the whole document (turn, flip, crop, layer comps, updated linked files...) also reach locked

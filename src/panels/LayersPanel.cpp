@@ -624,6 +624,18 @@ LayersPanel::LayersPanel(QWidget* parent)
         }
         const Qt::KeyboardModifiers mods = QGuiApplication::keyboardModifiers();
         const int part = hitPart(item, m_tree->clickedAt());
+        if (part == 5 || part == 6) {
+            // (the second half of a double-click must not unlock the Background one step further)
+            const bool again = m_padlockClick.isValid() && m_padlockClick.elapsed() < QApplication::doubleClickInterval();
+            m_padlockClick.start();
+            if (l->isBackground && !(l->locks & Layer::LockAll)) {
+                if (!again)
+                    m_doc->layerFromBackground(l);
+                return;
+            }
+        } else {
+            m_padlockClick.invalidate();
+        }
         if (part == 1) {
             if (mods & Qt::ControlModifier) {
                 selectionFromMask(l, true);
@@ -669,6 +681,8 @@ LayersPanel::LayersPanel(QWidget* parent)
         if (!l)
             return;
         const int part = hitPart(item, m_tree->clickedAt());
+        if (m_padlockClick.isValid() && m_padlockClick.elapsed() < 2 * QApplication::doubleClickInterval())
+            return; // on a padlock that the first click has just opened
         if (part == 3) {
             // Double-click the name: rename the layer.
             item->setFlags(item->flags() | Qt::ItemIsEditable);
@@ -691,9 +705,7 @@ LayersPanel::LayersPanel(QWidget* parent)
             return;
         if (l->isBackground) {
             // Double-click the Background: make it a normal layer.
-            l->isBackground = false;
-            l->name = "Layer 0";
-            m_doc->commit("Layer From Background");
+            m_doc->layerFromBackground(l);
             return;
         }
         // Thumbnail, fx badge or the empty part of the row: Layer Style.
@@ -1165,7 +1177,7 @@ bool LayersPanel::matchesFilter(const Layer& l) const
         switch (value) {
         case 0: return l.visible;
         case 1: return !l.visible;
-        case 2: return l.isLocked(Layer::LockAll) || (l.locks != 0 && !l.isBackground);
+        case 2: return l.isLocked(Layer::LockAll) || l.locks != 0 || l.isBackground;
         case 3: return l.isGroup ? l.children.empty() : !l.isSpecial() && LayerTransform::contentRect(&l).isEmpty();
         case 4: return l.linkId != 0;
         case 5: return l.clipped;
@@ -1510,8 +1522,8 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
         item->setData(0, kLabelRole, l->colorLabel);
         item->setData(1, kLinkRole, l->linkId != 0);
         const int locks = l->isBackground ? l->locks & Layer::LockAll : l->locks;
-        // (inside a locked group: an outlined padlock)
-        item->setData(1, kLockRole, (locks & Layer::LockAll) ? 2 : (locks || l->isLocked(Layer::LockAll)) ? 1 : 0);
+        // (the Background, and layers inside a locked group: an outlined padlock)
+        item->setData(1, kLockRole, (locks & Layer::LockAll) ? 2 : (locks || l->isBackground || l->isLocked(Layer::LockAll)) ? 1 : 0);
         item->setData(1, kClippedRole, l->clipped);
         item->setData(1, kAlphaRole, (l->locks & Layer::LockTransparency) != 0);
         Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
@@ -1526,6 +1538,8 @@ void LayersPanel::addItems(Layer* group, QTreeWidgetItem* parentItem)
             tip << "Locked: click the padlock to unlock it";
         } else if (l->isLocked(Layer::LockAll)) {
             tip << "Locked with its group";
+        } else if (l->isBackground) {
+            tip << "Locked in place: click the padlock to make it a normal layer";
         } else if (locks) {
             QStringList what;
             if (l->locks & Layer::LockTransparency) what << "transparent pixels";

@@ -95,8 +95,9 @@ Try it: {lesson:pop} or {lesson:develop}
 Try it: {lesson:crop} or {lesson:straighten}
 
 ## size | Resize a picture | change size pixels resolution dpi larger smaller canvas border scale megapixels
-- {menu:Image/Image Size} makes the whole picture larger or smaller. Keep width and height linked, or it gets stretched.
-- {menu:Image/Canvas Size} adds room around the picture or cuts some off. The picture itself keeps its size.
+- {menu:Image/Image Size} makes the whole picture larger or smaller. Leave **Constrain proportions** on, or it gets stretched.
+- {menu:Image/Canvas Size} adds room around the picture or cuts some off. The picture itself keeps its size. Tick **Constrain proportions** there, and the height follows when you change the width (and the other way around).
+- The Properties panel has the same check box below W and H, for the canvas and for a layer.
 - {menu:Image/Upscale} makes a small picture larger and draws in detail. It needs the offline AI tools, see {topic:ai}.
 - To change the size of just one layer, use {menu:Edit/Free Transform}. See {topic:move}.
 - {menu:Edit/Content-Aware Scale} makes a layer wider or narrower without squeezing the people in it.
@@ -228,7 +229,7 @@ Layers are like sheets of glass on top of each other. What lies higher in the {p
 - Drag a layer up or down to change what covers what.
 - **Opacity** makes a layer see-through.
 - {menu:Layer/New/Layer via Copy} makes a copy of the layer, or of the part you have selected.
-- The lock keeps a layer from being changed. The Background is locked in part: right-click it to unlock it.
+- The lock keeps a layer from being changed. The Background is locked in part, so it has a padlock too: click the padlock to make it a normal layer.
 - {menu:Layer/Group Layers} puts the marked layers into a folder. Ctrl+click marks several.
 - {menu:Layer/Merge Down} makes one layer out of two.
 Smart objects, clones, blending and more: {topic:layerplus}

@@ -2,6 +2,7 @@
 
 #include "Layer.h"
 
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QTreeWidget>
 #include <QWidget>
@@ -110,6 +111,7 @@ private:
     QList<QMetaObject::Connection> m_conns;
     QList<QAction*> m_contextActions;
     bool m_updating = false;
+    QElapsedTimer m_padlockClick; // since the last click on a padlock
     const Document* m_lastDoc = nullptr;
     const Layer* m_lastActive = nullptr;
 };
