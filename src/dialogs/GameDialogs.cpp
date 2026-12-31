@@ -134,8 +134,16 @@ TextureSet::Maps TextureSetDialog::result() const
 
 // ------------------------------------------------------------------ making a sheet
 
-SpritePackDialog::SpritePackDialog(const std::vector<Source>& sources, QWidget* parent) : PreviewDialog("Sprite Sheet", "spriteSheet", parent), m_sources(sources)
+bool SpritePackDialog::withAnimations(const std::vector<Source>& sources)
 {
+    return !sources.empty() && !sources[0].second.empty() && !sources[0].second[0].animation.isEmpty();
+}
+
+SpritePackDialog::SpritePackDialog(const std::vector<Source>& sources, QWidget* parent) :
+    // (a sheet of animations has settings of its own: rows, and nothing between the frames, so that a game can count them off)
+    PreviewDialog("Sprite Sheet", withAnimations(sources) ? "spriteSheetAnimations" : "spriteSheet", parent), m_sources(sources)
+{
+    const bool rows = withAnimations(sources);
     m_sources.push_back({"Picture files", {}});
     QStringList names;
     for (const Source& s : m_sources)
@@ -147,11 +155,15 @@ SpritePackDialog::SpritePackDialog(const std::vector<Source>& sources, QWidget* 
             addFiles(files);
     });
     heading("Sheet");
-    choice("order", "Arrange", {"As small as possible", "In rows and columns"}, 0, "Rows and columns keep the order and give each picture the same room, for animations");
+    choice("order", "Arrange", QStringList{"As small as possible", "In rows and columns"} + (rows ? QStringList{"A row for each animation"} : QStringList()), rows ? 2 : 0, "Rows and columns keep the order and give each picture the same room, for animations");
+    m_columns = section();
     slider("columns", "Columns", 0, 64, 0, {}, "In rows and columns; 0 = by itself");
-    slider("gap", "Space Between", 0, 64, 2, " px");
+    end();
+    slider("gap", "Space Between", 0, 64, rows ? 0 : 2, " px");
     slider("edge", "Repeat Edges", 0, 8, 0, " px", "Repeats the outermost pixels around each picture, against thin lines between them in games");
+    m_trim = section();
     check("trim", "Cut off empty edges", true, "The list says how much was cut, so that games can put the pictures back in place");
+    end();
     check("power", "Size 256, 512, 1024…", false, "Some game engines want sizes like these");
     check("square", "Square", false);
     heading("Result");
@@ -161,6 +173,8 @@ SpritePackDialog::SpritePackDialog(const std::vector<Source>& sources, QWidget* 
     changed = [this](const QString&) {
         if (num("from") >= double(m_sources.size()))
             set("from", int(m_sources.size()) - 1);
+        m_columns->setVisible(num("order") == 1);
+        m_trim->setVisible(num("order") == 0); // (the others give every picture the same room)
         if (okButton())
             okButton()->setText(wantsFile() ? "Save…" : "Make Picture");
     };
@@ -169,7 +183,9 @@ SpritePackDialog::SpritePackDialog(const std::vector<Source>& sources, QWidget* 
             const SpriteSheet::Sheet sheet = SpriteSheet::pack(list, s);
             const QString say = list.empty() ? QString("Nothing here yet. Add picture files, or choose another source.")
                               : sheet.image.isNull() ? QString("This would be too large for one sheet.")
-                              : QString("%1 pictures on %2 x %3 pixels").arg(sheet.places.size()).arg(sheet.image.width()).arg(sheet.image.height());
+                              : QString("%1 pictures on %2 x %3 pixels").arg(sheet.places.size()).arg(sheet.image.width()).arg(sheet.image.height())
+                                    + (s.value("order").toInt() > 0 ? QString("\nEach one: %1 x %2 pixels").arg(sheet.places[0].at.width()).arg(sheet.places[0].at.height()) : QString())
+                                    + (sheet.places[0].animation.isEmpty() || s.value("list").toString() != "json" ? QString() : QString("\nThe list also names the animations and their speed."));
             if (note)
                 QMetaObject::invokeMethod(note, [note, say] {
                     if (note)
@@ -237,16 +253,21 @@ SpriteSplitDialog::SpriteSplitDialog(const QImage& sheet, QWidget* parent)
     check("background", "Take away the background color", true, "When the sheet has one color behind the pictures instead of see-through places");
     m_note = note("");
     heading("Result");
-    choice("goal", "Make", {"A layer for each", "An animation", "PNG files"});
+    choice("goal", "Make", {"A layer for each", "An animation", "PNG files", "Sprite animations"}, 0,
+           "Sprite animations: ready for the Sprite Animation panel, to play them, change them and put them on a sheet again");
     m_anim = section();
     slider("speed", "Speed", 1, 60, 12, " frames per second");
+    end();
+    m_rows = section();
+    choice("rows", "Each Row Is", {"An animation of its own", "Part of one animation"});
     end();
     changed = [this](const QString&) {
         m_grid->setVisible(num("how") > 0);
         m_size->setVisible(num("how") == 1);
         m_number->setVisible(num("how") == 2);
         m_auto->setVisible(num("how") == 0);
-        m_anim->setVisible(num("goal") == 1);
+        m_anim->setVisible(goal() == Frames || goal() == Sprites);
+        m_rows->setVisible(goal() == Sprites);
         if (okButton())
             okButton()->setText(goal() == Files ? "Save Files…" : "Split");
         const size_t n = parts(picture(), values()).size();
@@ -301,5 +322,19 @@ std::vector<QImage> SpriteSplitDialog::result() const
     const QImage img = picture();
     for (const QRect& r : parts(img, values()))
         out.push_back(img.copy(r));
+    return out;
+}
+
+std::vector<std::vector<QImage>> SpriteSplitDialog::animations() const
+{
+    if (num("rows") > 0)
+        return {result()};
+    std::vector<std::vector<QImage>> out;
+    const QImage img = picture();
+    for (const auto& row : SpriteSheet::rows(parts(img, values()))) {
+        out.emplace_back();
+        for (const QRect& r : row)
+            out.back().push_back(img.copy(r));
+    }
     return out;
 }

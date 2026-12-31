@@ -436,10 +436,28 @@ Try it: {lesson:motion}, {lesson:gif} or {lesson:film}
 - The {panel:Pixel Art} holds a fixed set of colors. While the colors are locked, whatever you paint takes the nearest one.
 - The {tool:Pencil Tool} paints single pixels, and {menu:View/Pixel Grid} shows where they are.
 - {menu:Layer/New/Tile Map} builds a level out of small squares with the {tool:Tile Map Tool}. Change a tile, and it changes everywhere. {menu:File/Export/Tile Map for Games} saves it for a game.
-- {menu:File/Automate/Sprite Sheet} puts many pictures or the frames of an animation on one sheet, and {menu:File/Automate/Split Sprite Sheet} takes a sheet apart.
+- The {panel:Sprite Animation} brings a figure to life frame by frame, see {topic:sprites}.
+- {menu:File/Automate/Sprite Sheet} puts many pictures on one sheet, and {menu:File/Automate/Split Sprite Sheet} takes a sheet apart.
 - {menu:Filter/3D/Texture Set} makes all the maps for a 3D surface out of one photo: color, height, normal, roughness, metal and shade. It can also hide the seams.
 To paint on the 3D model itself, see {topic:models}.
-Try it: {lesson:pixels} or {lesson:tiles}
+Try it: {lesson:pixels}, {lesson:sprite} or {lesson:tiles}
+
+## sprites | Animate a sprite | sprite animation sheet frame walk cycle jump idle game character onion skin fps speed frames per second aseprite
+Open the {panel:Sprite Animation}. The canvas is as big as one frame. Every frame is a layer, and every animation is a group of layers, for example Walk or Jump.
+### Start
+- **Start with an Empty Frame** begins from nothing. What is in the picture already stays behind the frames and never gets on the sheet.
+- **Use the Layers as Frames** turns the layers you have into frames, the lowest one first.
+- **Take a Sprite Sheet Apart** cuts an open sheet into frames. Choose Sprite animations under Make, and each row becomes an animation.
+### Draw
+- **New Frame** adds an empty frame. The one before it shows faded behind it, so you can see what you draw over. At **Show behind** you choose which frames show and how strongly.
+- **Copy** adds the same drawing again, to change only a part of it.
+- {keys:Layer/Sprite Animation/Previous Frame} and {keys:Layer/Sprite Animation/Next Frame} go from frame to frame. A click on a frame or on its layer works too. Drag a frame to give it another place.
+### Watch
+- Press the play button or click the small picture. **Speed** is in frames per second, and every animation has its own.
+- **Frames** sets how many there are. To play only some of them, hold Shift or Ctrl and click them. A right-click makes them an animation of their own.
+### Make the sheet
+**Make Sprite Sheet** puts all animations on one picture: a row for each, with the frames in order. The JSON list beside it tells a game the name, the frames and the speed of each animation. The menu of the panel (≡) changes the order of the rows.
+Try it: {lesson:sprite}
 
 ## web | Designs for websites and apps | artboard slice html assets icon banner screen mobile social media export web page
 - The {tool:Artboard Tool} puts several screens side by side in one document, for example a phone and a tablet. {menu:File/Export/Artboards to Files} saves a picture of each.
@@ -585,6 +603,7 @@ Click a name to open the panel. All of them are in the Window menu too.
 - {panel:Shapes} and {panel:Styles}: ready-made shapes and effects
 ### Special work
 - {panel:Pixel Art}: fixed colors and tiles for games
+- {panel:Sprite Animation}: frames, speed and preview of a moving figure
 - {panel:Materials}: surfaces for 3D models
 - {panel:Minecraft Addon}: the textures of an addon
 - {panel:Notes}: the notes on the picture

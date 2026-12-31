@@ -17,6 +17,7 @@
 #include "panels/ScopePanels.h"
 #include "panels/MaterialsPanel.h"
 #include "panels/PixelArtPanel.h"
+#include "panels/SpritePanel.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
@@ -2325,6 +2326,7 @@ void MainWindow::currentTabChanged()
     m_histogram->setDocument(view ? view->document() : nullptr);
     m_pagesPanel->setDocument(view ? view->document() : nullptr);
     m_pixelPanel->setDocument(view ? view->document() : nullptr);
+    m_spritePanel->setDocument(view ? view->document() : nullptr);
     m_materialsPanel->setView(view);
     setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {
