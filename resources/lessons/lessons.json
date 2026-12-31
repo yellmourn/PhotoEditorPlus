@@ -741,6 +741,31 @@
    ]
   },
   {
+   "id": "phonehdr",
+   "title": "Make lights glow on your phone",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Save a photo whose lights shine brighter than white on newer phones.",
+   "picture": "evening",
+   "steps": [
+    [
+     "Newer phones can show some parts of a photo much brighter than white. Sun, lamps and candles then shine as they do in real life. Older screens just show the photo as usual. This evening picture is a good one for it.",
+     "",
+     ""
+    ],
+    [
+     "Choose {menu:File/Export/HDR Photo for Phones}. Orange is what will glow. Drag Starts at to the left and more places turn orange, drag it to the right and only the lights are left. Choose On an HDR screen under Show to get an idea of the result. Then press Save and pick a folder.",
+     "menu:File/Export/HDR Photo for Phones",
+     ""
+    ],
+    [
+     "Send the file to your phone and open it in the photo app. Use a cable or cloud storage, because many chat apps make a copy without the glow. Your picture here stays as it was.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "panorama",
    "title": "Join several photos into one",
    "group": "Photos",

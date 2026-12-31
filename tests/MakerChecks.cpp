@@ -24,6 +24,12 @@
 #include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
 #include "dialogs/LithophaneDialog.h"
+#include "dialogs/PhoneHdrDialog.h"
+#include "Channels.h"
+#include "ColorProfiles.h"
+#include "ExifData.h"
+#include "HighBit.h"
+#include "PhotoInfo.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/ShareDialogs.h"
 #include "dialogs/StickerDialog.h"
@@ -140,6 +146,7 @@ public:
     static void photoWindows();
     static void mockups();
     static void lithophane();
+    static void phoneHdr();
     static void craft();
     static void craftWindow();
     static void qr();
@@ -408,6 +415,175 @@ void MakerChecks::mockups()
         CHECK(inked > 1200 && inked < 14000);
         CHECK(qAlpha(r.design.pixel(3, 3)) == 0);
     }
+}
+
+// HDR photos for phones. PEP_HDR_FILES=<dir> keeps the files, to look at them with other programs.
+void MakerChecks::phoneHdr()
+{
+    QTemporaryDir tmp;
+    const QString own = qEnvironmentVariable("PEP_HDR_FILES");
+    if (!own.isEmpty())
+        QDir().mkpath(own);
+    const QDir dir(own.isEmpty() ? tmp.path() : own);
+    auto bytes = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    // Brightness (1 = white) in the middle of an area, as an HDR screen shows the file.
+    auto lit = [&](const QString& path, const QRect& r, int c = 1) {
+        const QImage f = UltraHdr::shown(QImage(path), UltraHdr::read(bytes(path)));
+        return double(reinterpret_cast<const float*>(f.constScanLine(r.center().y()))[r.center().x() * 4 + c]);
+    };
+    auto near = [](double a, double b, double by) { return std::abs(a - b) <= by; };
+
+    // Grey steps, white and a strong red.
+    QImage img(2000, 1200, QImage::Format_RGB32);
+    img.fill(QColor(60, 60, 60));
+    const QRect white(1500, 100, 300, 300), pale(1100, 100, 300, 300), mid(700, 100, 300, 300), red(300, 100, 300, 300), white2(1500, 700, 300, 300);
+    {
+        QPainter p(&img);
+        p.fillRect(white, Qt::white);
+        p.fillRect(white2, Qt::white);
+        p.fillRect(pale, QColor(225, 225, 225));
+        p.fillRect(mid, QColor(150, 150, 150));
+        p.fillRect(red, QColor(255, 20, 20));
+    }
+    Document doc(img);
+    UltraHdr::Photo photo = UltraHdr::of(doc);
+    CHECK(photo.deep.isNull() && photo.kept.isNull() && photo.selection.isNull() && ColorProfiles::isSrgb(photo.icc));
+    QJsonObject v{{"source", "glow"}, {"times", 4.}, {"start", 75}};
+    const int size = UltraHdr::mapSize(img.size());
+    UltraHdr::GainMap g = UltraHdr::make(photo, v, size);
+    CHECK(g.map.size() == QSize(1000, 600) && g.map.isGrayscale() && near(g.full, 2, 0.01));
+    std::vector<PsdKeep::Resource> info = PhotoInfo::withDetails({}, [] { PhotoInfo::Details d; d.author = "Someone"; d.title = "Steps"; return d; }());
+    QString error;
+    const QString file = dir.filePath("steps.jpg");
+    CHECK(UltraHdr::save(photo, g, file, {92, 0, 240, info}, &error));
+    // Older programs see the same photo, with its notes.
+    const QImage plain(file);
+    CHECK(plain.size() == img.size() && near(qRed(plain.pixel(mid.center())), 150, 2) && qRed(plain.pixel(white.center())) >= 254);
+    CHECK(near(plain.dotsPerMeterX(), 240 / 0.0254, 40));
+    CHECK(PhotoInfo::details(PhotoInfo::read(file)).author == "Someone" && PhotoInfo::details(PhotoInfo::read(file)).title == "Steps");
+    CHECK(ColorProfiles::isSrgb(ColorProfiles::readEmbedded(file)));
+    const UltraHdr::GainMap back = UltraHdr::read(bytes(file));
+    CHECK(back.map.size() == g.map.size() && near(back.full, g.full, 1e-4) && near(back.max[0], g.max[0], 1e-4) && near(back.offsetHdr[2], 1 / 64., 1e-5));
+    CHECK(near(lit(file, white), 4, 0.1) && near(lit(file, mid), 0.305, 0.02) && lit(file, pale) > 0.95 && lit(file, pale) < 1.4 && lit(file, red, 0) < 1.1);
+    // The same from the notes for Android 14 alone (without the ISO ones).
+    QByteArray xmpOnly = bytes(file);
+    xmpOnly.replace("urn:iso:std:iso:ts", "urn:xxx:std:iso:ts");
+    const UltraHdr::GainMap other = UltraHdr::read(xmpOnly);
+    CHECK(near(other.full, back.full, 1e-4) && near(other.max[0], back.max[0], 1e-4) && other.map == back.map);
+    CHECK(UltraHdr::read(bytes(file).left(3000)).isNull() && UltraHdr::read({}).isNull());
+
+    v["colored"] = true;
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, v, size), dir.filePath("colored.jpg"), {92, 0, 72, {}}, &error) && lit(dir.filePath("colored.jpg"), red, 0) > 3.8);
+    // Only inside a selection.
+    QImage sel(img.size(), QImage::Format_Grayscale8);
+    sel.fill(0);
+    {
+        QPainter p(&sel);
+        p.fillRect(white.adjusted(-40, -40, 40, 40), Qt::white);
+    }
+    doc.setSelection(sel);
+    photo = UltraHdr::of(doc);
+    v = {{"source", "glow"}, {"times", 8.}, {"start", 75}, {"inside", true}};
+    const QString inside = dir.filePath("inside.jpg");
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, v, size), inside, {90, 1000, 72, {}}, &error) && QImage(inside).size() == QSize(1000, 600));
+    CHECK(near(lit(inside, QRect(white.topLeft() / 2, white.size() / 2)), 8, 0.3) && near(lit(inside, QRect(white2.topLeft() / 2, white2.size() / 2)), 1, 0.03));
+    // Nothing bright: no glow.
+    QImage dark(300, 200, QImage::Format_RGB32);
+    dark.fill(QColor(90, 80, 70));
+    CHECK(!UltraHdr::make(UltraHdr::of(Document(dark)), {{"source", "glow"}, {"start", 75}, {"times", 4}}, 300).glows());
+
+    // Opening such a photo keeps the glow for the next time, as long as the picture is still the same one.
+    std::unique_ptr<Document> opened(Document::load(file, &error));
+    CHECK(opened && !UltraHdr::of(*opened).kept.isNull());
+    CHECK(opened->root()->psdKeep && !PhotoInfo::xmp(opened->root()->psdKeep->resources).contains("hdrgm") && !PhotoInfo::xmp(opened->root()->psdKeep->resources).contains("GainMap"));
+    CHECK(opened->save(dir.filePath("plain.jpg"), 90, &error, true) && !UltraHdr::looksLike(bytes(dir.filePath("plain.jpg"))));
+    photo = UltraHdr::of(*opened);
+    const QString again = dir.filePath("again.jpg");
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, {{"source", "kept"}}, size), again, {92, 0, 72, opened->root()->psdKeep->resources}, &error));
+    CHECK(near(lit(again, white), 4, 0.1) && PhotoInfo::details(PhotoInfo::read(again)).title == "Steps" && bytes(again).count("<Container:Directory") == 1);
+    ImageOps::flipCanvas(opened.get(), true);
+    CHECK(UltraHdr::of(*opened).kept.isNull());
+
+    // A file made with Google's own library, taken with the phone held upright: the light at the top left comes out top right.
+    const QString google = QString(PEP_FIXTURES) + "/files/google-ultrahdr.jpg";
+    opened.reset(Document::load(google, &error));
+    CHECK(opened && opened->size() == QSize(160, 240));
+    if (opened) {
+        photo = UltraHdr::of(*opened);
+        const QImage f = UltraHdr::shown(photo.sdr, photo.kept);
+        auto at = [&](int x, int y) { return double(reinterpret_cast<const float*>(f.constScanLine(y))[x * 4 + 1]); };
+        CHECK(near(at(119, 50), 4, 0.3) && near(at(40, 200), 0.2, 0.03) && near(at(40, 50), 0.2, 0.03));
+    }
+
+    // 32 bits: real values above white, every color with its own glow.
+    QImage deep(1200, 800, QImage::Format_RGBA32FPx4_Premultiplied);
+    const float lights[4][3] = {{0.2f, 0.2f, 0.2f}, {3, 3, 3}, {4, 1.5f, 0.1f}, {40, 40, 40}}; // linear
+    for (int y = 0; y < 800; ++y)
+        for (int x = 0; x < 1200; ++x) {
+            float* f = reinterpret_cast<float*>(deep.scanLine(y)) + x * 4;
+            for (int c = 0; c < 3; ++c)
+                f[c] = HighBit::fromLinear(lights[x / 300][c]);
+            f[3] = 1;
+        }
+    auto wide = [](Document& d, const QImage& px) {
+        HighBit::setHi(d.root()->children.front().get(), px, 32);
+        ColorSetup cs = Channels::setup(&d);
+        cs.depth = 32;
+        d.root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+        d.refresh();
+    };
+    Document hdr(QImage(1200, 800, QImage::Format_RGB32));
+    wide(hdr, deep.copy(0, 0, 900, 800).copy(0, 0, 1200, 800)); // (the last part empty)
+    photo = UltraHdr::of(hdr);
+    CHECK(!photo.deep.isNull());
+    const QString range = dir.filePath("range.jpg");
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, {{"source", "range"}, {"times", 8.}}, 1200), range, {95, 0, 72, {}}, &error));
+    auto strip = [](int i) { return QRect(i * 300, 200, 300, 300); };
+    CHECK(near(lit(range, strip(1)), 3, 0.15) && near(lit(range, strip(2), 0), 4, 0.25) && near(lit(range, strip(2), 1), 1.5, 0.12) && lit(range, strip(2), 2) < 0.16);
+    CHECK(near(lit(range, strip(0)), 0.2, 0.02));
+    wide(hdr, deep); // far too bright for the screen: squeezed, in order
+    photo = UltraHdr::of(hdr);
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, {{"source", "range"}, {"times", 8.}}, 1200), range, {95, 0, 72, {}}, &error));
+    CHECK(near(lit(range, strip(3)), 8, 0.4) && lit(range, strip(1)) > 1.8 && lit(range, strip(1)) < 3);
+
+    // Other color profiles become Display P3.
+    Document adobe(img);
+    ColorSetup cs = Channels::setup(&adobe);
+    cs.icc = ColorProfiles::builtinRgb("adobergb");
+    adobe.root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+    photo = UltraHdr::of(adobe);
+    CHECK(ColorProfiles::sameColors(photo.icc, ColorProfiles::builtinRgb("p3")) && !photo.ownColors);
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, v, size), dir.filePath("p3.jpg"), {92, 0, 72, {}}, &error));
+
+    // The window.
+    const std::unique_ptr<Document> night = Lessons::practice("evening");
+    QSettings().remove("dialogs/phonehdr");
+    PhoneHdrDialog d(UltraHdr::of(*night), {}, 72, dir.path(), "evening");
+    d.show();
+    for (int look = 0; look < 3; ++look) {
+        d.set("look", look);
+        d.waitForTest();
+        shot(d.grab().toImage(), QString("window-phonehdr-%1").arg(look));
+        shot(d.canvas()->picture(), QString("phonehdr-%1").arg(look));
+    }
+    CHECK(d.save(dir.filePath("evening.jpg"), &error) && UltraHdr::read(bytes(dir.filePath("evening.jpg"))).glows());
+    PhoneHdrDialog none(UltraHdr::of(Document(dark)), {}, 72, dir.path(), "dark");
+    none.waitForTest();
+    CHECK(!none.save(dir.filePath("dark.jpg"), &error) && !QFile::exists(dir.filePath("dark.jpg")));
+
+    // A large photo doesn't take long.
+    QImage large = scene(6000, 4000);
+    Document big(large);
+    QElapsedTimer t;
+    t.start();
+    photo = UltraHdr::of(big);
+    g = UltraHdr::make(photo, {{"source", "glow"}, {"times", 4}, {"start", 60}}, UltraHdr::mapSize(large.size()));
+    const qint64 made = t.elapsed();
+    CHECK(UltraHdr::save(photo, g, dir.filePath("large.jpg"), {92, 0, 72, {}}, &error));
+    QTextStream(stdout) << "  24 megapixels: worked out in " << made << " ms, saved after " << t.elapsed() << " ms\n";
 }
 
 void MakerChecks::lithophane()
@@ -1650,6 +1826,7 @@ int runMakerChecks()
     part("repair", MakerChecks::repair);
     part("mockups", MakerChecks::mockups);
     part("lithophane", MakerChecks::lithophane);
+    part("phonehdr", MakerChecks::phoneHdr);
     part("craft", MakerChecks::craft);
     part("craftwindow", MakerChecks::craftWindow);
     part("qr", MakerChecks::qr);

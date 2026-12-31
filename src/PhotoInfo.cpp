@@ -5,6 +5,7 @@
 #include "ExtraFormats.h"
 #include "RawDecode.h"
 
+#include <algorithm>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -590,6 +591,26 @@ std::vector<PsdKeep::Resource> with360(std::vector<PsdKeep::Resource> info, QSiz
         one("CroppedAreaTopPixels", "0");
         w.writeEndElement();
     }));
+    return info;
+}
+
+std::map<QString, QStringList> xmpValues(const QByteArray& packet) { return readXmp(packet); }
+
+QByteArray xmpWith(const QByteArray& packet, const QStringList& without, const std::function<void(QXmlStreamWriter&)>& add)
+{
+    return editXmp(packet, [&](const QString& n) { return std::any_of(without.begin(), without.end(), [&](const QString& w) { return n.startsWith(w); }); }, add);
+}
+
+QStringList glowNotes()
+{
+    return {"hdrgm:", "Container:", "GContainer:", "GCamera:MicroVideo", "GCamera:MotionPhoto", "xmlns:hdrgm", "xmlns:Container", "xmlns:Item", "xmlns:GContainer"};
+}
+
+std::vector<PsdKeep::Resource> withoutGlowNotes(std::vector<PsdKeep::Resource> info)
+{
+    const QByteArray x = get(info, kXmp);
+    if (x.contains("hdrgm:") || x.contains("Container:Directory") || x.contains("GCamera:M"))
+        put(info, kXmp, xmpWith(x, glowNotes(), [](QXmlStreamWriter&) {}));
     return info;
 }
 

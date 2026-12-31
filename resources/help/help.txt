@@ -43,6 +43,7 @@ Some workspace styles put these parts in other places. See {topic:workspace}.
 - **PNG** for logos, drawings and pictures with see-through parts.
 - **WebP** for websites: smaller than both, but some older programs can't open it.
 {menu:File/Export/Quick Export as PNG} does it without asking questions.
+To make lights and sun shine on newer phones, see {topic:phonehdr}.
 ### Good to know
 A JPEG or PNG can't hold layers. If you worked with layers, keep a .psd as well.
 - {menu:File/File Info} holds the title, the author and the camera details. **Remove Location** takes out where a photo was taken before you share it.
@@ -151,6 +152,20 @@ Try it: {lesson:oldphoto}
 - {menu:Filter/Lens Correction} straightens lines that the lens bent.
 Some of these find out what is near and far by themselves. That needs the offline AI tools, see {topic:ai}.
 Try it: {lesson:portrait} or {lesson:background}
+
+## phonehdr | HDR photos for phones | hdr phone glow bright shine ultra hdr gain map iphone android instagram highlights sun lights
+An HDR photo has parts that shine brighter than white, like a real lamp or the sun. You see it on most newer phones, and on computer screens with HDR. On all other screens the photo looks as usual, so you can send it to everyone.
+1. Open a photo with something bright in it: a sunset, lamps, candles, sparkling water.
+2. Choose {menu:File/Export/HDR Photo for Phones}. Orange shows what is going to glow.
+3. Set **Starts at** so that only real light is orange. White walls, paper and skin shouldn't glow. **Up to** says how strong it gets.
+4. Press Save, and send the file to your phone.
+### Good to know
+- To choose the places yourself, select them first and tick **Only inside the selection**. See {topic:selections}.
+- Many phones take photos that already glow. Open one as a JPEG, change what you like, and choose this command: the glow it came with is offered first. It is gone when you save with {menu:File/Save As}, and it can't be used any more after you crop or turn the photo.
+- Pictures with 32 bits (OpenEXR, Radiance) know what is brighter than white. That is used by itself.
+- The glow is lost when an app makes its own copy of the picture. Many chat apps and websites do that.
+- Phones turn the glow down in bright sunlight and when they save battery.
+Try it: {lesson:phonehdr}
 
 ## combine | Combine several photos | panorama stitch photomerge hdr focus stack stars night sky milky way 360 align blend average
 - **Panorama**: {menu:File/Automate/Photomerge} joins photos that overlap into one wide picture.

@@ -6,7 +6,11 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+#include <map>
 #include <vector>
+
+class QXmlStreamWriter;
 
 // Author, copyright and camera details inside picture files. They are held the way Photoshop files
 // store them (image resources), so they go from a JPEG into a PSD and back.
@@ -27,6 +31,14 @@ bool embed(const QString& path, const std::vector<PsdKeep::Resource>& info, QSiz
 bool canHold(const QString& suffix);
 QByteArray exif(const std::vector<PsdKeep::Resource>& info, QSize size = {});
 QByteArray xmp(const std::vector<PsdKeep::Resource>& info);
+
+// Every property of an XMP packet; and a copy without some of them (names or beginnings of names) that `add` can write new ones into.
+std::map<QString, QStringList> xmpValues(const QByteArray& packet);
+QByteArray xmpWith(const QByteArray& packet, const QStringList& without, const std::function<void(QXmlStreamWriter&)>& add);
+// Notes that say "a brighter version of this photo (UltraHdr) or a short film follows in this file". They go when a photo is
+// opened: what is saved later has neither, unless it is added again.
+QStringList glowNotes();
+std::vector<PsdKeep::Resource> withoutGlowNotes(std::vector<PsdKeep::Resource> info);
 
 // What File > File Info shows and changes.
 struct Details {

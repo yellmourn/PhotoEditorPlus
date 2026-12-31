@@ -300,6 +300,7 @@ void MainWindow::createExportMenu(QMenu* file)
     doc(exp->addAction("Quick Export as PNG", QKeySequence("Shift+Ctrl+'"), this, [this] { quickExport(); }));
     exp->addAction("&Watermark…", this, [this] { watermarkDialog(); })->setToolTip("A text or logo to put on exported pictures");
     doc(exp->addAction("&Export As…", QKeySequence("Alt+Shift+Ctrl+W"), this, [this] { exportAs(); }));
+    doc(exp->addAction("HDR Photo for Phones…", this, [this] { makerCommand("phoneHdr"); }))->setToolTip("A JPEG whose bright parts glow on newer phones and screens");
     doc(exp->addAction("Save as SVG…", this, [this] { saveAsSvg(); }))->setProperty("pepSelfRecord", true);
     exp->addSeparator();
     doc(exp->addAction("Artboards to Files…", this, [this] { exportToFiles(0); }));

@@ -21,6 +21,7 @@
 #include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
 #include "dialogs/LithophaneDialog.h"
+#include "dialogs/PhoneHdrDialog.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/PhotoHelpers.h"
 #include "dialogs/PhotoSortDialog.h"
@@ -102,6 +103,14 @@ void MainWindow::makerCommand(const QString& what)
         LithophaneDialog dlg(d->composite8(), ExportFiles::docDir(d), ExportFiles::safeName(ExportFiles::docBase(d)), this);
         if (dlg.exec() == QDialog::Accepted)
             statusBar()->showMessage(QString("Saved %1. Open it in the program of your 3D printer.").arg(QDir::toNativeSeparators(dlg.savedTo())), 10000);
+    } else if (what == "phoneHdr") {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const UltraHdr::Photo photo = UltraHdr::of(*d);
+        QApplication::restoreOverrideCursor();
+        PhoneHdrDialog dlg(photo, d->root()->psdKeep ? d->root()->psdKeep->resources : std::vector<PsdKeep::Resource>(), d->dpi(), ExportFiles::docDir(d),
+                           ExportFiles::safeName(ExportFiles::docBase(d)), this);
+        if (dlg.exec() == QDialog::Accepted)
+            statusBar()->showMessage(QString("Saved %1. It glows on phones and screens with HDR.").arg(QDir::toNativeSeparators(dlg.savedTo())), 10000);
     } else if (what == "portrait") {
         const QImage pic = d->composite8();
         std::vector<Portrait::Marks> faces;

@@ -22,6 +22,7 @@
 #include "model/ModelView.h"
 #include "panels/VideoTimeline.h"
 #include "dialogs/LithophaneDialog.h"
+#include "dialogs/PhoneHdrDialog.h"
 #include "dialogs/CraftDialog.h"
 #include "dialogs/ShareDialogs.h"
 #include "dialogs/StickerDialog.h"
@@ -1736,6 +1737,18 @@ void StudioChecks::playLessons()
                               CHECK(QFileInfo(to).size() > 1000000);
                               QFile::remove(to);
                           }});
+    lesson("phonehdr", {{}, ask("File/Export/HDR Photo for Phones", [&](QDialog* d) {
+                            auto* h = static_cast<PhoneHdrDialog*>(d);
+                            h->waitForTest();
+                            const QString to = QDir::temp().filePath("pep-lesson-hdr.jpg");
+                            QFile::remove(to);
+                            afterwards = [&, to] { answer([to](QDialog* f) { f->findChild<QLineEdit*>()->setText(to); }); };
+                        }), [&] {
+                            const QString to = QDir::temp().filePath("pep-lesson-hdr.jpg");
+                            QFile f(to);
+                            CHECK(f.open(QIODevice::ReadOnly) && UltraHdr::read(f.readAll()).glows());
+                            f.remove();
+                        }});
     lesson("craft", {ask("File/Automate/Craft Pattern", [&](QDialog* d) {
                          auto* c = static_cast<CraftDialog*>(d);
                          c->set("kind", 0);
@@ -2105,7 +2118,7 @@ void StudioChecks::help()
     const QList<std::pair<const char*, const char*>> asks = {{"crop", "crop"}, {"remove background", "cutout"}, {"resize", "size"}, {"undo", "undo"},
                                                              {"can't paint", "trouble"}, {"print", "pages"}, {"autosave", "crash"}, {"jpg", "save"},
                                                              {"cuda", "aimodels"}, {"reference", "ai"}, {"panorama", "combine"}, {"pixel art", "games"},
-                                                             {"mockup", "designs"}, {"lithophane", "print3d"}, {"cross stitch", "crafts"}, {"coloring page", "crafts"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
+                                                             {"mockup", "designs"}, {"lithophane", "print3d"}, {"ultra hdr", "phonehdr"}, {"cross stitch", "crafts"}, {"coloring page", "crafts"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
                                                              {"speech bubble", "drawing"}, {"smart object", "layerplus"}, {"stars", "combine"}};
     for (const auto& [words, page] : asks) {
         h->search(words);

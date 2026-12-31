@@ -205,6 +205,71 @@ QImage scene(bool withBalloon, bool withFaults, bool overcast = false, int scale
     return img;
 }
 
+// A street by the water after sunset: lamps, lit windows and the last light in the sky.
+QImage evening()
+{
+    QImage img = canvas(Qt::black);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    QLinearGradient sky(0, 0, 0, 500);
+    sky.setColorAt(0, QColor(22, 28, 66));
+    sky.setColorAt(0.6, QColor(112, 66, 104));
+    sky.setColorAt(1, QColor(214, 122, 78));
+    p.fillRect(QRect(0, 0, kW, 520), sky);
+    auto shine = [&p](QPointF at, double r, QColor c, double strength) {
+        QRadialGradient g(at, r);
+        c.setAlphaF(strength);
+        g.setColorAt(0, c);
+        c.setAlphaF(strength * 0.25);
+        g.setColorAt(0.35, c);
+        c.setAlphaF(0);
+        g.setColorAt(1, c);
+        p.setBrush(g);
+        p.drawEllipse(at, r, r);
+    };
+    shine({330, 480}, 330, QColor(255, 196, 110), 0.9);
+    p.setBrush(QColor(255, 250, 226));
+    p.drawEllipse(QPointF(330, 478), 34, 34);
+    quint32 n = 7;
+    auto random = [&n](int below) { n = n * 1664525u + 1013904223u; return int((n >> 8) % quint32(below)); };
+    for (int x = 470; x < kW; x += 104) { // houses
+        const int top = 210 + random(150);
+        p.setBrush(QColor(24 + random(14), 22 + random(12), 40 + random(16)));
+        p.drawRect(x, top, 98, 520 - top);
+        for (int y = top + 22; y < 480; y += 42)
+            for (int k = 0; k < 3; ++k)
+                if (random(3)) {
+                    p.setBrush(random(4) ? QColor(255, 226, 150) : QColor(255, 246, 214));
+                    p.drawRect(x + 13 + k * 27, y, 16, 22);
+                }
+    }
+    QLinearGradient water(0, 520, 0, kH);
+    water.setColorAt(0, QColor(128, 78, 82));
+    water.setColorAt(1, QColor(18, 20, 44));
+    p.fillRect(QRect(0, 520, kW, kH - 520), water);
+    for (int i = 0; i < 90; ++i) { // the sun and the lamps in the water
+        const int y = 528 + random(240), w = 18 + random(60);
+        p.setBrush(QColor(255, 224, 160, 60 + random(150)));
+        p.drawRoundedRect(QRectF(330 - w / 2. + random(70) - 35, y, w, 3), 1.5, 1.5);
+    }
+    p.setBrush(QColor(16, 15, 26));
+    p.drawRect(0, 506, kW, 18);
+    for (int x = 90; x < kW; x += 254) {
+        p.setBrush(QColor(12, 12, 20));
+        p.drawRect(x - 3, 330, 6, 190);
+        shine({double(x), 322}, 96, QColor(255, 214, 140), 0.75);
+        p.setBrush(QColor(255, 253, 240));
+        p.drawEllipse(QPointF(x, 322), 13, 13);
+        for (int i = 0; i < 16; ++i) {
+            const int y = 530 + random(170), w = 8 + random(24);
+            p.setBrush(QColor(255, 226, 160, 50 + random(120)));
+            p.drawRoundedRect(QRectF(x - w / 2. + random(16) - 8, y, w, 3), 1.5, 1.5);
+        }
+    }
+    return img;
+}
+
 QImage dull()
 {
     QImage img = scene(true, false);
@@ -748,7 +813,7 @@ const Lesson* forTool(const QString& name)
 QStringList pictures()
 {
     return {"scene", "overcast", "dull", "layers", "face", "old", "sign", "logo", "lines", "shape", "pixels", "blank", "robot",
-            "prints", "wide", "film", "tiles", "crate"};
+            "prints", "wide", "film", "tiles", "crate", "evening"};
 }
 
 // The robot of the lesson about 3D models, with a texture layout where every spot is used only once.
@@ -794,6 +859,7 @@ std::unique_ptr<Document> practice(const QString& picture)
                   : picture == "film"   ? daytime(2, {330, 330})
                   : picture == "tiles"  ? level()
                   : picture == "crate"  ? crate()
+                  : picture == "evening" ? evening()
                                         : canvas(Qt::white);
     auto doc = std::make_unique<Document>(back);
     doc->setUntitledName("Practice picture");

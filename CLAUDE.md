@@ -422,6 +422,11 @@
   Bezier fits; `unit` = width of a soft edge in working pixels, every length in `Fit` is measured in it; Lines mode = thinned center lines
   with widths), `dialogs/ImageTraceDialog`, `MainWindowTrace.cpp` (layers/path from a result, action playback, File > Export > Save as SVG through
   `ImageAssets::svg` of the root). Checks: `PEP_ONLY_STUDIO=1 PEP_STUDIO=trace layerops`.
+- HDR photos for phones (File > Export): `UltraHdr` + `dialogs/PhoneHdrDialog`. A normal JPEG with a gain map behind it, described twice: XMP (Android 14; its reader only
+  takes attributes, so all three colors share one maximum) and ISO 21496-1 (iPhones, newer Androids), found through the MPF list. The visible photo never changes, only the map is
+  worked out: from bright parts, from values above 1.0 in 32-bit documents (one map per color), or `keep`: the glow a photo was opened with (document property, used only while the
+  picture still looks the same). `Document::load` drops the XMP notes about it (`withoutGlowNotes`). Checks: `PEP_ONLY_MAKER=1 PEP_MAKER=phonehdr layerops`; `PEP_HDR_FILES=<dir>` keeps
+  the files to compare with Google's library (`pip install imagecodecs`, `ultrahdr_decode(data, boost=64)`, linear, 1 = white). Never seen on a real phone or HDR screen by Claude.
 - Several pages (`Pages`, checks `tests/PagesChecks.cpp`: `PEP_ONLY_PAGES=1 layerops`, pictures with `PEP_PAGE_SHOTS=<dir>`): `Document` always *is* one page
   (its layers, size, guides); the others wait in `Document::pages()` as `DocPage`s that never change once they are in a `PageSet` (history steps share them).
   `showPage(id)` swaps, `setPages(set, show, name)` is the one way to change the set with a history step. `pageList()` is quick but its entry for the live
