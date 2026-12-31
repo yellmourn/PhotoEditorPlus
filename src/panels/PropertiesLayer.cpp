@@ -17,6 +17,7 @@
 #include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileInfo>
@@ -192,10 +193,8 @@ void PropertiesPanel::buildTransform(Layer* l)
 
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(6);
-    auto* link = iconButton(":/icons/link.svg", "Keep the width and height in proportion");
-    link->setChecked(QSettings().value("properties/layerLink", true).toBool() && !artboard);
-    link->setEnabled(!artboard);
-    connect(link, &QToolButton::toggled, this, [](bool on) { QSettings().setValue("properties/layerLink", on); });
+    // An artboard is a canvas of its own: its frame usually changes on one side only.
+    QCheckBox* link = artboard ? proportionBox("properties/artboardLink", false) : proportionBox("properties/layerLink", true);
     auto* w = new ScrubField("W", 1, 30000, " px", false, m_body);
     auto* h = new ScrubField("H", 1, 30000, " px", false, m_body);
     auto* x = new ScrubField("X", -30000, 30000, " px", false, m_body);
@@ -208,11 +207,11 @@ void PropertiesPanel::buildTransform(Layer* l)
         f->setFieldWidth(72);
         f->setScrubStep(1);
     }
-    grid->addWidget(link, 0, 0, 2, 1, Qt::AlignVCenter);
-    grid->addWidget(w, 0, 1);
-    grid->addWidget(x, 0, 2);
-    grid->addWidget(h, 1, 1);
-    grid->addWidget(y, 1, 2);
+    grid->addWidget(w, 0, 0);
+    grid->addWidget(x, 0, 1);
+    grid->addWidget(h, 1, 0);
+    grid->addWidget(y, 1, 1);
+    grid->addWidget(link, 2, 0, 1, 2);
     c->addLayout(grid);
 
     auto* turn = new QHBoxLayout;

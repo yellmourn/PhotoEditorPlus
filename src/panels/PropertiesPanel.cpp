@@ -616,6 +616,17 @@ QWidget* PropertiesPanel::section(const QString& name, QVBoxLayout*& content, co
 }
 
 // The document page: canvas size and colour setup, rulers and grids, guides and quick actions.
+// "Constrain proportions" below a W and an H field; remembered under `key`.
+QCheckBox* PropertiesPanel::proportionBox(const QString& key, bool standard)
+{
+    auto* box = new QCheckBox("Constrain proportions", m_body);
+    box->setObjectName("propsConstrain");
+    box->setToolTip("Change the width or the height, and the other one follows so that the proportions stay the same");
+    box->setChecked(QSettings().value(key, standard).toBool());
+    connect(box, &QCheckBox::toggled, this, [key](bool on) { QSettings().setValue(key, on); });
+    return box;
+}
+
 void PropertiesPanel::buildDocument()
 {
     m_title->setText("Document");
@@ -646,9 +657,7 @@ void PropertiesPanel::buildDocument()
     section("Canvas", c);
     auto* sizeRow = new QGridLayout;
     sizeRow->setHorizontalSpacing(6);
-    auto* link = iconButton(":/icons/link.svg", "Keep the width and height in proportion");
-    link->setChecked(QSettings().value("properties/canvasLink", false).toBool());
-    connect(link, &QToolButton::toggled, this, [](bool on) { QSettings().setValue("properties/canvasLink", on); });
+    QCheckBox* link = proportionBox("properties/canvasLink", false);
     auto* w = new ScrubField("W", 1, 300000, " px", false, m_body);
     auto* h = new ScrubField("H", 1, 300000, " px", false, m_body);
     auto* x = new ScrubField("X", 0, 0, " px", false, m_body);
@@ -657,30 +666,40 @@ void PropertiesPanel::buildDocument()
         f->setFieldWidth(72);
         f->setScrubStep(1);
     }
+    w->setObjectName("propsCanvasW");
+    h->setObjectName("propsCanvasH");
     w->setValue(d->width());
     h->setValue(d->height());
     x->setEnabled(false);
     y->setEnabled(false);
     w->setToolTip("Canvas width: new canvas around the picture (from the center)");
     h->setToolTip("Canvas height: new canvas around the picture (from the center)");
-    sizeRow->addWidget(link, 0, 0, 2, 1, Qt::AlignVCenter);
-    sizeRow->addWidget(w, 0, 1);
-    sizeRow->addWidget(x, 0, 2);
-    sizeRow->addWidget(h, 1, 1);
-    sizeRow->addWidget(y, 1, 2);
+    sizeRow->addWidget(w, 0, 0);
+    sizeRow->addWidget(x, 0, 1);
+    sizeRow->addWidget(h, 1, 0);
+    sizeRow->addWidget(y, 1, 1);
+    sizeRow->addWidget(link, 2, 0, 1, 2);
     c->addLayout(sizeRow);
     const QSize docSize = d->size();
-    auto applySize = [this, w, h, link, docSize](bool widthChanged) {
-        int nw = w->value(), nh = h->value();
-        if (link->isChecked() && docSize.width() > 0 && docSize.height() > 0) {
-            if (widthChanged)
-                nh = std::max(1, int(std::lround(nw * double(docSize.height()) / docSize.width())));
-            else
-                nw = std::max(1, int(std::lround(nh * double(docSize.width()) / docSize.height())));
-        }
-        if (QSize(nw, nh) != docSize)
-            emit canvasSizeRequested(QSize(nw, nh), m_canvasFill);
+    // The other field follows at once, also while dragging on a label.
+    auto follow = [w, h, link, docSize](bool widthChanged) {
+        if (!link->isChecked() || docSize.isEmpty())
+            return;
+        if (widthChanged)
+            h->setValue(int(std::lround(w->value() * double(docSize.height()) / docSize.width())));
+        else
+            w->setValue(int(std::lround(h->value() * double(docSize.width()) / docSize.height())));
     };
+    auto applySize = [this, w, h, docSize, follow](bool widthChanged) {
+        if (QSize(w->value(), h->value()) == docSize)
+            return; // just clicked through the field
+        follow(widthChanged);
+        const QSize size(w->value(), h->value());
+        if (size != docSize)
+            emit canvasSizeRequested(size, m_canvasFill);
+    };
+    connect(w, &ScrubField::valueChanged, this, [follow] { follow(true); });
+    connect(h, &ScrubField::valueChanged, this, [follow] { follow(false); });
     connect(w, &ScrubField::editingFinished, this, [applySize] { applySize(true); });
     connect(h, &ScrubField::editingFinished, this, [applySize] { applySize(false); });
     // Portrait / landscape: swaps the canvas width and height.

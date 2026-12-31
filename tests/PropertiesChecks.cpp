@@ -11,6 +11,7 @@
 #include "tools/TextTool.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QEventLoop>
@@ -188,6 +189,26 @@ void panel()
     p.setDocument(d.get());
     p.show();
     CHECK(p.findChild<ScrubField*>("propsX") == nullptr); // the Background shows the document's settings
+    {
+        // Constrain proportions for the canvas: off, then on.
+        const QSize size = d->size();
+        QSize asked;
+        const auto conn = QObject::connect(&p, &PropertiesPanel::canvasSizeRequested, &p, [&asked](const QSize& s) { asked = s; });
+        auto* box = p.findChild<QCheckBox*>("propsConstrain");
+        CHECK(box != nullptr);
+        box->setChecked(false);
+        typeInto(p, "propsCanvasW", QString::number(size.width() * 2));
+        CHECK(asked == QSize(size.width() * 2, size.height()));
+        box->setChecked(true);
+        typeInto(p, "propsCanvasW", QString::number(size.width() * 3));
+        CHECK(asked == size * 3 && shown(p, "propsCanvasH") == size.height() * 3);
+        typeInto(p, "propsCanvasH", QString::number(size.height() * 2));
+        CHECK(asked == size * 2 && shown(p, "propsCanvasW") == size.width() * 2);
+        if (const QString shots = qEnvironmentVariable("PEP_SIZE_SHOTS"); !shots.isEmpty())
+            p.grab().save(shots + "/properties-canvas.png");
+        box->setChecked(false);
+        QObject::disconnect(conn);
+    }
     Layer* l = d->insertLayer(pixels("P", {100, 50, 60, 20}));
     d->resetHistory("New");
     d->setActiveLayer(l);
@@ -198,6 +219,20 @@ void panel()
     CHECK(shown(p, "propsW") == 120 && shown(p, "propsH") == 40);
     CHECK(d->historyIndex() == before + 1);
     CHECK(field == p.findChild<ScrubField*>("propsW")); // the same field, so Tab goes on to the next one
+    if (const QString shots = qEnvironmentVariable("PEP_SIZE_SHOTS"); !shots.isEmpty())
+        p.grab().save(shots + "/properties-layer.png");
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); // the document page is still around otherwise
+    if (auto* box = p.findChild<QCheckBox*>("propsConstrain")) {
+        CHECK(box->isChecked());
+        box->setChecked(false);
+        typeInto(p, "propsH", "50");
+        CHECK(shown(p, "propsW") == 120 && shown(p, "propsH") == 50);
+        d->undo();
+        wait(250);
+        CHECK(shown(p, "propsH") == 40 && d->historyIndex() == before + 1);
+        box = p.findChild<QCheckBox*>("propsConstrain");
+        box->setChecked(true);
+    }
     typeInto(p, "propsX", "-15");
     CHECK(shown(p, "propsX") == -15 && LayerGeometry::measure(d.get(), {d->activeLayer()}).box.left() == -15);
     typeInto(p, "propsX", "-15");

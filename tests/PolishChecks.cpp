@@ -725,7 +725,8 @@ void MainWindowChecks::windows()
     CHECK(c.newSize() == QSize(600, 400) && c.extension() == QColor(Qt::blue));
     auto boxes = c.findChildren<QDoubleSpinBox*>();
     CHECK(boxes.size() == 2);
-    auto* relative = c.findChild<QCheckBox*>();
+    auto* relative = c.findChild<QCheckBox*>("canvasRelative");
+    c.findChild<QCheckBox*>("canvasConstrain")->setChecked(false);
     relative->setChecked(true);
     CHECK(boxes[0]->value() == 0);
     boxes[0]->setValue(-100);
@@ -740,6 +741,40 @@ void MainWindowChecks::windows()
     boxes[1]->setValue(200);
     CHECK(c.newSize().height() == 800);
     unit->setCurrentIndex(0);
+    // Constrain proportions: the other side follows, in every unit, also with "Relative".
+    {
+        auto* constrain = c.findChild<QCheckBox*>("canvasConstrain");
+        boxes[0]->setValue(300);
+        CHECK(c.newSize() == QSize(300, 800));
+        constrain->setChecked(true);
+        CHECK(c.newSize() == QSize(300, 200) && boxes[1]->value() == 200);
+        boxes[1]->setValue(800);
+        CHECK(c.newSize() == QSize(1200, 800) && boxes[0]->value() == 1200);
+        unit->setCurrentIndex(1);
+        boxes[0]->setValue(50);
+        CHECK(c.newSize() == QSize(300, 200) && boxes[1]->value() == 50);
+        unit->setCurrentIndex(2);
+        boxes[0]->setValue(9);
+        CHECK(c.newSize() == QSize(900, 600) && std::abs(boxes[1]->value() - 6) < 1e-6);
+        unit->setCurrentIndex(0);
+        relative->setChecked(true);
+        boxes[0]->setValue(60);
+        CHECK(c.newSize() == QSize(660, 440) && boxes[1]->value() == 40);
+        boxes[1]->setValue(-200);
+        CHECK(c.newSize() == QSize(300, 200) && boxes[0]->value() == -300);
+        relative->setChecked(false);
+        CanvasSizeDialog tall(QSize(400, 600), 100, Qt::red, Qt::blue, nullptr);
+        CHECK(tall.findChild<QCheckBox*>("canvasConstrain")->isChecked()); // remembered
+        auto sides = tall.findChildren<QDoubleSpinBox*>();
+        sides[0]->setValue(30000); // the height would be too large
+        CHECK(tall.newSize() == QSize(20000, 30000) && sides[0]->value() == 20000);
+        constrain->setChecked(false);
+        boxes[0]->setValue(500);
+        CHECK(c.newSize() == QSize(500, 200));
+        const QString shots = qEnvironmentVariable("PEP_SIZE_SHOTS");
+        if (!shots.isEmpty())
+            tall.grab().save(shots + "/canvas-size.png");
+    }
 
     // Image > Adjustments on a layer mask and on an alpha channel; the picture itself stays.
     {
