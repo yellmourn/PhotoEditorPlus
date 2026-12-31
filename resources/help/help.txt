@@ -228,7 +228,7 @@ Layers are like sheets of glass on top of each other. What lies higher in the {p
 - Drag a layer up or down to change what covers what.
 - **Opacity** makes a layer see-through.
 - {menu:Layer/New/Layer via Copy} makes a copy of the layer, or of the part you have selected.
-- The lock keeps a layer from being changed. The Background is locked in part: right-click it to unlock it.
+- The lock keeps a layer from being changed. The Background is locked in part, so it has a padlock too: click the padlock to make it a normal layer.
 - {menu:Layer/Group Layers} puts the marked layers into a folder. Ctrl+click marks several.
 - {menu:Layer/Merge Down} makes one layer out of two.
 Smart objects, clones, blending and more: {topic:layerplus}

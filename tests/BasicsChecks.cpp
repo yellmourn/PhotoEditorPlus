@@ -26,7 +26,9 @@
 #include <QImage>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QTest>
 #include <QTextStream>
+#include <QTreeWidget>
 
 #include <cmath>
 #include <memory>
@@ -658,6 +660,52 @@ void doubleClicks()
     CHECK(recipes == 2 && styles == 1);
 }
 
+// The Background shows a padlock like every locked layer, and a click on it makes it a normal layer.
+void backgroundPadlock()
+{
+    auto d = sample();
+    LayersPanel panel;
+    panel.resize(320, 500);
+    panel.setDocument(d.get());
+    panel.show();
+    auto* tree = panel.findChild<LayerTree*>();
+    int styles = 0;
+    QObject::connect(&panel, &LayersPanel::layerStyleRequested, &panel, [&] { ++styles; });
+    auto padlock = [&](const QString& name) {
+        const auto found = tree->findItems(name, Qt::MatchExactly, 1);
+        return found.isEmpty() ? -1 : found.first()->data(1, Qt::UserRole + 50).toInt();
+    };
+    auto click = [&](const QString& name, bool twice) {
+        const QRect cell = tree->cellRect(tree->findItems(name, Qt::MatchExactly, 1).value(0), 1);
+        const QPoint at(cell.right() - 9, cell.center().y());
+        QWidget* w = tree->viewport();
+        QList<QEvent::Type> types{QEvent::MouseButtonPress, QEvent::MouseButtonRelease};
+        if (twice)
+            types << QEvent::MouseButtonDblClick << QEvent::MouseButtonRelease;
+        for (QEvent::Type type : types) {
+            QMouseEvent e(type, at, w->mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(w, &e);
+        }
+    };
+    auto pause = [] { QTest::qWait(QApplication::doubleClickInterval() * 2 + 50); };
+    if (const QString shots = qEnvironmentVariable("PEP_BASICS_SHOTS"); !shots.isEmpty())
+        panel.grab().save(shots + "/background-padlock.png");
+    CHECK(padlock("Background") == 1 && padlock("A") == 0);
+    // Locked completely: a double-click only takes that lock away.
+    d->setActiveLayer(named(d->root(), "Background"));
+    d->setSelectedLocks(Layer::LockAll, true);
+    CHECK(padlock("Background") == 2);
+    d->layerFromBackground(named(d->root(), "Background"));
+    CHECK(named(d->root(), "Background")); // refused
+    click("Background", true);
+    CHECK(padlock("Background") == 1 && named(d->root(), "Background") && named(d->root(), "Background")->isBackground);
+    pause();
+    click("Background", true);
+    CHECK(padlock("Layer 0") == 0 && named(d->root(), "Layer 0") && !named(d->root(), "Layer 0")->isBackground && styles == 0);
+    d->undo();
+    CHECK(padlock("Background") == 1 && named(d->root(), "Background")->isBackground);
+}
+
 } // namespace
 
 int runBasicsChecks()
@@ -670,6 +718,7 @@ int runBasicsChecks()
     smallCommands();
     panels();
     doubleClicks();
+    backgroundPadlock();
     QTextStream(stdout) << (failures ? "BasicsChecks: " + QString::number(failures) + " failed\n" : QString("BasicsChecks OK\n"));
     return failures;
 }

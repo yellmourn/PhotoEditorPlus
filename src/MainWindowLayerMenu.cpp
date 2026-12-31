@@ -118,6 +118,8 @@ void MainWindow::showLayerContextMenu(const QPoint& globalPos, bool labelsOnly)
             return (x->isBackground ? x->locks & Layer::LockAll : x->locks) != 0;
         });
         add("Layer|Lock/Unlock Layers", QString(any ? "Unlock Layer" : "Lock Layer") + (chosen.size() > 1 ? "s" : ""));
+        if (l->isBackground)
+            menu.addAction("Layer from Background", this, [d, l] { d->layerFromBackground(l); })->setEnabled(!fixed);
         menu.addSeparator();
     }
     menu.addAction("Blending Options...", this, [this] { openLayerStyle(0); })->setEnabled(!l->isAdjustment() && !fixed);

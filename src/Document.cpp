@@ -1943,6 +1943,15 @@ void Document::setSelectedVisible(bool visible)
         structureChanged(visible ? "Show Layers" : "Hide Layers");
 }
 
+void Document::layerFromBackground(Layer* layer)
+{
+    if (!layer || !layer->isBackground || refusesEdit(layer))
+        return;
+    layer->isBackground = false;
+    layer->name = "Layer 0";
+    commit("Layer From Background");
+}
+
 void Document::setSelectedLocks(int flags, bool on)
 {
     bool changed = false, background = false;
