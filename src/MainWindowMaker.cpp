@@ -11,6 +11,7 @@
 #include "ExportFiles.h"
 #include "Layer.h"
 #include "Pages.h"
+#include "PhotoInfo.h"
 #include "PhotoRepair.h"
 #include "Portrait.h"
 #include "Watermark.h"
@@ -20,6 +21,7 @@
 #include "ai/AiMake.h"
 #include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
+#include "dialogs/HidePrivateDialog.h"
 #include "dialogs/LithophaneDialog.h"
 #include "dialogs/PhoneHdrDialog.h"
 #include "dialogs/MockupDialog.h"
@@ -135,6 +137,26 @@ void MainWindow::makerCommand(const QString& what)
             statusBar()->showMessage("Nothing had to be changed.", 5000);
         else
             putOnTop(d, img, r.topLeft(), "Portrait Touch-Up", "Portrait Touch-Up");
+    } else if (what == "hide") {
+        HidePrivateDialog dlg(d->composite8(), this);
+        if (dlg.exec() != QDialog::Accepted) {
+            if (dlg.wantsWords())
+                wantsAiPack(AiCatalog::kRead, "Hide Private Things", "Words in photos");
+            return;
+        }
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const Privacy::Cover c = dlg.result();
+        QApplication::restoreOverrideCursor();
+        if (c.image.isNull())
+            return;
+        // Cameras put small copies of the photo into its notes: those would still show everything.
+        if (const auto& keep = d->root()->psdKeep) {
+            auto now = std::make_shared<PsdKeep>(*keep);
+            now->resources = PhotoInfo::withoutPreviews(keep->resources);
+            d->root()->psdKeep = now;
+        }
+        putOnTop(d, c.image, c.rect.topLeft(), "Hidden", "Hide Private Things", false);
+        statusBar()->showMessage("Share a JPEG or PNG of it: in a PSD file, the photo below the layer can still be seen.", 10000);
     } else if (what == "fog") {
         const Layer* l = d->activeLayer();
         FogDialog dlg(d->composite8(), [&](const QString& source, QWidget* parent, QString* why) { return lensDepth(d, l, source, parent, why); },

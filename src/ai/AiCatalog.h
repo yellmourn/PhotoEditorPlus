@@ -61,6 +61,7 @@ inline const char* kEdit = "edit";             // change a picture from a senten
 inline const char* kHarmonize = "harmonize";   // match a pasted thing's colour and light to the picture around it
 inline const char* kColorize = "colorize";     // colour for black and white pictures
 inline const char* kFaces = "faces";           // where the faces are
+inline const char* kPlates = "plates";         // where license plates are
 inline const char* kFace = "face";             // expression, gaze and head direction
 inline const char* kRestoreFace = "restoreface"; // blurred or damaged faces made clear
 inline const char* kJpeg = "jpeg";             // JPEG blocks and rings removed, same size

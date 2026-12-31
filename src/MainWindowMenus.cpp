@@ -82,6 +82,7 @@ Edit/Stroke
   Edit/Content-Aware Fill
   Edit/Remove Selected Area
   Edit/Find Distractions
+  Edit/Hide Private Things
   Edit/Remove Wires and Power Lines
   -
   Edit/Sky Replacement

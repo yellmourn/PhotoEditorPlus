@@ -60,6 +60,8 @@ std::vector<PsdKeep::Resource> withDetails(std::vector<PsdKeep::Resource> info, 
 bool is360(const std::vector<PsdKeep::Resource>& info);
 std::vector<PsdKeep::Resource> with360(std::vector<PsdKeep::Resource> info, QSize size, bool on);
 std::vector<PsdKeep::Resource> withoutLocation(const std::vector<PsdKeep::Resource>& info);
+// Without the small copies of the photo that cameras and other programs put in (they show what was there before a change).
+std::vector<PsdKeep::Resource> withoutPreviews(const std::vector<PsdKeep::Resource>& info);
 // Only author and copyright (for pictures that go on the web).
 std::vector<PsdKeep::Resource> copyrightOnly(const std::vector<PsdKeep::Resource>& info);
 

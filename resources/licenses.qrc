@@ -46,6 +46,7 @@
         <file alias="python.txt">licenses/python.txt</file>
         <file alias="scipy.txt">licenses/scipy.txt</file>
         <file alias="spelling.txt">spell/LICENSES.txt</file>
+        <file alias="plates.txt">licenses/plates.txt</file>
         <file alias="stable-diffusion-cpp.txt">licenses/stable-diffusion-cpp.txt</file>
         <file alias="triposr.txt">licenses/triposr.txt</file>
         <file alias="yunet.txt">licenses/yunet.txt</file>
