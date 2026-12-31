@@ -327,6 +327,11 @@
   asks `MatchFont`, moves the font's letters until they cover the photo's (place, then slant, then perspective) and says what has to go; plain paper is filled right there,
   busy backgrounds through `AiEdit::removalPatch`. Main thread only (font caches). When letters and font don't agree (`match` < 0.42) it settles for upright letters of the right size.
   `tools/PhotoTextTool` = the canvas side (`setReader` = stand-in for checks); new patches go below type layers that lie on top. `TextData::soften` = blur of a type layer.
+- Hide Private Things (Edit menu, `makerCommand("hide")`, checks `PEP_MAKER=hide`): `Privacy` = finding (tasks "faces" with "thorough", "plates" =
+  open-image-models' YOLOv9 s in aimodels/builtin/plates, "read") and `cover()` = what goes over one thing: few colors, taken from slightly wrong places, never
+  an ordinary blur (that can be undone). `dialogs/HidePrivateDialog` takes a stand-in finder. The helper looks at photos part by part (`closerLooks` in Neural.cpp),
+  or small faces are missed. The command also drops previews from the photo's notes (`PhotoInfo::withoutPreviews`): they would still show the faces.
+  Real photos: `PEP_ONLY_MAKER=1 PEP_MAKER=hide PEP_HIDE_PHOTOS=<a,b> PEP_MAKER_SHOTS=<dir>` with the PEP_AI_* settings.
 - Split into Layers (Edit menu, `MainWindow::splitIntoLayers`): `AiMake::splitLayers` -> worker task "layers" (`Worker::layers` in Flux.cpp, Qwen Image Layered through
   stable-diffusion.cpp, pack t2l; answer = one strip, bottom layer first) -> `LayerSplit` (no AI). The model draws at about 640 px and its colors drift, so `rebuild` takes
   what can be seen from the picture itself and only the hidden parts from the model, works out soft edges against what is behind, and lets only the upper of two
@@ -396,7 +401,7 @@
   "timeLapse"), commands in `MainWindowDraw.cpp`.
   `Lessons` (resources/lessons/lessons.json, format in Lessons.h; practice pictures drawn in Lessons.cpp) + `LessonCoach` (card + ring, windows of their
   own because of the GPU canvas) + `MainWindowLessons.cpp`. Every lesson has a "group" (its heading in the list).
-  A lesson with "files" (photos, wide, film, addon) gets practice files in AppLocalData/Lessons (`Lessons::practiceFolder`), and file windows open there until it
+  A lesson with "files" (photos, wide, group, film, addon) gets practice files in AppLocalData/Lessons (`Lessons::practiceFolder`), and file windows open there until it
   ends (`MainWindow::lessonFiles`). Spot "browser" = the card moves to the photo browser's window.
   `PEP_STUDIO=play` plays the lessons in `StudioChecks::playLessons` for real (one with `PEP_LESSON=<id>`): add a new lesson there, that finds wrong words. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
   text names a menu, panel or option that doesn't exist.
@@ -422,6 +427,15 @@
   Bezier fits; `unit` = width of a soft edge in working pixels, every length in `Fit` is measured in it; Lines mode = thinned center lines
   with widths), `dialogs/ImageTraceDialog`, `MainWindowTrace.cpp` (layers/path from a result, action playback, File > Export > Save as SVG through
   `ImageAssets::svg` of the root). Checks: `PEP_ONLY_STUDIO=1 PEP_STUDIO=trace layerops`.
+- HDR photos for phones (File > Export): `UltraHdr` + `dialogs/PhoneHdrDialog`. A normal JPEG with a gain map behind it, described twice: XMP (Android 14; its reader only
+  takes attributes, so all three colors share one maximum) and ISO 21496-1 (iPhones, newer Androids), found through the MPF list. The visible photo never changes, only the map is
+  worked out: from bright parts, from values above 1.0 in 32-bit documents (one map per color), or `keep`: the glow a photo was opened with (document property, used only while the
+  picture still looks the same). `Document::load` drops the XMP notes about it (`withoutGlowNotes`). Checks: `PEP_ONLY_MAKER=1 PEP_MAKER=phonehdr layerops`; `PEP_HDR_FILES=<dir>` keeps
+  the files to compare with Google's library (`pip install imagecodecs`, `ultrahdr_decode(data, boost=64)`, linear, 1 = white). Never seen on a real phone or HDR screen by Claude.
+- Sprite animation (`Sprites` in SpriteAnim.h, `panels/SpritePanel`, `MainWindowSprites.cpp` (`spriteCommand`); checks: `PEP_ONLY_MAKER=1 PEP_MAKER=animations layerops`):
+  an animation = a top-level group with recipe kind "sprite" (speed, repeat), its children = the frames, bottom = first; other layers are a backdrop and never get on
+  the sheet. The frame that shows follows the active layer (`Sprites::follow`), and looking at another frame is no history step. The faded frames behind are drawn by
+  CanvasView only (`behindPart`), never part of `image()`. `SpriteSheet::pack` order 2 = a row for each animation, JSON with Aseprite's "duration" and "frameTags".
 - Several pages (`Pages`, checks `tests/PagesChecks.cpp`: `PEP_ONLY_PAGES=1 layerops`, pictures with `PEP_PAGE_SHOTS=<dir>`): `Document` always *is* one page
   (its layers, size, guides); the others wait in `Document::pages()` as `DocPage`s that never change once they are in a `PageSet` (history steps share them).
   `showPage(id)` swaps, `setPages(set, show, name)` is the one way to change the set with a history step. `pageList()` is quick but its entry for the live
@@ -443,6 +457,10 @@
   `aboutToRender`; combo data never ""). `Layer::recipe` (JSON, "kind") = what a generated layer was made from; double-click on its thumbnail goes
   to `MainWindow::editRecipe`, painting on it asks first (kind "tiles" stays paintable). `Render3d.h` = small ray marcher (mockups, pose figures).
   Photos: `Portrait` (face mesh pack `aimodels/builtin/facemesh`, works roughly without AI), `DepthTools`, `FilmNegative`, `PhotoRepair`, `PhotoSort`.
+  Best Faces for Group Photo (`GroupShot` = engine without AI or windows, `dialogs/GroupShotDialog`, `MainWindow::groupPhoto`): faces -> `camera` (how the
+  photo moved, from what stands still) -> `people` (who is who) -> `swap`: several places for the new head are tried, for each the cheapest closed line around
+  both faces is looked for (`findSeam`), the cheapest wins; then light is matched along that line. `misfit` > `kPoor` = the "!" mark, never chosen by itself.
+  `Lessons::practiceFaces` stands in for the AI on the drawn lesson photos. Checks: `PEP_MAKER=group`, real photos `PEP_GROUP_PHOTOS=<a,b,c>`.
   Print and share: `Watermark` (also on every export), `QrCode`, `Collage`, `Mockup`, `dialogs/SheetCanvas` (print layout), `dialogs/GrabDialogs`
   (scanner, webcam, screenshot: Windows parts never tried on real devices).
   `Lithophane` + `dialogs/LithophaneDialog` (photo -> panel for 3D printers: `Panel` = thickness laid out flat, `meshOf` = one closed surface, flat, curved or
@@ -451,6 +469,11 @@
   `CraftPattern` + `dialogs/CraftDialog` (File > Automate > Craft Pattern): paint by number, coloring pages, cross-stitch. A `Craft::Pattern` never changes
   and draws its pages in mm from shapes (preview, layers and PDF use the same `draw`; `layers(page)` = its parts). Thread colors: resources/craft/floss.csv.
   Real photos: `PEP_MAKER=craft PEP_CRAFT_PHOTOS=<a,b> PEP_MAKER_SHOTS=<dir>`.
+  `PaperModel` (parts in `PaperModelData.h`) + `dialogs/PaperModelDialog` (3D > Paper Model, for documents with a model): `Source::mesh` tidies the model up and
+  collapses edges until few enough faces are left, `Maker` joins faces to parts (never overlapping, always fitting the paper), then tabs, numbers, packing by outline.
+  A reduced shape has no texture places of its own: `Plan::Data::paint` looks up the nearest place on the original surface. A click on an edge turns every fold into a
+  list ("joins"/"cuts" + `shape`, `Plan::changed`), and nothing is joined automatically from then on. Checks: `tests/PaperChecks.cpp` (`PEP_MAKER=paper`; `sound()` =
+  what must hold for every paper model, own models with `PEP_PAPER_MODELS=<folder>`). Never built from real paper.
   Stickers: `Sticker` (cut lines in mm: distance maps -> `ImageTrace` curves, sheets, SVG/DXF, the tables of papers and machines with Cricut's largest
   areas) + `dialogs/StickerDialog`. Cut line and picture must agree: a Cricut gets only the .png and finds the edge itself, so no bleed there.
   Checks: `PEP_MAKER=stickers`. Never tried in the machines' own programs.

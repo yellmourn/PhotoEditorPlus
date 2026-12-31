@@ -17,6 +17,7 @@
 #include "panels/ScopePanels.h"
 #include "panels/MaterialsPanel.h"
 #include "panels/PixelArtPanel.h"
+#include "panels/SpritePanel.h"
 #include "panels/LibraryPanels.h"
 #include "tools/AnnotateTools.h"
 #include "WindowFrame.h"
@@ -741,6 +742,7 @@ void MainWindow::createMenus()
     docAction(automate->addAction("Fit Image…", this, [this] { fitImage(); }));
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
+    automate->addAction("Best Faces for Group Photo…", this, [this] { groupPhoto(); })->setToolTip("From several shots of the same people: the best face of each, in one photo");
     automate->addAction("Collage…", this, [this] { makerCommand("collage"); })->setToolTip("Several photos on one page");
     automate->addAction("Sticker Maker…", this, [this] { makerCommand("stickers"); })->setToolTip("Pictures with a white border and a cut line, on sheets for Cricut and other cutting machines");
     automate->addAction("Sprite Sheet…", this, [this] { spriteSheet(); })->setToolTip("Many pictures on one sheet, with a list for games and web pages");
@@ -846,6 +848,8 @@ void MainWindow::createMenus()
     m_aiActions.last()->setToolTip("Takes a flat picture apart: text, people and things get layers of their own, and what was behind them is filled in");
     docAction(edit->addAction("Find Distractions…", this, [this] { findDistractions(); }))
         ->setToolTip("Finds people in the background, clutter and wires, and takes away the ones you tick");
+    docAction(edit->addAction("Hide Private Things…", this, [this] { makerCommand("hide"); }))
+        ->setToolTip("Finds faces, license plates and words in a photo, and blurs the ones you choose before you share it");
     docAction(edit->addAction("Remove Wires and Power Lines…", this, [this] { runFilter("removeWires", true); }));
     QAction* clear = docAction(edit->addAction("Clear", this, [this] {
         if (auto* v = currentView()) {
@@ -2325,6 +2329,7 @@ void MainWindow::currentTabChanged()
     m_histogram->setDocument(view ? view->document() : nullptr);
     m_pagesPanel->setDocument(view ? view->document() : nullptr);
     m_pixelPanel->setDocument(view ? view->document() : nullptr);
+    m_spritePanel->setDocument(view ? view->document() : nullptr);
     m_materialsPanel->setView(view);
     setLayerPanelsDocument(view ? view->document() : nullptr);
     if (view) {

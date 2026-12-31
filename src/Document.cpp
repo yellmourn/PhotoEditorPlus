@@ -7,6 +7,7 @@
 #include "Video.h"
 #include "HighBit.h"
 #include "HdrFormats.h"
+#include "UltraHdr.h"
 #include "Clones.h"
 
 #include "Animation.h"
@@ -199,10 +200,12 @@ Document* Document::load(const QString& path, QString* errorMessage, QObject* pa
             Channels::applyGrayOpen(doc, grayIcc); // the file's gray profile: show its greys
         if (auto info = PhotoInfo::read(path); !info.empty()) {
             auto keep = std::make_shared<PsdKeep>();
-            keep->resources = std::move(info);
+            keep->resources = PhotoInfo::withoutGlowNotes(std::move(info));
             keep->docSize = doc->size();
             doc->m_root->psdKeep = keep;
         }
+        if (suffix.startsWith("jp"))
+            UltraHdr::keep(doc, path);
     }
     if (doc)
         doc->m_filePath = QFileInfo(path).absoluteFilePath();

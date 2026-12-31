@@ -394,6 +394,7 @@ void MainWindow::createLayerExtrasMenus(QMenu* layer, QMenu* newMenu, QMenu* ras
 
     doc(newMenu->addAction("Pose Figure…", this, [this] { poseFigure(); }))->setToolTip("A 3D figure or hand in any pose, to draw from");
     doc(newMenu->addAction("Tile Map", this, [this] { pixelCommand("tileMap"); }))->setToolTip("A layer put together from small squares, for games and patterns");
+    createSpriteMenu(layer);
     doc(newMenu->addAction("QR Code…", this, [this] { makerCommand("qr"); }));
     doc(newMenu->addAction("Artboard…", this, [this] { newArtboard(false); }));
     doc(newMenu->addAction("Artboard from Layers…", this, [this] { newArtboard(true); }));

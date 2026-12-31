@@ -38,6 +38,7 @@ class OptionsBar;
 class ToolBox;
 class TextTool;
 class Layer;
+using LayerPtr = std::shared_ptr<Layer>;
 class CharacterPanel;
 class ParagraphPanel;
 
@@ -70,6 +71,7 @@ private:
     friend class MainWindowChecks; // tests/PolishChecks.cpp
     friend class StudioChecks;     // tests/StudioChecks.cpp
     friend class MakerChecks;      // tests/MakerChecks.cpp
+    friend class PaperChecks;      // tests/PaperChecks.cpp
     friend class LooksChecks;      // tests/LooksChecks.cpp
     friend class PagesUiChecks;
     friend class AddonUiChecks;    // tests/AddonChecks.cpp
@@ -193,6 +195,7 @@ private:
     class HistogramPanel* m_histogram = nullptr;
     class PagesPanel* m_pagesPanel = nullptr;
     class PixelArtPanel* m_pixelPanel = nullptr;
+    class SpritePanel* m_spritePanel = nullptr;
     class MaterialsPanel* m_materialsPanel = nullptr;
     void connectMaterialsPanel();
     bool editMaterialLayer(Layer* l);
@@ -254,11 +257,15 @@ private:
     void textureSet();                      // MainWindowGames.cpp
     void spriteSheet();
     void splitSpriteSheet();
+    void spriteCommand(const QString& what);   // Sprite Animation panel and Layer > Sprite Animation (MainWindowSprites.cpp)
+    void createSpriteMenu(QMenu* layer);
     void pixelCommand(const QString& what); // the Pixel Art panel
     void setTileSize(const QSize& size);
     void makeQr(Layer* old);
     void collage();
     void craftPattern();
+    void paperModel();
+    void placePages(const QSizeF& paper, int pages, const QString& name, const std::function<std::vector<LayerPtr>(int page, double dpi)>& layers);
     void placePattern(const Craft::Pattern& p, const QString& name);
     void stickers();
     void printLayout();
@@ -268,6 +275,7 @@ private:
     void repairPhoto();
     QImage repaired(const QImage& pic, const QImage& damage, int unfade, QString* why);
     void sortShoot(const QStringList& files = {});
+    void groupPhoto(QStringList files = {});
     bool editRecipe(Layer* l);              // opens the window a layer was made with
     void drawCommand(const QString& what); // MainWindowDraw.cpp // slices and artboards: options bar buttons and menus
     void exportSlices();

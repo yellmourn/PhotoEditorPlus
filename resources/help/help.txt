@@ -43,6 +43,7 @@ Some workspace styles put these parts in other places. See {topic:workspace}.
 - **PNG** for logos, drawings and pictures with see-through parts.
 - **WebP** for websites: smaller than both, but some older programs can't open it.
 {menu:File/Export/Quick Export as PNG} does it without asking questions.
+To make lights and sun shine on newer phones, see {topic:phonehdr}.
 ### Good to know
 A JPEG or PNG can't hold layers. If you worked with layers, keep a .psd as well.
 - {menu:File/File Info} holds the title, the author and the camera details. **Remove Location** takes out where a photo was taken before you share it.
@@ -112,7 +113,23 @@ For print, 300 pixels for every inch looks sharp: a 6 x 4 inch photo needs 1800 
 - **Something in the wrong place**: the {tool:Content-Aware Move Tool} moves it and fills the hole.
 - **Reflections in glass**: {menu:Edit/Remove Reflections}. It needs an AI image model, see {topic:aimodels}.
 - **By hand**: the {tool:Clone Stamp Tool} copies one place over another.
+- **Something to blur instead**, such as faces and license plates: see {topic:private}.
 Try it: {lesson:remove}
+
+## private | Hide faces, license plates and words | privacy blur censor pixelate anonymize face license number plate address phone redact black out share online
+{menu:Edit/Hide Private Things} makes a photo ready to share: it finds faces, license plates and words, and you choose what gets hidden.
+1. Open the photo and choose {menu:Edit/Hide Private Things}. It takes a few seconds to look through the photo.
+2. Pink things get hidden, blue ones stay. Click one in the picture to change it. The boxes in the list on the right switch a whole kind on or off.
+3. Was something missed? Drag a box around it.
+4. Choose **Blur**, **Large pixels** or **Solid color**, and press **Hide**.
+5. Share it with {menu:File/Export/Export As}, as a JPEG or PNG.
+- Faces and license plates are hidden from the start. Of the words, only those that look like a phone number, a mail address or another long number are.
+- What is hidden goes on a layer called "Hidden". To show one thing again, erase that place on the layer.
+- **Don't share the PSD file**: the photo below the layer is still in it.
+- Photos can also say where they were taken. {menu:File/File Info} has the button **Remove Location** for that.
+- Always look over the whole photo yourself. Faces from the side, very small ones and people seen from behind can be missed.
+Faces and license plates come with the offline AI tools. Words need the pack "Words in photos" (about 31 MB), see {topic:aimodels}. Without any of them, you can still drag boxes. Nothing leaves your PC.
+Try it: {lesson:private}
 
 ## cutout | Remove or change the background | transparent cut out isolate subject hair replace sky
 1. Drag around the thing with the {tool:Object Selection Tool} or {tool:Quick Selection Tool}. With the offline AI tools, {menu:Select/Subject} finds it by itself, and with {menu:Select/Select by Typing} you type what you want, see {topic:typing}.
@@ -152,17 +169,39 @@ Try it: {lesson:oldphoto}
 Some of these find out what is near and far by themselves. That needs the offline AI tools, see {topic:ai}.
 Try it: {lesson:portrait} or {lesson:background}
 
-## combine | Combine several photos | panorama stitch photomerge hdr focus stack stars night sky milky way 360 align blend average
+## phonehdr | HDR photos for phones | hdr phone glow bright shine ultra hdr gain map iphone android instagram highlights sun lights
+An HDR photo has parts that shine brighter than white, like a real lamp or the sun. You see it on most newer phones, and on computer screens with HDR. On all other screens the photo looks as usual, so you can send it to everyone.
+1. Open a photo with something bright in it: a sunset, lamps, candles, sparkling water.
+2. Choose {menu:File/Export/HDR Photo for Phones}. Orange shows what is going to glow.
+3. Set **Starts at** so that only real light is orange. White walls, paper and skin shouldn't glow. **Up to** says how strong it gets.
+4. Press Save, and send the file to your phone.
+### Good to know
+- To choose the places yourself, select them first and tick **Only inside the selection**. See {topic:selections}.
+- Many phones take photos that already glow. Open one as a JPEG, change what you like, and choose this command: the glow it came with is offered first. It is gone when you save with {menu:File/Save As}, and it can't be used any more after you crop or turn the photo.
+- Pictures with 32 bits (OpenEXR, Radiance) know what is brighter than white. That is used by itself.
+- The glow is lost when an app makes its own copy of the picture. Many chat apps and websites do that.
+- Phones turn the glow down in bright sunlight and when they save battery.
+Try it: {lesson:phonehdr}
+
+## combine | Combine several photos | group photo best faces closed eyes blink swap head panorama stitch photomerge hdr focus stack stars night sky milky way 360 align blend average
 - **Panorama**: {menu:File/Automate/Photomerge} joins photos that overlap into one wide picture.
 - **Very bright and very dark**: {menu:File/Automate/Merge to HDR} combines photos of the same thing with different brightness.
 - **Sharp from front to back**: {menu:File/Scripts/Load Multiple Images into a Stack (focus stack)} keeps the sharpest parts of each photo.
 - **Stars**: {menu:File/Automate/Stack Night Sky Photos} lines up 10 to 50 photos of the same sky and shows faint stars with far less noise. It can also draw star trails.
-- **Group photo with closed eyes**: put both photos on layers, use {menu:Edit/Auto-Align Layers}, and hide the closed eyes with a mask. See {topic:masks}.
+- **Group photo with closed eyes**: {menu:File/Automate/Best Faces for Group Photo} takes the best face of each person from several shots. See below.
 - **People walking through**: open several shots with {menu:File/Scripts/Load Files into Stack}, mark all layers, choose {menu:Layer/Smart Objects/Convert to Smart Object} and then {menu:Layer/Smart Objects/Stack Mode/Median}. What moved disappears.
+### Best faces for a group photo
+Take several shots of the same people, open them with {menu:File/Automate/Best Faces for Group Photo}, and click the best face in each row. You can also mark them in {menu:File/Browse Photos} and choose it from the right-click menu.
+- The photo at the top with the white frame is the main photo. The other faces are laid onto it. Click another photo to use that one instead.
+- **Pick the Best Ones** chooses for you: open eyes, a smile, looking at the camera, and sharp. It leaves out faces that wouldn't fit well.
+- A **!** on a face means that too much moved between the photos, so an edge may show. Look closely there, or take another face.
+- **Area around the face** sets how much of the other photo comes along. Try a smaller area when a hand or a neighbor gets in the way.
+- **Mark a Face** is for faces that weren't found: draw around them in the picture. Without the offline AI tools you mark all faces this way.
+- **Create Photo** makes a new document. Every face is a layer with a mask, so you can still correct the edges. See {topic:masks}.
 ### 360° photos
 {menu:View/360° Photo} lets you look around in one. You can retouch what you see: save it, and the change goes back into the 360° photo. It also makes a small round planet out of it.
 
-Try it: {lesson:panorama}
+Try it: {lesson:panorama} or {lesson:groupfaces}
 
 ## browse | Look through and sort photos | find search by content what they show describe browser organize stars rating keywords labels cull blurry duplicates folder raw metadata
 - {menu:File/Browse Photos} shows a folder with small previews. Give photos stars, color labels and keywords there, and search by them. **P** marks a photo as picked, **X** as rejected.
@@ -436,10 +475,28 @@ Try it: {lesson:motion}, {lesson:gif} or {lesson:film}
 - The {panel:Pixel Art} holds a fixed set of colors. While the colors are locked, whatever you paint takes the nearest one.
 - The {tool:Pencil Tool} paints single pixels, and {menu:View/Pixel Grid} shows where they are.
 - {menu:Layer/New/Tile Map} builds a level out of small squares with the {tool:Tile Map Tool}. Change a tile, and it changes everywhere. {menu:File/Export/Tile Map for Games} saves it for a game.
-- {menu:File/Automate/Sprite Sheet} puts many pictures or the frames of an animation on one sheet, and {menu:File/Automate/Split Sprite Sheet} takes a sheet apart.
+- The {panel:Sprite Animation} brings a figure to life frame by frame, see {topic:sprites}.
+- {menu:File/Automate/Sprite Sheet} puts many pictures on one sheet, and {menu:File/Automate/Split Sprite Sheet} takes a sheet apart.
 - {menu:Filter/3D/Texture Set} makes all the maps for a 3D surface out of one photo: color, height, normal, roughness, metal and shade. It can also hide the seams.
 To paint on the 3D model itself, see {topic:models}.
-Try it: {lesson:pixels} or {lesson:tiles}
+Try it: {lesson:pixels}, {lesson:sprite} or {lesson:tiles}
+
+## sprites | Animate a sprite | sprite animation sheet frame walk cycle jump idle game character onion skin fps speed frames per second aseprite
+Open the {panel:Sprite Animation}. The canvas is as big as one frame. Every frame is a layer, and every animation is a group of layers, for example Walk or Jump.
+### Start
+- **Start with an Empty Frame** begins from nothing. What is in the picture already stays behind the frames and never gets on the sheet.
+- **Use the Layers as Frames** turns the layers you have into frames, the lowest one first.
+- **Take a Sprite Sheet Apart** cuts an open sheet into frames. Choose Sprite animations under Make, and each row becomes an animation.
+### Draw
+- **New Frame** adds an empty frame. The one before it shows faded behind it, so you can see what you draw over. At **Show behind** you choose which frames show and how strongly.
+- **Copy** adds the same drawing again, to change only a part of it.
+- {keys:Layer/Sprite Animation/Previous Frame} and {keys:Layer/Sprite Animation/Next Frame} go from frame to frame. A click on a frame or on its layer works too. Drag a frame to give it another place.
+### Watch
+- Press the play button or click the small picture. **Speed** is in frames per second, and every animation has its own.
+- **Frames** sets how many there are. To play only some of them, hold Shift or Ctrl and click them. A right-click makes them an animation of their own.
+### Make the sheet
+**Make Sprite Sheet** puts all animations on one picture: a row for each, with the frames in order. The JSON list beside it tells a game the name, the frames and the speed of each animation. The menu of the panel (≡) changes the order of the rows.
+Try it: {lesson:sprite}
 
 ## web | Designs for websites and apps | artboard slice html assets icon banner screen mobile social media export web page
 - The {tool:Artboard Tool} puts several screens side by side in one document, for example a phone and a tablet. {menu:File/Export/Artboards to Files} saves a picture of each.
@@ -456,6 +513,7 @@ Try it: {lesson:pixels} or {lesson:tiles}
 - {menu:File/3D Model/Detail from a Finer Model} moves wrinkles, screws and other fine shapes from a detailed model onto a simple one.
 - {menu:File/3D Model/Export Textures} saves the files for Unity, Unreal, Godot and others.
 - {menu:File/3D Model/Export Painted Model} saves the result.
+- {menu:File/3D Model/Paper Model} unfolds the model into parts to print, cut out and glue. See {topic:papermodel}.
 ### Minecraft
 - {menu:File/Minecraft/Open Addon, Resource Pack or Mod} opens addons, resource packs and mods. The {panel:Minecraft Addon} lists their textures: double-click one to paint it, also right on the block or mob.
 - {menu:File/Save} puts the texture back into the addon. The original is kept, so you can go back.
@@ -463,6 +521,27 @@ Try it: {lesson:pixels} or {lesson:tiles}
 - {menu:File/Minecraft/Make Resource Pack from Changes} saves only what you changed and leaves a Java mod alone.
 - {menu:File/Minecraft/Try in Minecraft} hands the addon to the game.
 Try it: {lesson:model}, {lesson:materials} or {lesson:addon}
+
+## papermodel | Paper models | papercraft paper craft unfold unwrap net template cut out glue tabs fold pepakura cardboard cardstock origami 3d
+A paper model is a 3D model made of paper: printed, cut out, folded and glued together.
+1. Open a model with {menu:File/3D Model/Open 3D Model}, and paint it if you like. The paint gets printed.
+2. Choose {menu:File/3D Model/Paper Model}. The preview shows the pages. Under **Show** you can also see which part goes where, and the finished model. Drag it to turn it.
+3. Set how large it gets with **Longest Side**, and how much work it is with **Most Faces**. Fewer faces are quicker to build, more faces are closer to the 3D model.
+4. Press Save as PDF or Print. Print at 100 %, not "fit to page".
+### Build it
+- The last page shows where every part goes. Start with part 1 and go by the numbers: each part goes onto those before it.
+- Edges with the same number belong together. Glue the tab behind the other edge.
+- A dashed line folds away from you, a line of dashes and dots folds toward you. Go over the lines with a ruler and an empty pen first, then they fold cleanly.
+- Heavy paper of 120 to 200 grams holds its shape best.
+### Change the parts
+- Click a fold line to cut the part there, or a cut edge to join it to the part it belongs to. The program says when two parts don't fit beside each other.
+- **Parts** makes them larger or smaller. Large parts need less glue, small ones are easier to fold.
+- Tiny pieces such as screws are left out. **Leave Out Below** decides how small is tiny.
+### Good to know
+- Simple, closed shapes such as animals, houses and cars work best. Models made of many loose pieces need more faces and more patience.
+- **Save for a Cutting Machine** saves cut lines and fold lines as SVG or DXF, one file for each page. The paint is not in there, so it suits colored card stock.
+- **Open as Document** puts the pages into a document with layers, to change or add something.
+Try it: {lesson:papermodel}
 
 ## print3d | Photos for a 3D printer | lithophane 3d print printer stl 3mf slicer filament lampshade lamp light panel plastic
 A lithophane is a thin panel of white plastic. It looks plain in daylight, and shows your photo when light shines through it.
@@ -484,6 +563,7 @@ Some tools use AI. It runs on your own computer, and your pictures are not sent 
 - {menu:Select/Subject} finds the main thing in a photo, and {menu:Layer/Remove Background} hides everything else.
 - The {tool:Object Selection Tool} selects the thing you point at, and the {tool:Remove Tool} takes it away.
 - {menu:Type/Edit Text in Photo} turns the words on a sign into text you can change, see {topic:phototext}.
+- {menu:Edit/Hide Private Things} finds faces, license plates and words to blur, see {topic:private}.
 ### Make something new
 - {menu:Edit/Generative Fill} paints something new into a selected place.
 - {menu:Image/Generative Expand} makes the picture larger and paints what could be there.
@@ -585,6 +665,7 @@ Click a name to open the panel. All of them are in the Window menu too.
 - {panel:Shapes} and {panel:Styles}: ready-made shapes and effects
 ### Special work
 - {panel:Pixel Art}: fixed colors and tiles for games
+- {panel:Sprite Animation}: frames, speed and preview of a moving figure
 - {panel:Materials}: surfaces for 3D models
 - {panel:Minecraft Addon}: the textures of an addon
 - {panel:Notes}: the notes on the picture

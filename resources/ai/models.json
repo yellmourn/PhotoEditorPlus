@@ -5,7 +5,7 @@
    "id": "builtin",
    "tier": 0,
    "name": "Built in",
-   "description": "Harmonize and finding faces.",
+   "description": "Harmonize, and finding faces and license plates.",
    "minVramMB": 0,
    "minRamMB": 4096,
    "bundled": true,
@@ -28,6 +28,12 @@
      "url": "",
      "size": 4920995,
      "sha256": "f38c3321ceffbc9e95103480ad38cc3f52e7e1bde2bcee7cd9355d0b9138ac0c"
+    },
+    {
+     "name": "plates/plates.onnx",
+     "url": "",
+     "size": 14459746,
+     "sha256": "91fa096744d5417a3f557aa6fab6fb5cf8f0fe22158e5e0998e3eff410e8f970"
     }
    ]
   },
@@ -869,6 +875,20 @@
    "files": {
     "model": "yunet/yunet.onnx",
     "mesh": "facemesh/facemesh.onnx"
+   }
+  },
+  {
+   "id": "plates-yolo9s",
+   "pack": "builtin",
+   "task": "plates",
+   "label": "YOLOv9 s plates",
+   "quality": 10,
+   "vramMB": 300,
+   "size": 608,
+   "minScore": 0.3,
+   "engine": "cpu",
+   "files": {
+    "model": "plates/plates.onnx"
    }
   },
   {

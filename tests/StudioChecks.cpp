@@ -21,7 +21,10 @@
 #include "minecraft/Addon.h"
 #include "model/ModelView.h"
 #include "panels/VideoTimeline.h"
+#include "dialogs/GroupShotDialog.h"
 #include "dialogs/LithophaneDialog.h"
+#include "dialogs/PhoneHdrDialog.h"
+#include "dialogs/PaperModelDialog.h"
 #include "dialogs/CraftDialog.h"
 #include "dialogs/ShareDialogs.h"
 #include "dialogs/StickerDialog.h"
@@ -43,6 +46,7 @@
 #include "dialogs/PhotoBrowser.h"
 #include "dialogs/UpdateDialog.h"
 #include "ColorHarmony.h"
+#include "SpriteAnim.h"
 #include "Scopes.h"
 #include "Pdf.h"
 #include "Comic.h"
@@ -1141,7 +1145,7 @@ void StudioChecks::lessons()
     w.show();
     for (const QString& p : Lessons::pictures()) {
         std::unique_ptr<Document> d = Lessons::practice(p);
-        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == (p == "pixels" ? QSize(32, 32) : p == "tiles" ? QSize(320, 192) : QSize(1200, 800))));
+        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == (p == "pixels" || p == "sprite" ? QSize(32, 32) : p == "tiles" ? QSize(320, 192) : QSize(1200, 800))));
         s_shot(d->composite8(), qPrintable("lesson-" + p));
     }
     for (const QString& set : Lessons::fileSets())
@@ -1650,6 +1654,21 @@ void StudioChecks::playLessons()
                               const QColor sky = pixel(300, 60), grass = pixel(800, 740);
                               CHECK(sky.blue() - sky.red() > 25 && grass.green() > 60); },
                         {}, {}});
+    lesson("groupfaces", {[&] { ask("File/Automate/Best Faces for Group Photo", files({"Group 1.jpg", "Group 2.jpg", "Group 3.jpg"}, [&] {
+                                    answer([&](QDialog* d) {
+                                        auto* g = qobject_cast<GroupShotDialog*>(d);
+                                        CHECK(g && g->people() == 3);
+                                        if (!g)
+                                            return;
+                                        for (int i = 0; i < 3; ++i) // the best ones: awake and smiling
+                                            CHECK(g->chosen(i) == g->mainPhoto() || !g->parts().empty());
+                                        g->pick(0, (g->mainPhoto() + 1) % 3);
+                                        g->waitForTest();
+                                    });
+                                }))();
+                                QTest::qWait(300);
+                                CHECK(view()->document()->root()->children.size() >= 2 && view()->document()->activeLayer()->mask.image.isNull() == false); },
+                          {}, {}, {}});
     lesson("browse", {[&] { run("File/Browse Photos"); QTest::qWait(1500); CHECK(w.m_coach && w.m_browser); },
                       [&] {
                           auto* b = static_cast<PhotoBrowser*>(w.m_browser.data());
@@ -1736,6 +1755,27 @@ void StudioChecks::playLessons()
                               CHECK(QFileInfo(to).size() > 1000000);
                               QFile::remove(to);
                           }});
+    lesson("phonehdr", {{}, ask("File/Export/HDR Photo for Phones", [&](QDialog* d) {
+                            auto* h = static_cast<PhoneHdrDialog*>(d);
+                            h->waitForTest();
+                            const QString to = QDir::temp().filePath("pep-lesson-hdr.jpg");
+                            QFile::remove(to);
+                            afterwards = [&, to] { answer([to](QDialog* f) { f->findChild<QLineEdit*>()->setText(to); }); };
+                        }), [&] {
+                            const QString to = QDir::temp().filePath("pep-lesson-hdr.jpg");
+                            QFile f(to);
+                            CHECK(f.open(QIODevice::ReadOnly) && UltraHdr::read(f.readAll()).glows());
+                            f.remove();
+                        }});
+    lesson("papermodel", {{}, ask("File/3D Model/Paper Model", [&](QDialog* d) {
+                              auto* c = static_cast<PaperModelDialog*>(d);
+                              c->set("show", 1);
+                              c->set("faces", 120);
+                              c->waitForTest();
+                              c->showPage(0);
+                              c->waitForTest();
+                              CHECK(c->plan() && c->plan()->parts > 3);
+                          }), {}, ask("File/Print")});
     lesson("craft", {ask("File/Automate/Craft Pattern", [&](QDialog* d) {
                          auto* c = static_cast<CraftDialog*>(d);
                          c->set("kind", 0);
@@ -1809,6 +1849,27 @@ void StudioChecks::playLessons()
                                }
                            CHECK(Balloon::all(view()->document()).size() == 2 && Balloon::data(Balloon::shapeOf(active())).style == Balloon::Thought);
                        }, [&] { CHECK(button(w.m_optionsBar, "Fit to Text")); }, {}});
+    {
+        QWidget* sprites = w.m_panelArea->content("Sprite Animation");
+        auto frames = [&] { return Sprites::frames(Sprites::current(view()->document()).anim); };
+        lesson("sprite", {cmd("View/Fit on Screen"), [&] { CHECK(button(sprites, "Every layer becomes a frame")); CHECK(frames().size() == 1); },
+                          [&] { CHECK(button(sprites, "An empty frame after")); CHECK(frames().size() == 2 && Sprites::showsBehind(view()->document())); },
+                          [&] {
+                              w.m_toolBox->selectTool("Pencil Tool");
+                              brush(3);
+                              w.m_settings.foreground = QColor(92, 190, 106);
+                              drag({{6, 26}, {26, 26}});
+                              CHECK(!Sprites::isEmpty(frames()[1]) && pixel(16, 26) == QColor(92, 190, 106) && view()->document()->image().pixelColor(16, 20).alpha() == 0);
+                          },
+                          [&] { w.spriteCommand("frame:0"); QTest::qWait(120); CHECK(button(sprites, "A copy of the selected")); CHECK(frames().size() == 3); },
+                          [&] {
+                              w.m_toolBox->selectTool("Move Tool");
+                              drag({{16, 24}, {16, 16}});
+                              CHECK(frames()[1]->contentBounds() != frames()[0]->contentBounds());
+                          },
+                          [&] { w.spriteCommand("play"); QTest::qWait(400); s_shot(w.grab().toImage(), "play-sprite-window"); w.spriteCommand("play"); },
+                          [&] { CHECK(button(sprites, "Another animation for")); CHECK(Sprites::all(view()->document()).size() == 2); }, {}});
+    }
     lesson("tiles", {cmd("View/Fit on Screen"), [&] { CHECK(button(w.m_panelArea->content("Pixel Art"), "From Layer")); CHECK(PixelArt::of(view()->document()).tiles.size() == 9); },
                      tool("Tile Map Tool"), [&] {
                          w.m_settings.tiles = {PixelArt::mapOf(active()).at(8, 5)};
@@ -1905,6 +1966,12 @@ void StudioChecks::playLessons()
     // (What the AI does itself is in AiChecks; here only the way to it.)
     lesson("aifill", {{}, [&] { w.m_toolBox->selectTool("Lasso Tool"); drag({{720, 640}, {860, 600}, {940, 660}, {860, 730}, {730, 710}, {720, 640}}); },
                       [&] { view()->document()->commit("Generative Fill"); }, {}, cmd("Select/Deselect"), [&] { view()->document()->commit("Describe a Change"); }, {}});
+    lesson("private", {ask("Edit/Hide Private Things", [&](QDialog* d) {
+                           auto* c = d->findChild<MaskCanvas*>();
+                           emit c->pressed({200, 150}, Qt::NoModifier);
+                           emit c->dragged({700, 450});
+                           emit c->released({700, 450});
+                       }), [&] { CHECK(top()->name == "Hidden"); }, {}});
     lesson("split", {{}, [&] { view()->document()->commit("Split into Layers"); }, {}, [&] { view()->document()->commit("Move"); }, {}});
     lesson("aidraw", {{}, [&] { view()->document()->commit("Draw a Change"); }, {}, [&] { view()->document()->commit("Draw a Change"); }, {}});
     CHECK(QSettings().value("lastDir").toString() == dirBefore); // file windows open where they did before
@@ -2105,7 +2172,7 @@ void StudioChecks::help()
     const QList<std::pair<const char*, const char*>> asks = {{"crop", "crop"}, {"remove background", "cutout"}, {"resize", "size"}, {"undo", "undo"},
                                                              {"can't paint", "trouble"}, {"print", "pages"}, {"autosave", "crash"}, {"jpg", "save"},
                                                              {"cuda", "aimodels"}, {"reference", "ai"}, {"panorama", "combine"}, {"pixel art", "games"},
-                                                             {"mockup", "designs"}, {"lithophane", "print3d"}, {"cross stitch", "crafts"}, {"coloring page", "crafts"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"},
+                                                             {"mockup", "designs"}, {"lithophane", "print3d"}, {"ultra hdr", "phonehdr"}, {"cross stitch", "crafts"}, {"coloring page", "crafts"}, {"cmyk", "color"}, {"ruler", "measure"}, {"dropbox", "cloud"}, {"papercraft", "papermodel"},
                                                              {"speech bubble", "drawing"}, {"smart object", "layerplus"}, {"stars", "combine"}};
     for (const auto& [words, page] : asks) {
         h->search(words);

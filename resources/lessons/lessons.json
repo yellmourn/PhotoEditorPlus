@@ -661,6 +661,31 @@
    ]
   },
   {
+   "id": "private",
+   "title": "Hide what nobody should see",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Blur faces, license plates and words before you share a photo.",
+   "picture": "sign",
+   "steps": [
+    [
+     "Choose {menu:Edit/Hide Private Things}. With the offline AI tools, the program looks for faces, license plates and words by itself. Click one in the picture to hide it, click again to show it. Now drag a box around the sign: that works for everything, found or not. Then press Hide.",
+     "menu:Edit/Hide Private Things",
+     "history"
+    ],
+    [
+     "The photo below is unchanged. What hides the sign is a layer of its own, called Hidden. Click the eye next to it in the {panel:Layers} to compare, then switch it on again.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Share it with {menu:File/Export/Export As}, as a JPEG or PNG. Don't pass on the PSD file: there anyone can switch the layer off.",
+     "menu:File/Export/Export As",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "background",
    "title": "Blur the background",
    "group": "Photos",
@@ -741,6 +766,31 @@
    ]
   },
   {
+   "id": "phonehdr",
+   "title": "Make lights glow on your phone",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Save a photo whose lights shine brighter than white on newer phones.",
+   "picture": "evening",
+   "steps": [
+    [
+     "Newer phones can show some parts of a photo much brighter than white. Sun, lamps and candles then shine as they do in real life. Older screens just show the photo as usual. This evening picture is a good one for it.",
+     "",
+     ""
+    ],
+    [
+     "Choose {menu:File/Export/HDR Photo for Phones}. Orange is what will glow. Drag Starts at to the left and more places turn orange, drag it to the right and only the lights are left. Choose On an HDR screen under Show to get an idea of the result. Then press Save and pick a folder.",
+     "menu:File/Export/HDR Photo for Phones",
+     ""
+    ],
+    [
+     "Send the file to your phone and open it in the photo app. Use a cable or cloud storage, because many chat apps make a copy without the glow. Your picture here stays as it was.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "panorama",
    "title": "Join several photos into one",
    "group": "Photos",
@@ -776,6 +826,37 @@
     ],
     [
      "For your own panorama, let each photo show about a third of the one before. For light and dark, keep the camera still and take a dark, a normal and a bright photo.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "groupfaces",
+   "title": "Everybody smiling in a group photo",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Take the best face of each person from several shots and put them into one photo.",
+   "picture": "prints",
+   "files": "group",
+   "steps": [
+    [
+     "Choose {menu:File/Automate/Best Faces for Group Photo}. Click Group 1, hold Shift, click Group 3 and open them. The next window has a row for each person, and the best faces are already chosen. Click other faces and watch the photo change. Then press Create Photo.",
+     "menu:File/Automate/Best Faces for Group Photo",
+     "history"
+    ],
+    [
+     "In every shot somebody had their eyes closed. Now all of them look at you. In the Layers panel each new face is a layer of its own: click the eye next to one to see the face that was there before.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Each of these layers has a mask. If you ever see an edge around a face, click the mask and paint over the edge with the {tool:Brush Tool}: black hides, white shows.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "For your own group photos, take five or more shots one after the other and keep the camera still. The less everybody moves in between, the better the faces fit.",
      "",
      ""
     ]
@@ -1785,6 +1866,61 @@
    ]
   },
   {
+   "id": "sprite",
+   "title": "Animate a sprite",
+   "group": "Painting and drawing",
+   "minutes": 6,
+   "about": "A small slime for a game learns to hop.",
+   "picture": "sprite",
+   "steps": [
+    [
+     "This slime is only 32 pixels wide. Press {keys:View/Fit on Screen} to see it large.",
+     "menu:View/Fit on Screen",
+     "zoom"
+    ],
+    [
+     "In the Sprite Animation panel, press Use the Layers as Frames. The slime becomes frame 1.",
+     "panel:Sprite Animation",
+     "history"
+    ],
+    [
+     "Press New Frame. The new frame is empty, and the first one shows faded behind it.",
+     "panel:Sprite Animation",
+     "history"
+    ],
+    [
+     "Pick the {tool:Pencil Tool} and draw the slime again, a little flatter and wider, over the faded one. A rough shape is enough.",
+     "tool:Pencil Tool",
+     "history"
+    ],
+    [
+     "Now a jump. Click frame 1 and press Copy: frame 2 is the same slime again.",
+     "panel:Sprite Animation",
+     "history"
+    ],
+    [
+     "Pick the {tool:Move Tool}{key:Move Tool} and drag the slime up. The other frames stay as they are.",
+     "tool:Move Tool",
+     "history"
+    ],
+    [
+     "Press the play button and drag the word Speed to try slower and faster. Hold Ctrl and click two frames to see only those.",
+     "panel:Sprite Animation",
+     ""
+    ],
+    [
+     "Press New Animation for the next move of the figure, for example a wave. Each animation has its own frames and speed.",
+     "panel:Sprite Animation",
+     "history"
+    ],
+    [
+     "Make Sprite Sheet puts all animations on one picture, a row for each. Look at the preview, then save it, or press Cancel.",
+     "panel:Sprite Animation",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "tiles",
    "title": "Build a game level",
    "group": "Painting and drawing",
@@ -2082,6 +2218,36 @@
     [
      "{menu:File/Minecraft/Try in Minecraft} hands the addon to the game, if Minecraft for Windows is installed. {menu:File/Minecraft/Open Player Skin} does the same for a skin.",
      "menu:File/Minecraft/Try in Minecraft",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "papermodel",
+   "title": "Build a 3D model out of paper",
+   "group": "Movement and 3D",
+   "minutes": 4,
+   "about": "Unfold a model into parts to print, cut out and glue.",
+   "picture": "robot",
+   "steps": [
+    [
+     "This little robot can stand on your desk, made of paper. If you want it in color, pick the {tool:Brush Tool} and paint on it first: the paint gets printed.",
+     "model",
+     ""
+    ],
+    [
+     "Choose {menu:File/3D Model/Paper Model}. The pages show the parts, flat on the paper. Under Show, pick The parts on the model to see where each one goes, and drag to turn it. Try Most Faces too: fewer faces are quicker to build. Click a fold line on a page to cut a part there. Then press Open as Document.",
+     "menu:File/3D Model/Paper Model",
+     "history"
+    ],
+    [
+     "The pages are a document now, with the paint, the lines and the numbers on layers of their own. The {panel:Pages} panel shows them all. The last page shows how the robot goes together.",
+     "panel:Pages",
+     ""
+    ],
+    [
+     "{keys:File/Print} prints it. Choose 100 % and heavy paper. Cut along the solid lines, fold the dashed ones, and glue the edges with the same number together, starting with part 1.",
+     "menu:File/Print",
      ""
     ]
    ]

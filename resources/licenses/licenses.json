@@ -307,6 +307,18 @@
      ]
     },
     {
+     "name": "Open Image Models (YOLOv9)",
+     "what": "Finds license plates",
+     "license": "MIT",
+     "url": "https://github.com/ankandrew/open-image-models",
+     "text": [
+      "plates.txt"
+     ],
+     "models": [
+      "plates-yolo9s"
+     ]
+    },
+    {
      "name": "MediaPipe Face Mesh",
      "what": "Outlines of faces",
      "license": "Apache 2.0",

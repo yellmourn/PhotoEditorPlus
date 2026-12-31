@@ -653,7 +653,7 @@ QByteArray num(double v, int digits)
 }
 } // namespace
 
-QByteArray svg(const std::vector<VectorPath>& lines, const QRectF& frame)
+QByteArray svg(const std::vector<VectorPath>& lines, const QRectF& frame, const std::vector<QLineF>& folds)
 {
     // 72 units are one inch. Programs that read the size and those that only count units then agree about it.
     const double k = 72 / in;
@@ -680,10 +680,16 @@ QByteArray svg(const std::vector<VectorPath>& lines, const QRectF& frame)
         }
         out += "\"/>\n";
     }
+    if (!folds.empty()) {
+        out += "<path id=\"folds\" fill=\"none\" stroke=\"#0000ff\" stroke-width=\"0.5\" d=\"";
+        for (const QLineF& f : folds)
+            out += "M" + pt(f.p1()) + "L" + pt(f.p2());
+        out += "\"/>\n";
+    }
     return out + "</svg>\n";
 }
 
-QByteArray dxf(const std::vector<VectorPath>& lines, const QRectF& frame)
+QByteArray dxf(const std::vector<VectorPath>& lines, const QRectF& frame, const std::vector<QLineF>& folds)
 {
     // AutoCAD 2000, the oldest version with light polylines, which every cutting program reads. Millimeters, y goes up.
     QByteArray out;
@@ -723,11 +729,13 @@ QByteArray dxf(const std::vector<VectorPath>& lines, const QRectF& frame)
         put(40, "0.0");
     }
     put(0, "ENDTAB");
-    table("LAYER", "2", 2);
-    for (const char* n : {"0", "Cut"}) {
+    table("LAYER", "2", folds.empty() ? 2 : 3);
+    for (const char* n : {"0", "Cut", "Fold"}) {
+        if (n[0] == 'F' && folds.empty())
+            break;
         record("LAYER", "2", "AcDbLayerTableRecord", n);
         put(70, "0");
-        put(62, n[0] == '0' ? "7" : "1");
+        put(62, n[0] == '0' ? "7" : n[0] == 'C' ? "1" : "5");
         put(6, "Continuous");
     }
     put(0, "ENDTAB");
@@ -822,6 +830,20 @@ QByteArray dxf(const std::vector<VectorPath>& lines, const QRectF& frame)
                 put(20, QByteArray::number(frame.bottom() - p.y(), 'f', 4));
             }
         }
+    for (const QLineF& f : folds) {
+        put(0, "LINE");
+        put(5, hex(next++));
+        put(330, "1F");
+        put(100, "AcDbEntity");
+        put(8, "Fold");
+        put(100, "AcDbLine");
+        put(10, QByteArray::number(f.x1() - frame.x(), 'f', 4));
+        put(20, QByteArray::number(frame.bottom() - f.y1(), 'f', 4));
+        put(30, "0.0");
+        put(11, QByteArray::number(f.x2() - frame.x(), 'f', 4));
+        put(21, QByteArray::number(frame.bottom() - f.y2(), 'f', 4));
+        put(31, "0.0");
+    }
     put(0, "ENDSEC");
     start("OBJECTS");
     put(0, "DICTIONARY");

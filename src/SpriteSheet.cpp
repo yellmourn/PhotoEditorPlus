@@ -87,7 +87,7 @@ Sheet pack(const std::vector<Sprite>& sprites, const QJsonObject& s)
     if (sprites.empty())
         return out;
     const int gap = s.value("gap").toInt(2), edge = s.value("edge").toInt(0);
-    const bool rows = s.value("order").toInt() == 1, trim = s.value("trim").toBool(true) && !rows;
+    const bool lines = s.value("order").toInt() == 2, rows = lines || s.value("order").toInt() == 1, trim = s.value("trim").toBool(true) && !rows;
     const bool pow2 = s.value("power").toBool(), square = s.value("square").toBool();
     std::vector<QImage> images;
     std::vector<QSize> sizes;
@@ -96,6 +96,10 @@ Sheet pack(const std::vector<Sprite>& sprites, const QJsonObject& s)
         Place p;
         p.name = sp.name;
         p.full = img.size();
+        p.animation = sp.animation;
+        p.fps = sp.fps;
+        p.backAndForth = sp.backAndForth;
+        p.once = sp.once;
         if (trim) {
             QRect r = ExportFiles::visibleRect(img);
             if (r.isEmpty())
@@ -118,10 +122,18 @@ Sheet pack(const std::vector<Sprite>& sprites, const QJsonObject& s)
         if (columns <= 0)
             columns = std::max(1, int(std::ceil(std::sqrt(double(n) * cell.height() / cell.width()))));
         columns = std::min(columns, n);
-        for (int i = 0; i < n; ++i)
-            at[size_t(i)] = {i % columns * cell.width(), i / columns * cell.height()};
-        width = columns * cell.width();
-        height = (n + columns - 1) / columns * cell.height();
+        int x = 0, y = 0, widest = 0;
+        for (int i = 0; i < n; ++i) {
+            const bool next = lines ? i > 0 && sprites[size_t(i)].animation != sprites[size_t(i) - 1].animation : x == columns;
+            if (next) {
+                x = 0;
+                ++y;
+            }
+            at[size_t(i)] = {x * cell.width(), y * cell.height()};
+            widest = std::max(widest, ++x);
+        }
+        width = widest * cell.width();
+        height = (y + 1) * cell.height();
         // Every picture gets a whole cell, so that a game can count them off.
         for (size_t i = 0; i < images.size(); ++i) {
             const QSize want(cell.width() - gap - 2 * edge, cell.height() - gap - 2 * edge);
@@ -242,13 +254,32 @@ QByteArray list(const Sheet& sheet, const QString& format, const QString& file)
         return xml;
     }
     auto rect = [](const QRect& r) { return QJsonObject{{"x", r.x()}, {"y", r.y()}, {"w", r.width()}, {"h", r.height()}}; };
-    QJsonArray frames;
-    for (const Place& p : sheet.places)
-        frames << QJsonObject{{"filename", p.name}, {"frame", rect(p.at)}, {"rotated", false}, {"trimmed", p.full != p.at.size()},
+    QJsonArray frames, tags;
+    for (size_t i = 0; i < sheet.places.size(); ++i) {
+        const Place& p = sheet.places[i];
+        QJsonObject f{{"filename", p.name}, {"frame", rect(p.at)}, {"rotated", false}, {"trimmed", p.full != p.at.size()},
                               {"spriteSourceSize", rect(QRect(p.trimmed, p.at.size()))},
                               {"sourceSize", QJsonObject{{"w", p.full.width()}, {"h", p.full.height()}}}};
-    const QJsonObject meta{{"app", "PhotoEditorPlus"}, {"image", file}, {"format", "RGBA8888"},
+        if (p.fps > 0) // as Aseprite writes it: milliseconds for each frame, and a "tag" for each animation
+            f["duration"] = int(std::lround(1000.0 / p.fps));
+        frames << f;
+        if (p.animation.isEmpty())
+            continue;
+        if (i > 0 && sheet.places[i - 1].animation == p.animation) {
+            QJsonObject t = tags.last().toObject();
+            t["to"] = int(i);
+            tags.replace(tags.size() - 1, t);
+        } else {
+            QJsonObject t{{"name", p.animation}, {"from", int(i)}, {"to", int(i)}, {"direction", p.backAndForth ? "pingpong" : "forward"}};
+            if (p.once)
+                t["repeat"] = "1";
+            tags << t;
+        }
+    }
+    QJsonObject meta{{"app", "PhotoEditorPlus"}, {"image", file}, {"format", "RGBA8888"},
                            {"size", QJsonObject{{"w", sheet.image.width()}, {"h", sheet.image.height()}}}, {"scale", "1"}};
+    if (!tags.isEmpty())
+        meta["frameTags"] = tags;
     return QJsonDocument(QJsonObject{{"frames", frames}, {"meta", meta}}).toJson();
 }
 
@@ -363,6 +394,21 @@ std::vector<QRect> pieces(const QImage& sheet, int gap, int smallest)
             ++end;
         std::sort(out.begin() + long(i), out.begin() + long(end), [](const QRect& a, const QRect& b) { return a.left() < b.left(); });
         i = end;
+    }
+    return out;
+}
+
+std::vector<std::vector<QRect>> rows(const std::vector<QRect>& all)
+{
+    std::vector<std::vector<QRect>> out;
+    int middle = 0;
+    for (const QRect& r : all) {
+        // The first piece of a row says how far down it goes, as in pieces().
+        if (out.empty() || r.top() > middle || r.left() <= out.back().back().left()) {
+            out.emplace_back();
+            middle = r.center().y();
+        }
+        out.back().push_back(r);
     }
     return out;
 }

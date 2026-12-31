@@ -4,6 +4,7 @@
 #include "FilmNegative.h"
 #include "FilterUtil.h"
 #include "Collage.h"
+#include "GroupShot.h"
 #include "Lithophane.h"
 #include "CraftPattern.h"
 #include "Pages.h"
@@ -12,7 +13,9 @@
 #include "Watermark.h"
 #include "Filters.h"
 #include "PixelArt.h"
+#include "SpriteAnim.h"
 #include "SpriteSheet.h"
+#include "panels/SpritePanel.h"
 #include "TextureSet.h"
 #include "dialogs/GameDialogs.h"
 #include "panels/PixelArtPanel.h"
@@ -23,7 +26,15 @@
 #include "PsdFormat.h"
 #include "dialogs/CraftDialog.h"
 #include "dialogs/GrabDialogs.h"
+#include "dialogs/HidePrivateDialog.h"
+#include "dialogs/GroupShotDialog.h"
 #include "dialogs/LithophaneDialog.h"
+#include "dialogs/PhoneHdrDialog.h"
+#include "Channels.h"
+#include "ColorProfiles.h"
+#include "ExifData.h"
+#include "HighBit.h"
+#include "PhotoInfo.h"
 #include "dialogs/MockupDialog.h"
 #include "dialogs/ShareDialogs.h"
 #include "dialogs/StickerDialog.h"
@@ -31,6 +42,7 @@
 #include "ImageOps.h"
 #include "Lessons.h"
 #include "MainWindow.h"
+#include "PhotoInfo.h"
 #include "PhotoRepair.h"
 #include "PhotoSort.h"
 #include "Theme.h"
@@ -39,18 +51,25 @@
 #include "dialogs/PhotoHelpers.h"
 #include "dialogs/PhotoSortDialog.h"
 #include "MotionChecks.h"
+#include "PaperChecks.h"
 #include "ai/AiCatalog.h"
 #include "ai/AiClient.h"
 #include "ai/AiMake.h"
 
 #include <QApplication>
 #include <QBuffer>
+#include <QComboBox>
+#include <QFileInfo>
 #include <QPushButton>
+#include <QTreeWidget>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QListWidget>
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QSet>
@@ -59,6 +78,7 @@
 
 #include <cmath>
 #include <random>
+#include <set>
 #include <unordered_set>
 
 namespace {
@@ -134,19 +154,23 @@ class MakerChecks
 public:
     static void portrait();
     static void sorting();
+    static void group();
     static void fog();
     static void negative();
     static void repair();
     static void photoWindows();
     static void mockups();
     static void lithophane();
+    static void phoneHdr();
     static void craft();
     static void craftWindow();
+    static void hide();
     static void qr();
     static void share();
     static void stickers();
     static void textures();
     static void sprites();
+    static void animations();
     static void pixels();
     static void tiles();
 };
@@ -408,6 +432,175 @@ void MakerChecks::mockups()
         CHECK(inked > 1200 && inked < 14000);
         CHECK(qAlpha(r.design.pixel(3, 3)) == 0);
     }
+}
+
+// HDR photos for phones. PEP_HDR_FILES=<dir> keeps the files, to look at them with other programs.
+void MakerChecks::phoneHdr()
+{
+    QTemporaryDir tmp;
+    const QString own = qEnvironmentVariable("PEP_HDR_FILES");
+    if (!own.isEmpty())
+        QDir().mkpath(own);
+    const QDir dir(own.isEmpty() ? tmp.path() : own);
+    auto bytes = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    // Brightness (1 = white) in the middle of an area, as an HDR screen shows the file.
+    auto lit = [&](const QString& path, const QRect& r, int c = 1) {
+        const QImage f = UltraHdr::shown(QImage(path), UltraHdr::read(bytes(path)));
+        return double(reinterpret_cast<const float*>(f.constScanLine(r.center().y()))[r.center().x() * 4 + c]);
+    };
+    auto close = [](double a, double b, double by) { return std::abs(a - b) <= by; };
+
+    // Grey steps, white and a strong red.
+    QImage img(2000, 1200, QImage::Format_RGB32);
+    img.fill(QColor(60, 60, 60));
+    const QRect white(1500, 100, 300, 300), pale(1100, 100, 300, 300), mid(700, 100, 300, 300), red(300, 100, 300, 300), white2(1500, 700, 300, 300);
+    {
+        QPainter p(&img);
+        p.fillRect(white, Qt::white);
+        p.fillRect(white2, Qt::white);
+        p.fillRect(pale, QColor(225, 225, 225));
+        p.fillRect(mid, QColor(150, 150, 150));
+        p.fillRect(red, QColor(255, 20, 20));
+    }
+    Document doc(img);
+    UltraHdr::Photo photo = UltraHdr::of(doc);
+    CHECK(photo.deep.isNull() && photo.kept.isNull() && photo.selection.isNull() && ColorProfiles::isSrgb(photo.icc));
+    QJsonObject v{{"source", "glow"}, {"times", 4.}, {"start", 75}};
+    const int size = UltraHdr::mapSize(img.size());
+    UltraHdr::GainMap g = UltraHdr::make(photo, v, size);
+    CHECK(g.map.size() == QSize(1000, 600) && g.map.isGrayscale() && close(g.full, 2, 0.01));
+    std::vector<PsdKeep::Resource> info = PhotoInfo::withDetails({}, [] { PhotoInfo::Details d; d.author = "Someone"; d.title = "Steps"; return d; }());
+    QString error;
+    const QString file = dir.filePath("steps.jpg");
+    CHECK(UltraHdr::save(photo, g, file, {92, 0, 240, info}, &error));
+    // Older programs see the same photo, with its notes.
+    const QImage plain(file);
+    CHECK(plain.size() == img.size() && close(qRed(plain.pixel(mid.center())), 150, 2) && qRed(plain.pixel(white.center())) >= 254);
+    CHECK(close(plain.dotsPerMeterX(), 240 / 0.0254, 40));
+    CHECK(PhotoInfo::details(PhotoInfo::read(file)).author == "Someone" && PhotoInfo::details(PhotoInfo::read(file)).title == "Steps");
+    CHECK(ColorProfiles::isSrgb(ColorProfiles::readEmbedded(file)));
+    const UltraHdr::GainMap back = UltraHdr::read(bytes(file));
+    CHECK(back.map.size() == g.map.size() && close(back.full, g.full, 1e-4) && close(back.max[0], g.max[0], 1e-4) && close(back.offsetHdr[2], 1 / 64., 1e-5));
+    CHECK(close(lit(file, white), 4, 0.1) && close(lit(file, mid), 0.305, 0.02) && lit(file, pale) > 0.95 && lit(file, pale) < 1.4 && lit(file, red, 0) < 1.1);
+    // The same from the notes for Android 14 alone (without the ISO ones).
+    QByteArray xmpOnly = bytes(file);
+    xmpOnly.replace("urn:iso:std:iso:ts", "urn:xxx:std:iso:ts");
+    const UltraHdr::GainMap other = UltraHdr::read(xmpOnly);
+    CHECK(close(other.full, back.full, 1e-4) && close(other.max[0], back.max[0], 1e-4) && other.map == back.map);
+    CHECK(UltraHdr::read(bytes(file).left(3000)).isNull() && UltraHdr::read({}).isNull());
+
+    v["colored"] = true;
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, v, size), dir.filePath("colored.jpg"), {92, 0, 72, {}}, &error) && lit(dir.filePath("colored.jpg"), red, 0) > 3.8);
+    // Only inside a selection.
+    QImage sel(img.size(), QImage::Format_Grayscale8);
+    sel.fill(0);
+    {
+        QPainter p(&sel);
+        p.fillRect(white.adjusted(-40, -40, 40, 40), Qt::white);
+    }
+    doc.setSelection(sel);
+    photo = UltraHdr::of(doc);
+    v = {{"source", "glow"}, {"times", 8.}, {"start", 75}, {"inside", true}};
+    const QString inside = dir.filePath("inside.jpg");
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, v, size), inside, {90, 1000, 72, {}}, &error) && QImage(inside).size() == QSize(1000, 600));
+    CHECK(close(lit(inside, QRect(white.topLeft() / 2, white.size() / 2)), 8, 0.3) && close(lit(inside, QRect(white2.topLeft() / 2, white2.size() / 2)), 1, 0.03));
+    // Nothing bright: no glow.
+    QImage dark(300, 200, QImage::Format_RGB32);
+    dark.fill(QColor(90, 80, 70));
+    CHECK(!UltraHdr::make(UltraHdr::of(Document(dark)), {{"source", "glow"}, {"start", 75}, {"times", 4}}, 300).glows());
+
+    // Opening such a photo keeps the glow for the next time, as long as the picture is still the same one.
+    std::unique_ptr<Document> opened(Document::load(file, &error));
+    CHECK(opened && !UltraHdr::of(*opened).kept.isNull());
+    CHECK(opened->root()->psdKeep && !PhotoInfo::xmp(opened->root()->psdKeep->resources).contains("hdrgm") && !PhotoInfo::xmp(opened->root()->psdKeep->resources).contains("GainMap"));
+    CHECK(opened->save(dir.filePath("plain.jpg"), 90, &error, true) && !UltraHdr::looksLike(bytes(dir.filePath("plain.jpg"))));
+    photo = UltraHdr::of(*opened);
+    const QString again = dir.filePath("again.jpg");
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, {{"source", "kept"}}, size), again, {92, 0, 72, opened->root()->psdKeep->resources}, &error));
+    CHECK(close(lit(again, white), 4, 0.1) && PhotoInfo::details(PhotoInfo::read(again)).title == "Steps" && bytes(again).count("<Container:Directory") == 1);
+    ImageOps::flipCanvas(opened.get(), true);
+    CHECK(UltraHdr::of(*opened).kept.isNull());
+
+    // A file made with Google's own library, taken with the phone held upright: the light at the top left comes out top right.
+    const QString google = QString(PEP_FIXTURES) + "/files/google-ultrahdr.jpg";
+    opened.reset(Document::load(google, &error));
+    CHECK(opened && opened->size() == QSize(160, 240));
+    if (opened) {
+        photo = UltraHdr::of(*opened);
+        const QImage f = UltraHdr::shown(photo.sdr, photo.kept);
+        auto at = [&](int x, int y) { return double(reinterpret_cast<const float*>(f.constScanLine(y))[x * 4 + 1]); };
+        CHECK(close(at(119, 50), 4, 0.3) && close(at(40, 200), 0.2, 0.03) && close(at(40, 50), 0.2, 0.03));
+    }
+
+    // 32 bits: real values above white, every color with its own glow.
+    QImage deep(1200, 800, QImage::Format_RGBA32FPx4_Premultiplied);
+    const float lights[4][3] = {{0.2f, 0.2f, 0.2f}, {3, 3, 3}, {4, 1.5f, 0.1f}, {40, 40, 40}}; // linear
+    for (int y = 0; y < 800; ++y)
+        for (int x = 0; x < 1200; ++x) {
+            float* f = reinterpret_cast<float*>(deep.scanLine(y)) + x * 4;
+            for (int c = 0; c < 3; ++c)
+                f[c] = HighBit::fromLinear(lights[x / 300][c]);
+            f[3] = 1;
+        }
+    auto wide = [](Document& d, const QImage& px) {
+        HighBit::setHi(d.root()->children.front().get(), px, 32);
+        ColorSetup cs = Channels::setup(&d);
+        cs.depth = 32;
+        d.root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+        d.refresh();
+    };
+    Document hdr(QImage(1200, 800, QImage::Format_RGB32));
+    wide(hdr, deep.copy(0, 0, 900, 800).copy(0, 0, 1200, 800)); // (the last part empty)
+    photo = UltraHdr::of(hdr);
+    CHECK(!photo.deep.isNull());
+    const QString range = dir.filePath("range.jpg");
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, {{"source", "range"}, {"times", 8.}}, 1200), range, {95, 0, 72, {}}, &error));
+    auto strip = [](int i) { return QRect(i * 300, 200, 300, 300); };
+    CHECK(close(lit(range, strip(1)), 3, 0.15) && close(lit(range, strip(2), 0), 4, 0.25) && close(lit(range, strip(2), 1), 1.5, 0.12) && lit(range, strip(2), 2) < 0.16);
+    CHECK(close(lit(range, strip(0)), 0.2, 0.02));
+    wide(hdr, deep); // far too bright for the screen: squeezed, in order
+    photo = UltraHdr::of(hdr);
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, {{"source", "range"}, {"times", 8.}}, 1200), range, {95, 0, 72, {}}, &error));
+    CHECK(close(lit(range, strip(3)), 8, 0.4) && lit(range, strip(1)) > 1.8 && lit(range, strip(1)) < 3);
+
+    // Other color profiles become Display P3.
+    Document adobe(img);
+    ColorSetup cs = Channels::setup(&adobe);
+    cs.icc = ColorProfiles::builtinRgb("adobergb");
+    adobe.root()->colorSetup = std::make_shared<const ColorSetup>(cs);
+    photo = UltraHdr::of(adobe);
+    CHECK(ColorProfiles::sameColors(photo.icc, ColorProfiles::builtinRgb("p3")) && !photo.ownColors);
+    CHECK(UltraHdr::save(photo, UltraHdr::make(photo, v, size), dir.filePath("p3.jpg"), {92, 0, 72, {}}, &error));
+
+    // The window.
+    const std::unique_ptr<Document> night = Lessons::practice("evening");
+    QSettings().remove("dialogs/phonehdr");
+    PhoneHdrDialog d(UltraHdr::of(*night), {}, 72, dir.path(), "evening");
+    d.show();
+    for (int look = 0; look < 3; ++look) {
+        d.set("look", look);
+        d.waitForTest();
+        shot(d.grab().toImage(), QString("window-phonehdr-%1").arg(look));
+        shot(d.canvas()->picture(), QString("phonehdr-%1").arg(look));
+    }
+    CHECK(d.save(dir.filePath("evening.jpg"), &error) && UltraHdr::read(bytes(dir.filePath("evening.jpg"))).glows());
+    PhoneHdrDialog none(UltraHdr::of(Document(dark)), {}, 72, dir.path(), "dark");
+    none.waitForTest();
+    CHECK(!none.save(dir.filePath("dark.jpg"), &error) && !QFile::exists(dir.filePath("dark.jpg")));
+
+    // A large photo doesn't take long.
+    QImage large = scene(6000, 4000);
+    Document big(large);
+    QElapsedTimer t;
+    t.start();
+    photo = UltraHdr::of(big);
+    g = UltraHdr::make(photo, {{"source", "glow"}, {"times", 4}, {"start", 60}}, UltraHdr::mapSize(large.size()));
+    const qint64 made = t.elapsed();
+    CHECK(UltraHdr::save(photo, g, dir.filePath("large.jpg"), {92, 0, 72, {}}, &error));
+    QTextStream(stdout) << "  24 megapixels: worked out in " << made << " ms, saved after " << t.elapsed() << " ms\n";
 }
 
 void MakerChecks::lithophane()
@@ -1436,6 +1629,183 @@ void MakerChecks::tiles()
     shot(w.grab().toImage(), "window-tiles");
 }
 
+// Sprite Animation: frames as layers, the one before faded behind, playing, and the sheet with every animation.
+void MakerChecks::animations()
+{
+    MainWindow w;
+    w.resize(1500, 950);
+    auto blob = [](const QColor& c, const QRect& r) {
+        QImage img(32, 32, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.fillRect(r, c);
+        p.end();
+        return img;
+    };
+    Document* d = Document::createBlank(32, 32, QColor(40, 60, 90), 72, "Hero", &w);
+    w.addDocument(d, true);
+    w.show();
+    CanvasView* v = w.currentView();
+    CHECK(!Sprites::has(d));
+    const std::vector<QColor> colors{Qt::red, Qt::green, Qt::blue};
+    for (int i = 0; i < 3; ++i)
+        d->root()->addChild(Layer::createPixelLayer(QString("Layer %1").arg(i + 1), blob(colors[size_t(i)], QRect(4 + 6 * i, 10, 8, 12))));
+    d->setActiveLayer(d->root()->children.back().get());
+    d->commit("Layers");
+    // Layers become frames; the Background stays behind them.
+    w.spriteCommand("layers");
+    auto cur = [&] { return Sprites::current(d); };
+    CHECK(d->root()->children.size() == 2 && d->root()->children[0]->isBackground && Sprites::frames(cur().anim).size() == 3 && cur().frame == 2);
+    CHECK(d->image().pixelColor(18, 14) == QColor(Qt::blue) && d->image().pixelColor(6, 14) == QColor(40, 60, 90));
+    // Going to another frame shows only that one and is no history step; its layer is the active one.
+    const int steps = d->historyIndex();
+    w.spriteCommand("next");
+    CHECK(cur().frame == 0 && d->historyIndex() == steps && d->image().pixelColor(6, 14) == QColor(Qt::red) && d->image().pixelColor(18, 14) == QColor(40, 60, 90));
+    CHECK(d->activeLayer() == cur().anim->children[0].get());
+    // A click on another frame's layer does the same.
+    d->setActiveLayer(cur().anim->children[1].get());
+    CHECK(cur().frame == 1 && d->image().pixelColor(13, 14) == QColor(Qt::green) && !cur().anim->children[0]->visible);
+    // The faded one before: only where the frame itself has nothing, and never in the picture.
+    Sprites::setBehind({1, 0, 50});
+    CHECK(Sprites::showsBehind(d));
+    const QImage ghost = Sprites::behindPart(d, QRect(2, 2, 28, 28));
+    CHECK(ghost.size() == QSize(28, 28) && std::abs(ghost.pixelColor(4, 12).alpha() - 128) < 3 && ghost.pixelColor(4, 12).red() > 250);
+    CHECK(ghost.pixelColor(9, 12).alpha() == 0 && ghost.pixelColor(20, 12).alpha() == 0); // covered by the frame; the next frame isn't asked for
+    Sprites::setBehind({0, 1, 50});
+    CHECK(Sprites::behindPart(d, QRect(0, 0, 32, 32)).pixelColor(20, 14).blue() > 250);
+    Sprites::setBehind({1, 0, 35});
+    v->fitOnScreen();
+    w.spriteCommand("panel");
+    QTest::qWait(300);
+    auto onScreen = [&](double x, double y) {
+        const QImage s = v->viewport()->grab().toImage();
+        return s.pixelColor((v->imageToView(QPointF(x, y)) * s.devicePixelRatio()).toPoint());
+    };
+    const QColor faded = onScreen(6.5, 14.5);
+    CHECK(faded.red() > 80 && faded.red() < 160 && d->composite8().pixelColor(6, 14) == QColor(40, 60, 90));
+    CHECK(onScreen(13.5, 14.5).green() > 250);
+    // New, copied, moved and deleted frames, one step each.
+    w.spriteCommand("new");
+    CHECK(cur().frame == 2 && cur().anim->children.size() == 4 && Sprites::isEmpty(cur().anim->children[2].get()) && cur().anim->children[3]->name != "Frame 3");
+    // Drawing goes into this frame only; the eraser of undo takes it back without leaving the frame.
+    const quint64 fresh = d->activeLayer()->id();
+    w.spriteCommand("previous");
+    w.spriteCommand("next");
+    d->activeLayer()->image.fill(Qt::yellow);
+    d->commit("Draw");
+    CHECK(cur().anim->children[1]->image.pixelColor(13, 14) == QColor(Qt::green));
+    w.spriteCommand("previous");
+    d->undo();
+    CHECK(cur().frame == 2 && Sprites::isEmpty(d->findLayer(fresh)) && !cur().anim->children[1]->visible && cur().anim->children[2]->visible);
+    d->redo();
+    CHECK(!Sprites::isEmpty(d->findLayer(fresh)));
+    w.spriteCommand("move:2:0");
+    CHECK(cur().frame == 0 && cur().anim->children[0]->id() == fresh && cur().anim->children[0]->name == "Frame 1");
+    QTest::qWait(150);
+    w.spriteCommand("delete");
+    CHECK(cur().anim->children.size() == 3 && !d->findLayer(fresh) && cur().frame == 0 && cur().anim->visible);
+    w.spriteCommand("count:5");
+    CHECK(cur().anim->children.size() == 5);
+    w.spriteCommand("count:3"); // (only empty ones: no question)
+    CHECK(cur().anim->children.size() == 3);
+    w.spriteCommand("speed:8");
+    CHECK(Sprites::speed(cur().anim) == 8);
+    // A lock holds.
+    cur().anim->locks = Layer::LockAll;
+    w.spriteCommand("new");
+    w.spriteCommand("speed:20");
+    CHECK(cur().anim->children.size() == 3 && Sprites::speed(cur().anim) == 8);
+    cur().anim->locks = 0;
+    // The second animation, with more frames than the first.
+    Sprites::rename(d, "Walk");
+    w.spriteCommand("start");
+    Sprites::rename(d, "Jump");
+    for (int i = 0; i < 4; ++i) {
+        d->activeLayer()->image = blob(QColor(200, 40 * i, 90), QRect(8, 20 - 4 * i, 12, 8));
+        d->commit("Draw");
+        if (i < 3)
+            w.spriteCommand("new");
+    }
+    w.spriteCommand("way:1");
+    CHECK(Sprites::all(d).size() == 2 && cur().anim->name == "Jump" && cur().anim->children.size() == 4 && !Sprites::all(d)[0]->visible);
+    // Playing.
+    CHECK(Sprites::frameAt(5, 4, Sprites::Loop) == 1 && Sprites::frameAt(4, 4, Sprites::BackAndForth) == 2 && Sprites::frameAt(6, 4, Sprites::BackAndForth) == 0 && Sprites::frameAt(4, 4, Sprites::Once) == -1);
+    w.spriteCommand("speed:30");
+    QTest::qWait(150);
+    SpritePanel* panel = w.m_spritePanel;
+    const QImage canvas = d->image();
+    w.spriteCommand("play");
+    std::set<int> seen;
+    QElapsedTimer t;
+    for (t.start(); t.elapsed() < 600;) {
+        QTest::qWait(10);
+        seen.insert(panel->shownFrame());
+    }
+    CHECK(panel->playing() && seen.size() == 4 && d->image() == canvas);
+    // Only the selected frames play.
+    auto* strip = panel->findChild<QListWidget*>();
+    CHECK(strip->count() == 4);
+    strip->clearSelection();
+    strip->item(1)->setSelected(true);
+    strip->item(2)->setSelected(true);
+    QTest::qWait(100);
+    seen.clear();
+    for (t.restart(); t.elapsed() < 400;) {
+        QTest::qWait(10);
+        seen.insert(panel->shownFrame());
+    }
+    CHECK((seen == std::set<int>{1, 2}));
+    w.spriteCommand("play");
+    CHECK(!panel->playing());
+    shot(w.grab().toImage(), "window-animations");
+    // The sheet: a row for each animation, frames in order, nothing of the backdrop or the faded frames.
+    const auto list = Sprites::forSheet(d);
+    CHECK(list.size() == 7 && list[0].name == "Walk_01" && list[3].name == "Jump_01");
+    const SpriteSheet::Sheet sheet = SpriteSheet::pack(list, {{"order", 2}, {"gap", 0}, {"trim", true}});
+    CHECK(sheet.image.size() == QSize(128, 64) && sheet.places[2].at == QRect(64, 0, 32, 32) && sheet.places[3].at == QRect(0, 32, 32, 32));
+    CHECK(sheet.image.pixelColor(6, 14) == QColor(Qt::red) && sheet.image.pixelColor(0, 0).alpha() == 0 && sheet.image.pixelColor(100, 14).alpha() == 0);
+    CHECK(sheet.image.copy(96, 32, 32, 32) == blob(QColor(200, 120, 90), QRect(8, 8, 12, 8)));
+    const QJsonObject json = QJsonDocument::fromJson(SpriteSheet::list(sheet, "json", "a.png")).object();
+    const QJsonArray tags = json["meta"].toObject()["frameTags"].toArray();
+    CHECK(tags.size() == 2 && tags[1].toObject()["name"].toString() == "Jump" && tags[1].toObject()["from"].toInt() == 3 && tags[1].toObject()["to"].toInt() == 6 && tags[1].toObject()["direction"].toString() == "pingpong");
+    CHECK(json["frames"].toArray()[0].toObject()["duration"].toInt() == 125 && json["frames"].toArray()[3].toObject()["duration"].toInt() == 33);
+    CHECK(!SpriteSheet::list(SpriteSheet::pack({{"a", list[0].image}}, {}), "json", "a.png").contains("frameTags"));
+    {
+        SpritePackDialog dlg({{"All animations", list}, {"Layers of this picture", {}}});
+        dlg.show();
+        dlg.waitForTest();
+        CHECK(dlg.result().image == sheet.image);
+        shot(dlg.grab().toImage(), "window-animation-sheet");
+    }
+    // Kept in a PSD.
+    QTemporaryDir dir;
+    QString why;
+    CHECK(d->save(dir.filePath("s.psd"), 90, &why));
+    std::unique_ptr<Document> back(Document::load(dir.filePath("s.psd"), &why));
+    CHECK(back && Sprites::all(back.get()).size() == 2 && Sprites::speed(Sprites::all(back.get())[0]) == 8 && Sprites::way(Sprites::all(back.get())[1]) == Sprites::BackAndForth);
+    if (back)
+        CHECK(SpriteSheet::pack(Sprites::forSheet(back.get()), {{"order", 2}, {"gap", 0}}).image == sheet.image);
+    // And back from the sheet: every row is an animation again.
+    SpriteSplitDialog split(sheet.image);
+    split.setAll({{"how", 1}, {"w", 32}, {"h", 32}, {"margin", 0}, {"space", 0}, {"skip", true}, {"goal", 3}, {"rows", 0}, {"speed", 10}});
+    const auto rows = split.animations();
+    CHECK(split.goal() == SpriteSplitDialog::Sprites && rows.size() == 2 && rows[0].size() == 3 && rows[1].size() == 4);
+    std::unique_ptr<Document> again(Sprites::make(rows, 10));
+    CHECK(again && SpriteSheet::pack(Sprites::forSheet(again.get()), {{"order", 2}, {"gap", 0}}).image == sheet.image && Sprites::speed(Sprites::all(again.get())[0]) == 10);
+    split.set("rows", 1);
+    CHECK(split.animations().size() == 1 && split.animations()[0].size() == 7);
+    // The order on the sheet, a copy, some frames by themselves, and taking animations away.
+    w.spriteCommand("up");
+    CHECK(Sprites::all(d)[0]->name == "Jump" && cur().anim->name == "Jump");
+    CHECK(Sprites::fromFrames(d, {1, 3}) && cur().anim->children.size() == 2 && Sprites::all(d).size() == 3);
+    CHECK(Sprites::duplicate(d) && Sprites::all(d).size() == 4);
+    for (int i = 0; i < 4; ++i)
+        w.spriteCommand("remove");
+    CHECK(!Sprites::has(d) && d->root()->children.size() == 1 && d->image().pixelColor(6, 14) == QColor(40, 60, 90));
+    d->undo();
+    CHECK(Sprites::all(d).size() == 1);
+}
+
 // Paint by number, coloring pages, cross-stitch charts. PEP_CRAFT_PHOTOS=<a,b> = real photos to look at (with PEP_MAKER_SHOTS).
 void MakerChecks::craft()
 {
@@ -1629,6 +1999,297 @@ void MakerChecks::craftWindow()
     shot(w.grab().toImage(), "window-craft-document");
 }
 
+// Hide Private Things. PEP_HIDE_PHOTOS=<a,b> = real photos through the real AI (with PEP_MAKER_SHOTS).
+void MakerChecks::hide()
+{
+    using namespace Privacy;
+    CHECK(looksPrivate("Call +1 (555) 010-4477") && looksPrivate("jane.doe@example.com") && looksPrivate("No. 4929 1234 5678 9012") && looksPrivate("DE12 5001 0517 0648 4898 90"));
+    CHECK(!looksPrivate("Bakery") && !looksPrivate("Open 9:00 - 18:00") && !looksPrivate("$ 1299.00") && !looksPrivate("Route 66"));
+    auto box = [](Kind kind, const QRectF& r, const QString& text = {}, bool on = true) { return Thing{kind, {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()}, text, 1, on}; };
+
+    // The same words seen twice, and the words on a plate.
+    QList<Thing> some{box(Face, {10, 10, 50, 60}), box(Plate, {300, 300, 100, 30}), box(Words, {305, 303, 88, 22}, "AB 123"), box(Words, {100, 200, 80, 20}, "Main Str"),
+                      box(Words, {100, 200, 130, 21}, "Main Street"), box(Words, {400, 50, 90, 20}, "Hotel")};
+    tidy(&some);
+    CHECK(some.size() == 4 && some[2].text == "Hotel" && some[3].text == "Main Street");
+
+    // Covered means covered: no pixel of the place shows, the rest is untouched, and the letters are gone.
+    QImage words(900, 300, QImage::Format_ARGB32_Premultiplied);
+    words.fill(QColor(230, 225, 210));
+    {
+        QPainter p(&words);
+        p.setPen(QColor(20, 30, 60));
+        QFont f("DejaVu Sans");
+        f.setPixelSize(60);
+        p.setFont(f);
+        p.drawText(QRect(100, 100, 700, 100), Qt::AlignCenter, "Secret 5550104477");
+    }
+    const Thing line = box(Words, {110, 115, 680, 70}, "Secret");
+    auto applied = [](const QImage& on, const Cover& c) {
+        QImage out = on;
+        QPainter p(&out);
+        p.drawImage(c.rect.topLeft(), c.image);
+        p.end();
+        return out;
+    };
+    // The largest jump between two neighbors in the place: letters have large ones.
+    auto jump = [](const QImage& img, const QRect& r) {
+        int most = 0;
+        for (int y = r.top(); y < r.bottom(); ++y)
+            for (int x = r.left(); x < r.right(); ++x)
+                most = std::max(most, std::abs(qGray(img.pixel(x, y)) - qGray(img.pixel(x + 1, y))));
+        return most;
+    };
+    CHECK(jump(words, {120, 120, 660, 60}) > 90);
+    for (const Style style : {Blur, Pixels, Solid})
+        for (const int strength : {0, 50, 100}) {
+            const Cover c = cover(words, line, {style, strength, QColor(200, 30, 30), 7});
+            const QImage out = applied(words, c);
+            CHECK(!c.image.isNull() && words.rect().contains(c.rect) && c.rect.contains(QRect(110, 115, 680, 70)));
+            for (const QPoint at : {QPoint(112, 117), QPoint(450, 150), QPoint(786, 182)})
+                CHECK(qAlpha(c.image.pixel(at - c.rect.topLeft())) == 255);
+            CHECK(out.pixel(20, 20) == words.pixel(20, 20) && out.pixel(450, 260) == words.pixel(450, 260));
+            CHECK(jump(out, {120, 120, 660, 60}) < (style == Blur ? 12 : 80));
+            if (style == Solid)
+                CHECK(out.pixelColor(450, 150) == QColor(200, 30, 30));
+            shot(out, QString("hide-words-%1-%2").arg(int(style)).arg(strength));
+        }
+    CHECK(cover(words, line, {Blur, 50, Qt::black, 1}).image != cover(words, line, {Blur, 50, Qt::black, 2}).image);
+    CHECK(cover(words, box(Own, {-500, -500, 100, 100}), {}).image.isNull());
+    CHECK(!cover(words, box(Own, {880, 280, 400, 400}), {}).image.isNull()); // over the edge
+
+    // The window, with a stand-in for the AI.
+    const QImage pic = scene(1200, 800);
+    QList<Kind> asked;
+    auto fake = [&](Kind kind, const QImage&, QList<Thing>* out, QString*) {
+        asked << kind;
+        if (kind == Face)
+            *out = {box(Face, {200, 200, 120, 150}), box(Face, {700, 250, 100, 130})};
+        else if (kind == Plate)
+            *out = {box(Plate, {500, 600, 160, 40})};
+        else
+            *out = {box(Words, {900, 100, 200, 40}, "Bakery", false), box(Words, {900, 160, 200, 40}, "555 010 4477")};
+        return true;
+    };
+    QSettings().remove("hidePrivate");
+    {
+        HidePrivateDialog d(pic, nullptr, fake);
+        d.show();
+        for (int i = 0; i < 50 && (asked.size() < 3 || d.isLooking()); ++i)
+            QTest::qWait(20);
+        auto* list = d.findChild<QTreeWidget*>("found");
+        CHECK(asked == QList<Kind>({Face, Plate, Words}) && list && list->topLevelItemCount() == 3 && d.hidden() == 4);
+        auto alphaAt = [&](int x, int y) {
+            const Cover c = d.result();
+            return c.rect.contains(x, y) ? qAlpha(c.image.pixel(QPoint(x, y) - c.rect.topLeft())) : 0;
+        };
+        CHECK(alphaAt(260, 270) == 255 && alphaAt(580, 620) == 255 && alphaAt(1000, 120) == 0 && alphaAt(1000, 180) == 255);
+        auto click = [&](QPointF at) {
+            emit d.canvas()->pressed(at, Qt::NoModifier);
+            emit d.canvas()->released(at);
+        };
+        click({260, 270}); // shown again
+        click({1000, 120});
+        CHECK(d.hidden() == 4 && alphaAt(260, 270) == 0 && alphaAt(1000, 120) == 255);
+        emit d.canvas()->pressed({50, 500}, Qt::NoModifier);
+        emit d.canvas()->dragged({250, 700});
+        emit d.canvas()->released({250, 700});
+        CHECK(list->topLevelItemCount() == 4 && d.hidden() == 5 && alphaAt(150, 600) == 255);
+        QTest::qWait(100);
+        shot(d.grab().toImage(), "window-hide");
+        list->topLevelItem(0)->setCheckState(0, Qt::Checked); // all faces
+        CHECK(d.hidden() == 6);
+        list->topLevelItem(2)->setCheckState(0, Qt::Unchecked);
+        CHECK(d.hidden() == 4 && alphaAt(1000, 180) == 0);
+        d.findChild<QComboBox*>("style")->setCurrentIndex(Solid);
+        const Cover c = d.result();
+        CHECK(c.image.pixelColor(QPoint(150, 600) - c.rect.topLeft()) == QColor(Qt::black));
+        d.reject();
+    }
+
+    // The command: a layer on top, the photo as it was, one history step, and no small copies left in the photo's notes.
+    MainWindow w;
+    auto* doc = new Document(pic, &w);
+    const QByteArray note = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" "
+                            "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:xmpGImg=\"http://ns.adobe.com/xap/1.0/g/img/\" xmp:CreatorTool=\"Camera\"><xmp:Thumbnails><rdf:Alt><rdf:li "
+                            "rdf:parseType=\"Resource\"><xmpGImg:image>SMALLCOPY</xmpGImg:image></rdf:li></rdf:Alt></xmp:Thumbnails></rdf:Description></rdf:RDF></x:xmpmeta>";
+    auto keep = std::make_shared<PsdKeep>();
+    keep->resources.push_back({PhotoInfo::kXmp, {}, note});
+    keep->resources.push_back({1036, {}, "SMALLCOPY"});
+    doc->root()->psdKeep = keep;
+    doc->commit("Notes");
+    w.addDocument(doc, true);
+    const size_t layers = doc->root()->children.size();
+    QTimer::singleShot(250, [&] {
+        auto* d = qobject_cast<HidePrivateDialog*>(QApplication::activeModalWidget());
+        CHECK(d);
+        if (!d)
+            return;
+        emit d->canvas()->pressed({300, 300}, Qt::NoModifier);
+        emit d->canvas()->dragged({600, 500});
+        emit d->canvas()->released({600, 500});
+        d->accept();
+    });
+    w.makerCommand("hide");
+    CHECK(doc->root()->children.size() == layers + 1 && doc->root()->children.back()->name == "Hidden" && doc->composite8().pixel(450, 400) != pic.pixel(450, 400));
+    CHECK(doc->composite8().pixel(900, 700) == pic.pixel(900, 700) && doc->root()->children.front()->image.pixel(450, 400) == pic.pixel(450, 400));
+    bool small = false, camera = false;
+    for (const auto& r : doc->root()->psdKeep->resources) {
+        small = small || r.data.contains("SMALLCOPY");
+        camera = camera || r.data.contains("Camera");
+    }
+    CHECK(!small && camera);
+    doc->undo();
+    CHECK(doc->root()->children.size() == layers && doc->root()->psdKeep->resources.size() == 2);
+    QSettings().remove("hidePrivate");
+
+    for (const QString& file : qEnvironmentVariable("PEP_HIDE_PHOTOS").split(',', Qt::SkipEmptyParts)) {
+        const QImage photo = QImage(file).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        HidePrivateDialog d(photo);
+        d.show();
+        QElapsedTimer t;
+        t.start();
+        QTest::qWait(50);
+        while (d.isLooking())
+            QTest::qWait(20);
+        QTextStream(stdout) << QFileInfo(file).fileName() << " " << photo.width() << " x " << photo.height() << ": " << t.elapsed() << " ms, " << d.hidden() << " hidden\n";
+        QTest::qWait(100);
+        shot(d.grab().toImage(), "hide-" + QFileInfo(file).completeBaseName());
+    }
+}
+
+// Best faces for group photos. PEP_GROUP_PHOTOS=<a,b,c> tries real photos (with the PEP_AI_* settings).
+void MakerChecks::group()
+{
+    const QString dir = Lessons::practiceFolder("group");
+    QStringList files;
+    std::vector<GroupShot::Shot> shots;
+    std::vector<QImage> photos;
+    for (int i = 1; i < 4; ++i) {
+        files << QString("%1/Group %2.jpg").arg(dir).arg(i);
+        photos.push_back(QImage(files.back()).convertToFormat(QImage::Format_ARGB32_Premultiplied));
+        shots.push_back(GroupShot::makeShot(files.back(), photos.back(), Lessons::practiceFaces(files.back())));
+    }
+    // How the camera moved, and who is who, even when a photo lists its faces in another order.
+    const QTransform moved = GroupShot::camera(shots[1], shots[0]);
+    CHECK(QLineF(moved.map(QPointF(600, 400)), QPointF(606, 396)).length() < 3);
+    std::swap(shots[1].faces[0], shots[1].faces[2]);
+    const auto who = GroupShot::people(shots);
+    CHECK(who.size() == 3);
+    if (who.size() != 3)
+        return;
+    CHECK(who[0].face == std::vector<int>({0, 2, 0}) && who[2].face == std::vector<int>({2, 0, 2}));
+    for (const auto& p : who)
+        GroupShot::judge(shots, p);
+    CHECK(shots[0].faces[0].why.contains("Eyes closed") && shots[1].faces[2].score > shots[0].faces[0].score + 20 && shots[2].faces[0].why.isEmpty());
+    // Open eyes for the first person; the photo they come from is darker.
+    auto level = [](const QImage& img, const QRect& r) {
+        double sum = 0;
+        for (int y = r.top(); y <= r.bottom(); ++y)
+            for (int x = r.left(); x <= r.right(); ++x)
+                sum += qGray(img.pixel(x, y));
+        return sum / (r.width() * r.height());
+    };
+    QImage dark = photos[1];
+    for (int y = 0; y < dark.height(); ++y)
+        for (int x = 0; x < dark.width(); ++x) {
+            const QRgb c = dark.pixel(x, y);
+            dark.setPixel(x, y, qRgb(qRed(c) * 7 / 10, qGreen(c) * 7 / 10, qBlue(c) * 8 / 10));
+        }
+    const GroupShot::Face &here = shots[0].faces[0], &there = shots[1].faces[2];
+    const std::vector<GroupShot::Face> others{shots[0].faces[1], shots[0].faces[2]}, othersThere{shots[1].faces[0], shots[1].faces[1]};
+    for (const QImage* from : {&photos[1], &dark}) {
+        const GroupShot::Swap s = GroupShot::swap(photos[0], here, others, *from, there, othersThere, moved, {});
+        CHECK(s.error.isEmpty() && !s.image.isNull() && s.misfit < GroupShot::kPoor);
+        QImage out = photos[0];
+        GroupShot::put(out, s);
+        shot(out, from == &dark ? "group-from-dark" : "group-swapped");
+        const QPoint c = here.box.center().toPoint(), t = there.box.center().toPoint();
+        // The white of the eye is there, the cheek is as bright as before, and nobody else changed.
+        CHECK(std::fabs(level(out, QRect(c + QPoint(-30, -20), QSize(60, 24))) - level(photos[1], QRect(t + QPoint(-30, -20), QSize(60, 24)))) < 14);
+        CHECK(std::fabs(level(out, QRect(c + QPoint(-7, -26), QSize(14, 12))) - level(photos[0], QRect(c + QPoint(-7, -26), QSize(14, 12)))) < 9);
+        CHECK(out.copy(500, 0, 700, 800) == photos[0].copy(500, 0, 700, 800));
+    }
+    // A face at the edge of the other photo can't be used.
+    const QImage cut = photos[1].copy(there.box.center().toPoint().x(), 0, 1200 - there.box.center().toPoint().x(), 800);
+    GroupShot::Face half = there;
+    half.box.translate(-(photos[1].width() - cut.width()), 0);
+    half.marks.oval.translate(-(photos[1].width() - cut.width()), 0);
+    for (QPointF& p : half.marks.points)
+        p.rx() -= photos[1].width() - cut.width();
+    CHECK(GroupShot::swap(photos[0], here, others, cut, half, {}, QTransform::fromTranslate(photos[1].width() - cut.width(), 0) * moved, {}).image.isNull());
+    // A face somebody drew around is found in the other photos.
+    const GroupShot::Face byHand = GroupShot::faceByHand(shots[0].faces[1].box);
+    const GroupShot::Face found = GroupShot::follow(shots[0], byHand, shots[2], GroupShot::camera(shots[0], shots[2]));
+    CHECK(QLineF(found.box.center(), shots[2].faces[1].box.center()).length() < 8);
+
+    // The window: with faces found by themselves, and with none.
+    const auto load = [](const QString& path, QString*) { return GroupShotDialog::Photo{path, QFileInfo(path).completeBaseName(), QImage(path).convertToFormat(QImage::Format_ARGB32_Premultiplied)}; };
+    {
+        GroupShotDialog d(load, [](const GroupShotDialog::Photo& p, QString*) { return Lessons::practiceFaces(p.path); });
+        CHECK(d.addPhotos(files) && d.people() == 3);
+        d.show();
+        d.waitForTest();
+        // Only faces with open eyes are left.
+        const bool awake[3][3] = {{false, true, true}, {true, false, true}, {true, true, false}}; // person, photo
+        for (int i = 0; i < 3; ++i)
+            CHECK(awake[i][d.chosen(i)]);
+        shot(d.grab().toImage(), "window-group");
+        const int main = d.mainPhoto(), other = (main + 1) % 3;
+        QTest::mouseClick(d.table()->viewport(), Qt::LeftButton, {}, d.table()->cellRect(2, other).center());
+        d.waitForTest();
+        CHECK(d.chosen(2) == other && !d.parts().empty());
+        QTest::mouseClick(d.table()->viewport(), Qt::LeftButton, {}, d.table()->headRect(other).center());
+        d.waitForTest();
+        CHECK(d.mainPhoto() == other && d.chosen(2) == other && d.canvas()->picture().size() == QSize(1200, 800));
+        emit d.table()->leaveOut((other + 1) % 3);
+        d.waitForTest();
+        CHECK(d.photos().size() == 2 && d.people() == 3 && d.chosen(0) < 2);
+        CHECK(d.addPhotos(files) && d.photos().size() == 3);
+        d.waitForTest();
+    }
+    {
+        GroupShotDialog d(load, {});
+        CHECK(d.addPhotos(files) && d.people() == 0);
+        d.show();
+        d.markFace(shots[0].faces[0].box);
+        CHECK(d.people() == 1);
+        d.pick(0, 1);
+        d.waitForTest();
+        CHECK(d.parts().size() == 1);
+        shot(d.grab().toImage(), "window-group-by-hand");
+        CHECK(!d.addPhotos({}) || d.photos().size() == 3);
+    }
+    const QStringList real = qEnvironmentVariable("PEP_GROUP_PHOTOS").split(',', Qt::SkipEmptyParts);
+    if (real.size() > 1) {
+        MainWindow w;
+        w.resize(1400, 900);
+        w.show();
+        QTimer t;
+        QObject::connect(&t, &QTimer::timeout, &w, [&] {
+            auto* d = qobject_cast<GroupShotDialog*>(QApplication::activeModalWidget());
+            if (!d)
+                return;
+            t.stop();
+            d->waitForTest();
+            if (d->parts().empty())
+                d->pick(0, d->mainPhoto() ? 0 : 1);
+            d->waitForTest();
+            QTest::qWait(200);
+            shot(d->grab().toImage(), "window-group-real");
+            shot(d->canvas()->picture(), "group-real");
+            d->accept();
+        });
+        t.start(100);
+        w.groupPhoto(real);
+        QTest::qWait(200);
+        shot(w.grab().toImage(), "window-group-document");
+        CHECK(w.currentView() && w.currentView()->document()->root()->children.size() > 1);
+        if (w.currentView())
+            shot(w.currentView()->document()->composite8(), "group-real-document");
+    }
+}
+
 int runMakerChecks()
 {
     s_failed = 0;
@@ -1645,20 +2306,24 @@ int runMakerChecks()
     };
     part("portrait", MakerChecks::portrait);
     part("sorting", MakerChecks::sorting);
+    part("group", MakerChecks::group);
     part("fog", MakerChecks::fog);
     part("negative", MakerChecks::negative);
     part("repair", MakerChecks::repair);
     part("mockups", MakerChecks::mockups);
     part("lithophane", MakerChecks::lithophane);
+    part("phonehdr", MakerChecks::phoneHdr);
     part("craft", MakerChecks::craft);
     part("craftwindow", MakerChecks::craftWindow);
+    part("hide", MakerChecks::hide);
     part("qr", MakerChecks::qr);
     part("share", MakerChecks::share);
     part("stickers", MakerChecks::stickers);
     part("textures", MakerChecks::textures);
     part("sprites", MakerChecks::sprites);
+    part("animations", MakerChecks::animations);
     part("pixels", MakerChecks::pixels);
     part("tiles", MakerChecks::tiles);
     part("photowindows", MakerChecks::photoWindows);
-    return s_failed + MotionChecks::run();
+    return s_failed + PaperCheck::run() + MotionChecks::run();
 }

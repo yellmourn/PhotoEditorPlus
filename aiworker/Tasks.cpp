@@ -341,6 +341,8 @@ Result Worker::runOnce(Job& job)
         return colorize(job);
     if (job.task == AiCatalog::kFaces)
         return faces(job);
+    if (job.task == AiCatalog::kPlates)
+        return plates(job);
     if (job.task == AiCatalog::kFace)
         return face(job);
     if (job.task == AiCatalog::kRestoreFace)
