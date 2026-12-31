@@ -86,7 +86,10 @@ void ModelGeometry::build()
     edges.reserve(n * 2);
     for (int t = 0; t < n; ++t) {
         const int* v = m.triangles[t].v;
-        m_faces[t] = QVector3D::crossProduct(m.points[v[1]] - m.points[v[0]], m.points[v[2]] - m.points[v[0]]).normalized();
+        // (QVector3D::normalized() gives nothing for very small triangles, and a model in meters can be all of them.)
+        const QVector3D across = QVector3D::crossProduct(m.points[v[1]] - m.points[v[0]], m.points[v[2]] - m.points[v[0]]);
+        const float size = std::sqrt(QVector3D::dotProduct(across, across));
+        m_faces[t] = size > 0 ? across / size : QVector3D();
         for (int k = 0; k < 3; ++k) {
             const int a = m_weld[v[k]], b = m_weld[v[(k + 1) % 3]];
             if (a == b)

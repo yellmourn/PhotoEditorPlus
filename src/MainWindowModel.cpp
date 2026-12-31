@@ -216,6 +216,7 @@ void MainWindow::createModelMenu(QMenu* file)
     add("Export Painted Model…", "export", "The model with its textures, for Blender, 3ds Max, games and others");
     add("Save Textures over the Originals…", "writeBack", "Replaces the picture files the model came with");
     m_modelMenu->addSeparator();
+    add("Paper Model…", "paper", "Unfolds the model into parts to print, cut out and glue together");
     QAction* print = m_modelMenu->addAction("Photo to 3D Print (Lithophane)…", this, [this] { makerCommand("lithophane"); });
     print->setToolTip("A thin panel for a 3D printer that shows your photo when light shines through it");
     m_docActions << print; // (needs a picture, not a model)
@@ -327,6 +328,10 @@ void MainWindow::modelCommand(const QString& what)
     const ModelPtr model = d->model();
     const int materials = int(model->materials.size());
 
+    if (what == "paper") {
+        paperModel();
+        return;
+    }
     if (what == "place" || what == "paste") {
         QImage img;
         QString name = "Picture";

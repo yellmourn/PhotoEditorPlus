@@ -1,5 +1,7 @@
-**New: best faces for group photos** (File > Automate > Best Faces for Group Photo)
-- Open several shots of the same people and click the best face for each person. They end up in one photo where everybody looks good
-- The program finds the faces, tells you who has their eyes closed, and suggests the best ones
-- Brightness and colors are matched, and every face is a layer with a mask, so you can still correct it
-- Everything happens on your PC. There is a page in the help (F1) and a lesson (Help > Lessons)
+**New: paper models from 3D models** (3D > Paper Model)
+- Unfolds a 3D model into parts to print, cut out and glue together, with glue tabs, fold lines and matching numbers. What you painted on the model gets printed
+- You choose how large it gets and how many faces it has: a few for an easy model, more for one that is closer to the original
+- Click a line on the preview to cut a part there or to join two parts. The last page shows where every part goes
+- Print it, save it as a PDF, open it as a document with layers, or save the cut and fold lines for a cutting machine
+
+The new tool has a page in the help (F1) and a lesson (Help > Lessons).

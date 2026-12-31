@@ -38,6 +38,7 @@ class OptionsBar;
 class ToolBox;
 class TextTool;
 class Layer;
+using LayerPtr = std::shared_ptr<Layer>;
 class CharacterPanel;
 class ParagraphPanel;
 
@@ -70,6 +71,7 @@ private:
     friend class MainWindowChecks; // tests/PolishChecks.cpp
     friend class StudioChecks;     // tests/StudioChecks.cpp
     friend class MakerChecks;      // tests/MakerChecks.cpp
+    friend class PaperChecks;      // tests/PaperChecks.cpp
     friend class LooksChecks;      // tests/LooksChecks.cpp
     friend class PagesUiChecks;
     friend class AddonUiChecks;    // tests/AddonChecks.cpp
@@ -259,6 +261,8 @@ private:
     void makeQr(Layer* old);
     void collage();
     void craftPattern();
+    void paperModel();
+    void placePages(const QSizeF& paper, int pages, const QString& name, const std::function<std::vector<LayerPtr>(int page, double dpi)>& layers);
     void placePattern(const Craft::Pattern& p, const QString& name);
     void stickers();
     void printLayout();
