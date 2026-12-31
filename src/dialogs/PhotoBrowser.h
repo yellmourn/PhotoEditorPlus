@@ -111,6 +111,7 @@ signals:
     void openRequested(const QStringList& paths);
     void cameraRawRequested(const QStringList& paths);
     void sortRequested(const QStringList& paths);
+    void groupRequested(const QStringList& paths);
     void stackRequested(const QStringList& paths);
     void contentPackRequested();        // the model for Search by Content is wanted
 

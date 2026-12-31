@@ -396,7 +396,7 @@
   "timeLapse"), commands in `MainWindowDraw.cpp`.
   `Lessons` (resources/lessons/lessons.json, format in Lessons.h; practice pictures drawn in Lessons.cpp) + `LessonCoach` (card + ring, windows of their
   own because of the GPU canvas) + `MainWindowLessons.cpp`. Every lesson has a "group" (its heading in the list).
-  A lesson with "files" (photos, wide, film, addon) gets practice files in AppLocalData/Lessons (`Lessons::practiceFolder`), and file windows open there until it
+  A lesson with "files" (photos, wide, group, film, addon) gets practice files in AppLocalData/Lessons (`Lessons::practiceFolder`), and file windows open there until it
   ends (`MainWindow::lessonFiles`). Spot "browser" = the card moves to the photo browser's window.
   `PEP_STUDIO=play` plays the lessons in `StudioChecks::playLessons` for real (one with `PEP_LESSON=<id>`): add a new lesson there, that finds wrong words. A new tool needs a walkthrough there: the lessons check fails without one, and also when a
   text names a menu, panel or option that doesn't exist.
@@ -443,6 +443,10 @@
   `aboutToRender`; combo data never ""). `Layer::recipe` (JSON, "kind") = what a generated layer was made from; double-click on its thumbnail goes
   to `MainWindow::editRecipe`, painting on it asks first (kind "tiles" stays paintable). `Render3d.h` = small ray marcher (mockups, pose figures).
   Photos: `Portrait` (face mesh pack `aimodels/builtin/facemesh`, works roughly without AI), `DepthTools`, `FilmNegative`, `PhotoRepair`, `PhotoSort`.
+  Best Faces for Group Photo (`GroupShot` = engine without AI or windows, `dialogs/GroupShotDialog`, `MainWindow::groupPhoto`): faces -> `camera` (how the
+  photo moved, from what stands still) -> `people` (who is who) -> `swap`: several places for the new head are tried, for each the cheapest closed line around
+  both faces is looked for (`findSeam`), the cheapest wins; then light is matched along that line. `misfit` > `kPoor` = the "!" mark, never chosen by itself.
+  `Lessons::practiceFaces` stands in for the AI on the drawn lesson photos. Checks: `PEP_MAKER=group`, real photos `PEP_GROUP_PHOTOS=<a,b,c>`.
   Print and share: `Watermark` (also on every export), `QrCode`, `Collage`, `Mockup`, `dialogs/SheetCanvas` (print layout), `dialogs/GrabDialogs`
   (scanner, webcam, screenshot: Windows parts never tried on real devices).
   `Lithophane` + `dialogs/LithophaneDialog` (photo -> panel for 3D printers: `Panel` = thickness laid out flat, `meshOf` = one closed surface, flat, curved or

@@ -152,17 +152,25 @@ Try it: {lesson:oldphoto}
 Some of these find out what is near and far by themselves. That needs the offline AI tools, see {topic:ai}.
 Try it: {lesson:portrait} or {lesson:background}
 
-## combine | Combine several photos | panorama stitch photomerge hdr focus stack stars night sky milky way 360 align blend average
+## combine | Combine several photos | group photo best faces closed eyes blink swap head panorama stitch photomerge hdr focus stack stars night sky milky way 360 align blend average
 - **Panorama**: {menu:File/Automate/Photomerge} joins photos that overlap into one wide picture.
 - **Very bright and very dark**: {menu:File/Automate/Merge to HDR} combines photos of the same thing with different brightness.
 - **Sharp from front to back**: {menu:File/Scripts/Load Multiple Images into a Stack (focus stack)} keeps the sharpest parts of each photo.
 - **Stars**: {menu:File/Automate/Stack Night Sky Photos} lines up 10 to 50 photos of the same sky and shows faint stars with far less noise. It can also draw star trails.
-- **Group photo with closed eyes**: put both photos on layers, use {menu:Edit/Auto-Align Layers}, and hide the closed eyes with a mask. See {topic:masks}.
+- **Group photo with closed eyes**: {menu:File/Automate/Best Faces for Group Photo} takes the best face of each person from several shots. See below.
 - **People walking through**: open several shots with {menu:File/Scripts/Load Files into Stack}, mark all layers, choose {menu:Layer/Smart Objects/Convert to Smart Object} and then {menu:Layer/Smart Objects/Stack Mode/Median}. What moved disappears.
+### Best faces for a group photo
+Take several shots of the same people, open them with {menu:File/Automate/Best Faces for Group Photo}, and click the best face in each row. You can also mark them in {menu:File/Browse Photos} and choose it from the right-click menu.
+- The photo at the top with the white frame is the main photo. The other faces are laid onto it. Click another photo to use that one instead.
+- **Pick the Best Ones** chooses for you: open eyes, a smile, looking at the camera, and sharp. It leaves out faces that wouldn't fit well.
+- A **!** on a face means that too much moved between the photos, so an edge may show. Look closely there, or take another face.
+- **Area around the face** sets how much of the other photo comes along. Try a smaller area when a hand or a neighbor gets in the way.
+- **Mark a Face** is for faces that weren't found: draw around them in the picture. Without the offline AI tools you mark all faces this way.
+- **Create Photo** makes a new document. Every face is a layer with a mask, so you can still correct the edges. See {topic:masks}.
 ### 360° photos
 {menu:View/360° Photo} lets you look around in one. You can retouch what you see: save it, and the change goes back into the 360° photo. It also makes a small round planet out of it.
 
-Try it: {lesson:panorama}
+Try it: {lesson:panorama} or {lesson:groupfaces}
 
 ## browse | Look through and sort photos | find search by content what they show describe browser organize stars rating keywords labels cull blurry duplicates folder raw metadata
 - {menu:File/Browse Photos} shows a folder with small previews. Give photos stars, color labels and keywords there, and search by them. **P** marks a photo as picked, **X** as rejected.

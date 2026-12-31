@@ -510,6 +510,97 @@ QList<Photo> wide()
     return out;
 }
 
+// Three people in front of the landscape, for "Best Faces".
+struct Someone {
+    QPointF at;             // middle of the face
+    QColor skin, hair, shirt;
+    bool longHair = false, awake = true, smiles = true;
+};
+
+QList<Someone> people(int shot)
+{
+    QList<Someone> all{{{330, 360}, QColor(246, 206, 176), QColor(112, 58, 30), QColor(214, 92, 72), true},
+                       {{590, 300}, QColor(150, 98, 66), QColor(34, 26, 24), QColor(70, 120, 176)},
+                       {{850, 370}, QColor(236, 188, 150), QColor(222, 180, 92), QColor(92, 150, 96), true}};
+    // In every shot somebody blinks or looks glum. They move a little, and so does the camera.
+    all[0].awake = shot != 0;
+    all[1].awake = shot != 1;
+    all[1].smiles = shot != 1;
+    all[2].awake = shot != 2;
+    all[2].smiles = shot == 1;
+    const QPointF camera[3] = {{0, 0}, {-6, 4}, {5, -3}};
+    for (int i = 0; i < 3; ++i)
+        all[i].at += camera[shot] + QPointF(((i + shot) % 3 - 1) * 3, ((i * 2 + shot) % 3 - 1) * 2);
+    return all;
+}
+
+QList<Photo> group()
+{
+    QList<Photo> out;
+    const QImage back = scene(false, false);
+    for (int shot = 0; shot < 3; ++shot) {
+        const QPointF camera[3] = {{0, 0}, {-6, 4}, {5, -3}};
+        QImage img = back;
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.drawImage(camera[shot], back);
+        const QList<Someone> all = people(shot);
+        for (int i = 0; i < all.size(); ++i) {
+            const Someone& s = all[i];
+            p.save();
+            p.translate(s.at);
+            p.setPen(Qt::NoPen);
+            p.setBrush(s.hair);
+            if (s.longHair)
+                p.drawRoundedRect(QRectF(-72, -70, 144, 190), 62, 62);
+            p.setBrush(s.shirt);
+            p.drawRoundedRect(QRectF(-124, 104, 248, 640), 74, 74);
+            p.setBrush(s.skin.darker(112));
+            p.drawRoundedRect(QRectF(-24, 50, 48, 76), 20, 20);
+            QRadialGradient skin(QPointF(-14, -20), 120);
+            skin.setColorAt(0, s.skin.lighter(106));
+            skin.setColorAt(1, s.skin.darker(116));
+            p.setBrush(skin);
+            p.drawEllipse(QPointF(0, 0), 56, 70);
+            p.setBrush(s.hair);
+            p.drawChord(QRectF(-62, -80, 124, 96), 12 * 16, 156 * 16);
+            for (const double x : {-25.0, 25.0}) {
+                if (s.awake) {
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(Qt::white);
+                    p.drawEllipse(QPointF(x, -8), 13, 9);
+                    p.setBrush(QColor(52, 60, 74));
+                    p.drawEllipse(QPointF(x, -8), 6.5, 6.5);
+                } else {
+                    p.setPen(QPen(s.skin.darker(210), 3.4, Qt::SolidLine, Qt::RoundCap));
+                    p.setBrush(Qt::NoBrush);
+                    p.drawArc(QRectF(x - 13, -16, 26, 14), 200 * 16, 140 * 16);
+                }
+                p.setPen(QPen(s.hair, 4, Qt::SolidLine, Qt::RoundCap));
+                p.setBrush(Qt::NoBrush);
+                p.drawArc(QRectF(x - 15, -30, 30, 16), 40 * 16, 100 * 16);
+            }
+            p.setPen(QPen(s.skin.darker(140), 3, Qt::SolidLine, Qt::RoundCap));
+            p.drawArc(QRectF(-9, 6, 18, 13), 200 * 16, 140 * 16);
+            if (s.smiles) {
+                QPainterPath mouth(QPointF(-22, 30));
+                mouth.quadTo(0, 60, 22, 30);
+                mouth.quadTo(0, 37, -22, 30);
+                p.setPen(QPen(QColor(160, 54, 56), 3));
+                p.setBrush(QColor(255, 250, 246));
+                p.drawPath(mouth);
+            } else {
+                p.setPen(QPen(QColor(150, 66, 62), 4.5, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(QPointF(-14, 40), QPointF(14, 40));
+            }
+            p.restore();
+        }
+        p.end();
+        out << Photo{QString("Group %1").arg(shot + 1), img};
+    }
+    return out;
+}
+
 // Photos as prints on a table.
 QImage prints(const QList<Photo>& all)
 {
@@ -839,11 +930,11 @@ std::unique_ptr<Document> practice(const QString& picture)
     return doc;
 }
 
-QStringList fileSets() { return {"photos", "wide", "film", "addon"}; }
+QStringList fileSets() { return {"photos", "wide", "group", "film", "addon"}; }
 
 QString practiceFolder(const QString& set)
 {
-    const QString name = set == "photos" ? "Practice Photos" : set == "wide" ? "Photos to Combine" : set == "film" ? "Practice Sound" : set == "addon" ? "Practice Addon" : "";
+    const QString name = set == "photos" ? "Practice Photos" : set == "wide" ? "Photos to Combine" : set == "group" ? "Group Photos" : set == "film" ? "Practice Sound" : set == "addon" ? "Practice Addon" : "";
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Lessons/" + name;
     if (name.isEmpty() || !QDir().mkpath(dir))
         return {};
@@ -855,9 +946,27 @@ QString practiceFolder(const QString& set)
     else if (set == "addon")
         ok = SafeFile::write(dir + "/Berry Crate.mcaddon", addon());
     else
-        for (const Photo& p : set == "photos" ? photos() : wide())
+        for (const Photo& p : set == "photos" ? photos() : set == "group" ? group() : wide())
             ok = SafeFile::save(p.image, dir + "/" + p.name + ".jpg", "JPG", 92) && ok;
     return ok ? dir : QString();
+}
+
+std::vector<GroupShot::Face> practiceFaces(const QString& path)
+{
+    const QFileInfo f(path);
+    const int shot = f.completeBaseName().right(1).toInt() - 1;
+    if (f.dir().dirName() != "Group Photos" || !f.fileName().startsWith("Group ") || shot < 0 || shot > 2 || !f.absolutePath().contains("/Lessons/"))
+        return {};
+    std::vector<GroupShot::Face> out;
+    for (const Someone& s : people(shot)) {
+        const QPointF c = s.at;
+        GroupShot::Face face = GroupShot::faceOf(QRectF(c.x() - 58, c.y() - 72, 116, 144), {c + QPointF(-25, -8), c + QPointF(25, -8), c + QPointF(0, 16), c + QPointF(-22, 38), c + QPointF(22, 38)}, {});
+        face.measured = true;
+        face.open = s.awake ? 0.32 : 0.03;
+        face.smile = s.smiles ? 1.1 : 0.8;
+        out.push_back(face);
+    }
+    return out;
 }
 
 bool isDone(const QString& id) { return QSettings().value("lessons/done").toStringList().contains(id); }

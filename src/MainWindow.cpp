@@ -741,6 +741,7 @@ void MainWindow::createMenus()
     docAction(automate->addAction("Fit Image…", this, [this] { fitImage(); }));
     automate->addAction("Photomerge…", this, [this] { photomerge(); });
     automate->addAction("Merge to HDR…", this, [this] { mergeToHdr(); });
+    automate->addAction("Best Faces for Group Photo…", this, [this] { groupPhoto(); })->setToolTip("From several shots of the same people: the best face of each, in one photo");
     automate->addAction("Collage…", this, [this] { makerCommand("collage"); })->setToolTip("Several photos on one page");
     automate->addAction("Sticker Maker…", this, [this] { makerCommand("stickers"); })->setToolTip("Pictures with a white border and a cut line, on sheets for Cricut and other cutting machines");
     automate->addAction("Sprite Sheet…", this, [this] { spriteSheet(); })->setToolTip("Many pictures on one sheet, with a list for games and web pages");

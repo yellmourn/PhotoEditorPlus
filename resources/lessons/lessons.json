@@ -782,6 +782,37 @@
    ]
   },
   {
+   "id": "groupfaces",
+   "title": "Everybody smiling in a group photo",
+   "group": "Photos",
+   "minutes": 3,
+   "about": "Take the best face of each person from several shots and put them into one photo.",
+   "picture": "prints",
+   "files": "group",
+   "steps": [
+    [
+     "Choose {menu:File/Automate/Best Faces for Group Photo}. Click Group 1, hold Shift, click Group 3 and open them. The next window has a row for each person, and the best faces are already chosen. Click other faces and watch the photo change. Then press Create Photo.",
+     "menu:File/Automate/Best Faces for Group Photo",
+     "history"
+    ],
+    [
+     "In every shot somebody had their eyes closed. Now all of them look at you. In the Layers panel each new face is a layer of its own: click the eye next to one to see the face that was there before.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "Each of these layers has a mask. If you ever see an edge around a face, click the mask and paint over the edge with the {tool:Brush Tool}: black hides, white shows.",
+     "panel:Layers",
+     ""
+    ],
+    [
+     "For your own group photos, take five or more shots one after the other and keep the camera still. The less everybody moves in between, the better the faces fit.",
+     "",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "browse",
    "title": "Find your best photos",
    "group": "Photos",

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GroupShot.h"
+
 #include <QList>
 #include <QSize>
 #include <QString>
@@ -46,10 +48,12 @@ const Lesson* forTool(const QString& name);
 // pixels (32 x 32), blank, robot, prints, wide, film, tiles (320 x 192), crate.
 QStringList pictures();
 std::unique_ptr<Document> practice(const QString& picture);
-// Practice files, for lessons that open several photos, a sound or an addon: photos, wide, film, addon. Writes them anew
+// Practice files, for lessons that open several photos, a sound or an addon: photos, wide, group, film, addon. Writes them anew
 // into a folder in the program's own data and tells which; empty when that isn't possible.
 QStringList fileSets();
 QString practiceFolder(const QString& set);
+// Where the faces of the drawn practice people are ("group"): no AI would take them for real ones. Empty for all other files.
+std::vector<GroupShot::Face> practiceFaces(const QString& path);
 
 bool isDone(const QString& id);
 void setDone(const QString& id);

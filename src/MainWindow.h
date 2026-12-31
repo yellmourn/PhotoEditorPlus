@@ -268,6 +268,7 @@ private:
     void repairPhoto();
     QImage repaired(const QImage& pic, const QImage& damage, int unfade, QString* why);
     void sortShoot(const QStringList& files = {});
+    void groupPhoto(QStringList files = {});
     bool editRecipe(Layer* l);              // opens the window a layer was made with
     void drawCommand(const QString& what); // MainWindowDraw.cpp // slices and artboards: options bar buttons and menus
     void exportSlices();
