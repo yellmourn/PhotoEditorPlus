@@ -93,6 +93,7 @@
 #include "Theme.h"
 #include <QScreen>
 #include <QScrollBar>
+#include <QProgressDialog>
 #include <QPushButton>
 #include "VideoFFmpeg.h"
 #include "dialogs/TimeLapseDialog.h"
@@ -1278,7 +1279,7 @@ void StudioChecks::playLessons()
         auto* t = new QTimer(&w);
         QObject::connect(t, &QTimer::timeout, &w, [&, t, fn] {
             auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            if (!dlg)
+            if (!dlg || qobject_cast<QProgressDialog*>(dlg)) // (a slow machine shows how far it is first)
                 return;
             t->stop();
             QTest::qWait(400);
