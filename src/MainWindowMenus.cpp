@@ -153,6 +153,7 @@ Layer/Create/Release Clipping Mask
 Layer/Smart Objects
 Layer/Image Trace
 Layer/Rasterize
+Layer/Sprite Animation
 -
 Layer/Group Layers
 Layer/Ungroup Layers
@@ -341,6 +342,7 @@ Window/Timeline
   Window/Materials
   Window/Minecraft Addon
   Window/Pixel Art
+  Window/Sprite Animation
 > &Notes and Measuring
   Window/Measurement Log
   Window/Notes

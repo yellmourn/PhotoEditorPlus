@@ -394,6 +394,8 @@ bool MainWindow::editRecipe(Layer* l)
         poseFigure(l);
     else if (kind == "mesh")
         m_toolBox->selectTool(ToolId::GradientMesh);
+    else if (kind == "sprite")
+        spriteCommand("panel");
     else if (kind == "balloon")
         m_toolBox->selectTool(ToolId::Balloon);
     else

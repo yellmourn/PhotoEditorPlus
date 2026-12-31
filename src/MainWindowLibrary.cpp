@@ -24,6 +24,7 @@
 #include "panels/AddonPanel.h"
 #include "panels/MaterialsPanel.h"
 #include "panels/PixelArtPanel.h"
+#include "panels/SpritePanel.h"
 #include "panels/ScopePanels.h"
 #include "panels/LibraryPanels.h"
 #include "panels/InfoPanel.h"
@@ -390,6 +391,8 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
     m_pixelPanel = new PixelArtPanel(&m_settings, this);
     connect(m_pixelPanel, &PixelArtPanel::command, this, &MainWindow::pixelCommand);
     connect(m_pixelPanel, &PixelArtPanel::tilesPicked, this, [this] { m_toolBox->selectTool(ToolId::TileMap); });
+    m_spritePanel = new SpritePanel(this);
+    connect(m_spritePanel, &SpritePanel::command, this, &MainWindow::spriteCommand);
     connectPagesPanel();
     m_addonPanel = new AddonPanel(this);
     connect(m_addonPanel, &AddonPanel::command, this, &MainWindow::addonCommand);
@@ -399,6 +402,7 @@ void MainWindow::createLibraryDocks(const std::function<QDockWidget*(const QStri
         makeDock("Histogram", "HistogramDock", m_histogram),
         makeDock("Pages", "PagesDock", m_pagesPanel),
         makeDock("Pixel Art", "PixelArtDock", m_pixelPanel),
+        makeDock("Sprite Animation", "SpriteDock", m_spritePanel),
         makeDock("Minecraft Addon", "AddonDock", m_addonPanel),
         makeDock("Materials", "MaterialsDock", m_materialsPanel),
         makeDock("Color Wheel", "ColorWheelDock", m_colorWheel),

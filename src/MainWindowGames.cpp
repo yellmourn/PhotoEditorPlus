@@ -8,6 +8,7 @@
 #include "ExportFiles.h"
 #include "Layer.h"
 #include "PixelArt.h"
+#include "SpriteAnim.h"
 #include "SpriteSheet.h"
 #include "TextureSet.h"
 #include "ToolBox.h"
@@ -25,6 +26,8 @@
 #include <QSaveFile>
 #include <QSpinBox>
 #include <QStatusBar>
+
+#include <cmath>
 
 namespace {
 struct Wait {
@@ -94,6 +97,8 @@ void MainWindow::spriteSheet()
         v->finishTool();
         Document* d = v->document();
         const Wait wait;
+        if (const auto frames = Sprites::forSheet(d); !frames.empty())
+            sources.push_back({"All animations", frames});
         if (Anim::count(d) > 1) {
             std::vector<SpriteSheet::Sprite> frames;
             int n = 0;
@@ -166,6 +171,17 @@ void MainWindow::splitSpriteSheet()
                 return;
             }
         statusBar()->showMessage(QString("Saved %1 files").arg(n), 6000);
+        return;
+    }
+    if (dlg.goal() == SpriteSplitDialog::Sprites) {
+        Document* made = Sprites::make(dlg.animations(), int(std::lround(1.0 / dlg.frameTime())));
+        if (!made)
+            return;
+        made->setParent(this);
+        made->setUntitledName(QString("Sprites-%1").arg(++m_untitledCounter));
+        made->resetHistory("Split Sprite Sheet");
+        addDocument(made, true);
+        showPanel(libraryDock("Sprite Animation"));
         return;
     }
     QSize size;

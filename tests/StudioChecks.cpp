@@ -46,6 +46,7 @@
 #include "dialogs/PhotoBrowser.h"
 #include "dialogs/UpdateDialog.h"
 #include "ColorHarmony.h"
+#include "SpriteAnim.h"
 #include "Scopes.h"
 #include "Pdf.h"
 #include "Comic.h"
@@ -1144,7 +1145,7 @@ void StudioChecks::lessons()
     w.show();
     for (const QString& p : Lessons::pictures()) {
         std::unique_ptr<Document> d = Lessons::practice(p);
-        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == (p == "pixels" ? QSize(32, 32) : p == "tiles" ? QSize(320, 192) : QSize(1200, 800))));
+        CHECK(d && (d->model() ? d->size() == QSize(1024, 1024) : d->size() == (p == "pixels" || p == "sprite" ? QSize(32, 32) : p == "tiles" ? QSize(320, 192) : QSize(1200, 800))));
         s_shot(d->composite8(), qPrintable("lesson-" + p));
     }
     for (const QString& set : Lessons::fileSets())
@@ -1848,6 +1849,27 @@ void StudioChecks::playLessons()
                                }
                            CHECK(Balloon::all(view()->document()).size() == 2 && Balloon::data(Balloon::shapeOf(active())).style == Balloon::Thought);
                        }, [&] { CHECK(button(w.m_optionsBar, "Fit to Text")); }, {}});
+    {
+        QWidget* sprites = w.m_panelArea->content("Sprite Animation");
+        auto frames = [&] { return Sprites::frames(Sprites::current(view()->document()).anim); };
+        lesson("sprite", {cmd("View/Fit on Screen"), [&] { CHECK(button(sprites, "Every layer becomes a frame")); CHECK(frames().size() == 1); },
+                          [&] { CHECK(button(sprites, "An empty frame after")); CHECK(frames().size() == 2 && Sprites::showsBehind(view()->document())); },
+                          [&] {
+                              w.m_toolBox->selectTool("Pencil Tool");
+                              brush(3);
+                              w.m_settings.foreground = QColor(92, 190, 106);
+                              drag({{6, 26}, {26, 26}});
+                              CHECK(!Sprites::isEmpty(frames()[1]) && pixel(16, 26) == QColor(92, 190, 106) && view()->document()->image().pixelColor(16, 20).alpha() == 0);
+                          },
+                          [&] { w.spriteCommand("frame:0"); QTest::qWait(120); CHECK(button(sprites, "A copy of the selected")); CHECK(frames().size() == 3); },
+                          [&] {
+                              w.m_toolBox->selectTool("Move Tool");
+                              drag({{16, 24}, {16, 16}});
+                              CHECK(frames()[1]->contentBounds() != frames()[0]->contentBounds());
+                          },
+                          [&] { w.spriteCommand("play"); QTest::qWait(400); s_shot(w.grab().toImage(), "play-sprite-window"); w.spriteCommand("play"); },
+                          [&] { CHECK(button(sprites, "Another animation for")); CHECK(Sprites::all(view()->document()).size() == 2); }, {}});
+    }
     lesson("tiles", {cmd("View/Fit on Screen"), [&] { CHECK(button(w.m_panelArea->content("Pixel Art"), "From Layer")); CHECK(PixelArt::of(view()->document()).tiles.size() == 9); },
                      tool("Tile Map Tool"), [&] {
                          w.m_settings.tiles = {PixelArt::mapOf(active()).at(8, 5)};

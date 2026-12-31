@@ -45,7 +45,7 @@ const Lesson* find(const QString& id);
 const Lesson* forTool(const QString& name);
 
 // Practice pictures, drawn by the program: scene, overcast, dull, layers, face, old, sign, logo, lines, shape,
-// pixels (32 x 32), blank, robot, prints, wide, film, tiles (320 x 192), crate, evening.
+// pixels and sprite (32 x 32), blank, robot, prints, wide, film, tiles (320 x 192), crate, evening.
 QStringList pictures();
 std::unique_ptr<Document> practice(const QString& picture);
 // Practice files, for lessons that open several photos, a sound or an addon: photos, wide, group, film, addon. Writes them anew

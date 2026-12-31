@@ -7,6 +7,7 @@
 #include "gpu/GpuCanvas.h"
 #include "gpu/GpuDevice.h"
 #include "Animation.h"
+#include "SpriteAnim.h"
 #include "Compositor.h"
 #include "Annotations.h"
 #include "tools/AnnotateTools.h"
@@ -1463,6 +1464,17 @@ void CanvasView::paintScene(QPainter& p, const QRect& screenRect, bool imageOnGp
                 }
             }
             p.restore();
+        }
+        if (!m_split && Sprites::showsBehind(m_doc)) {
+            // Sprite frames: the one before lies faded behind the one being drawn.
+            const QRect sr = src.toAlignedRect().adjusted(-2, -2, 2, 2) & QRect(QPoint(0, 0), m_doc->size());
+            const QImage part = Sprites::behindPart(m_doc, sr);
+            if (!part.isNull()) {
+                p.save();
+                p.setClipRect(target, Qt::IntersectClip);
+                p.drawImage(QRectF(o + QPointF(sr.topLeft()) * m_zoom, QSizeF(sr.size()) * m_zoom), part, QRectF(part.rect()));
+                p.restore();
+            }
         }
         if (m_split) {
             // Before (left of the divider) and after (right).

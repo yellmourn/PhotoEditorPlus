@@ -1866,6 +1866,61 @@
    ]
   },
   {
+   "id": "sprite",
+   "title": "Animate a sprite",
+   "group": "Painting and drawing",
+   "minutes": 6,
+   "about": "A small slime for a game learns to hop.",
+   "picture": "sprite",
+   "steps": [
+    [
+     "This slime is only 32 pixels wide. Press {keys:View/Fit on Screen} to see it large.",
+     "menu:View/Fit on Screen",
+     "zoom"
+    ],
+    [
+     "In the Sprite Animation panel, press Use the Layers as Frames. The slime becomes frame 1.",
+     "panel:Sprite Animation",
+     "history"
+    ],
+    [
+     "Press New Frame. The new frame is empty, and the first one shows faded behind it.",
+     "panel:Sprite Animation",
+     "history"
+    ],
+    [
+     "Pick the {tool:Pencil Tool} and draw the slime again, a little flatter and wider, over the faded one. A rough shape is enough.",
+     "tool:Pencil Tool",
+     "history"
+    ],
+    [
+     "Now a jump. Click frame 1 and press Copy: frame 2 is the same slime again.",
+     "panel:Sprite Animation",
+     "history"
+    ],
+    [
+     "Pick the {tool:Move Tool}{key:Move Tool} and drag the slime up. The other frames stay as they are.",
+     "tool:Move Tool",
+     "history"
+    ],
+    [
+     "Press the play button and drag the word Speed to try slower and faster. Hold Ctrl and click two frames to see only those.",
+     "panel:Sprite Animation",
+     ""
+    ],
+    [
+     "Press New Animation for the next move of the figure, for example a wave. Each animation has its own frames and speed.",
+     "panel:Sprite Animation",
+     "history"
+    ],
+    [
+     "Make Sprite Sheet puts all animations on one picture, a row for each. Look at the preview, then save it, or press Cancel.",
+     "panel:Sprite Animation",
+     ""
+    ]
+   ]
+  },
+  {
    "id": "tiles",
    "title": "Build a game level",
    "group": "Painting and drawing",

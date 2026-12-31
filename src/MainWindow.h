@@ -195,6 +195,7 @@ private:
     class HistogramPanel* m_histogram = nullptr;
     class PagesPanel* m_pagesPanel = nullptr;
     class PixelArtPanel* m_pixelPanel = nullptr;
+    class SpritePanel* m_spritePanel = nullptr;
     class MaterialsPanel* m_materialsPanel = nullptr;
     void connectMaterialsPanel();
     bool editMaterialLayer(Layer* l);
@@ -256,6 +257,8 @@ private:
     void textureSet();                      // MainWindowGames.cpp
     void spriteSheet();
     void splitSpriteSheet();
+    void spriteCommand(const QString& what);   // Sprite Animation panel and Layer > Sprite Animation (MainWindowSprites.cpp)
+    void createSpriteMenu(QMenu* layer);
     void pixelCommand(const QString& what); // the Pixel Art panel
     void setTileSize(const QSize& size);
     void makeQr(Layer* old);

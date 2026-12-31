@@ -41,8 +41,10 @@ public:
     bool wantsFile() const { return num("goal") == 0; }
 
 private:
+    static bool withAnimations(const std::vector<Source>& sources);
     const std::vector<SpriteSheet::Sprite>& sprites() const;
     std::vector<Source> m_sources;
+    QWidget *m_columns = nullptr, *m_trim = nullptr;
     QLabel* m_note = nullptr;
 };
 
@@ -53,7 +55,8 @@ class SpriteSplitDialog : public PreviewDialog
 public:
     explicit SpriteSplitDialog(const QImage& sheet, QWidget* parent = nullptr);
     std::vector<QImage> result() const;
-    enum Goal { Layers, Frames, Files };
+    std::vector<std::vector<QImage>> animations() const; // for Sprites: the pictures of each one
+    enum Goal { Layers, Frames, Files, Sprites };
     Goal goal() const { return Goal(int(num("goal"))); }
     double frameTime() const { return 1.0 / std::max(1.0, num("speed")); }
 
@@ -61,6 +64,6 @@ private:
     static std::vector<QRect> parts(const QImage& sheet, const QJsonObject& s);
     QImage picture() const;
     QImage m_sheet, m_clear; // as it is, and without its background color
-    QWidget *m_grid = nullptr, *m_size = nullptr, *m_number = nullptr, *m_auto = nullptr, *m_anim = nullptr;
+    QWidget *m_grid = nullptr, *m_size = nullptr, *m_number = nullptr, *m_auto = nullptr, *m_anim = nullptr, *m_rows = nullptr;
     QLabel* m_note = nullptr;
 };

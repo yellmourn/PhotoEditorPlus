@@ -405,6 +405,26 @@ QImage pixels()
     return img;
 }
 
+// A slime for a game, by itself on a see-through canvas of 32 x 32.
+QImage slime()
+{
+    QImage img(32, 32, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    const QColor line(22, 60, 40), body(92, 190, 106), light(170, 230, 150);
+    for (int y = 0; y < 14; ++y) {
+        const int half = y < 1 ? 4 : y < 2 ? 6 : y < 4 ? 8 : y < 7 ? 9 : 10;
+        const int inner = y < 1 ? -1 : (y < 2 ? 4 : y < 4 ? 7 : y < 7 ? 8 : 9) - (y == 2 ? 1 : 0);
+        for (int x = -half; x < half; ++x)
+            img.setPixelColor(16 + x, 16 + y, y == 13 || x < -inner || x >= inner ? line : body);
+    }
+    for (const QPoint& p : {QPoint(10, 19), QPoint(11, 18), QPoint(12, 18), QPoint(10, 20)})
+        img.setPixelColor(p, light);
+    for (int y = 21; y < 24; ++y)
+        for (int x : {12, 19})
+            img.setPixelColor(x, y, line);
+    return img;
+}
+
 // A poster on a wall, seen from the side.
 // A logo as people get it: too small, now enlarged and blurry.
 QImage logo()
@@ -903,7 +923,7 @@ const Lesson* forTool(const QString& name)
 
 QStringList pictures()
 {
-    return {"scene", "overcast", "dull", "layers", "face", "old", "sign", "logo", "lines", "shape", "pixels", "blank", "robot",
+    return {"scene", "overcast", "dull", "layers", "face", "old", "sign", "logo", "lines", "shape", "pixels", "sprite", "blank", "robot",
             "prints", "wide", "film", "tiles", "crate", "evening"};
 }
 
@@ -935,6 +955,15 @@ std::unique_ptr<Document> practice(const QString& picture)
     if (picture == "robot")
         if (std::unique_ptr<Document> d = robot())
             return d;
+    if (picture == "sprite") {
+        auto doc = std::make_unique<Document>(QSize(32, 32));
+        doc->setUntitledName("Practice sprite");
+        auto l = Layer::createPixelLayer("Slime", slime());
+        doc->root()->addChild(l);
+        doc->setActiveLayer(l.get());
+        doc->refresh();
+        return doc;
+    }
     QImage back = picture == "scene"    ? scene(true, true)
                   : picture == "overcast" ? scene(true, false, true)
                   : picture == "dull"   ? dull()

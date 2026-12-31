@@ -13,7 +13,9 @@
 #include "Watermark.h"
 #include "Filters.h"
 #include "PixelArt.h"
+#include "SpriteAnim.h"
 #include "SpriteSheet.h"
+#include "panels/SpritePanel.h"
 #include "TextureSet.h"
 #include "dialogs/GameDialogs.h"
 #include "panels/PixelArtPanel.h"
@@ -65,6 +67,9 @@
 #include <QTimer>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QListWidget>
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QSet>
@@ -73,6 +78,7 @@
 
 #include <cmath>
 #include <random>
+#include <set>
 #include <unordered_set>
 
 namespace {
@@ -164,6 +170,7 @@ public:
     static void stickers();
     static void textures();
     static void sprites();
+    static void animations();
     static void pixels();
     static void tiles();
 };
@@ -1622,6 +1629,183 @@ void MakerChecks::tiles()
     shot(w.grab().toImage(), "window-tiles");
 }
 
+// Sprite Animation: frames as layers, the one before faded behind, playing, and the sheet with every animation.
+void MakerChecks::animations()
+{
+    MainWindow w;
+    w.resize(1500, 950);
+    auto blob = [](const QColor& c, const QRect& r) {
+        QImage img(32, 32, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.fillRect(r, c);
+        p.end();
+        return img;
+    };
+    Document* d = Document::createBlank(32, 32, QColor(40, 60, 90), 72, "Hero", &w);
+    w.addDocument(d, true);
+    w.show();
+    CanvasView* v = w.currentView();
+    CHECK(!Sprites::has(d));
+    const std::vector<QColor> colors{Qt::red, Qt::green, Qt::blue};
+    for (int i = 0; i < 3; ++i)
+        d->root()->addChild(Layer::createPixelLayer(QString("Layer %1").arg(i + 1), blob(colors[size_t(i)], QRect(4 + 6 * i, 10, 8, 12))));
+    d->setActiveLayer(d->root()->children.back().get());
+    d->commit("Layers");
+    // Layers become frames; the Background stays behind them.
+    w.spriteCommand("layers");
+    auto cur = [&] { return Sprites::current(d); };
+    CHECK(d->root()->children.size() == 2 && d->root()->children[0]->isBackground && Sprites::frames(cur().anim).size() == 3 && cur().frame == 2);
+    CHECK(d->image().pixelColor(18, 14) == QColor(Qt::blue) && d->image().pixelColor(6, 14) == QColor(40, 60, 90));
+    // Going to another frame shows only that one and is no history step; its layer is the active one.
+    const int steps = d->historyIndex();
+    w.spriteCommand("next");
+    CHECK(cur().frame == 0 && d->historyIndex() == steps && d->image().pixelColor(6, 14) == QColor(Qt::red) && d->image().pixelColor(18, 14) == QColor(40, 60, 90));
+    CHECK(d->activeLayer() == cur().anim->children[0].get());
+    // A click on another frame's layer does the same.
+    d->setActiveLayer(cur().anim->children[1].get());
+    CHECK(cur().frame == 1 && d->image().pixelColor(13, 14) == QColor(Qt::green) && !cur().anim->children[0]->visible);
+    // The faded one before: only where the frame itself has nothing, and never in the picture.
+    Sprites::setBehind({1, 0, 50});
+    CHECK(Sprites::showsBehind(d));
+    const QImage ghost = Sprites::behindPart(d, QRect(2, 2, 28, 28));
+    CHECK(ghost.size() == QSize(28, 28) && std::abs(ghost.pixelColor(4, 12).alpha() - 128) < 3 && ghost.pixelColor(4, 12).red() > 250);
+    CHECK(ghost.pixelColor(9, 12).alpha() == 0 && ghost.pixelColor(20, 12).alpha() == 0); // covered by the frame; the next frame isn't asked for
+    Sprites::setBehind({0, 1, 50});
+    CHECK(Sprites::behindPart(d, QRect(0, 0, 32, 32)).pixelColor(20, 14).blue() > 250);
+    Sprites::setBehind({1, 0, 35});
+    v->fitOnScreen();
+    w.spriteCommand("panel");
+    QTest::qWait(300);
+    auto onScreen = [&](double x, double y) {
+        const QImage s = v->viewport()->grab().toImage();
+        return s.pixelColor((v->imageToView(QPointF(x, y)) * s.devicePixelRatio()).toPoint());
+    };
+    const QColor faded = onScreen(6.5, 14.5);
+    CHECK(faded.red() > 80 && faded.red() < 160 && d->composite8().pixelColor(6, 14) == QColor(40, 60, 90));
+    CHECK(onScreen(13.5, 14.5).green() > 250);
+    // New, copied, moved and deleted frames, one step each.
+    w.spriteCommand("new");
+    CHECK(cur().frame == 2 && cur().anim->children.size() == 4 && Sprites::isEmpty(cur().anim->children[2].get()) && cur().anim->children[3]->name != "Frame 3");
+    // Drawing goes into this frame only; the eraser of undo takes it back without leaving the frame.
+    const quint64 fresh = d->activeLayer()->id();
+    w.spriteCommand("previous");
+    w.spriteCommand("next");
+    d->activeLayer()->image.fill(Qt::yellow);
+    d->commit("Draw");
+    CHECK(cur().anim->children[1]->image.pixelColor(13, 14) == QColor(Qt::green));
+    w.spriteCommand("previous");
+    d->undo();
+    CHECK(cur().frame == 2 && Sprites::isEmpty(d->findLayer(fresh)) && !cur().anim->children[1]->visible && cur().anim->children[2]->visible);
+    d->redo();
+    CHECK(!Sprites::isEmpty(d->findLayer(fresh)));
+    w.spriteCommand("move:2:0");
+    CHECK(cur().frame == 0 && cur().anim->children[0]->id() == fresh && cur().anim->children[0]->name == "Frame 1");
+    QTest::qWait(150);
+    w.spriteCommand("delete");
+    CHECK(cur().anim->children.size() == 3 && !d->findLayer(fresh) && cur().frame == 0 && cur().anim->visible);
+    w.spriteCommand("count:5");
+    CHECK(cur().anim->children.size() == 5);
+    w.spriteCommand("count:3"); // (only empty ones: no question)
+    CHECK(cur().anim->children.size() == 3);
+    w.spriteCommand("speed:8");
+    CHECK(Sprites::speed(cur().anim) == 8);
+    // A lock holds.
+    cur().anim->locks = Layer::LockAll;
+    w.spriteCommand("new");
+    w.spriteCommand("speed:20");
+    CHECK(cur().anim->children.size() == 3 && Sprites::speed(cur().anim) == 8);
+    cur().anim->locks = 0;
+    // The second animation, with more frames than the first.
+    Sprites::rename(d, "Walk");
+    w.spriteCommand("start");
+    Sprites::rename(d, "Jump");
+    for (int i = 0; i < 4; ++i) {
+        d->activeLayer()->image = blob(QColor(200, 40 * i, 90), QRect(8, 20 - 4 * i, 12, 8));
+        d->commit("Draw");
+        if (i < 3)
+            w.spriteCommand("new");
+    }
+    w.spriteCommand("way:1");
+    CHECK(Sprites::all(d).size() == 2 && cur().anim->name == "Jump" && cur().anim->children.size() == 4 && !Sprites::all(d)[0]->visible);
+    // Playing.
+    CHECK(Sprites::frameAt(5, 4, Sprites::Loop) == 1 && Sprites::frameAt(4, 4, Sprites::BackAndForth) == 2 && Sprites::frameAt(6, 4, Sprites::BackAndForth) == 0 && Sprites::frameAt(4, 4, Sprites::Once) == -1);
+    w.spriteCommand("speed:30");
+    QTest::qWait(150);
+    SpritePanel* panel = w.m_spritePanel;
+    const QImage canvas = d->image();
+    w.spriteCommand("play");
+    std::set<int> seen;
+    QElapsedTimer t;
+    for (t.start(); t.elapsed() < 600;) {
+        QTest::qWait(10);
+        seen.insert(panel->shownFrame());
+    }
+    CHECK(panel->playing() && seen.size() == 4 && d->image() == canvas);
+    // Only the selected frames play.
+    auto* strip = panel->findChild<QListWidget*>();
+    CHECK(strip->count() == 4);
+    strip->clearSelection();
+    strip->item(1)->setSelected(true);
+    strip->item(2)->setSelected(true);
+    QTest::qWait(100);
+    seen.clear();
+    for (t.restart(); t.elapsed() < 400;) {
+        QTest::qWait(10);
+        seen.insert(panel->shownFrame());
+    }
+    CHECK((seen == std::set<int>{1, 2}));
+    w.spriteCommand("play");
+    CHECK(!panel->playing());
+    shot(w.grab().toImage(), "window-animations");
+    // The sheet: a row for each animation, frames in order, nothing of the backdrop or the faded frames.
+    const auto list = Sprites::forSheet(d);
+    CHECK(list.size() == 7 && list[0].name == "Walk_01" && list[3].name == "Jump_01");
+    const SpriteSheet::Sheet sheet = SpriteSheet::pack(list, {{"order", 2}, {"gap", 0}, {"trim", true}});
+    CHECK(sheet.image.size() == QSize(128, 64) && sheet.places[2].at == QRect(64, 0, 32, 32) && sheet.places[3].at == QRect(0, 32, 32, 32));
+    CHECK(sheet.image.pixelColor(6, 14) == QColor(Qt::red) && sheet.image.pixelColor(0, 0).alpha() == 0 && sheet.image.pixelColor(100, 14).alpha() == 0);
+    CHECK(sheet.image.copy(96, 32, 32, 32) == blob(QColor(200, 120, 90), QRect(8, 8, 12, 8)));
+    const QJsonObject json = QJsonDocument::fromJson(SpriteSheet::list(sheet, "json", "a.png")).object();
+    const QJsonArray tags = json["meta"].toObject()["frameTags"].toArray();
+    CHECK(tags.size() == 2 && tags[1].toObject()["name"].toString() == "Jump" && tags[1].toObject()["from"].toInt() == 3 && tags[1].toObject()["to"].toInt() == 6 && tags[1].toObject()["direction"].toString() == "pingpong");
+    CHECK(json["frames"].toArray()[0].toObject()["duration"].toInt() == 125 && json["frames"].toArray()[3].toObject()["duration"].toInt() == 33);
+    CHECK(!SpriteSheet::list(SpriteSheet::pack({{"a", list[0].image}}, {}), "json", "a.png").contains("frameTags"));
+    {
+        SpritePackDialog dlg({{"All animations", list}, {"Layers of this picture", {}}});
+        dlg.show();
+        dlg.waitForTest();
+        CHECK(dlg.result().image == sheet.image);
+        shot(dlg.grab().toImage(), "window-animation-sheet");
+    }
+    // Kept in a PSD.
+    QTemporaryDir dir;
+    QString why;
+    CHECK(d->save(dir.filePath("s.psd"), 90, &why));
+    std::unique_ptr<Document> back(Document::load(dir.filePath("s.psd"), &why));
+    CHECK(back && Sprites::all(back.get()).size() == 2 && Sprites::speed(Sprites::all(back.get())[0]) == 8 && Sprites::way(Sprites::all(back.get())[1]) == Sprites::BackAndForth);
+    if (back)
+        CHECK(SpriteSheet::pack(Sprites::forSheet(back.get()), {{"order", 2}, {"gap", 0}}).image == sheet.image);
+    // And back from the sheet: every row is an animation again.
+    SpriteSplitDialog split(sheet.image);
+    split.setAll({{"how", 1}, {"w", 32}, {"h", 32}, {"margin", 0}, {"space", 0}, {"skip", true}, {"goal", 3}, {"rows", 0}, {"speed", 10}});
+    const auto rows = split.animations();
+    CHECK(split.goal() == SpriteSplitDialog::Sprites && rows.size() == 2 && rows[0].size() == 3 && rows[1].size() == 4);
+    std::unique_ptr<Document> again(Sprites::make(rows, 10));
+    CHECK(again && SpriteSheet::pack(Sprites::forSheet(again.get()), {{"order", 2}, {"gap", 0}}).image == sheet.image && Sprites::speed(Sprites::all(again.get())[0]) == 10);
+    split.set("rows", 1);
+    CHECK(split.animations().size() == 1 && split.animations()[0].size() == 7);
+    // The order on the sheet, a copy, some frames by themselves, and taking animations away.
+    w.spriteCommand("up");
+    CHECK(Sprites::all(d)[0]->name == "Jump" && cur().anim->name == "Jump");
+    CHECK(Sprites::fromFrames(d, {1, 3}) && cur().anim->children.size() == 2 && Sprites::all(d).size() == 3);
+    CHECK(Sprites::duplicate(d) && Sprites::all(d).size() == 4);
+    for (int i = 0; i < 4; ++i)
+        w.spriteCommand("remove");
+    CHECK(!Sprites::has(d) && d->root()->children.size() == 1 && d->image().pixelColor(6, 14) == QColor(40, 60, 90));
+    d->undo();
+    CHECK(Sprites::all(d).size() == 1);
+}
+
 // Paint by number, coloring pages, cross-stitch charts. PEP_CRAFT_PHOTOS=<a,b> = real photos to look at (with PEP_MAKER_SHOTS).
 void MakerChecks::craft()
 {
@@ -2137,6 +2321,7 @@ int runMakerChecks()
     part("stickers", MakerChecks::stickers);
     part("textures", MakerChecks::textures);
     part("sprites", MakerChecks::sprites);
+    part("animations", MakerChecks::animations);
     part("pixels", MakerChecks::pixels);
     part("tiles", MakerChecks::tiles);
     part("photowindows", MakerChecks::photoWindows);

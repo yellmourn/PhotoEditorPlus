@@ -432,6 +432,10 @@
   worked out: from bright parts, from values above 1.0 in 32-bit documents (one map per color), or `keep`: the glow a photo was opened with (document property, used only while the
   picture still looks the same). `Document::load` drops the XMP notes about it (`withoutGlowNotes`). Checks: `PEP_ONLY_MAKER=1 PEP_MAKER=phonehdr layerops`; `PEP_HDR_FILES=<dir>` keeps
   the files to compare with Google's library (`pip install imagecodecs`, `ultrahdr_decode(data, boost=64)`, linear, 1 = white). Never seen on a real phone or HDR screen by Claude.
+- Sprite animation (`Sprites` in SpriteAnim.h, `panels/SpritePanel`, `MainWindowSprites.cpp` (`spriteCommand`); checks: `PEP_ONLY_MAKER=1 PEP_MAKER=animations layerops`):
+  an animation = a top-level group with recipe kind "sprite" (speed, repeat), its children = the frames, bottom = first; other layers are a backdrop and never get on
+  the sheet. The frame that shows follows the active layer (`Sprites::follow`), and looking at another frame is no history step. The faded frames behind are drawn by
+  CanvasView only (`behindPart`), never part of `image()`. `SpriteSheet::pack` order 2 = a row for each animation, JSON with Aseprite's "duration" and "frameTags".
 - Several pages (`Pages`, checks `tests/PagesChecks.cpp`: `PEP_ONLY_PAGES=1 layerops`, pictures with `PEP_PAGE_SHOTS=<dir>`): `Document` always *is* one page
   (its layers, size, guides); the others wait in `Document::pages()` as `DocPage`s that never change once they are in a `PageSet` (history steps share them).
   `showPage(id)` swaps, `setPages(set, show, name)` is the one way to change the set with a history step. `pageList()` is quick but its entry for the live
